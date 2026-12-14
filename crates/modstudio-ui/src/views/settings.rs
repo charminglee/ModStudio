@@ -1,9 +1,8 @@
-//! 分组设置工作区：路径、背景与偏好、工作台、缓存清理与原生原始 INI 编辑器。
+//! 分组设置工作区（严格对齐原版 `SettingsView`：5 项墨黑侧栏 ＋ 950px 居中极简表单 ＋ 胶囊开关）。
 
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::StyledExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Editor, EditorState, Input, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -19,14 +18,29 @@ use modstudio_core::config::{
 };
 use modstudio_core::logger::AppLogger;
 
+use crate::assets::svg_icon;
+use crate::views::sidebar::{SidebarEntry, SidebarIcon, render_sidebar};
 use crate::{ModStudioApp, theme};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsSection {
-    Paths,
-    Preferences,
+    General,
     Workbench,
+    Preferences,
+    Translation,
     Advanced,
+}
+
+impl SettingsSection {
+    fn title(self) -> &'static str {
+        match self {
+            Self::General => "通用",
+            Self::Workbench => "工作台",
+            Self::Preferences => "操作偏好",
+            Self::Translation => "有道翻译",
+            Self::Advanced => "高级",
+        }
+    }
 }
 
 pub struct SettingsViewState {
@@ -68,7 +82,7 @@ impl SettingsViewState {
             s
         });
         let exempt_groups_input = cx.new(|cx| {
-            let mut s = InputState::new(window, cx).placeholder("逗号分隔，如 UI");
+            let mut s = InputState::new(window, cx).placeholder("逗号分隔，例如 UI");
             s.set_value(config.exclusive_install_exempt_groups.join(","), window, cx);
             s
         });
@@ -78,7 +92,7 @@ impl SettingsViewState {
             s
         });
         let mapping_input = cx.new(|cx| {
-            let mut s = InputState::new(window, cx).placeholder("可选 .usmap 映射文件路径");
+            let mut s = InputState::new(window, cx).placeholder("留空则使用内置映射文件。");
             s.set_value(config.workbench_mapping.clone(), window, cx);
             s
         });
@@ -103,7 +117,7 @@ impl SettingsViewState {
         });
 
         Self {
-            section: SettingsSection::Paths,
+            section: SettingsSection::General,
             game_dir_input,
             backups_dir_input,
             bg_pipe_input,
@@ -160,921 +174,1064 @@ pub fn render_settings_view(
     app: &ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
-    let section = app.settings.section;
+    let active_section = app.settings.section;
 
-    let nav_item = |id: &'static str,
-                    label: &'static str,
-                    target: SettingsSection,
-                    cx: &mut Context<ModStudioApp>| {
-        let active = section == target;
-        div()
-            .id(id)
-            .px_3()
-            .py_2()
-            .rounded(px(6.0))
-            .cursor_pointer()
-            .text_xs()
-            .font_semibold()
-            .bg(if active {
-                theme::vermilion()
-            } else {
-                gpui_kit::transparent_black()
-            })
-            .text_color(if active { theme::paper() } else { theme::ink() })
-            .hover(move |s| if active { s } else { s.bg(theme::peach()) })
-            .on_click(cx.listener(move |this, _, window, cx| {
+    let defs = [
+        (
+            "set-nav-general",
+            "通用",
+            "icons/sliders-horizontal.svg",
+            SettingsSection::General,
+        ),
+        (
+            "set-nav-workbench",
+            "工作台",
+            "icons/wrench.svg",
+            SettingsSection::Workbench,
+        ),
+        (
+            "set-nav-preferences",
+            "操作偏好",
+            "icons/settings.svg",
+            SettingsSection::Preferences,
+        ),
+        (
+            "set-nav-translation",
+            "有道翻译",
+            "icons/globe.svg",
+            SettingsSection::Translation,
+        ),
+        (
+            "set-nav-advanced",
+            "高级",
+            "icons/wrench.svg",
+            SettingsSection::Advanced,
+        ),
+    ];
+
+    let sidebar_items: Vec<SidebarEntry> = defs
+        .into_iter()
+        .map(|(id, label, icon_path, target)| SidebarEntry {
+            id: id.into(),
+            label: label.into(),
+            icon: SidebarIcon::Svg(icon_path),
+            count: None,
+            active: active_section == target,
+            palette: None,
+            wave: None,
+            on_click: Box::new(cx.listener(move |this, _, window, cx| {
                 this.settings.section = target;
-                if target == SettingsSection::Advanced {
+                if target == SettingsSection::General {
                     this.settings.cache_sizes = measure_cache_sizes();
+                } else if target == SettingsSection::Advanced {
                     this.settings.reload_ini_text(window, cx);
                 }
                 cx.notify();
-            }))
-            .child(label)
-    };
+            })),
+        })
+        .collect();
 
-    let n_paths = nav_item("set-tab-paths", "路径", SettingsSection::Paths, cx);
-    let n_pref = nav_item(
-        "set-tab-pref",
-        "偏好与背景",
-        SettingsSection::Preferences,
-        cx,
-    );
-    let n_wb = nav_item("set-tab-wb", "工作台", SettingsSection::Workbench, cx);
-    let n_adv = nav_item(
-        "set-tab-adv",
-        "高级与原始 INI",
-        SettingsSection::Advanced,
-        cx,
+    let sidebar = render_sidebar(
+        "settings-sidebar-scroll",
+        sidebar_items,
+        Vec::new(),
+        None,
+        0.0,
     );
 
-    let panel = match section {
-        SettingsSection::Paths => render_paths_section(app, cx).into_any_element(),
-        SettingsSection::Preferences => render_preferences_section(app, cx).into_any_element(),
+    let body = match active_section {
+        SettingsSection::General => render_general_section(app, cx).into_any_element(),
         SettingsSection::Workbench => render_workbench_section(app, cx).into_any_element(),
+        SettingsSection::Preferences => render_preferences_section(app, cx).into_any_element(),
+        SettingsSection::Translation => render_translation_section(app, cx).into_any_element(),
         SettingsSection::Advanced => render_advanced_section(app, cx).into_any_element(),
     };
 
-    let notice_banner = app.settings.notice.clone().map(|msg| {
+    let notice = app.settings.notice.clone();
+
+    div().flex().size_full().min_h_0().child(sidebar).child(
         div()
-            .px_3()
-            .py_2()
-            .rounded(px(6.0))
-            .bg(theme::peach())
-            .text_xs()
-            .text_color(theme::ink())
-            .child(msg)
-    });
-
-    let mut right_col = div()
-        .id("settings-content-scroll")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p_5()
-        .flex()
-        .flex_col()
-        .gap_4();
-    if let Some(banner) = notice_banner {
-        right_col = right_col.child(banner);
-    }
-    right_col = right_col.child(panel);
-
-    div()
-        .flex()
-        .size_full()
-        .min_h_0()
-        .bg(theme::surface_paper())
-        .child(
-            div()
-                .w(px(200.0))
-                .h_full()
-                .flex_shrink_0()
-                .bg(theme::surface_cream())
-                .border_r_1()
-                .border_color(theme::rule())
-                .p_3()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(div().px_2().pb_2().text_sm().font_semibold().child("设置"))
-                .child(n_paths)
-                .child(n_pref)
-                .child(n_wb)
-                .child(n_adv),
-        )
-        .child(right_col)
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(theme::surface_paper())
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(28.0))
+                    .pt(px(25.0))
+                    .pb(px(20.0))
+                    .border_b_1()
+                    .border_color(theme::rule())
+                    .child(
+                        div()
+                            .text_size(px(28.0))
+                            .font_black()
+                            .text_color(theme::ink())
+                            .child(active_section.title()),
+                    ),
+            )
+            .child(
+                div()
+                    .id("settings-content-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(28.0))
+                    .py(px(32.0))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(950.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(27.0))
+                            .when_some(notice, |col, msg| {
+                                col.child(
+                                    div()
+                                        .px(px(14.0))
+                                        .py(px(10.0))
+                                        .rounded(px(6.0))
+                                        .bg(theme::peach())
+                                        .border_1()
+                                        .border_color(theme::vermilion())
+                                        .text_size(px(12.0))
+                                        .text_color(theme::ink())
+                                        .child(msg),
+                                )
+                            })
+                            .child(body),
+                    ),
+            ),
+    )
 }
 
-fn render_paths_section(
+fn render_general_section(
     app: &ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
-    let pick_game_btn = Button::new("pick-game-dir")
-        .secondary()
-        .small()
-        .label("浏览…")
-        .on_click(cx.listener(|this, _, window, cx| {
+    let total_cache = format_bytes(
+        app.settings.cache_sizes.runtime_bytes
+            + app.settings.cache_sizes.translation_bytes
+            + app.settings.cache_sizes.image_bytes,
+    );
+    let bg_enabled = app.config.bg_service_enabled;
+    let opacity = app.config.background_mask_opacity;
+    let bg_status = if !bg_enabled {
+        "已关闭背景连接"
+    } else if app.bg_connected {
+        "已连接 SmartBackground 服务"
+    } else {
+        "等待 SmartBackground 上线（纯底色降级中）"
+    };
+
+    let browse_game = secondary_icon_button(
+        "set-browse-game",
+        "icons/folder-open.svg",
+        "浏览",
+        cx.listener(|this, _, window, cx| {
             if let Some(dir) = rfd::FileDialog::new()
                 .set_title("选择游戏安装目录")
                 .pick_folder()
             {
-                let text = dir.display().to_string().replace('\\', "/");
-                this.settings
-                    .game_dir_input
-                    .update(cx, |s, cx| s.set_value(text, window, cx));
+                let path = dir.to_string_lossy().replace('\\', "/");
+                this.apply_config_patch(
+                    AppConfigPatch {
+                        game_directory: Some(path),
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                );
+                this.mod_lib.rescan(&this.config);
+                this.settings.notice = Some("已更新游戏安装目录并重新扫描模组库。".to_string());
                 cx.notify();
             }
-        }));
+        }),
+    );
 
-    let pick_backup_btn = Button::new("pick-backup-dir")
-        .secondary()
-        .small()
-        .label("浏览…")
-        .on_click(cx.listener(|this, _, window, cx| {
+    let save_game = secondary_text_button(
+        "set-save-game",
+        "保存",
+        cx.listener(|this, _, window, cx| {
+            let value = this
+                .settings
+                .game_dir_input
+                .read(cx)
+                .value()
+                .trim()
+                .replace('\\', "/");
+            if value.is_empty() {
+                this.settings.notice = Some("游戏安装目录不能为空。".to_string());
+                cx.notify();
+                return;
+            }
+            this.apply_config_patch(
+                AppConfigPatch {
+                    game_directory: Some(value),
+                    ..Default::default()
+                },
+                window,
+                cx,
+            );
+            this.mod_lib.rescan(&this.config);
+            this.settings.notice = Some("已保存游戏安装目录。".to_string());
+            cx.notify();
+        }),
+    );
+
+    let browse_backups = secondary_icon_button(
+        "set-browse-backups",
+        "icons/folder-open.svg",
+        "浏览",
+        cx.listener(|this, _, window, cx| {
             if let Some(dir) = rfd::FileDialog::new()
                 .set_title("选择模组备份目录")
                 .pick_folder()
             {
-                let text = dir.display().to_string().replace('\\', "/");
-                this.settings
-                    .backups_dir_input
-                    .update(cx, |s, cx| s.set_value(text, window, cx));
+                let path = dir.to_string_lossy().replace('\\', "/");
+                this.apply_config_patch(
+                    AppConfigPatch {
+                        backups_directory: Some(path),
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                );
+                this.mod_lib.rescan(&this.config);
+                this.settings.notice = Some("已更新模组备份目录并重新扫描模组库。".to_string());
                 cx.notify();
             }
-        }));
+        }),
+    );
 
-    let save_paths_btn = Button::new("save-paths-btn")
-        .primary()
-        .small()
-        .label("保存路径并刷新模组库")
-        .on_click(cx.listener(|this, _, window, cx| {
-            let game_dir = this.settings.game_dir_input.read(cx).value().to_string();
-            let backups_dir = this.settings.backups_dir_input.read(cx).value().to_string();
-            match update_config(AppConfigPatch {
-                game_directory: Some(game_dir),
-                backups_directory: Some(backups_dir),
-                ..Default::default()
-            }) {
-                Ok(next) => {
-                    this.config = next.clone();
-                    this.settings.sync_from_config(&next, window, cx);
-                    this.mod_lib.rescan(&this.config);
-                    this.settings.notice = Some("已保存路径配置并重新扫描模组库。".to_string());
-                    AppLogger::global().info("已更新游戏目录与备份目录配置");
-                }
-                Err(error) => {
-                    this.settings.notice = Some(format!("保存路径失败：{error:#}"));
-                }
-            }
-            cx.notify();
-        }));
-
-    let migrate_backups_btn = Button::new("migrate-backups-btn")
-        .secondary()
-        .small()
-        .label("迁移现有备份到新目录")
-        .on_click(cx.listener(|this, _, window, cx| {
-            if this.busy_activity.is_some() {
-                return;
-            }
-            let target_dir = this
+    let save_backups = secondary_text_button(
+        "set-save-backups",
+        "保存",
+        cx.listener(|this, _, window, cx| {
+            let value = this
                 .settings
                 .backups_dir_input
                 .read(cx)
                 .value()
                 .trim()
-                .to_string();
-            if target_dir.is_empty() {
-                this.settings.notice = Some("请先填写目标模组备份目录。".to_string());
+                .replace('\\', "/");
+            if value.is_empty() {
+                this.settings.notice = Some("模组备份目录不能为空。".to_string());
                 cx.notify();
                 return;
             }
-            let old_dir = std::path::PathBuf::from(&this.config.backups_directory);
-            let new_dir = std::path::PathBuf::from(&target_dir);
-            let cfg_path = this.config.config_path.clone();
-            match modstudio_mods::operations::migrate_backups(&old_dir, &new_dir, &cfg_path) {
-                Ok(()) => match update_config(AppConfigPatch {
-                    backups_directory: Some(target_dir),
+            this.apply_config_patch(
+                AppConfigPatch {
+                    backups_directory: Some(value),
                     ..Default::default()
-                }) {
-                    Ok(next) => {
-                        this.config = next.clone();
-                        this.settings.sync_from_config(&next, window, cx);
-                        this.mod_lib.rescan(&this.config);
-                        this.settings.notice =
-                            Some("模组备份目录已完成原子迁移并更新配置。".to_string());
-                    }
-                    Err(error) => {
-                        this.settings.notice =
-                            Some(format!("目录已迁移，但写入配置失败：{error:#}"));
-                    }
                 },
-                Err(error) => {
-                    this.settings.notice = Some(format!("迁移失败：{error:#}"));
-                    AppLogger::global().error(format!("备份目录迁移失败：{error:#}"));
-                }
-            }
+                window,
+                cx,
+            );
+            this.mod_lib.rescan(&this.config);
+            this.settings.notice = Some("已保存模组备份目录。".to_string());
             cx.notify();
-        }));
-
-    div()
-        .p_4()
-        .rounded(px(8.0))
-        .bg(theme::surface_cream())
-        .border_1()
-        .border_color(theme::rule())
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(div().text_sm().font_semibold().child("游戏与备份路径"))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(div().text_xs().font_semibold().child("游戏安装目录"))
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .child(Input::new(&app.settings.game_dir_input)),
-                        )
-                        .child(pick_game_btn),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::muted_ink())
-                        .child(format!("自动派生模组目录：{}", app.config.mods_directory)),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::muted_ink())
-                        .child(format!("自动派生启动器：{}", app.config.game_launcher)),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(div().text_xs().font_semibold().child("模组备份目录"))
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .child(Input::new(&app.settings.backups_dir_input)),
-                        )
-                        .child(pick_backup_btn),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(migrate_backups_btn)
-                .child(save_paths_btn),
-        )
-}
-
-fn render_toggle_row<F>(
-    id: &'static str,
-    title: &'static str,
-    desc: &'static str,
-    checked: bool,
-    on_toggle: F,
-    cx: &mut Context<ModStudioApp>,
-) -> impl IntoElement + use<F>
-where
-    F: Fn(&mut ModStudioApp, bool, &mut Window, &mut Context<ModStudioApp>) + 'static,
-{
-    let btn = Button::new(id)
-        .xsmall()
-        .label(if checked { "已开启" } else { "已关闭" });
-    let btn = if checked {
-        btn.primary()
-    } else {
-        btn.secondary()
-    };
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .py_1()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .child(div().text_xs().font_semibold().child(title))
-                .child(div().text_xs().text_color(theme::muted_ink()).child(desc)),
-        )
-        .child(btn.on_click(cx.listener(move |this, _, window, cx| {
-            on_toggle(this, !checked, window, cx);
-            cx.notify();
-        })))
-}
-
-fn render_preferences_section(
-    app: &ModStudioApp,
-    cx: &mut Context<ModStudioApp>,
-) -> impl IntoElement + use<> {
-    let bg_toggle = render_toggle_row(
-        "pref-bg-enabled",
-        "连接 SmartBackground 独立背景服务",
-        "关闭后主界面始终使用暖白纯底色，不连接命名管道。",
-        app.config.bg_service_enabled,
-        |this, next, window, cx| {
-            this.apply_config_patch(
-                AppConfigPatch {
-                    bg_service_enabled: Some(next),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            );
-            this.reconnect_background(cx);
-        },
-        cx,
+        }),
     );
 
-    let restore_cat_toggle = render_toggle_row(
-        "pref-restore-cat",
-        "启动时恢复上次打开的分类",
-        "重新打开应用时自动定位到上次离开的分类。",
-        app.config.restore_last_category,
-        |this, next, window, cx| {
-            this.apply_config_patch(
-                AppConfigPatch {
-                    restore_last_category: Some(next),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            );
-        },
-        cx,
-    );
-
-    let pack_toggle = render_toggle_row(
-        "pref-auto-pack",
-        "重新打包自动复用上次源文件夹",
-        "减少重复选择同一模组工程目录。",
-        app.config.auto_use_last_packaging_path,
-        |this, next, window, cx| {
-            this.apply_config_patch(
-                AppConfigPatch {
-                    auto_use_last_packaging_path: Some(next),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            );
-        },
-        cx,
-    );
-
-    let gb_install_toggle = render_toggle_row(
-        "pref-gb-install",
-        "社区下载完成后自动安装",
-        "GameBanana 与 AyakaMods 共用此偏好。",
-        app.config.gamebanana_install_after_download,
-        |this, next, window, cx| {
-            this.apply_config_patch(
-                AppConfigPatch {
-                    gamebanana_install_after_download: Some(next),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            );
-        },
-        cx,
-    );
-
-    let fps_toggle = render_toggle_row(
-        "pref-fps-counter",
-        "在顶部标题栏显示 FPS 计数器",
-        "用于观察 GPUI 渲染帧率（NTEMM_FPS=1 环境变量可强制开启）。",
-        app.config.fps_counter_enabled,
-        |this, next, window, cx| {
-            this.apply_config_patch(
-                AppConfigPatch {
-                    fps_counter_enabled: Some(next),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            );
-        },
-        cx,
-    );
-
-    let current_opacity = app.config.background_mask_opacity;
-    let dec_opacity = Button::new("pref-opacity-dec")
-        .secondary()
-        .xsmall()
-        .label("－10%")
-        .on_click(cx.listener(move |this, _, window, cx| {
-            let next = current_opacity
-                .saturating_sub(10)
-                .clamp(BACKGROUND_MASK_OPACITY_MIN, BACKGROUND_MASK_OPACITY_MAX);
-            this.apply_config_patch(
-                AppConfigPatch {
-                    background_mask_opacity: Some(next),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            );
-            cx.notify();
-        }));
-    let inc_opacity = Button::new("pref-opacity-inc")
-        .secondary()
-        .xsmall()
-        .label("＋10%")
-        .on_click(cx.listener(move |this, _, window, cx| {
-            let next = current_opacity
-                .saturating_add(10)
-                .clamp(BACKGROUND_MASK_OPACITY_MIN, BACKGROUND_MASK_OPACITY_MAX);
-            this.apply_config_patch(
-                AppConfigPatch {
-                    background_mask_opacity: Some(next),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            );
-            cx.notify();
-        }));
-
-    let save_pref_btn = Button::new("save-pref-text")
-        .primary()
-        .small()
-        .label("保存管道名与豁免分组")
-        .on_click(cx.listener(|this, _, window, cx| {
-            let pipe = this.settings.bg_pipe_input.read(cx).value().to_string();
-            let exempt_raw = this
+    let save_pipe = secondary_text_button(
+        "set-save-pipe",
+        "连接",
+        cx.listener(|this, _, window, cx| {
+            let pipe = this
                 .settings
-                .exempt_groups_input
+                .bg_pipe_input
                 .read(cx)
                 .value()
+                .trim()
                 .to_string();
-            let groups: Vec<String> = exempt_raw
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .collect();
             this.apply_config_patch(
                 AppConfigPatch {
                     bg_service_pipe: Some(pipe),
-                    exclusive_install_exempt_groups: Some(groups),
                     ..Default::default()
                 },
                 window,
                 cx,
             );
             this.reconnect_background(cx);
-            this.settings.notice = Some("已保存背景管道与互斥豁免分组设置。".to_string());
+            this.settings.notice = Some("已更新背景服务管道名称并重新连接。".to_string());
             cx.notify();
-        }));
+        }),
+    );
 
-    let pref_card = div()
-        .p_4()
-        .rounded(px(8.0))
-        .bg(theme::surface_cream())
-        .border_1()
-        .border_color(theme::rule())
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(div().text_sm().font_semibold().child("背景服务与操作偏好"))
-        .child(bg_toggle)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(div().text_xs().font_semibold().child("背景遮罩不透明度"))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(dec_opacity)
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_semibold()
-                                .child(format!("{current_opacity}%")),
-                        )
-                        .child(inc_opacity),
-                ),
-        )
-        .child(restore_cat_toggle)
-        .child(pack_toggle)
-        .child(gb_install_toggle)
-        .child(fps_toggle)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_semibold()
-                        .child("背景服务命名管道地址"),
-                )
-                .child(Input::new(&app.settings.bg_pipe_input)),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_semibold()
-                        .child("同组互斥豁免分组（逗号分隔）"),
-                )
-                .child(Input::new(&app.settings.exempt_groups_input)),
-        )
-        .child(div().flex().justify_end().child(save_pref_btn));
-
-    let save_youdao = Button::new("save-youdao-creds")
-        .primary()
-        .small()
-        .label("加密保存凭据")
-        .on_click(cx.listener(|this, _, window, cx| {
-            let app_id = this.settings.youdao_id_input.read(cx).value().to_string();
-            let app_secret = this
-                .settings
-                .youdao_secret_input
-                .read(cx)
-                .value()
-                .to_string();
-            match save_credentials(&app_id, &app_secret) {
-                Ok(status) => {
-                    this.settings.youdao_status = status;
-                    this.settings
-                        .youdao_secret_input
-                        .update(cx, |s, cx| s.set_value("", window, cx));
-                    this.settings.notice =
-                        Some("已使用 Win32 DPAPI 加密保存有道大模型翻译凭据。".to_string());
+    let clear_cache_btn = secondary_icon_button(
+        "set-clear-cache",
+        "icons/trash.svg",
+        "清除缓存",
+        cx.listener(|this, _, _, cx| {
+            match clear_cache(&[CacheKind::Image, CacheKind::Translation, CacheKind::Runtime]) {
+                Ok(sizes) => {
+                    this.settings.cache_sizes = sizes;
+                    this.settings.notice = Some("已清理应用缓存。".to_string());
+                    AppLogger::global().info("已清理应用缓存");
                 }
                 Err(error) => {
-                    this.settings.notice = Some(format!("保存有道凭据失败：{error:#}"));
+                    this.settings.notice = Some(format!("清理缓存失败：{error:#}"));
                 }
             }
             cx.notify();
-        }));
-    let clear_youdao = Button::new("clear-youdao-creds")
-        .secondary()
-        .small()
-        .label("清除凭据")
-        .on_click(cx.listener(|this, _, window, cx| {
-            match clear_credentials() {
-                Ok(status) => {
-                    this.settings.youdao_status = status;
-                    this.settings
-                        .youdao_id_input
-                        .update(cx, |s, cx| s.set_value("", window, cx));
-                    this.settings
-                        .youdao_secret_input
-                        .update(cx, |s, cx| s.set_value("", window, cx));
-                    this.settings.notice = Some("已清除有道翻译凭据。".to_string());
-                }
-                Err(error) => {
-                    this.settings.notice = Some(format!("清除凭据失败：{error:#}"));
-                }
-            }
-            cx.notify();
-        }));
+        }),
+    );
 
-    let youdao_card = div()
-        .p_4()
-        .rounded(px(8.0))
-        .bg(theme::surface_cream())
-        .border_1()
-        .border_color(theme::rule())
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_semibold()
-                        .child("有道大模型翻译（Win32 DPAPI 加密）"),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(if app.settings.youdao_status.configured {
-                            theme::success()
-                        } else {
-                            theme::muted_ink()
-                        })
-                        .child(if app.settings.youdao_status.configured {
-                            "已配置加密凭据"
-                        } else {
-                            "未配置"
-                        }),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(div().text_xs().font_semibold().child("应用 ID"))
-                .child(Input::new(&app.settings.youdao_id_input)),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_semibold()
-                        .child("应用密钥（不明文回显）"),
-                )
-                .child(Input::new(&app.settings.youdao_secret_input)),
-        )
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(clear_youdao)
-                .child(save_youdao),
-        );
+    let dec_opacity = secondary_text_button(
+        "set-opacity-dec",
+        "－5%",
+        cx.listener(move |this, _, window, cx| {
+            let next = opacity
+                .saturating_sub(5)
+                .clamp(BACKGROUND_MASK_OPACITY_MIN, BACKGROUND_MASK_OPACITY_MAX);
+            this.apply_config_patch(
+                AppConfigPatch {
+                    background_mask_opacity: Some(next),
+                    ..Default::default()
+                },
+                window,
+                cx,
+            );
+            cx.notify();
+        }),
+    );
+    let inc_opacity = secondary_text_button(
+        "set-opacity-inc",
+        "＋5%",
+        cx.listener(move |this, _, window, cx| {
+            let next = opacity
+                .saturating_add(5)
+                .clamp(BACKGROUND_MASK_OPACITY_MIN, BACKGROUND_MASK_OPACITY_MAX);
+            this.apply_config_patch(
+                AppConfigPatch {
+                    background_mask_opacity: Some(next),
+                    ..Default::default()
+                },
+                window,
+                cx,
+            );
+            cx.notify();
+        }),
+    );
 
     div()
         .flex()
         .flex_col()
-        .gap_4()
-        .child(pref_card)
-        .child(youdao_card)
+        .gap(px(27.0))
+        .child(settings_field_row(
+            "游戏安装目录",
+            "选择包含 Client 目录的游戏根目录。",
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .w_full()
+                .child(settings_input_wrap(&app.settings.game_dir_input))
+                .child(browse_game)
+                .child(save_game),
+        ))
+        .child(settings_field_row(
+            "模组备份目录",
+            "导入的模组保存在此，安装时复制到游戏目录。",
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .w_full()
+                .child(settings_input_wrap(&app.settings.backups_dir_input))
+                .child(browse_backups)
+                .child(save_backups),
+        ))
+        .child(settings_toggle_row(
+            "set-toggle-bg",
+            "连接 SmartBackground 背景服务",
+            &format!("当前状态：{bg_status}。关闭后始终使用暖白纸面底色。"),
+            bg_enabled,
+            cx.listener(move |this, _, window, cx| {
+                this.apply_config_patch(
+                    AppConfigPatch {
+                        bg_service_enabled: Some(!bg_enabled),
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                );
+                this.reconnect_background(cx);
+                cx.notify();
+            }),
+        ))
+        .child(settings_field_row(
+            "背景服务命名管道",
+            "指向独立 CLI 服务 SmartBackground 监听的 Windows 命名管道。",
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .w_full()
+                .child(settings_input_wrap(&app.settings.bg_pipe_input))
+                .child(save_pipe),
+        ))
+        .child(settings_field_row(
+            "背景遮罩不透明度",
+            "调节底层背景图之上的墨黑遮罩浓度以保证文字清晰可读。",
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(px(10.0))
+                .child(dec_opacity)
+                .child(
+                    div()
+                        .w(px(56.0))
+                        .text_center()
+                        .text_size(px(14.0))
+                        .font_semibold()
+                        .text_color(theme::ink())
+                        .child(format!("{opacity}%")),
+                )
+                .child(inc_opacity),
+        ))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(30.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .text_size(px(15.0))
+                                .font_bold()
+                                .text_color(theme::ink())
+                                .child("应用缓存"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(theme::help_ink())
+                                .child(format!("当前缓存大小：{total_cache}")),
+                        ),
+                )
+                .child(clear_cache_btn),
+        )
 }
 
 fn render_workbench_section(
     app: &ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
-    let pick_mapping = Button::new("pick-usmap")
-        .secondary()
-        .small()
-        .label("选择 .usmap…")
-        .on_click(cx.listener(|this, _, window, cx| {
-            if let Some(file) = rfd::FileDialog::new()
-                .set_title("选择游戏版本对应的 .usmap 映射文件")
-                .add_filter("Unreal Mapping", &["usmap"])
-                .pick_file()
-            {
-                let text = file.display().to_string().replace('\\', "/");
-                this.settings
-                    .mapping_input
-                    .update(cx, |s, cx| s.set_value(text, window, cx));
-                cx.notify();
-            }
-        }));
-
-    let save_wb = Button::new("save-workbench-cfg")
-        .primary()
-        .small()
-        .label("保存工作台配置")
-        .on_click(cx.listener(|this, _, window, cx| {
-            let aes = this.settings.aes_key_input.read(cx).value().to_string();
-            let mapping = this.settings.mapping_input.read(cx).value().to_string();
+    let save_aes = secondary_text_button(
+        "set-save-aes",
+        "保存",
+        cx.listener(|this, _, window, cx| {
+            let aes = this
+                .settings
+                .aes_key_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
             this.apply_config_patch(
                 AppConfigPatch {
                     workbench_aes_key: Some(aes),
-                    workbench_mapping: Some(mapping),
                     ..Default::default()
                 },
                 window,
                 cx,
             );
-            this.settings.notice = Some("已保存工作台 AES 与映射文件设置。".to_string());
+            this.settings.notice = Some("已保存 AES 密钥。".to_string());
             cx.notify();
-        }));
+        }),
+    );
+
+    let browse_mapping = secondary_icon_button(
+        "set-browse-mapping",
+        "icons/folder-open.svg",
+        "浏览",
+        cx.listener(|this, _, window, cx| {
+            if let Some(file) = rfd::FileDialog::new()
+                .set_title("选择属性映射文件（.usmap）")
+                .add_filter("Unreal 映射文件", &["usmap"])
+                .pick_file()
+            {
+                let path = file.to_string_lossy().replace('\\', "/");
+                this.apply_config_patch(
+                    AppConfigPatch {
+                        workbench_mapping: Some(path),
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                );
+                this.settings.notice = Some("已更新属性映射文件路径。".to_string());
+                cx.notify();
+            }
+        }),
+    );
 
     div()
-        .p_4()
-        .rounded(px(8.0))
-        .bg(theme::surface_cream())
-        .border_1()
-        .border_color(theme::rule())
         .flex()
         .flex_col()
-        .gap_3()
+        .gap(px(27.0))
+        .child(settings_field_row(
+            "AES 密钥",
+            "用于读取游戏的加密容器。",
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .w_full()
+                .child(settings_input_wrap(&app.settings.aes_key_input))
+                .child(save_aes),
+        ))
+        .child(settings_field_row(
+            "属性映射文件",
+            "用于解析游戏资源的属性，请选择与游戏版本匹配的 .usmap 文件。",
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .w_full()
+                .child(settings_input_wrap(&app.settings.mapping_input))
+                .child(browse_mapping),
+        ))
+}
+
+fn render_preferences_section(
+    app: &ModStudioApp,
+    cx: &mut Context<ModStudioApp>,
+) -> impl IntoElement + use<> {
+    let auto_pack = app.config.auto_use_last_packaging_path;
+    let restore_cat = app.config.restore_last_category;
+    let auto_install_gb = app.config.gamebanana_install_after_download;
+
+    let save_exempt = secondary_text_button(
+        "set-save-exempt",
+        "保存",
+        cx.listener(|this, _, window, cx| {
+            let raw = this.settings.exempt_groups_input.read(cx).value();
+            let groups: Vec<String> = raw
+                .split([',', '，'])
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            this.apply_config_patch(
+                AppConfigPatch {
+                    exclusive_install_exempt_groups: Some(groups),
+                    ..Default::default()
+                },
+                window,
+                cx,
+            );
+            this.settings.notice = Some("已更新独占安装豁免分组。".to_string());
+            cx.notify();
+        }),
+    );
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(27.0))
+        .child(settings_toggle_row(
+            "set-toggle-pack",
+            "重新打包时使用上次的源文件夹",
+            "关闭后，每次重新打包都会选择源文件夹。",
+            auto_pack,
+            cx.listener(move |this, _, window, cx| {
+                this.apply_config_patch(
+                    AppConfigPatch {
+                        auto_use_last_packaging_path: Some(!auto_pack),
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                );
+                cx.notify();
+            }),
+        ))
+        .child(settings_toggle_row(
+            "set-toggle-restore",
+            "启动时恢复上次打开的分类",
+            "关闭后，启动时显示全部模组。",
+            restore_cat,
+            cx.listener(move |this, _, window, cx| {
+                this.apply_config_patch(
+                    AppConfigPatch {
+                        restore_last_category: Some(!restore_cat),
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                );
+                cx.notify();
+            }),
+        ))
+        .child(settings_toggle_row(
+            "set-toggle-gb-install",
+            "社区模组下载完成后自动安装",
+            "开启后，从 GameBanana 或 AyakaMods 下载的模组导入完毕将直接安装。",
+            auto_install_gb,
+            cx.listener(move |this, _, window, cx| {
+                this.apply_config_patch(
+                    AppConfigPatch {
+                        gamebanana_install_after_download: Some(!auto_install_gb),
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                );
+                cx.notify();
+            }),
+        ))
+        .child(settings_field_row(
+            "独占安装豁免分组",
+            "逗号分隔的二级分组名，列表中的分组允许同时安装多个模组。",
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .w_full()
+                .child(settings_input_wrap(&app.settings.exempt_groups_input))
+                .child(save_exempt),
+        ))
+}
+
+fn render_translation_section(
+    app: &ModStudioApp,
+    cx: &mut Context<ModStudioApp>,
+) -> impl IntoElement + use<> {
+    let status_text = if app.settings.youdao_status.configured {
+        format!(
+            "已通过 Win32 DPAPI 加密保存（应用 ID：{}）。",
+            app.settings.youdao_status.app_id
+        )
+    } else {
+        "尚未配置凭据。请填写有道智云大模型翻译应用 ID 与应用密钥（使用独立 DPAPI 文件加密保存）。"
+            .to_string()
+    };
+
+    let save_btn = primary_text_button(
+        "set-youdao-save",
+        "保存凭据",
+        cx.listener(|this, _, window, cx| {
+            let app_id = this
+                .settings
+                .youdao_id_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            let app_secret = this
+                .settings
+                .youdao_secret_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            match save_credentials(&app_id, &app_secret) {
+                Ok(status) => {
+                    this.settings.youdao_status = status;
+                    this.settings
+                        .youdao_secret_input
+                        .update(cx, |s, cx| s.set_value(String::new(), window, cx));
+                    this.settings.notice = Some("已加密保存有道翻译凭据。".to_string());
+                }
+                Err(error) => {
+                    this.settings.notice = Some(format!("保存有道凭据失败：{error:#}"));
+                }
+            }
+            cx.notify();
+        }),
+    );
+
+    let clear_btn = secondary_text_button(
+        "set-youdao-clear",
+        "清除凭据",
+        cx.listener(|this, _, window, cx| {
+            match clear_credentials() {
+                Ok(status) => {
+                    this.settings.youdao_status = status;
+                    this.settings
+                        .youdao_id_input
+                        .update(cx, |s, cx| s.set_value(String::new(), window, cx));
+                    this.settings
+                        .youdao_secret_input
+                        .update(cx, |s, cx| s.set_value(String::new(), window, cx));
+                    this.settings.notice = Some("已清除有道翻译凭据。".to_string());
+                }
+                Err(error) => {
+                    this.settings.notice = Some(format!("清除有道凭据失败：{error:#}"));
+                }
+            }
+            cx.notify();
+        }),
+    );
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(27.0))
         .child(
             div()
-                .text_sm()
-                .font_semibold()
-                .child("工作台原生资源解析配置"),
+                .text_size(px(12.0))
+                .text_color(theme::help_ink())
+                .child(status_text),
         )
+        .child(settings_field_row(
+            "应用 ID",
+            "有道智云控制台创建的大模型翻译应用 ID。",
+            settings_input_wrap(&app.settings.youdao_id_input),
+        ))
+        .child(settings_field_row(
+            "应用密钥",
+            "仅当前 Windows 用户可读的 DPAPI 加密密文存储。",
+            settings_input_wrap(&app.settings.youdao_secret_input),
+        ))
         .child(
             div()
                 .flex()
-                .flex_col()
-                .gap_1()
-                .child(div().text_xs().font_semibold().child("游戏容器 AES 密钥"))
-                .child(Input::new(&app.settings.aes_key_input)),
+                .justify_end()
+                .gap(px(10.0))
+                .child(clear_btn)
+                .child(save_btn),
         )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_semibold()
-                        .child("自定义 .usmap 映射文件（留空使用内置）"),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .child(Input::new(&app.settings.mapping_input)),
-                        )
-                        .child(pick_mapping),
-                ),
-        )
-        .child(div().flex().justify_end().child(save_wb))
 }
 
 fn render_advanced_section(
     app: &ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
-    let sizes = app.settings.cache_sizes;
+    let fps_enabled = app.config.fps_counter_enabled;
+    let config_path = app.config.config_path.display().to_string();
 
-    let clear_runtime = Button::new("clear-cache-runtime")
-        .secondary()
-        .xsmall()
-        .label("清理运行缓存")
-        .on_click(cx.listener(|this, _, _, cx| {
-            if let Ok(next) = clear_cache(&[CacheKind::Runtime]) {
-                this.settings.cache_sizes = next;
-                this.settings.notice = Some("已清理运行与 WebView2 缓存。".to_string());
-                cx.notify();
-            }
-        }));
-    let clear_trans = Button::new("clear-cache-trans")
-        .secondary()
-        .xsmall()
-        .label("清理翻译缓存")
-        .on_click(cx.listener(|this, _, _, cx| {
-            if let Ok(next) = clear_cache(&[CacheKind::Translation]) {
-                this.settings.cache_sizes = next;
-                this.settings.notice = Some("已清理社区译文缓存。".to_string());
-                cx.notify();
-            }
-        }));
-    let clear_img = Button::new("clear-cache-img")
-        .secondary()
-        .xsmall()
-        .label("清理图片缓存")
-        .on_click(cx.listener(|this, _, _, cx| {
-            if let Ok(next) = clear_cache(&[CacheKind::Image]) {
-                this.settings.cache_sizes = next;
-                this.settings.notice = Some("已清理社区预览图缓存。".to_string());
-                cx.notify();
-            }
-        }));
-
-    let reload_ini = Button::new("ini-reload")
-        .secondary()
-        .small()
-        .label("重新加载")
-        .on_click(cx.listener(|this, _, window, cx| {
+    let reload_ini = secondary_text_button(
+        "set-ini-reload",
+        "重新读取",
+        cx.listener(|this, _, window, cx| {
             this.settings.reload_ini_text(window, cx);
-            this.settings.notice = Some("已从磁盘重新加载 NteModManager.ini。".to_string());
+            this.settings.notice = Some("已重新读取磁盘 INI 文件。".to_string());
             cx.notify();
-        }));
-    let save_ini = Button::new("ini-save")
-        .primary()
-        .small()
-        .label("保存原始 INI")
-        .on_click(cx.listener(|this, _, window, cx| {
+        }),
+    );
+
+    let save_ini = primary_text_button(
+        "set-ini-save",
+        "保存配置文件",
+        cx.listener(|this, _, window, cx| {
             let content = this.settings.ini_editor.read(cx).value().to_string();
             let original = this.settings.ini_original.clone();
             match save_config_file(&original, &content) {
-                Ok(next_cfg) => {
-                    this.config = next_cfg.clone();
-                    this.settings.sync_from_config(&next_cfg, window, cx);
-                    this.mod_lib.rescan(&this.config);
-                    this.settings.notice =
-                        Some("原始 INI 已校验并原子保存，配置已立即生效。".to_string());
-                    AppLogger::global().info("已保存手动编辑的 NteModManager.ini");
+                Ok(next) => {
+                    this.config = next.clone();
+                    this.settings.sync_from_config(&next, window, cx);
+                    this.mod_lib.rescan(&next);
+                    this.reconnect_background(cx);
+                    this.settings.notice = Some("配置文件已保存并生效。".to_string());
+                    AppLogger::global().info("已保存原始 INI 配置文件");
                 }
                 Err(error) => {
                     this.settings.notice = Some(format!("保存 INI 失败：{error:#}"));
                 }
             }
             cx.notify();
-        }));
+        }),
+    );
 
     div()
         .flex()
         .flex_col()
-        .gap_4()
+        .gap(px(27.0))
+        .child(settings_toggle_row(
+            "set-toggle-fps",
+            "显示帧率",
+            "仅用于性能诊断，开启后在窗口左上角显示实时帧率角标。",
+            fps_enabled,
+            cx.listener(move |this, _, window, cx| {
+                if let Ok(next) = update_config(AppConfigPatch {
+                    fps_counter_enabled: Some(!fps_enabled),
+                    ..Default::default()
+                }) {
+                    this.config = next;
+                }
+                let _ = window;
+                cx.notify();
+            }),
+        ))
         .child(
             div()
-                .p_4()
-                .rounded(px(8.0))
-                .bg(theme::surface_cream())
-                .border_1()
-                .border_color(theme::rule())
                 .flex()
                 .flex_col()
-                .gap_2()
-                .child(div().text_sm().font_semibold().child("磁盘缓存管理"))
+                .gap(px(12.0))
+                .pb(px(24.0))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
-                        .text_xs()
-                        .child(format!("运行缓存：{}", format_bytes(sizes.runtime_bytes)))
-                        .child(clear_runtime),
+                        .gap(px(12.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.0))
+                                .child(
+                                    div()
+                                        .text_size(px(15.0))
+                                        .font_bold()
+                                        .text_color(theme::ink())
+                                        .child("配置文件（NteModManager.ini）"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .text_color(theme::help_ink())
+                                        .child(config_path),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(reload_ini)
+                                .child(save_ini),
+                        ),
                 )
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .text_xs()
-                        .child(format!(
-                            "翻译缓存：{}",
-                            format_bytes(sizes.translation_bytes)
-                        ))
-                        .child(clear_trans),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .text_xs()
-                        .child(format!("图片缓存：{}", format_bytes(sizes.image_bytes)))
-                        .child(clear_img),
-                ),
-        )
-        .child(
-            div()
-                .p_4()
-                .rounded(px(8.0))
-                .bg(theme::surface_cream())
-                .border_1()
-                .border_color(theme::rule())
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(div().text_sm().font_semibold().child(format!(
-                            "原始配置文件（{}）",
-                            app.config.config_path.display()
-                        )))
-                        .child(div().flex().gap_2().child(reload_ini).child(save_ini)),
-                )
-                .child(
-                    div()
-                        .h(px(300.0))
-                        .w_full()
+                        .h(px(340.0))
+                        .rounded(px(8.0))
+                        .overflow_hidden()
+                        .bg(theme::cream())
                         .border_1()
                         .border_color(theme::rule())
-                        .rounded(px(6.0))
-                        .overflow_hidden()
+                        .p(px(8.0))
                         .child(Editor::new(&app.settings.ini_editor)),
                 ),
         )
+}
+
+/// 原版 `.settings-field` 两列对齐表单行。
+fn settings_field_row(
+    label: &'static str,
+    help: &'static str,
+    control: impl IntoElement,
+) -> impl IntoElement {
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(20.0))
+        .child(
+            div()
+                .w(px(320.0))
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .text_size(px(15.0))
+                        .font_bold()
+                        .text_color(theme::ink())
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(theme::help_ink())
+                        .child(help),
+                ),
+        )
+        .child(div().flex_1().min_w(px(240.0)).child(control))
+}
+
+/// 原版 `.settings-toggle` 开关行（右侧为 36×20 圆胶囊开关）。
+fn settings_toggle_row<F>(
+    id: &'static str,
+    title: &'static str,
+    help: &str,
+    checked: bool,
+    on_click: F,
+) -> impl IntoElement + use<F>
+where
+    F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+{
+    let help = help.to_string();
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(30.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .text_size(px(15.0))
+                        .font_bold()
+                        .text_color(theme::ink())
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(theme::help_ink())
+                        .child(help),
+                ),
+        )
+        .child(
+            div()
+                .id(id)
+                .w(px(36.0))
+                .h(px(20.0))
+                .rounded_full()
+                .cursor_pointer()
+                .flex_shrink_0()
+                .relative()
+                .bg(if checked {
+                    theme::vermilion()
+                } else {
+                    theme::rgb_with_alpha(0x20201e, 0.16)
+                })
+                .on_click(on_click)
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(2.0))
+                        .left(if checked { px(18.0) } else { px(2.0) })
+                        .w(px(16.0))
+                        .h(px(16.0))
+                        .rounded_full()
+                        .bg(gpui_kit::rgb(0xffffff))
+                        .border_1()
+                        .border_color(theme::rgb_with_alpha(0x000000, 0.12)),
+                ),
+        )
+}
+
+fn settings_input_wrap(state: &Entity<InputState>) -> impl IntoElement + use<> {
+    div()
+        .flex_1()
+        .min_w_0()
+        .h(px(36.0))
+        .px(px(10.0))
+        .rounded(px(6.0))
+        .bg(theme::cream())
+        .border_1()
+        .border_color(theme::border_control())
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Input::new(state).appearance(false)),
+        )
+}
+
+fn secondary_icon_button<F>(
+    id: &'static str,
+    icon_path: &'static str,
+    label: &'static str,
+    on_click: F,
+) -> impl IntoElement + use<F>
+where
+    F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+{
+    div()
+        .id(id)
+        .h(px(36.0))
+        .px(px(14.0))
+        .rounded(px(6.0))
+        .bg(theme::cream())
+        .border_1()
+        .border_color(theme::border_control())
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::sand_pill()))
+        .flex()
+        .items_center()
+        .gap(px(7.0))
+        .flex_shrink_0()
+        .text_size(px(14.0))
+        .font_semibold()
+        .text_color(theme::ink())
+        .on_click(on_click)
+        .child(svg_icon(icon_path, 15.0, theme::ink()))
+        .child(label)
+}
+
+fn secondary_text_button<F>(
+    id: &'static str,
+    label: &'static str,
+    on_click: F,
+) -> impl IntoElement + use<F>
+where
+    F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+{
+    div()
+        .id(id)
+        .h(px(36.0))
+        .px(px(14.0))
+        .rounded(px(6.0))
+        .bg(theme::cream())
+        .border_1()
+        .border_color(theme::border_control())
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::sand_pill()))
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .text_size(px(14.0))
+        .font_semibold()
+        .text_color(theme::ink())
+        .on_click(on_click)
+        .child(label)
+}
+
+fn primary_text_button<F>(
+    id: &'static str,
+    label: &'static str,
+    on_click: F,
+) -> impl IntoElement + use<F>
+where
+    F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+{
+    div()
+        .id(id)
+        .h(px(36.0))
+        .px(px(16.0))
+        .rounded(px(6.0))
+        .bg(theme::vermilion())
+        .border_1()
+        .border_color(theme::vermilion())
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::vermilion_hover()))
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .text_size(px(14.0))
+        .font_semibold()
+        .text_color(theme::cream())
+        .on_click(on_click)
+        .child(label)
 }

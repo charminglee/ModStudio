@@ -24,6 +24,7 @@ use modstudio_workbench::blueprint_lex::{
 };
 use smallvec::smallvec;
 
+use crate::assets::svg_icon;
 use crate::{ModStudioApp, theme};
 
 const PAGE_LIMIT: usize = 200;
@@ -71,8 +72,7 @@ pub struct AssetBrowserState {
 
 impl AssetBrowserState {
     pub fn new(window: &mut Window, cx: &mut Context<ModStudioApp>) -> Self {
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("按路径筛选游戏资源……"));
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索资源"));
         let code_find_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("在预览文本中查找……"));
         Self {
@@ -404,7 +404,8 @@ fn decode_png_to_render_image(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(smallvec![Frame::new(buf)])))
 }
 
-pub fn render_assets_view(
+/// 工作台标题栏右侧内嵌的原生资源工具栏（严格对齐原版 `workbench-assets-toolbar`）。
+pub fn render_assets_toolbar(
     app: &ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
@@ -413,99 +414,184 @@ pub fn render_assets_view(
     let only_ht = st.only_ht_content;
     let busy = st.busy;
 
-    let rebuild_btn = Button::new("wb-idx-rebuild")
-        .primary()
-        .xsmall()
-        .label(if busy {
-            "处理中……"
-        } else {
-            "建立／刷新索引"
-        })
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.wb_rebuild_asset_index(cx);
-        }));
-    let snap_btn = Button::new("wb-idx-snap")
-        .secondary()
-        .xsmall()
-        .label("保存快照")
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.wb_save_snapshot(cx);
-        }));
-    let export_btn = Button::new("wb-idx-export")
-        .secondary()
-        .xsmall()
-        .label(format!(
-            "导出资源{}",
-            if st.selected_keys.is_empty() {
-                String::new()
-            } else {
-                format!("（{}）", st.selected_keys.len())
-            }
-        ))
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.wb_export_selected(cx);
-        }));
+    let search_box = div()
+        .w(px(290.0))
+        .h(px(36.0))
+        .px(px(10.0))
+        .rounded(px(6.0))
+        .bg(theme::cream())
+        .border_1()
+        .border_color(theme::border_control())
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .child(svg_icon("icons/search.svg", 15.0, theme::muted_ink()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Input::new(&st.search_input).appearance(false)),
+        );
 
-    let mode_btn = |id: &'static str, target: AssetMode, cx: &mut Context<ModStudioApp>| {
-        let b = Button::new(id).xsmall().label(target.label());
-        let b = if mode == target {
-            b.primary()
-        } else {
-            b.secondary()
-        };
-        b.on_click(cx.listener(move |this, _, _, cx| {
-            this.workbench.assets.mode = target;
+    let mode_label = if st.total_count == 0 {
+        "选择包体"
+    } else {
+        mode.label()
+    };
+    let next_mode = match mode {
+        AssetMode::Effective => AssetMode::All,
+        AssetMode::All => AssetMode::New,
+        AssetMode::New => AssetMode::Modified,
+        AssetMode::Modified => AssetMode::Effective,
+    };
+    let mode_btn = div()
+        .id("wb-mode-cycle")
+        .h(px(36.0))
+        .px(px(12.0))
+        .rounded(px(6.0))
+        .bg(theme::cream())
+        .border_1()
+        .border_color(theme::border_control())
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::sand_pill()))
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .text_size(px(13.0))
+        .font_semibold()
+        .text_color(theme::ink())
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.workbench.assets.mode = next_mode;
             this.wb_refresh_asset_query(cx);
         }))
-    };
+        .child(mode_label)
+        .child(svg_icon("icons/chevron-down.svg", 14.0, theme::muted_ink()));
 
-    let m_eff = mode_btn("wb-mode-eff", AssetMode::Effective, cx);
-    let m_all = mode_btn("wb-mode-all", AssetMode::All, cx);
-    let m_new = mode_btn("wb-mode-new", AssetMode::New, cx);
-    let m_mod = mode_btn("wb-mode-mod", AssetMode::Modified, cx);
+    // 「加载」＋ 下拉保存快照组合按钮
+    let load_group = div()
+        .h(px(36.0))
+        .rounded(px(6.0))
+        .overflow_hidden()
+        .bg(theme::cream())
+        .border_1()
+        .border_color(theme::border_control())
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .id("wb-idx-rebuild")
+                .h_full()
+                .px(px(14.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::sand_pill()))
+                .flex()
+                .items_center()
+                .text_size(px(13.0))
+                .font_semibold()
+                .text_color(theme::ink())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.wb_rebuild_asset_index(cx);
+                }))
+                .child(if busy { "加载中……" } else { "加载" }),
+        )
+        .child(div().w(px(1.0)).h_full().bg(theme::rule()))
+        .child(
+            div()
+                .id("wb-idx-snap")
+                .w(px(30.0))
+                .h_full()
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::sand_pill()))
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.wb_save_snapshot(cx);
+                }))
+                .child(svg_icon("icons/chevron-down.svg", 14.0, theme::muted_ink())),
+        );
 
-    let ht_toggle = {
-        let b = Button::new("wb-only-ht").xsmall().label(if only_ht {
-            "仅 HT/Content"
+    let filter_btn = div()
+        .id("wb-only-ht")
+        .w(px(36.0))
+        .h(px(36.0))
+        .rounded(px(6.0))
+        .bg(if only_ht {
+            theme::cream()
         } else {
-            "全部路径"
-        });
-        let b = if only_ht { b.primary() } else { b.secondary() };
-        b.on_click(cx.listener(|this, _, _, cx| {
+            theme::vermilion()
+        })
+        .border_1()
+        .border_color(if only_ht {
+            theme::border_control()
+        } else {
+            theme::vermilion()
+        })
+        .cursor_pointer()
+        .hover(move |s| {
+            if only_ht {
+                s.bg(theme::sand_pill())
+            } else {
+                s.bg(theme::vermilion_hover())
+            }
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_click(cx.listener(|this, _, _, cx| {
             this.workbench.assets.only_ht_content = !this.workbench.assets.only_ht_content;
             this.wb_refresh_asset_query(cx);
         }))
-    };
+        .child(svg_icon(
+            "icons/funnel.svg",
+            15.0,
+            if only_ht {
+                theme::ink()
+            } else {
+                theme::cream()
+            },
+        ));
 
-    let search_apply = Button::new("wb-search-go")
-        .secondary()
-        .xsmall()
-        .label("筛选")
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.wb_refresh_asset_query(cx);
-        }));
+    let mut row = div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(search_box)
+        .child(mode_btn)
+        .child(load_group)
+        .child(filter_btn);
 
-    let snap_cycle = (!st.snapshots.is_empty()).then(|| {
-        let name = st
-            .snapshots
-            .get(st.selected_snapshot_idx)
-            .cloned()
-            .unwrap_or_default();
-        let count = st.snapshots.len();
-        Button::new("wb-snap-cycle")
-            .secondary()
-            .xsmall()
-            .label(format!("对比快照：{name}"))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if count > 0 {
-                    this.workbench.assets.selected_snapshot_idx =
-                        (this.workbench.assets.selected_snapshot_idx + 1) % count;
-                    this.wb_refresh_asset_query(cx);
-                }
-            }))
-    });
+    if !st.selected_keys.is_empty() {
+        let count = st.selected_keys.len();
+        row = row.child(
+            div()
+                .id("wb-idx-export")
+                .h(px(36.0))
+                .px(px(14.0))
+                .rounded(px(6.0))
+                .bg(theme::vermilion())
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::vermilion_hover()))
+                .flex()
+                .items_center()
+                .text_size(px(13.0))
+                .font_semibold()
+                .text_color(theme::cream())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.wb_export_selected(cx);
+                }))
+                .child(format!("导出（{count}）")),
+        );
+    }
 
-    // 左侧：目录与虚拟截断文件列表
+    row
+}
+
+pub fn render_assets_view(
+    app: &ModStudioApp,
+    cx: &mut Context<ModStudioApp>,
+) -> impl IntoElement + use<> {
+    let st = &app.workbench.assets;
     let cur_dir = st.current_dir.clone();
     let up_btn = (!cur_dir.is_empty()).then(|| {
         let parent = cur_dir
@@ -527,15 +613,30 @@ pub fn render_assets_view(
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
-        .p_2()
+        .p(px(8.0))
         .flex()
         .flex_col()
         .gap_1();
 
     if st.total_count == 0 {
-        tree_list = tree_list.child(div().p_4().text_xs().text_color(theme::muted_ink()).child(
-            "尚未建立索引。请先确认设置中的游戏目录与 AES 密钥，然后点击「建立／刷新索引」。",
-        ));
+        tree_list = tree_list.child(
+            div()
+                .size_full()
+                .min_h(px(260.0))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(10.0))
+                .p(px(16.0))
+                .child(svg_icon("icons/folder.svg", 24.0, theme::muted_ink()))
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .text_color(theme::muted_ink())
+                        .child("选择包体，或点击「加载」读取游戏资源。"),
+                ),
+        );
     } else {
         for (idx, folder) in st.directory_view.folders.iter().enumerate() {
             let target_dir = folder.clone();
@@ -667,104 +768,56 @@ pub fn render_assets_view(
         }
     }
 
-    let mut left_header = div()
-        .px_3()
-        .py_1()
-        .border_b_1()
-        .border_color(theme::rule())
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .text_xs()
-        .child(
-            div()
-                .truncate()
-                .text_color(theme::muted_ink())
-                .child(if cur_dir.is_empty() {
-                    format!("根目录（匹配 {} 项）", st.directory_view.total_matches)
-                } else {
-                    format!("{cur_dir}（匹配 {} 项）", st.directory_view.total_matches)
-                }),
-        );
-    if let Some(btn) = up_btn {
-        left_header = left_header.child(btn);
-    }
-
-    let left_col = div()
-        .w(px(420.0))
+    let mut left_col = div()
+        .w(px(320.0))
         .h_full()
         .flex_shrink_0()
-        .bg(theme::surface_cream())
-        .border_r_1()
+        .rounded(px(8.0))
+        .overflow_hidden()
+        .bg(theme::cream())
+        .border_1()
         .border_color(theme::rule())
         .flex()
-        .flex_col()
-        .child(left_header)
-        .child(tree_list);
+        .flex_col();
 
-    // 右侧：四合一预览面板
+    if st.total_count > 0 {
+        let mut left_header =
+            div()
+                .px_3()
+                .py_2()
+                .border_b_1()
+                .border_color(theme::rule())
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .text_xs()
+                .child(div().truncate().text_color(theme::muted_ink()).child(
+                    if cur_dir.is_empty() {
+                        format!("根目录（匹配 {} 项）", st.directory_view.total_matches)
+                    } else {
+                        format!("{cur_dir}（匹配 {} 项）", st.directory_view.total_matches)
+                    },
+                ));
+        if let Some(btn) = up_btn {
+            left_header = left_header.child(btn);
+        }
+        left_col = left_col.child(left_header);
+    }
+    left_col = left_col.child(tree_list);
+
     let right_col = render_preview_pane(app, cx);
 
-    let mut top_row_2 = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_2()
-        .child(div().w(px(240.0)).child(Input::new(&st.search_input)))
-        .child(search_apply)
-        .child(ht_toggle);
-    if let Some(snap_btn) = snap_cycle {
-        top_row_2 = top_row_2.child(snap_btn);
-    }
-
-    let mut root = div().flex().flex_col().size_full().child(
-        div()
-            .px_4()
-            .py_2()
-            .bg(theme::surface_cream())
-            .border_b_1()
-            .border_color(theme::rule())
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(rebuild_btn)
-                            .child(snap_btn)
-                            .child(export_btn),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(m_eff)
-                            .child(m_all)
-                            .child(m_new)
-                            .child(m_mod),
-                    ),
-            )
-            .child(top_row_2),
-    );
+    let mut root = div().flex().flex_col().size_full().gap(px(12.0));
 
     if let Some(notice) = st.status_notice.clone() {
         root = root.child(
             div()
-                .px_4()
-                .py_1()
+                .px(px(14.0))
+                .py(px(8.0))
+                .rounded(px(6.0))
                 .bg(theme::peach())
-                .border_b_1()
+                .border_1()
                 .border_color(theme::rule())
                 .text_xs()
                 .text_color(theme::ink())
@@ -777,6 +830,7 @@ pub fn render_assets_view(
             .flex_1()
             .min_h_0()
             .flex()
+            .gap(px(16.0))
             .child(left_col)
             .child(right_col),
     )
@@ -822,11 +876,19 @@ fn render_preview_pane(
 
     let content = match &st.preview {
         RenderedAssetPreview::Empty => div()
-            .p_6()
-            .text_xs()
-            .text_color(theme::muted_ink())
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(10.0))
+            .p(px(24.0))
+            .child(svg_icon("icons/package.svg", 24.0, theme::muted_ink()))
             .child(
-                "单击左侧任意游戏资源即可预览贴图、离线 3D 模型、JSON 元数据或蓝图反编译伪代码。",
+                div()
+                    .text_size(px(13.0))
+                    .text_color(theme::muted_ink())
+                    .child("单击文件以查看预览。"),
             )
             .into_any_element(),
         RenderedAssetPreview::Texture { name, image } => div()
@@ -1009,17 +1071,24 @@ fn render_preview_pane(
         }
     };
 
-    div()
+    let mut pane = div()
         .flex_1()
         .min_w_0()
         .h_full()
+        .rounded(px(8.0))
+        .overflow_hidden()
+        .bg(theme::cream())
+        .border_1()
+        .border_color(theme::rule())
         .flex()
-        .flex_col()
-        .child(
+        .flex_col();
+
+    if active_entry.is_some() {
+        pane = pane.child(
             div()
                 .px_3()
-                .py_1()
-                .bg(theme::surface_cream())
+                .py_2()
+                .bg(theme::cream())
                 .border_b_1()
                 .border_color(theme::rule())
                 .flex()
@@ -1043,6 +1112,8 @@ fn render_preview_pane(
                         .child(b_json)
                         .child(b_bp),
                 ),
-        )
-        .child(div().flex_1().min_h_0().size_full().child(content))
+        );
+    }
+
+    pane.child(div().flex_1().min_h_0().size_full().child(content))
 }

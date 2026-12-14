@@ -1,9 +1,12 @@
-//! ModStudio 桌面主壳：无边框 6 键标题栏、策略 A 900ms 交叉淡化背景、模组库、双社区、工作台、日志与分组设置。
+//! ModStudio 桌面主壳：1:1 复刻原版双层无边框顶栏（35px 品牌条＋6 键矢量按钮＋64px 六项主导航与城市天际线启动按钮）、
+//! 策略 A 900ms 交叉淡化背景、墨黑背景遮罩、右下角 Toast 与全套业务工作区。
 
 extern crate gpui_kit as gpui;
 
+pub mod assets;
 pub mod avatar_cache;
 pub mod background;
+pub mod graphics;
 pub mod hosted_webview;
 pub mod mod_actions;
 pub mod theme;
@@ -12,15 +15,15 @@ pub mod views;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::StyledExt as _;
+use gpui::component::TitleBar;
 use gpui::component::tooltip::Tooltip;
-use gpui::component::{Sizable as _, StyledExt as _, TitleBar};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, AppContext as _, Context, ExternalPaths, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Task, TaskExt as _, Window, WindowBounds,
-    WindowControlArea, WindowOptions, div, px, size,
+    WindowControlArea, WindowOptions, div, img, px, size,
 };
 use modstudio_core::background_client::{
     BackgroundClientEvent, BackgroundClientHandle, spawn_background_client,
@@ -33,25 +36,33 @@ use modstudio_core::window_state::{
 use smart_background_protocol::ViewportSize;
 use tracing::warn;
 
+use crate::assets::{BrandImages, ModStudioAssets, svg_icon};
 use crate::avatar_cache::AvatarCache;
-use crate::background::BackgroundLayerState;
+use crate::background::{BackgroundLayerState, prefers_reduced_motion};
+use crate::graphics::{
+    brand_barcode, brand_slash, launch_city_canvas, operation_progress_bar, toast_card_view,
+};
 use crate::hosted_webview::{HostedWebView, InterceptedDownload};
 use crate::mod_actions::{ActionBanner, BusyActivity};
-use crate::views::community::{CommunityState, CommunitySubTab, render_community_page};
+use crate::views::community::{CommunityState, render_ayakamods_page, render_gamebanana_page};
 use crate::views::logs::{LogViewState, render_logs_view};
-use crate::views::mod_library::{ModLibraryState, render_mod_library_view, swap_category_order};
+use crate::views::mod_library::{
+    ModLibraryState, render_mod_detail_overlay, render_mod_library_view,
+};
 use crate::views::modals::{ActiveModal, ModalState, render_active_modal};
 use crate::views::settings::{SettingsViewState, render_settings_view};
-use crate::views::workbench::{WorkbenchState, render_workbench_page};
+use crate::views::workbench::{WorkbenchState, WorkbenchSubTab, render_workbench_page};
 
 /// 供 Win32 单实例锁唤醒定位使用的主窗口标题。
 pub const WINDOW_TITLE: &str = "ModStudio - NTE 模组管理器";
 
+/// 主导航 6 个平级视图（1:1 对齐原版 `AppView`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppPage {
     Mods,
-    Community,
     Workbench,
+    GameBanana,
+    AyakaMods,
     Logs,
     Settings,
 }
@@ -61,6 +72,7 @@ pub struct ModStudioApp {
     focus_handle: FocusHandle,
     pub(crate) runtime: tokio::runtime::Handle,
     pub(crate) config: AppConfigData,
+    pub(crate) brand_images: BrandImages,
     pub(crate) avatars: AvatarCache,
     pub(crate) mod_lib: Box<ModLibraryState>,
     pub(crate) log_state: LogViewState,
@@ -88,6 +100,8 @@ pub struct ModStudioApp {
     pending_ayaka_download: Option<InterceptedDownload>,
     pub(crate) model_webview: Option<HostedWebView>,
     pub(crate) webview_error: Option<String>,
+    pub(crate) reduced_motion: bool,
+    anim_started_at: Instant,
     fps_force_env: bool,
     frame_times: VecDeque<Instant>,
 }
@@ -113,15 +127,56 @@ impl ModStudioApp {
         };
 
         let focus_handle = cx.focus_handle();
+        let brand_images = BrandImages::load();
         let avatars = AvatarCache::new();
-        let mod_lib = ModLibraryState::new(&config, window, cx);
-        let log_state = LogViewState::new();
+        let mut mod_lib = ModLibraryState::new(&config, window, cx);
+        let log_state = LogViewState::new(window, cx);
         let settings = SettingsViewState::new(&config, window, cx);
-        let workbench = WorkbenchState::new(window, cx);
+        let community = CommunityState::new(window, cx);
+        let mut workbench = WorkbenchState::new(window, cx);
         let modal = ModalState::new(window, cx);
+        let reduced_motion = prefers_reduced_motion();
         let fps_force_env = std::env::var("NTEMM_FPS")
             .ok()
             .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"));
+
+        // 供自动化视觉回归使用的初始测试页面定位（无参数时始终默认模组库）。
+        let mut initial_page = AppPage::Mods;
+        if let Ok(smoke_page) = std::env::var("MODSTUDIO_SMOKE_PAGE") {
+            match smoke_page.trim() {
+                "mods-char" => {
+                    if let Some(first) = config.categories.first() {
+                        mod_lib.selected_category = first.clone();
+                    }
+                }
+                "mods-detail" => {
+                    if let Some(first) = config.categories.first() {
+                        mod_lib.selected_category = first.clone();
+                    }
+                    if let Some(m) = mod_lib.mods.first() {
+                        mod_lib.selected_mod_name = Some(m.name.clone());
+                        mod_lib.detail_open = true;
+                    }
+                }
+                "workbench-assets" => {
+                    initial_page = AppPage::Workbench;
+                    workbench.tab = WorkbenchSubTab::Assets;
+                }
+                "workbench-spine" => {
+                    initial_page = AppPage::Workbench;
+                    workbench.tab = WorkbenchSubTab::Spine;
+                }
+                "workbench-projects" => {
+                    initial_page = AppPage::Workbench;
+                    workbench.tab = WorkbenchSubTab::Projects;
+                }
+                "gamebanana" => initial_page = AppPage::GameBanana,
+                "ayakamods" => initial_page = AppPage::AyakaMods,
+                "logs" => initial_page = AppPage::Logs,
+                "settings" => initial_page = AppPage::Settings,
+                _ => {}
+            }
+        }
 
         // 订阅全局日志总线，实时刷新日志页面。
         let mut log_rx = AppLogger::global().subscribe();
@@ -146,6 +201,31 @@ impl ModStudioApp {
         })
         .detach();
 
+        // 轻量 UI 动效驱动器（城市天际线 40s 卷动、角色 6s 呼吸边框、点击波纹、抽屉滑入、扫光进度条）。
+        // 最小化或系统关闭动画时自动停推，确保最小化 CPU 趋近 0%。
+        if !reduced_motion {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(33))
+                        .await;
+                    let keep_alive = this
+                        .update(cx, |view, cx| {
+                            if view.bg_suspended || view.chrome_hidden {
+                                return;
+                            }
+                            let _ = view.mod_lib.has_running_motion();
+                            cx.notify();
+                        })
+                        .is_ok();
+                    if !keep_alive {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+
         let init_w = initial_window_state.width.round().max(1.0) as u32;
         let init_h = initial_window_state.height.round().max(1.0) as u32;
 
@@ -168,16 +248,17 @@ impl ModStudioApp {
             focus_handle,
             runtime,
             config,
+            brand_images,
             avatars,
             mod_lib: Box::new(mod_lib),
             log_state,
             settings: Box::new(settings),
-            community: Box::new(CommunityState::default()),
+            community: Box::new(community),
             workbench: Box::new(workbench),
             modal,
             busy_activity: None,
             action_banner: None,
-            active_page: AppPage::Mods,
+            active_page: initial_page,
             chrome_hidden: false,
             debug_overlay_enabled: false,
             bg_connected: false,
@@ -195,12 +276,42 @@ impl ModStudioApp {
             pending_ayaka_download: None,
             model_webview: None,
             webview_error: None,
+            reduced_motion,
+            anim_started_at: Instant::now(),
             fps_force_env,
             frame_times: VecDeque::with_capacity(128),
         };
 
         app.reconnect_background(cx);
+        if initial_page == AppPage::GameBanana && std::env::var("MODSTUDIO_SMOKE_OFFLINE").is_err()
+        {
+            app.load_gamebanana_page(1, cx);
+        }
         app
+    }
+
+    /// 城市天际线 40 秒循环卷动相位 `[0.0, 1.0)`。
+    pub(crate) fn launch_city_phase(&self) -> f32 {
+        if self.reduced_motion {
+            return 0.0;
+        }
+        (self.anim_started_at.elapsed().as_secs_f32() / 40.0).rem_euclid(1.0)
+    }
+
+    /// 角色 4 色边框 6 秒呼吸循环相位 `[0.0, 1.0)`。
+    pub(crate) fn character_color_phase(&self) -> f32 {
+        if self.reduced_motion {
+            return 0.0;
+        }
+        (self.anim_started_at.elapsed().as_secs_f32() / 6.0).rem_euclid(1.0)
+    }
+
+    /// 顶栏不定进度条 1.4 秒扫光相位 `[0.0, 1.0)`。
+    fn progress_sweep_phase(&self) -> f32 {
+        if self.reduced_motion {
+            return 0.0;
+        }
+        (self.anim_started_at.elapsed().as_secs_f32() / 1.4).rem_euclid(1.0)
     }
 
     /// 按当前配置重新连接或关闭 SmartBackground 命名管道客户端。
@@ -327,17 +438,12 @@ impl ModStudioApp {
         }
     }
 
-    pub(crate) fn move_category(&mut self, from_idx: usize, to_idx: usize) {
-        swap_category_order(&mut self.config, from_idx, to_idx);
-    }
-
     fn sync_window_metrics(&mut self, window: &Window, cx: &mut Context<Self>) {
         let vp = window.viewport_size();
         let w = f32::from(vp.width).round().max(1.0) as u32;
         let h = f32::from(vp.height).round().max(1.0) as u32;
         let maximized = window.is_maximized();
 
-        // 若此前手动最小化暂停了轮播，窗口再次渲染且可见时自动恢复。
         if self.bg_suspended && window.is_window_active() {
             self.bg_suspended = false;
             if let Some(handle) = &self.bg_handle {
@@ -373,9 +479,9 @@ impl ModStudioApp {
     }
 
     pub(crate) fn ensure_active_webview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_page == AppPage::Community
-            && self.community.sub_tab == CommunitySubTab::AyakaMods
+        if self.active_page == AppPage::AyakaMods
             && self.ayakamods_webview.is_none()
+            && std::env::var("MODSTUDIO_SMOKE_OFFLINE").is_err()
         {
             match HostedWebView::build_ayakamods(window, cx, self.ayaka_download_tx.clone()) {
                 Ok(hosted) => {
@@ -409,8 +515,7 @@ impl ModStudioApp {
         let show_ayaka = !self.chrome_hidden
             && !modal_open
             && !self.community.drawer_open
-            && self.active_page == AppPage::Community
-            && self.community.sub_tab == CommunitySubTab::AyakaMods;
+            && self.active_page == AppPage::AyakaMods;
         let show_model = !self.chrome_hidden
             && !modal_open
             && self.active_page == AppPage::Workbench
@@ -431,10 +536,7 @@ impl ModStudioApp {
         } else if page == AppPage::Workbench {
             self.workbench.assets.snapshots =
                 modstudio_workbench::assets::list_snapshots(&self.config);
-        } else if page == AppPage::Community
-            && self.community.sub_tab == CommunitySubTab::GameBanana
-            && !self.community.loaded_once
-        {
+        } else if page == AppPage::GameBanana && !self.community.loaded_once {
             self.load_gamebanana_page(1, cx);
         }
         self.ensure_active_webview(window, cx);
@@ -481,6 +583,16 @@ impl ModStudioApp {
                 self.sync_webview_airspace(cx);
                 cx.notify();
             }
+            "escape" if self.mod_lib.detail_open => {
+                self.mod_lib.detail_open = false;
+                self.mod_lib.detail_more_open = false;
+                cx.notify();
+            }
+            "escape" if self.community.drawer_open => {
+                self.community.drawer_open = false;
+                self.sync_webview_airspace(cx);
+                cx.notify();
+            }
             "down" if self.modal.active.is_none() => {
                 if let Some(handle) = &self.bg_handle {
                     handle.next_background();
@@ -506,149 +618,247 @@ impl ModStudioApp {
         Some(self.frame_times.len())
     }
 
-    /// 渲染无边框标题栏：左侧品牌与主导航，右侧严格保留 6 个配 Tooltip 的窗口控制按钮。
-    fn render_title_bar(
+    /// 1:1 复刻原版双层无边框顶栏（`app-header`）：
+    /// - 第 1 层 `brand-strip`（35px）：`NTEMM` 斜体字标 ＋ 朱红斜杠 ＋ `异环模组管理器` ＋ 80×20 条形码 ＋ 右侧 6 键矢量图标（每键 46×35，严格仅此 6 键挂 Tooltip）；
+    /// - 第 2 层 `global-toolbar`（64px）：6 个平级带图标主导航 ＋ 两根竖分隔线 ＋ 模组库专属导入/打包按钮 ＋ 带 40 秒城市天际线剪影的 `启动游戏` 按钮。
+    fn render_app_header(
         &self,
         window: &Window,
-        fps: Option<usize>,
+        has_fps: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let is_maximized = window.is_maximized();
-        let chrome_hidden = self.chrome_hidden;
+        let is_fullscreen = window.is_fullscreen();
         let active_page = self.active_page;
+        let busy = self.busy_activity.is_some();
+        let has_game_path = !self.config.game_directory.trim().is_empty();
 
-        let nav_mods = render_page_nav("nav-mods", "模组库", AppPage::Mods, active_page, cx);
-        let nav_comm = render_page_nav("nav-comm", "社区", AppPage::Community, active_page, cx);
-        let nav_wb = render_page_nav("nav-wb", "工作台", AppPage::Workbench, active_page, cx);
-        let nav_logs = render_page_nav("nav-logs", "日志", AppPage::Logs, active_page, cx);
-        let nav_set = render_page_nav("nav-set", "设置", AppPage::Settings, active_page, cx);
+        // 顶层 35px 品牌条（全屏隐藏；右侧预留 276px 供顶层悬浮 6 键窗口控制栏占位）
+        let brand_strip = (!is_fullscreen).then(|| {
+            let left_pad = if has_fps { px(72.0) } else { px(20.0) };
+            div()
+                .h(px(35.0))
+                .w_full()
+                .border_b_1()
+                .border_color(theme::brand_strip_border())
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .pl(left_pad)
+                        .flex()
+                        .items_center()
+                        .window_control_area(WindowControlArea::Drag)
+                        .child(
+                            div()
+                                .text_size(px(27.0))
+                                .line_height(px(27.0))
+                                .font_black()
+                                .italic()
+                                .text_color(theme::paper())
+                                .child("NTEMM"),
+                        )
+                        .child(brand_slash())
+                        .child(
+                            div()
+                                .ml(px(6.0))
+                                .text_size(px(14.0))
+                                .font_extrabold()
+                                .text_color(theme::paper())
+                                .child("异环模组管理器"),
+                        )
+                        .child(brand_barcode())
+                        .child(div().flex_1().h_full()),
+                )
+                .child(div().w(px(276.0)).h(px(35.0)).flex_shrink_0())
+        });
 
-        let bg_dot_text = if !self.config.bg_service_enabled {
-            "背景已关".to_string()
-        } else if self.bg_connected {
-            format!("背景 {} 张", self.bg_image_count)
-        } else {
-            "纯底降级".to_string()
-        };
+        let nav_mods = render_toolbar_nav_svg(
+            "nav-mods",
+            "icons/package.svg",
+            "模组库",
+            AppPage::Mods,
+            active_page,
+            cx,
+        );
+        let nav_wb = render_toolbar_nav_svg(
+            "nav-wb",
+            "icons/wrench.svg",
+            "工作台",
+            AppPage::Workbench,
+            active_page,
+            cx,
+        );
+        let nav_gb = render_toolbar_nav_img(
+            "nav-gb",
+            self.brand_images.gamebanana_icon.clone(),
+            "GameBanana",
+            AppPage::GameBanana,
+            active_page,
+            cx,
+        );
+        let nav_ayaka = render_toolbar_nav_img(
+            "nav-ayaka",
+            self.brand_images.ayakamods_icon.clone(),
+            "AyakaMods",
+            AppPage::AyakaMods,
+            active_page,
+            cx,
+        );
+        let nav_logs = render_toolbar_nav_svg(
+            "nav-logs",
+            "icons/file-text.svg",
+            "运行日志",
+            AppPage::Logs,
+            active_page,
+            cx,
+        );
+        let nav_set = render_toolbar_nav_svg(
+            "nav-set",
+            "icons/settings.svg",
+            "设置",
+            AppPage::Settings,
+            active_page,
+            cx,
+        );
 
-        div()
+        let mod_actions_group = (active_page == AppPage::Mods).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .id("hdr-import-mod")
+                        .h(px(38.0))
+                        .px(px(16.0))
+                        .rounded(px(6.0))
+                        .bg(theme::vermilion())
+                        .border_1()
+                        .border_color(theme::border_control())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme::vermilion_hover()))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .text_size(px(14.0))
+                        .font_semibold()
+                        .text_color(theme::cream())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.pick_and_enqueue_archives(window, cx);
+                        }))
+                        .child(svg_icon("icons/import.svg", 16.0, theme::cream()))
+                        .child("导入"),
+                )
+                .child(
+                    div()
+                        .id("hdr-package-mod")
+                        .h(px(38.0))
+                        .px(px(16.0))
+                        .rounded(px(6.0))
+                        .bg(theme::cream())
+                        .border_1()
+                        .border_color(theme::border_control())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme::sand_pill()))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .text_size(px(14.0))
+                        .font_semibold()
+                        .text_color(theme::ink())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.pick_and_open_package_import(window, cx);
+                        }))
+                        .child(svg_icon("icons/package.svg", 16.0, theme::ink()))
+                        .child("打包"),
+                )
+                .child(toolbar_divider())
+        });
+
+        let city_phase = self.launch_city_phase();
+        let launch_disabled = busy || !has_game_path;
+        let launch_btn = div()
+            .id("hdr-launch-game")
+            .relative()
+            .overflow_hidden()
+            .h(px(38.0))
+            .px(px(19.0))
+            .rounded(px(6.0))
+            .bg(theme::cream())
+            .border_1()
+            .border_color(theme::paper())
+            .opacity(if launch_disabled { 0.55 } else { 1.0 })
+            .when(!launch_disabled, |b| {
+                b.cursor_pointer()
+                    .hover(|s| s.bg(theme::sand_pill()))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.launch_game(window, cx);
+                    }))
+            })
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(9.0))
+            .child(launch_city_canvas(city_phase))
+            .child(
+                div()
+                    .relative()
+                    .child(svg_icon("icons/play.svg", 17.0, theme::ink())),
+            )
+            .child(
+                div()
+                    .relative()
+                    .text_size(px(14.0))
+                    .font_extrabold()
+                    .text_color(theme::ink())
+                    .child("启动游戏"),
+            );
+
+        // 第 2 层 64px 主工具栏
+        let global_toolbar = div()
+            .h(px(64.0))
+            .w_full()
+            .px(px(16.0))
+            .border_b_1()
+            .border_color(theme::paper())
             .flex()
             .items_center()
             .justify_between()
-            .h(px(40.0))
-            .w_full()
-            .px_3()
-            .bg(theme::surface_ink())
-            .text_color(theme::paper())
+            .gap(px(12.0))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .pr_2()
-                            .text_sm()
-                            .font_semibold()
-                            .window_control_area(WindowControlArea::Drag)
-                            .child("NTE 模组管理器"),
-                    )
+                    .gap(px(6.0))
                     .child(nav_mods)
-                    .child(nav_comm)
                     .child(nav_wb)
+                    .child(toolbar_divider())
+                    .child(nav_gb)
+                    .child(nav_ayaka)
+                    .child(toolbar_divider())
                     .child(nav_logs)
                     .child(nav_set),
             )
             .child(
                 div()
-                    .flex_1()
-                    .h_full()
-                    .window_control_area(WindowControlArea::Drag),
-            )
-            .child(
-                div()
                     .flex()
                     .items_center()
-                    .gap_1()
-                    .when_some(fps, |el, value| {
-                        el.child(
-                            div()
-                                .px_2()
-                                .py(px(2.0))
-                                .rounded(px(4.0))
-                                .bg(theme::surface_ink_hover())
-                                .text_xs()
-                                .text_color(theme::ink_muted())
-                                .child(format!("{value} FPS")),
-                        )
-                    })
-                    .child(
-                        div()
-                            .pr_2()
-                            .text_xs()
-                            .text_color(theme::ink_muted())
-                            .child(bg_dot_text),
-                    )
-                    .child(title_control_button(
-                        "win-toggle-chrome",
-                        if chrome_hidden { "显" } else { "隐" },
-                        if chrome_hidden {
-                            "显示界面（F9）"
-                        } else {
-                            "隐藏界面（F9）"
-                        },
-                        cx.listener(|this, _, _, cx| {
-                            this.chrome_hidden = !this.chrome_hidden;
-                            this.sync_webview_airspace(cx);
-                            cx.notify();
-                        }),
-                    ))
-                    .child(title_control_button(
-                        "win-open-bg",
-                        "图",
-                        "打开当前背景图文件（F10）",
-                        cx.listener(|this, _, _, _| {
-                            this.open_current_background_file();
-                        }),
-                    ))
-                    .child(title_control_button(
-                        "win-fullscreen",
-                        "全",
-                        "切换全屏（F11）",
-                        cx.listener(|_, _, window, _| {
-                            window.toggle_fullscreen();
-                        }),
-                    ))
-                    .child(title_control_button(
-                        "win-minimize",
-                        "—",
-                        "最小化",
-                        cx.listener(|this, _, window, _| {
-                            this.bg_suspended = true;
-                            if let Some(handle) = &this.bg_handle {
-                                handle.set_suspended(true);
-                            }
-                            window.minimize_window();
-                        }),
-                    ))
-                    .child(title_control_button(
-                        "win-maximize",
-                        if is_maximized { "❐" } else { "□" },
-                        if is_maximized { "还原" } else { "最大化" },
-                        cx.listener(|_, _, window, _| {
-                            window.zoom_window();
-                        }),
-                    ))
-                    .child(title_control_button(
-                        "win-close",
-                        "×",
-                        "关闭",
-                        cx.listener(|this, _, window, _| {
-                            save_window_state(this.last_window_state);
-                            window.remove_window();
-                        }),
-                    )),
-            )
+                    .gap(px(12.0))
+                    .when_some(mod_actions_group, |r, g| r.child(g))
+                    .child(launch_btn),
+            );
+
+        div()
+            .flex_shrink_0()
+            .w_full()
+            .bg(theme::surface_ink())
+            .text_color(theme::paper())
+            .flex()
+            .flex_col()
+            .when_some(brand_strip, |hdr, strip| hdr.child(strip))
+            .child(global_toolbar)
     }
 }
 
@@ -696,59 +906,134 @@ impl Render for ModStudioApp {
         let bg_element = self.bg_layer.render(vw, vh);
         let mask_opacity = (self.config.background_mask_opacity as f32 / 100.0).clamp(0.0, 1.0);
 
-        let title_bar = self.render_title_bar(window, fps, cx);
-        let active_modal = render_active_modal(self, cx);
-        let busy_bar = self.busy_activity.clone().map(|act| {
-            let pct_label = act.percent.map(|p| format!("（{p}%）")).unwrap_or_default();
+        let app_header = self.render_app_header(window, fps.is_some(), cx);
+        let mod_detail_drawer = if !self.chrome_hidden && self.active_page == AppPage::Mods {
+            render_mod_detail_overlay(self, cx)
+        } else {
+            None
+        };
+        let window_controls_overlay = (!window.is_fullscreen()).then(|| {
+            let is_maximized = window.is_maximized();
+            let chrome_hidden = self.chrome_hidden;
             div()
-                .px_4()
-                .py_1()
-                .bg(theme::warning_soft())
-                .border_b_1()
-                .border_color(theme::rule())
-                .text_xs()
-                .text_color(theme::warning())
-                .child(format!("{}{pct_label}", act.message))
+                .absolute()
+                .top_0()
+                .right_0()
+                .w(px(276.0))
+                .h(px(35.0))
+                .flex()
+                .items_center()
+                .child(window_control_btn(
+                    "win-toggle-chrome",
+                    if chrome_hidden {
+                        "custom/win-eye.svg"
+                    } else {
+                        "custom/win-eye-off.svg"
+                    },
+                    if chrome_hidden {
+                        "显示界面（F9）"
+                    } else {
+                        "隐藏界面（F9）"
+                    },
+                    false,
+                    cx.listener(|this, _, _, cx| {
+                        this.chrome_hidden = !this.chrome_hidden;
+                        this.sync_webview_airspace(cx);
+                        cx.notify();
+                    }),
+                ))
+                .child(window_control_btn(
+                    "win-open-bg",
+                    "custom/win-image.svg",
+                    "打开当前背景图文件（F10）",
+                    false,
+                    cx.listener(|this, _, _, _| {
+                        this.open_current_background_file();
+                    }),
+                ))
+                .child(window_control_btn(
+                    "win-fullscreen",
+                    "custom/win-fullscreen.svg",
+                    "切换全屏（F11）",
+                    false,
+                    cx.listener(|_, _, window, _| {
+                        window.toggle_fullscreen();
+                    }),
+                ))
+                .child(window_control_btn(
+                    "win-minimize",
+                    "custom/win-minimize.svg",
+                    "最小化",
+                    false,
+                    cx.listener(|this, _, window, _| {
+                        this.bg_suspended = true;
+                        if let Some(handle) = &this.bg_handle {
+                            handle.set_suspended(true);
+                        }
+                        window.minimize_window();
+                    }),
+                ))
+                .child(window_control_btn(
+                    "win-maximize",
+                    if is_maximized {
+                        "custom/win-restore.svg"
+                    } else {
+                        "custom/win-maximize.svg"
+                    },
+                    if is_maximized { "还原" } else { "最大化" },
+                    false,
+                    cx.listener(|_, _, window, _| {
+                        window.zoom_window();
+                    }),
+                ))
+                .child(window_control_btn(
+                    "win-close",
+                    "custom/win-close.svg",
+                    "关闭",
+                    true,
+                    cx.listener(|this, _, window, _| {
+                        save_window_state(this.last_window_state);
+                        window.remove_window();
+                    }),
+                ))
         });
-        let result_banner = self.action_banner.clone().map(|banner| {
-            let close_banner = Button::new("banner-close")
-                .secondary()
-                .xsmall()
-                .label("关闭")
+        let active_modal = render_active_modal(self, cx);
+
+        let sweep = self.progress_sweep_phase();
+        let progress_overlay = self
+            .busy_activity
+            .clone()
+            .map(|act| operation_progress_bar(act.message, act.percent, sweep));
+
+        let toast_overlay = self.action_banner.clone().map(|banner| {
+            let (icon_path, accent) = if banner.success {
+                ("icons/circle-check.svg", theme::vermilion())
+            } else {
+                ("icons/circle-x.svg", theme::vermilion())
+            };
+            div()
+                .id("toast-dismiss")
+                .absolute()
+                .right(px(20.0))
+                .bottom(px(20.0))
+                .cursor_pointer()
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.action_banner = None;
                     cx.notify();
-                }));
-            div()
-                .px_4()
-                .py_1()
-                .bg(if banner.success {
-                    theme::success_soft()
-                } else {
-                    theme::peach()
-                })
-                .border_b_1()
-                .border_color(theme::rule())
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(if banner.success {
-                            theme::success()
-                        } else {
-                            theme::vermilion()
-                        })
-                        .child(banner.message),
-                )
-                .child(close_banner)
+                }))
+                .child(toast_card_view(
+                    banner.success,
+                    banner.message,
+                    icon_path,
+                    accent,
+                ))
         });
+
         let content_area = match self.active_page {
             AppPage::Mods => render_mod_library_view(self, cx).into_any_element(),
-            AppPage::Community => render_community_page(self, cx).into_any_element(),
             AppPage::Workbench => render_workbench_page(self, cx).into_any_element(),
+            AppPage::GameBanana => render_gamebanana_page(self, cx).into_any_element(),
+            AppPage::AyakaMods => render_ayakamods_page(self, cx).into_any_element(),
             AppPage::Logs => render_logs_view(self, cx).into_any_element(),
             AppPage::Settings => render_settings_view(self, cx).into_any_element(),
         };
@@ -784,7 +1069,7 @@ impl Render for ModStudioApp {
                         ),
                 )
             })
-            // 暖白半透明背景遮罩。
+            // 原版墨黑半透明背景遮罩（与页面 --surface-paper 叠加呈现标志性暖灰纸质感）。
             .when(!self.chrome_hidden, |root| {
                 root.child(
                     div()
@@ -801,19 +1086,64 @@ impl Render for ModStudioApp {
                         .flex()
                         .flex_col()
                         .size_full()
-                        .child(title_bar)
-                        .when_some(busy_bar, |shell, bar| shell.child(bar))
-                        .when_some(result_banner, |shell, bar| shell.child(bar))
-                        .child(div().flex_1().min_h_0().w_full().child(content_area)),
+                        .child(app_header)
+                        .child(
+                            div()
+                                .relative()
+                                .flex_1()
+                                .min_h_0()
+                                .w_full()
+                                .child(content_area)
+                                .when_some(progress_overlay, |body, bar| {
+                                    body.child(
+                                        div().absolute().top_0().left_0().right_0().child(bar),
+                                    )
+                                }),
+                        ),
                 )
             })
+            // 左上角 FPS 计数器（开启时即使隐藏界面也保持可见）。
+            .when_some(fps, |root, value| {
+                root.child(
+                    div()
+                        .absolute()
+                        .top(px(2.0))
+                        .left(px(4.0))
+                        .w(px(60.0))
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .rounded(px(4.0))
+                        .bg(theme::cream())
+                        .text_color(theme::ink())
+                        .border_1()
+                        .border_color(theme::ink())
+                        .text_size(px(11.0))
+                        .text_center()
+                        .child(format!("{value} FPS")),
+                )
+            })
+            .when_some(mod_detail_drawer, |root, drawer| root.child(drawer))
+            .when_some(window_controls_overlay, |root, controls| {
+                root.child(controls)
+            })
+            .when_some(toast_overlay, |root, toast| root.child(toast))
             .when_some(active_modal, |root, modal_el| root.child(modal_el))
     }
 }
 
-/// 顶栏页面切换按钮（不挂载悬浮提示）。
-fn render_page_nav(
+fn toolbar_divider() -> impl IntoElement + use<> {
+    div()
+        .w(px(1.0))
+        .h(px(38.0))
+        .mx(px(2.0))
+        .bg(theme::rgb_with_alpha(0xd4ccbf, 0.6))
+        .flex_shrink_0()
+}
+
+/// 主工具栏带 Lucide SVG 图标的导航按钮（不挂悬浮提示）。
+fn render_toolbar_nav_svg(
     id: &'static str,
+    icon_path: &'static str,
     label: &'static str,
     target: AppPage,
     active: AppPage,
@@ -822,69 +1152,125 @@ fn render_page_nav(
     let is_active = target == active;
     div()
         .id(id)
-        .px_3()
-        .py_1()
-        .rounded(px(5.0))
+        .h(px(40.0))
+        .px(px(17.0))
+        .rounded(px(6.0))
         .cursor_pointer()
-        .text_xs()
-        .font_semibold()
         .bg(if is_active {
             theme::vermilion()
         } else {
             gpui::transparent_black()
         })
-        .text_color(if is_active {
-            theme::paper()
+        .hover(move |style| {
+            if is_active {
+                style
+            } else {
+                style.bg(theme::nav_hover())
+            }
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(9.0))
+        .text_size(px(17.0))
+        .font_extrabold()
+        .text_color(theme::paper())
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.switch_page(target, window, cx);
+        }))
+        .child(svg_icon(icon_path, 19.0, theme::paper()))
+        .child(label)
+}
+
+/// 主工具栏带社区彩色 PNG 图标的导航按钮（GameBanana / AyakaMods，不挂悬浮提示）。
+fn render_toolbar_nav_img(
+    id: &'static str,
+    image: Option<std::sync::Arc<gpui::RenderImage>>,
+    label: &'static str,
+    target: AppPage,
+    active: AppPage,
+    cx: &mut Context<ModStudioApp>,
+) -> impl IntoElement + use<> {
+    let is_active = target == active;
+    div()
+        .id(id)
+        .h(px(40.0))
+        .px(px(17.0))
+        .rounded(px(6.0))
+        .cursor_pointer()
+        .bg(if is_active {
+            theme::vermilion()
         } else {
-            theme::ink_muted()
+            gpui::transparent_black()
         })
         .hover(move |style| {
             if is_active {
                 style
             } else {
-                style
-                    .bg(theme::surface_ink_hover())
-                    .text_color(theme::paper())
+                style.bg(theme::nav_hover())
             }
         })
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(9.0))
+        .text_size(px(17.0))
+        .font_extrabold()
+        .text_color(theme::paper())
         .on_click(cx.listener(move |this, _, window, cx| {
             this.switch_page(target, window, cx);
         }))
+        .when_some(image, |btn, ico| {
+            btn.child(img(ico).w(px(19.0)).h(px(19.0)))
+        })
         .child(label)
 }
 
-/// 标题栏专用控制按钮：仅窗口标题栏 6 键允许挂载 Tooltip。
-fn title_control_button(
+/// 标题栏专用 6 键矢量控制按钮（46×35px，14×14 原版 SVG，严格仅此 6 键允许挂载 Tooltip）。
+fn window_control_btn(
     id: &'static str,
-    label: &'static str,
+    svg_path: &'static str,
     tooltip: &'static str,
+    is_close: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let tip = SharedString::from(tooltip);
     div()
         .id(id)
-        .w(px(30.0))
-        .h(px(26.0))
-        .rounded(px(4.0))
+        .w(px(46.0))
+        .h(px(35.0))
         .flex()
         .items_center()
         .justify_center()
-        .text_xs()
-        .text_color(theme::paper())
-        .hover(|style| style.bg(theme::vermilion()))
+        .cursor_pointer()
+        .hover(move |style| {
+            if is_close {
+                style.bg(theme::vermilion())
+            } else {
+                style.bg(theme::window_control_hover())
+            }
+        })
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .on_click(on_click)
-        .child(label)
+        .child(svg_icon(svg_path, 14.0, theme::paper()))
 }
 
-/// 启动 ModStudio 桌面主窗口（自动恢复持久化尺寸与最大化态）。
+/// 启动 ModStudio 桌面主窗口（自动恢复持久化尺寸与最大化态，并加载原版 NTEMM 主题色板）。
 pub fn run_app(runtime: tokio::runtime::Handle) {
-    let saved_state = load_window_state();
+    let mut saved_state = load_window_state();
+    // 自动化视觉回归时允许锁定 1280×800 与原版截图等尺寸对照。
+    if std::env::var("MODSTUDIO_SMOKE_SIZE_1280").is_ok() {
+        saved_state.width = 1280.0;
+        saved_state.height = 800.0;
+        saved_state.maximized = false;
+    }
 
     gpui::application()
-        .with_assets(gpui::assets::Assets)
+        .with_assets(ModStudioAssets)
         .run(move |cx| {
             gpui::init(cx);
+            theme::apply_ntemm_theme(cx);
+
             let bounds = if saved_state.maximized {
                 WindowBounds::Maximized(gpui::Bounds::centered(
                     None,

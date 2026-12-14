@@ -15,6 +15,7 @@ use modstudio_workbench::projects::{
 };
 use tokio::sync::mpsc;
 
+use crate::assets::svg_icon;
 use crate::{ModStudioApp, theme};
 
 #[derive(Default)]
@@ -216,75 +217,102 @@ impl ModStudioApp {
     }
 }
 
-pub fn render_projects_view(
+/// 工作台标题栏右侧内嵌的模组项目工具栏（严格对齐原版 `step_15_shot_1.png`）。
+pub fn render_projects_toolbar(
     app: &ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
     let st = &app.workbench.projects;
     let building = st.building;
+    let has_project = st.project.is_some();
 
-    let btn_new = Button::new("wb-proj-new")
-        .secondary()
-        .xsmall()
-        .label("新建项目")
-        .on_click(cx.listener(|this, _, _, cx| this.wb_create_project(cx)));
-    let btn_open = Button::new("wb-proj-open")
-        .secondary()
-        .xsmall()
-        .label("打开项目")
-        .on_click(cx.listener(|this, _, _, cx| this.wb_open_project(cx)));
-    let btn_engine = Button::new("wb-proj-engine")
-        .secondary()
-        .xsmall()
-        .label("绑定 UE 5.6")
-        .on_click(cx.listener(|this, _, _, cx| this.wb_bind_engine(cx)));
-    let btn_uproj = Button::new("wb-proj-uproj")
-        .secondary()
-        .xsmall()
-        .label("绑定 .uproject")
-        .on_click(cx.listener(|this, _, _, cx| this.wb_bind_uproject(cx)));
-    let btn_build = Button::new("wb-proj-build")
-        .primary()
-        .xsmall()
-        .label(if building {
-            "烘焙构建中……"
-        } else {
-            "烘焙并校验容器"
-        })
-        .on_click(cx.listener(|this, _, _, cx| this.wb_build_project(cx)));
+    let btn_open = div()
+        .id("wb-proj-open")
+        .h(px(36.0))
+        .px(px(14.0))
+        .rounded(px(6.0))
+        .bg(theme::cream())
+        .border_1()
+        .border_color(theme::border_control())
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::sand_pill()))
+        .flex()
+        .items_center()
+        .gap(px(7.0))
+        .text_size(px(14.0))
+        .font_semibold()
+        .text_color(theme::ink())
+        .on_click(cx.listener(|this, _, _, cx| this.wb_open_project(cx)))
+        .child(svg_icon("icons/folder-open.svg", 15.0, theme::ink()))
+        .child("打开项目");
 
-    let mut root = div().flex().flex_col().size_full().child(
-        div()
-            .px_4()
-            .py_2()
-            .bg(theme::surface_cream())
-            .border_b_1()
-            .border_color(theme::rule())
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_2()
+    let btn_new = div()
+        .id("wb-proj-new")
+        .h(px(36.0))
+        .px(px(16.0))
+        .rounded(px(6.0))
+        .bg(theme::vermilion())
+        .border_1()
+        .border_color(theme::vermilion())
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::vermilion_hover()))
+        .flex()
+        .items_center()
+        .text_size(px(14.0))
+        .font_semibold()
+        .text_color(theme::cream())
+        .on_click(cx.listener(|this, _, _, cx| this.wb_create_project(cx)))
+        .child("新建项目");
+
+    let mut row = div().flex().items_center().gap(px(8.0));
+
+    if has_project {
+        row = row
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(btn_new)
-                    .child(btn_open)
-                    .child(btn_engine)
-                    .child(btn_uproj),
+                Button::new("wb-proj-engine")
+                    .secondary()
+                    .small()
+                    .label("绑定 UE 5.6")
+                    .on_click(cx.listener(|this, _, _, cx| this.wb_bind_engine(cx))),
             )
-            .child(btn_build),
-    );
+            .child(
+                Button::new("wb-proj-uproj")
+                    .secondary()
+                    .small()
+                    .label("绑定 .uproject")
+                    .on_click(cx.listener(|this, _, _, cx| this.wb_bind_uproject(cx))),
+            )
+            .child(
+                Button::new("wb-proj-build")
+                    .primary()
+                    .small()
+                    .label(if building {
+                        "烘焙构建中……"
+                    } else {
+                        "烘焙并校验容器"
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.wb_build_project(cx))),
+            );
+    }
+
+    row.child(btn_open).child(btn_new)
+}
+
+pub fn render_projects_view(
+    app: &ModStudioApp,
+    cx: &mut Context<ModStudioApp>,
+) -> impl IntoElement + use<> {
+    let st = &app.workbench.projects;
+    let mut root = div().flex().flex_col().size_full().gap(px(12.0));
 
     if let Some(notice) = st.notice.clone() {
         root = root.child(
             div()
-                .px_4()
-                .py_1()
+                .px(px(14.0))
+                .py(px(8.0))
+                .rounded(px(6.0))
                 .bg(theme::peach())
-                .border_b_1()
+                .border_1()
                 .border_color(theme::rule())
                 .text_xs()
                 .text_color(theme::ink())
@@ -295,10 +323,32 @@ pub fn render_projects_view(
     let Some(project) = &st.project else {
         return root.child(
             div()
-                .p_6()
-                .text_xs()
-                .text_color(theme::muted_ink())
-                .child("请点击「新建项目」或「打开项目」开始管理 UE 5.6 模组工程与自动化烘焙（首次打开旧版项目自动兼容读取本地引擎绑定）。"),
+                .w_full()
+                .h(px(280.0))
+                .rounded(px(8.0))
+                .bg(theme::cream())
+                .border_1()
+                .border_color(theme::rule())
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(12.0))
+                .p(px(24.0))
+                .child(svg_icon("icons/folder.svg", 32.0, theme::muted_ink()))
+                .child(
+                    div()
+                        .text_size(px(18.0))
+                        .font_bold()
+                        .text_color(theme::ink())
+                        .child("尚未打开模组项目"),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(theme::muted_ink())
+                        .child("新建或打开模组目录，关联虚幻工程后即可选择资源、烘焙并打包。"),
+                ),
         );
     };
 

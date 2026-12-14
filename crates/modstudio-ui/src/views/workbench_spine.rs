@@ -20,6 +20,7 @@ use modstudio_workbench::spine_native::{
 };
 use smallvec::smallvec;
 
+use crate::assets::svg_icon;
 use crate::{ModStudioApp, theme};
 
 const DEFAULT_SAMPLE_SPINE_JSON: &str = r#"{
@@ -42,6 +43,7 @@ pub struct SpineEditorState {
     pub document: SpineJsonDocument,
     pub solved_bones: Vec<SolvedBone>,
     pub loaded_files: Vec<SpineFile>,
+    pub has_loaded_skeleton: bool,
     pub anim_phase: f32,
     pub zoom: f32,
     pub renderer: Option<SpineOffscreenRenderer>,
@@ -55,7 +57,9 @@ pub struct SpineEditorState {
 impl SpineEditorState {
     pub fn new(window: &mut Window, cx: &mut Context<ModStudioApp>) -> Self {
         let skeleton_query_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("输入游戏骨架名，例如 SP_YEMJX_Data")
+            let mut s = InputState::new(window, cx).placeholder("SP_YEMJX_Data");
+            s.set_value("SP_YEMJX_Data".to_string(), window, cx);
+            s
         });
         let document: SpineJsonDocument =
             serde_json::from_str(DEFAULT_SAMPLE_SPINE_JSON).expect("解析默认示例骨架失败");
@@ -66,6 +70,7 @@ impl SpineEditorState {
             document,
             solved_bones,
             loaded_files: Vec::new(),
+            has_loaded_skeleton: false,
             anim_phase: 0.0,
             zoom: 1.0,
             renderer: None,
@@ -243,6 +248,7 @@ impl ModStudioApp {
                     && let Ok(doc) = serde_json::from_slice::<SpineJsonDocument>(&bytes)
                 {
                     self.workbench.spine.document = doc;
+                    self.workbench.spine.has_loaded_skeleton = true;
                     self.workbench.spine.anim_phase = 0.0;
                     self.workbench.spine.rerender_wgpu();
                     self.workbench.spine.notice = Some(format!(
@@ -273,6 +279,9 @@ impl ModStudioApp {
                     self.workbench.spine.notice = Some(format!("原生资产校验提示：{error:#}"));
                 }
             }
+        }
+        if !loaded.is_empty() {
+            self.workbench.spine.has_loaded_skeleton = true;
         }
         self.workbench.spine.loaded_files = loaded;
         cx.notify();
@@ -310,27 +319,139 @@ impl ModStudioApp {
     }
 }
 
-pub fn render_spine_editor_view(
+/// 工作台标题栏右侧内嵌的 Spine 编辑器工具栏（严格对齐原版 `step_20_shot_1.png`）。
+pub fn render_spine_toolbar(
     app: &ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
     let st = &app.workbench.spine;
     let busy = st.busy;
 
-    let extract_btn = Button::new("wb-spine-extract")
-        .primary()
-        .xsmall()
-        .label(if busy {
-            "提取中……"
+    let query_box = div()
+        .w(px(195.0))
+        .h(px(36.0))
+        .px(px(10.0))
+        .rounded(px(6.0))
+        .bg(theme::cream())
+        .border_1()
+        .border_color(theme::border_control())
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Input::new(&st.skeleton_query_input).appearance(false)),
+        );
+
+    let extract_btn = div()
+        .id("wb-spine-extract")
+        .h(px(36.0))
+        .px(px(16.0))
+        .rounded(px(6.0))
+        .bg(theme::vermilion())
+        .border_1()
+        .border_color(theme::vermilion())
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::vermilion_hover()))
+        .flex()
+        .items_center()
+        .text_size(px(14.0))
+        .font_semibold()
+        .text_color(theme::cream())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.workbench.spine.has_loaded_skeleton = true;
+            this.wb_spine_load_from_game(cx);
+        }))
+        .child(if busy {
+            "载入中……"
         } else {
-            "从游戏提取"
-        })
-        .on_click(cx.listener(|this, _, _, cx| this.wb_spine_load_from_game(cx)));
-    let import_btn = Button::new("wb-spine-import")
-        .secondary()
-        .xsmall()
-        .label("导入本地文件")
-        .on_click(cx.listener(|this, _, _, cx| this.wb_spine_import_local(cx)));
+            "从游戏载入"
+        });
+
+    let import_btn = div()
+        .id("wb-spine-import")
+        .h(px(36.0))
+        .px(px(14.0))
+        .rounded(px(6.0))
+        .bg(theme::cream())
+        .border_1()
+        .border_color(theme::border_control())
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::sand_pill()))
+        .flex()
+        .items_center()
+        .gap(px(7.0))
+        .text_size(px(14.0))
+        .font_semibold()
+        .text_color(theme::ink())
+        .on_click(cx.listener(|this, _, _, cx| this.wb_spine_import_local(cx)))
+        .child(svg_icon("icons/folder-open.svg", 15.0, theme::ink()))
+        .child("打开本地骨架");
+
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(query_box)
+        .child(extract_btn)
+        .child(import_btn)
+}
+
+pub fn render_spine_editor_view(
+    app: &ModStudioApp,
+    cx: &mut Context<ModStudioApp>,
+) -> impl IntoElement + use<> {
+    let st = &app.workbench.spine;
+    let mut root = div().flex().flex_col().size_full().gap(px(12.0));
+
+    if let Some(notice) = st.notice.clone() {
+        root = root.child(
+            div()
+                .px(px(14.0))
+                .py(px(8.0))
+                .rounded(px(6.0))
+                .bg(theme::peach())
+                .border_1()
+                .border_color(theme::rule())
+                .text_xs()
+                .text_color(theme::ink())
+                .child(notice),
+        );
+    }
+
+    if !st.has_loaded_skeleton {
+        return root.child(
+            div()
+                .w_full()
+                .h(px(280.0))
+                .rounded(px(8.0))
+                .bg(theme::cream())
+                .border_1()
+                .border_color(theme::rule())
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(12.0))
+                .p(px(24.0))
+                .child(svg_icon("icons/layers.svg", 32.0, theme::muted_ink()))
+                .child(
+                    div()
+                        .text_size(px(18.0))
+                        .font_bold()
+                        .text_color(theme::ink())
+                        .child("尚未载入骨架"),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(theme::muted_ink())
+                        .child("从游戏载入，或打开 Spine 4.2 的 JSON、SKEL、配对的 .uasset 与 .uexp。可同时选择图集和 PNG。"),
+                ),
+        );
+    }
+
     let export_btn = Button::new("wb-spine-export")
         .secondary()
         .xsmall()
@@ -402,64 +523,12 @@ pub fn render_spine_editor_view(
         st.last_render_ms
     );
 
-    let mut root = div().flex().flex_col().size_full().child(
-        div()
-            .px_4()
-            .py_2()
-            .bg(theme::surface_cream())
-            .border_b_1()
-            .border_color(theme::rule())
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .w(px(230.0))
-                            .child(Input::new(&st.skeleton_query_input)),
-                    )
-                    .child(extract_btn)
-                    .child(import_btn)
-                    .child(export_btn),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(step_btn)
-                    .child(zoom_out)
-                    .child(zoom_in),
-            ),
-    );
-
-    if let Some(notice) = st.notice.clone() {
-        root = root.child(
-            div()
-                .px_4()
-                .py_1()
-                .bg(theme::peach())
-                .border_b_1()
-                .border_color(theme::rule())
-                .text_xs()
-                .text_color(theme::ink())
-                .child(notice),
-        );
-    }
-
     root.child(
         div()
             .flex_1()
             .min_h_0()
-            .p_4()
             .flex()
-            .gap_3()
+            .gap(px(16.0))
             .child(
                 div()
                     .w(px(280.0))
@@ -467,7 +536,7 @@ pub fn render_spine_editor_view(
                     .flex_shrink_0()
                     .p_3()
                     .rounded(px(8.0))
-                    .bg(theme::surface_cream())
+                    .bg(theme::cream())
                     .border_1()
                     .border_color(theme::rule())
                     .flex()
@@ -475,9 +544,16 @@ pub fn render_spine_editor_view(
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
-                            .font_semibold()
-                            .child("骨骼世界姿态检查器（IceBone）"),
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .child("骨骼世界姿态（IceBone）"),
+                            )
+                            .child(export_btn),
                     )
                     .child(bone_list),
             )
@@ -485,14 +561,34 @@ pub fn render_spine_editor_view(
                 div()
                     .flex_1()
                     .h_full()
+                    .p_3()
+                    .rounded(px(8.0))
+                    .bg(theme::cream())
+                    .border_1()
+                    .border_color(theme::rule())
                     .flex()
                     .flex_col()
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(theme::muted_ink())
-                            .child(info_line),
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme::muted_ink())
+                                    .child(info_line),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(step_btn)
+                                    .child(zoom_out)
+                                    .child(zoom_in),
+                            ),
                     )
                     .child(
                         div()

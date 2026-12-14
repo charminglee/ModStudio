@@ -1,19 +1,35 @@
-//! 工作台总控视图：聚合原生游戏资源浏览器、UE 5.6 模组项目与 Spine 2D 编辑器三大子工作区。
+//! 工作台总控视图（严格对齐原版 `Workbench.tsx`：左侧墨黑 3 项侧栏 ＋ 右侧 28px 通栏标题与工具栏）。
 
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::{Context, IntoElement, ParentElement as _, Styled as _, Window, div};
+use gpui_kit::component::StyledExt as _;
+use gpui_kit::{Context, IntoElement, ParentElement as _, Styled as _, Window, div, px};
 
-use crate::views::workbench_assets::{AssetBrowserState, render_assets_view};
-use crate::views::workbench_projects::{ProjectsViewState, render_projects_view};
-use crate::views::workbench_spine::{SpineEditorState, render_spine_editor_view};
+use crate::views::sidebar::{SidebarEntry, SidebarIcon, render_sidebar};
+use crate::views::workbench_assets::{
+    AssetBrowserState, render_assets_toolbar, render_assets_view,
+};
+use crate::views::workbench_projects::{
+    ProjectsViewState, render_projects_toolbar, render_projects_view,
+};
+use crate::views::workbench_spine::{
+    SpineEditorState, render_spine_editor_view, render_spine_toolbar,
+};
 use crate::{ModStudioApp, theme};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkbenchSubTab {
     Assets,
-    Projects,
     Spine,
+    Projects,
+}
+
+impl WorkbenchSubTab {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Assets => "原生资源",
+            Self::Spine => "Spine 编辑器",
+            Self::Projects => "模组项目",
+        }
+    }
 }
 
 pub struct WorkbenchState {
@@ -45,67 +61,113 @@ pub fn render_workbench_page(
 ) -> impl IntoElement + use<> {
     let active = app.workbench.tab;
 
-    let tab_btn = |id: &'static str,
-                   label: &'static str,
-                   target: WorkbenchSubTab,
-                   cx: &mut Context<ModStudioApp>| {
-        let b = Button::new(id).xsmall().label(label);
-        let b = if active == target {
-            b.primary()
-        } else {
-            b.secondary()
-        };
-        b.on_click(cx.listener(move |this, _, window, cx| {
-            this.workbench.tab = target;
-            this.ensure_active_webview(window, cx);
-            this.sync_webview_airspace(cx);
-            cx.notify();
-        }))
+    // 顺序与图标 1:1 复刻原版 workbench.tsx：原生资源 → Spine 编辑器 → 模组项目
+    let defs = [
+        (
+            "wb-nav-assets",
+            "原生资源",
+            "icons/package-open.svg",
+            WorkbenchSubTab::Assets,
+        ),
+        (
+            "wb-nav-spine",
+            "Spine 编辑器",
+            "icons/layers.svg",
+            WorkbenchSubTab::Spine,
+        ),
+        (
+            "wb-nav-projects",
+            "模组项目",
+            "icons/folder-open.svg",
+            WorkbenchSubTab::Projects,
+        ),
+    ];
+
+    let sidebar_items: Vec<SidebarEntry> = defs
+        .into_iter()
+        .map(|(id, label, icon_path, target)| SidebarEntry {
+            id: id.into(),
+            label: label.into(),
+            icon: SidebarIcon::Svg(icon_path),
+            count: None,
+            active: active == target,
+            palette: None,
+            wave: None,
+            on_click: Box::new(cx.listener(move |this, _, window, cx| {
+                this.workbench.tab = target;
+                this.ensure_active_webview(window, cx);
+                this.sync_webview_airspace(cx);
+                cx.notify();
+            })),
+        })
+        .collect();
+
+    let sidebar = render_sidebar(
+        "workbench-sidebar-scroll",
+        sidebar_items,
+        Vec::new(),
+        None,
+        0.0,
+    );
+
+    let heading_toolbar = match active {
+        WorkbenchSubTab::Assets => render_assets_toolbar(app, cx).into_any_element(),
+        WorkbenchSubTab::Spine => render_spine_toolbar(app, cx).into_any_element(),
+        WorkbenchSubTab::Projects => render_projects_toolbar(app, cx).into_any_element(),
     };
 
-    let b_assets = tab_btn(
-        "wb-sub-assets",
-        "原生资源浏览器",
-        WorkbenchSubTab::Assets,
-        cx,
-    );
-    let b_proj = tab_btn(
-        "wb-sub-projects",
-        "模组项目（UE 5.6）",
-        WorkbenchSubTab::Projects,
-        cx,
-    );
-    let b_spine = tab_btn(
-        "wb-sub-spine",
-        "Spine 2D 编辑器",
-        WorkbenchSubTab::Spine,
-        cx,
-    );
-
-    let body = match active {
+    let content = match active {
         WorkbenchSubTab::Assets => render_assets_view(app, cx).into_any_element(),
-        WorkbenchSubTab::Projects => render_projects_view(app, cx).into_any_element(),
         WorkbenchSubTab::Spine => render_spine_editor_view(app, cx).into_any_element(),
+        WorkbenchSubTab::Projects => render_projects_view(app, cx).into_any_element(),
     };
 
-    div()
-        .flex()
-        .flex_col()
-        .size_full()
-        .bg(theme::surface_paper())
-        .child(
-            div()
-                .px_4()
-                .py_2()
-                .bg(theme::surface_cream())
-                .border_b_1()
-                .border_color(theme::rule())
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(b_assets)
-                .child(b_proj)
-                .child(b_spine),
-        )
-        .child(div().flex_1().min_h_0().size_full().child(body))
+    div().flex().size_full().min_h_0().child(sidebar).child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(theme::surface_paper())
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(28.0))
+                    .pt(px(25.0))
+                    .pb(px(20.0))
+                    .border_b_1()
+                    .border_color(theme::rule())
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(18.0))
+                    .child(
+                        div()
+                            .text_size(px(28.0))
+                            .font_black()
+                            .text_color(theme::ink())
+                            .flex_shrink_0()
+                            .child(active.title()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .child(heading_toolbar),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .size_full()
+                    .px(px(28.0))
+                    .py(px(24.0))
+                    .child(content),
+            ),
+    )
 }
