@@ -5,4 +5,18 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+anyhow = { workspace = true }
+ego-tree = "0.10"
+modstudio-core = { path = "../modstudio-core" }
+reqwest = { workspace = true }
+scraper = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+windows = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
