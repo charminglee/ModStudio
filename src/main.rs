@@ -79,12 +79,32 @@ fn init_logging() {
         .try_init();
 }
 
+fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let payload = if let Some(msg) = info.payload().downcast_ref::<&str>() {
+            *msg
+        } else if let Some(msg) = info.payload().downcast_ref::<String>() {
+            msg.as_str()
+        } else {
+            "未知 panic 载荷"
+        };
+        let location = info
+            .location()
+            .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()))
+            .unwrap_or_else(|| "未知位置".to_string());
+        AppLogger::global().error(format!("未捕获 panic（{location}）：{payload}"));
+        previous(info);
+    }));
+}
+
 fn main() -> Result<()> {
     let Some(_instance_guard) = acquire_single_instance() else {
         return Ok(());
     };
 
     init_logging();
+    install_panic_hook();
     AppLogger::global().info("========== ModStudio（Rust ＋ GPUI）启动 ==========");
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
