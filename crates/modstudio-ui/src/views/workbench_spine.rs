@@ -228,94 +228,93 @@ impl ModStudioApp {
         .detach();
     }
 
-    pub(crate) fn wb_spine_import_local(&mut self, cx: &mut Context<Self>) {
-        let Some(files) = rfd::FileDialog::new()
+    pub(crate) fn wb_spine_import_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_parent(window)
             .set_title("选择 Spine JSON 或 UE 原生 .uasset／.uexp 文件")
-            .add_filter("Spine 资产", &["json", "uasset", "uexp", "skel", "atlas"])
-            .pick_files()
-        else {
-            return;
-        };
-
-        let mut loaded = Vec::new();
-        for path in &files {
-            if let Ok(bytes) = fs::read(path) {
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                if name.to_ascii_lowercase().ends_with(".json")
-                    && let Ok(doc) = serde_json::from_slice::<SpineJsonDocument>(&bytes)
-                {
-                    self.workbench.spine.document = doc;
-                    self.workbench.spine.has_loaded_skeleton = true;
-                    self.workbench.spine.anim_phase = 0.0;
-                    self.workbench.spine.rerender_wgpu();
-                    self.workbench.spine.notice = Some(format!(
-                        "已载入 Spine JSON 骨架「{name}」（{} 根骨骼）。",
-                        self.workbench.spine.solved_bones.len()
-                    ));
-                }
-                loaded.push(SpineFile { name, bytes });
-            }
-        }
-
-        // 若同时导入了 .uasset 与 .uexp，校验 UE 5.6 原生 Spine 二进制布局。
-        let uasset = loaded
-            .iter()
-            .find(|f| f.name.to_ascii_lowercase().ends_with(".uasset"));
-        let uexp = loaded
-            .iter()
-            .find(|f| f.name.to_ascii_lowercase().ends_with(".uexp"));
-        if let (Some(h), Some(b)) = (uasset, uexp) {
-            match unpack_native_skeleton(h, b) {
-                Ok(native) => {
-                    self.workbench.spine.notice = Some(format!(
-                        "已解析 UE 5.6 原生骨架：内部 .skel 二进制 {} 字节。",
-                        native.skeleton_bytes.len()
-                    ));
-                }
-                Err(error) => {
-                    self.workbench.spine.notice = Some(format!("原生资产校验提示：{error:#}"));
+            .add_filter("Spine 资产", &["json", "uasset", "uexp", "skel", "atlas"]);
+        self.run_file_dialog(window, cx, dialog.pick_files(), |this, handles, _, cx| {
+            let mut loaded = Vec::new();
+            for handle in &handles {
+                let path = handle.path();
+                if let Ok(bytes) = fs::read(path) {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    if name.to_ascii_lowercase().ends_with(".json")
+                        && let Ok(doc) = serde_json::from_slice::<SpineJsonDocument>(&bytes)
+                    {
+                        this.workbench.spine.document = doc;
+                        this.workbench.spine.has_loaded_skeleton = true;
+                        this.workbench.spine.anim_phase = 0.0;
+                        this.workbench.spine.rerender_wgpu();
+                        this.workbench.spine.notice = Some(format!(
+                            "已载入 Spine JSON 骨架「{name}」（{} 根骨骼）。",
+                            this.workbench.spine.solved_bones.len()
+                        ));
+                    }
+                    loaded.push(SpineFile { name, bytes });
                 }
             }
-        }
-        if !loaded.is_empty() {
-            self.workbench.spine.has_loaded_skeleton = true;
-        }
-        self.workbench.spine.loaded_files = loaded;
-        cx.notify();
+
+            // 若同时导入了 .uasset 与 .uexp，校验 UE 5.6 原生 Spine 二进制布局。
+            let uasset = loaded
+                .iter()
+                .find(|f| f.name.to_ascii_lowercase().ends_with(".uasset"));
+            let uexp = loaded
+                .iter()
+                .find(|f| f.name.to_ascii_lowercase().ends_with(".uexp"));
+            if let (Some(h), Some(b)) = (uasset, uexp) {
+                match unpack_native_skeleton(h, b) {
+                    Ok(native) => {
+                        this.workbench.spine.notice = Some(format!(
+                            "已解析 UE 5.6 原生骨架：内部 .skel 二进制 {} 字节。",
+                            native.skeleton_bytes.len()
+                        ));
+                    }
+                    Err(error) => {
+                        this.workbench.spine.notice = Some(format!("原生资产校验提示：{error:#}"));
+                    }
+                }
+            }
+            if !loaded.is_empty() {
+                this.workbench.spine.has_loaded_skeleton = true;
+            }
+            this.workbench.spine.loaded_files = loaded;
+            cx.notify();
+        });
     }
 
-    pub(crate) fn wb_spine_export(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn wb_spine_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.workbench.spine.loaded_files.is_empty() {
             self.workbench.spine.notice = Some("当前没有可导出的已载入 Spine 文件。".to_string());
             cx.notify();
             return;
         }
-        let Some(parent) = rfd::FileDialog::new()
-            .set_title("选择 Spine 导出保存目录")
-            .pick_folder()
-        else {
-            return;
-        };
-        let to_save: Vec<SpineFile> = self
-            .workbench
-            .spine
-            .loaded_files
-            .iter()
-            .take(2)
-            .cloned()
-            .collect();
-        match save_spine_files(&to_save, &parent) {
-            Ok(out_dir) => {
-                self.workbench.spine.notice = Some(format!("已导出至：{}", out_dir.display()));
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_parent(window)
+            .set_title("选择 Spine 导出保存目录");
+        self.run_file_dialog(window, cx, dialog.pick_folder(), |this, handle, _, cx| {
+            let parent = handle.path();
+            let to_save: Vec<SpineFile> = this
+                .workbench
+                .spine
+                .loaded_files
+                .iter()
+                .take(2)
+                .cloned()
+                .collect();
+            match save_spine_files(&to_save, parent) {
+                Ok(out_dir) => {
+                    this.workbench.spine.notice = Some(format!("已导出至：{}", out_dir.display()));
+                }
+                Err(error) => {
+                    this.workbench.spine.notice = Some(format!("导出失败：{error:#}"));
+                }
             }
-            Err(error) => {
-                self.workbench.spine.notice = Some(format!("导出失败：{error:#}"));
-            }
-        }
-        cx.notify();
+            cx.notify();
+        });
     }
 }
 
@@ -385,7 +384,7 @@ pub fn render_spine_toolbar(
         .text_size(px(14.0))
         .font_semibold()
         .text_color(theme::ink())
-        .on_click(cx.listener(|this, _, _, cx| this.wb_spine_import_local(cx)))
+        .on_click(cx.listener(|this, _, window, cx| this.wb_spine_import_local(window, cx)))
         .child(svg_icon("icons/folder-open.svg", 15.0, theme::ink()))
         .child("打开本地骨架");
 
@@ -456,7 +455,7 @@ pub fn render_spine_editor_view(
         .secondary()
         .xsmall()
         .label("导出骨架文件")
-        .on_click(cx.listener(|this, _, _, cx| this.wb_spine_export(cx)));
+        .on_click(cx.listener(|this, _, window, cx| this.wb_spine_export(window, cx)));
     let step_btn = Button::new("wb-spine-step")
         .secondary()
         .xsmall()
