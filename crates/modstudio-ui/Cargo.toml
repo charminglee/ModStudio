@@ -1,0 +1,18 @@
+[package]
+name = "modstudio-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+gpui-kit = { workspace = true }
+gpui-webview = { workspace = true }
+image = { workspace = true }
+modstudio-core = { path = "../modstudio-core" }
+modstudio-render = { path = "../modstudio-render" }
+smallvec = { workspace = true }
+smart-background-protocol = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+wry = { workspace = true }
