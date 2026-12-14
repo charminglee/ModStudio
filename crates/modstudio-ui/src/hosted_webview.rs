@@ -97,37 +97,50 @@ impl HostedWebView {
         let builder = wry::WebViewBuilder::new()
             .with_url(AYAKA_MODS_URL)
             .with_navigation_handler(|url| {
-                let allowed = is_ayakamods_url(&url);
-                if !allowed {
-                    warn!("已拦截 AyakaMods 外站导航并交由系统浏览器：{url}");
-                    if url.starts_with("https://") || url.starts_with("http://") {
-                        let _ = std::process::Command::new("explorer.exe").arg(&url).spawn();
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let allowed = is_ayakamods_url(&url);
+                    if !allowed {
+                        warn!("已拦截 AyakaMods 外站导航并交由系统浏览器：{url}");
+                        if url.starts_with("https://") || url.starts_with("http://") {
+                            let _ = std::process::Command::new("explorer.exe").arg(&url).spawn();
+                        }
                     }
-                }
-                allowed
+                    allowed
+                }))
+                .unwrap_or_else(|_| {
+                    AppLogger::global().error("AyakaMods 导航回调发生 panic，已取消本次导航");
+                    false
+                })
             })
             .with_download_started_handler(move |url: String, target: &mut PathBuf| {
-                let name = target
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "mod.zip".to_string());
-                let lower = name.to_ascii_lowercase();
-                if lower.ends_with(".zip") || lower.ends_with(".rar") || lower.ends_with(".7z") {
-                    info!("已拦截 AyakaMods 压缩包下载：{name}（{url}）");
-                    AppLogger::global().info(format!("已拦截 AyakaMods 模组下载：{name}"));
-                    let record = InterceptedDownload {
-                        url,
-                        suggested_file_name: name,
-                    };
-                    if let Ok(mut list) = downloads_for_hook.lock() {
-                        list.push(record.clone());
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let name = target
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "mod.zip".to_string());
+                    let lower = name.to_ascii_lowercase();
+                    if lower.ends_with(".zip") || lower.ends_with(".rar") || lower.ends_with(".7z")
+                    {
+                        info!("已拦截 AyakaMods 压缩包下载：{name}（{url}）");
+                        AppLogger::global().info(format!("已拦截 AyakaMods 模组下载：{name}"));
+                        let record = InterceptedDownload {
+                            url,
+                            suggested_file_name: name,
+                        };
+                        if let Ok(mut list) = downloads_for_hook.lock() {
+                            list.push(record.clone());
+                        }
+                        let _ = download_tx.send(record);
+                    } else {
+                        AppLogger::global()
+                            .warning(format!("AyakaMods 下载已取消，文件格式不受支持：{name}"));
                     }
-                    let _ = download_tx.send(record);
-                } else {
-                    AppLogger::global()
-                        .warning(format!("AyakaMods 下载已取消，文件格式不受支持：{name}"));
-                }
-                false
+                    false
+                }))
+                .unwrap_or_else(|_| {
+                    AppLogger::global().error("AyakaMods 下载回调发生 panic，已取消本次下载");
+                    false
+                })
             });
 
         let webview =
