@@ -481,23 +481,28 @@ fn render_general_section(
         "icons/folder-open.svg",
         "浏览",
         cx.listener(|this, _, window, cx| {
-            if let Some(dir) = rfd::FileDialog::new()
-                .set_title("选择游戏安装目录")
-                .pick_folder()
-            {
-                let path = dir.to_string_lossy().replace('\\', "/");
-                this.apply_config_patch(
-                    AppConfigPatch {
-                        game_directory: Some(path),
-                        ..Default::default()
-                    },
-                    window,
-                    cx,
-                );
-                this.mod_lib.rescan(&this.config);
-                this.settings.notice = Some("已更新游戏安装目录并重新扫描模组库。".to_string());
-                cx.notify();
-            }
+            let dialog = rfd::AsyncFileDialog::new()
+                .set_parent(window)
+                .set_title("选择游戏安装目录");
+            this.run_file_dialog(
+                window,
+                cx,
+                dialog.pick_folder(),
+                |this, handle, window, cx| {
+                    let path = handle.path().to_string_lossy().replace('\\', "/");
+                    this.apply_config_patch(
+                        AppConfigPatch {
+                            game_directory: Some(path),
+                            ..Default::default()
+                        },
+                        window,
+                        cx,
+                    );
+                    this.mod_lib.rescan(&this.config);
+                    this.settings.notice = Some("已更新游戏安装目录并重新扫描模组库。".to_string());
+                    cx.notify();
+                },
+            );
         }),
     );
 
@@ -536,23 +541,28 @@ fn render_general_section(
         "icons/folder-open.svg",
         "浏览",
         cx.listener(|this, _, window, cx| {
-            if let Some(dir) = rfd::FileDialog::new()
-                .set_title("选择模组备份目录")
-                .pick_folder()
-            {
-                let path = dir.to_string_lossy().replace('\\', "/");
-                this.apply_config_patch(
-                    AppConfigPatch {
-                        backups_directory: Some(path),
-                        ..Default::default()
-                    },
-                    window,
-                    cx,
-                );
-                this.mod_lib.rescan(&this.config);
-                this.settings.notice = Some("已更新模组备份目录并重新扫描模组库。".to_string());
-                cx.notify();
-            }
+            let dialog = rfd::AsyncFileDialog::new()
+                .set_parent(window)
+                .set_title("选择模组备份目录");
+            this.run_file_dialog(
+                window,
+                cx,
+                dialog.pick_folder(),
+                |this, handle, window, cx| {
+                    let path = handle.path().to_string_lossy().replace('\\', "/");
+                    this.apply_config_patch(
+                        AppConfigPatch {
+                            backups_directory: Some(path),
+                            ..Default::default()
+                        },
+                        window,
+                        cx,
+                    );
+                    this.mod_lib.rescan(&this.config);
+                    this.settings.notice = Some("已更新模组备份目录并重新扫描模组库。".to_string());
+                    cx.notify();
+                },
+            );
         }),
     );
 
@@ -591,24 +601,29 @@ fn render_general_section(
         "icons/folder-open.svg",
         "浏览",
         cx.listener(|this, _, window, cx| {
-            if let Some(file) = rfd::FileDialog::new()
+            let dialog = rfd::AsyncFileDialog::new()
+                .set_parent(window)
                 .set_title("选择 SmartBackground 背景服务程序（.exe）")
-                .add_filter("可执行文件", &["exe"])
-                .pick_file()
-            {
-                let path = file.to_string_lossy().replace('\\', "/");
-                this.apply_config_patch(
-                    AppConfigPatch {
-                        bg_service_exe: Some(path),
-                        ..Default::default()
-                    },
-                    window,
-                    cx,
-                );
-                this.reconnect_background(cx);
-                this.settings.notice = Some("已更新背景服务程序路径并启动连接。".to_string());
-                cx.notify();
-            }
+                .add_filter("可执行文件", &["exe"]);
+            this.run_file_dialog(
+                window,
+                cx,
+                dialog.pick_file(),
+                |this, handle, window, cx| {
+                    let path = handle.path().to_string_lossy().replace('\\', "/");
+                    this.apply_config_patch(
+                        AppConfigPatch {
+                            bg_service_exe: Some(path),
+                            ..Default::default()
+                        },
+                        window,
+                        cx,
+                    );
+                    this.reconnect_background(cx);
+                    this.settings.notice = Some("已更新背景服务程序路径并启动连接。".to_string());
+                    cx.notify();
+                },
+            );
         }),
     );
 
@@ -843,23 +858,28 @@ fn render_workbench_section(
         "icons/folder-open.svg",
         "浏览",
         cx.listener(|this, _, window, cx| {
-            if let Some(file) = rfd::FileDialog::new()
+            let dialog = rfd::AsyncFileDialog::new()
+                .set_parent(window)
                 .set_title("选择属性映射文件（.usmap）")
-                .add_filter("Unreal 映射文件", &["usmap"])
-                .pick_file()
-            {
-                let path = file.to_string_lossy().replace('\\', "/");
-                this.apply_config_patch(
-                    AppConfigPatch {
-                        workbench_mapping: Some(path),
-                        ..Default::default()
-                    },
-                    window,
-                    cx,
-                );
-                this.settings.notice = Some("已更新属性映射文件路径。".to_string());
-                cx.notify();
-            }
+                .add_filter("Unreal 映射文件", &["usmap"]);
+            this.run_file_dialog(
+                window,
+                cx,
+                dialog.pick_file(),
+                |this, handle, window, cx| {
+                    let path = handle.path().to_string_lossy().replace('\\', "/");
+                    this.apply_config_patch(
+                        AppConfigPatch {
+                            workbench_mapping: Some(path),
+                            ..Default::default()
+                        },
+                        window,
+                        cx,
+                    );
+                    this.settings.notice = Some("已更新属性映射文件路径。".to_string());
+                    cx.notify();
+                },
+            );
         }),
     );
 
