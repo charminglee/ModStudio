@@ -1,50 +1,65 @@
-//! ModStudio Phase 0 GPUI 验证主窗体：无边框 6 键标题栏、策略 A 背景层、拖放／IME、WebView2 与 wgpu 2D 预览。
+//! ModStudio Phase 1 桌面主壳：无边框 6 键标题栏、策略 A 900ms 交叉淡化背景、三栏模组库、实时日志与分组设置。
 
 extern crate gpui_kit as gpui;
 
+pub mod avatar_cache;
+pub mod background;
 pub mod hosted_webview;
 pub mod theme;
+pub mod views;
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::component::button::{Button, ButtonVariants as _};
-use gpui::component::input::{Input, InputState};
 use gpui::component::tooltip::Tooltip;
 use gpui::component::{Sizable as _, StyledExt as _, TitleBar};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, RenderImage,
-    SharedString, StatefulInteractiveElement as _, Styled as _, TaskExt as _, Window, WindowBounds,
+    App, AppContext as _, Context, ExternalPaths, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render, RenderImage, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Task, TaskExt as _, Window, WindowBounds,
     WindowControlArea, WindowOptions, div, img, px, size,
 };
 use image::{Frame, RgbaImage};
 use modstudio_core::background_client::{
-    BackgroundClientEvent, BackgroundClientHandle, DecodedBackgroundFrame, spawn_background_client,
+    BackgroundClientEvent, BackgroundClientHandle, spawn_background_client,
+};
+use modstudio_core::config::{AppConfigData, AppConfigPatch, load_config, update_config};
+use modstudio_core::logger::AppLogger;
+use modstudio_core::window_state::{
+    MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, SavedWindowState, load_window_state, save_window_state,
 };
 use modstudio_render::{SpineOffscreenRenderer, SpineVertex};
 use smallvec::smallvec;
 use smart_background_protocol::ViewportSize;
 use tracing::{info, warn};
 
+use crate::avatar_cache::AvatarCache;
+use crate::background::BackgroundLayerState;
 use crate::hosted_webview::HostedWebView;
+use crate::views::logs::{LogViewState, render_logs_view};
+use crate::views::mod_library::{ModLibraryState, render_mod_library_view, swap_category_order};
+use crate::views::settings::{SettingsViewState, render_settings_view};
+
+/// 供 Win32 单实例锁唤醒定位使用的主窗口标题。
+pub const WINDOW_TITLE: &str = "ModStudio - NTE 模组管理器";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ActiveTab {
-    Overview,
-    AyakaMods,
-    ModelViewer,
-    SpinePreview,
+pub enum AppPage {
+    Mods,
+    Community,
+    Workbench,
+    Logs,
+    Settings,
 }
 
-struct BackgroundVisual {
-    generation: u64,
-    path: PathBuf,
-    image: Arc<RenderImage>,
-    debug_overlay: Option<Arc<RenderImage>>,
-    debug_status: String,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WorkbenchSubTab {
+    ModelViewer,
+    Spine2d,
 }
 
 struct SpinePreviewState {
@@ -54,23 +69,36 @@ struct SpinePreviewState {
     error: Option<String>,
 }
 
-/// Phase 0 综合能力验证视图。
+/// ModStudio Phase 1 应用根视图。
 pub struct ModStudioApp {
     focus_handle: FocusHandle,
-    active_tab: ActiveTab,
+    runtime: tokio::runtime::Handle,
+    pub(crate) config: AppConfigData,
+    pub(crate) avatars: AvatarCache,
+    pub(crate) mod_lib: ModLibraryState,
+    pub(crate) log_state: LogViewState,
+    pub(crate) settings: SettingsViewState,
+    active_page: AppPage,
+    workbench_tab: WorkbenchSubTab,
     chrome_hidden: bool,
-    modal_open: bool,
     debug_overlay_enabled: bool,
     bg_connected: bool,
     bg_image_count: usize,
-    bg_handle: BackgroundClientHandle,
-    bg_visual: Option<BackgroundVisual>,
+    bg_epoch: u64,
+    bg_suspended: bool,
+    bg_handle: Option<BackgroundClientHandle>,
+    bg_layer: BackgroundLayerState,
+    fade_task: Option<Task<()>>,
+    resize_debounce_task: Option<Task<()>>,
+    last_window_state: SavedWindowState,
+    last_viewport: (u32, u32),
     dropped_files: Vec<PathBuf>,
-    ime_input: Entity<InputState>,
     ayakamods_webview: Option<HostedWebView>,
     model_webview: Option<HostedWebView>,
     webview_error: Option<String>,
     spine_state: SpinePreviewState,
+    fps_force_env: bool,
+    frame_times: VecDeque<Instant>,
 }
 
 impl ModStudioApp {
@@ -78,22 +106,132 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
         runtime: tokio::runtime::Handle,
+        initial_window_state: SavedWindowState,
     ) -> Self {
-        let focus_handle = cx.focus_handle();
-        let ime_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("在此使用中文输入法测试 IME 组合态输入……")
-        });
+        window.set_window_title(WINDOW_TITLE);
 
-        let (bg_handle, mut bg_rx) = {
-            let _guard = runtime.enter();
-            spawn_background_client(None, ViewportSize::DEFAULT)
+        let config = match load_config() {
+            Ok(cfg) => {
+                AppLogger::global().info(format!("已加载配置文件：{}", cfg.config_path.display()));
+                cfg
+            }
+            Err(error) => {
+                AppLogger::global().error(format!("加载配置文件失败，将使用默认配置：{error:#}"));
+                AppConfigData::default()
+            }
         };
 
-        // 后台轮询命名管道事件并推送至 GPUI 视图刷新。
+        let focus_handle = cx.focus_handle();
+        let avatars = AvatarCache::new();
+        let mod_lib = ModLibraryState::new(&config, window, cx);
+        let log_state = LogViewState::new();
+        let settings = SettingsViewState::new(&config, window, cx);
+        let spine_state = render_initial_spine_preview();
+        let fps_force_env = std::env::var("NTEMM_FPS")
+            .ok()
+            .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"));
+
+        // 订阅全局日志总线，实时刷新日志页面。
+        let mut log_rx = AppLogger::global().subscribe();
         cx.spawn(async move |this, cx| {
-            while let Some(event) = bg_rx.recv().await {
+            loop {
+                match log_rx.recv().await {
+                    Ok(entry) => {
+                        let updated = this.update(cx, |view, cx| {
+                            view.log_state.push(entry);
+                            if view.active_page == AppPage::Logs {
+                                cx.notify();
+                            }
+                        });
+                        if updated.is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        })
+        .detach();
+
+        let init_w = initial_window_state.width.round().max(1.0) as u32;
+        let init_h = initial_window_state.height.round().max(1.0) as u32;
+
+        let mut app = Self {
+            focus_handle,
+            runtime,
+            config,
+            avatars,
+            mod_lib,
+            log_state,
+            settings,
+            active_page: AppPage::Mods,
+            workbench_tab: WorkbenchSubTab::ModelViewer,
+            chrome_hidden: false,
+            debug_overlay_enabled: false,
+            bg_connected: false,
+            bg_image_count: 0,
+            bg_epoch: 0,
+            bg_suspended: false,
+            bg_handle: None,
+            bg_layer: BackgroundLayerState::default(),
+            fade_task: None,
+            resize_debounce_task: None,
+            last_window_state: initial_window_state,
+            last_viewport: (init_w, init_h),
+            dropped_files: Vec::new(),
+            ayakamods_webview: None,
+            model_webview: None,
+            webview_error: None,
+            spine_state,
+            fps_force_env,
+            frame_times: VecDeque::with_capacity(128),
+        };
+
+        app.reconnect_background(cx);
+        app
+    }
+
+    /// 按当前配置重新连接或关闭 SmartBackground 命名管道客户端。
+    pub(crate) fn reconnect_background(&mut self, cx: &mut Context<Self>) {
+        self.bg_epoch = self.bg_epoch.wrapping_add(1);
+        let epoch = self.bg_epoch;
+        self.bg_handle = None;
+        self.bg_connected = false;
+        self.bg_image_count = 0;
+
+        if !self.config.bg_service_enabled {
+            self.bg_layer.clear();
+            self.fade_task = None;
+            AppLogger::global().info("已关闭 SmartBackground 连接，主界面使用暖白底色");
+            cx.notify();
+            return;
+        }
+
+        let pipe = Some(self.config.bg_service_pipe.clone());
+        let initial_viewport = ViewportSize {
+            width: self.last_viewport.0.max(1),
+            height: self.last_viewport.1.max(1),
+        };
+        let (handle, mut rx) = {
+            let _guard = self.runtime.enter();
+            spawn_background_client(pipe, initial_viewport)
+        };
+        if self.debug_overlay_enabled {
+            handle.set_debug_overlay(true);
+        }
+        if self.bg_suspended {
+            handle.set_suspended(true);
+        }
+        self.bg_handle = Some(handle);
+
+        cx.spawn(async move |this, cx| {
+            while let Some(event) = rx.recv().await {
                 let updated = this.update(cx, |view, cx| {
-                    view.apply_background_event(event);
+                    if view.bg_epoch != epoch {
+                        return;
+                    }
+                    view.apply_background_event(event, cx);
                     cx.notify();
                 });
                 if updated.is_err() {
@@ -102,87 +240,161 @@ impl ModStudioApp {
             }
         })
         .detach();
-
-        let spine_state = render_initial_spine_preview();
-
-        Self {
-            focus_handle,
-            active_tab: ActiveTab::Overview,
-            chrome_hidden: false,
-            modal_open: false,
-            debug_overlay_enabled: false,
-            bg_connected: false,
-            bg_image_count: 0,
-            bg_handle,
-            bg_visual: None,
-            dropped_files: Vec::new(),
-            ime_input,
-            ayakamods_webview: None,
-            model_webview: None,
-            webview_error: None,
-            spine_state,
-        }
     }
 
-    fn apply_background_event(&mut self, event: BackgroundClientEvent) {
+    fn apply_background_event(&mut self, event: BackgroundClientEvent, cx: &mut Context<Self>) {
         match event {
-            BackgroundClientEvent::Connected { image_count, .. } => {
+            BackgroundClientEvent::Connected {
+                model_ready,
+                image_count,
+            } => {
                 self.bg_connected = true;
                 self.bg_image_count = image_count;
+                AppLogger::global().info(format!(
+                    "已连接 SmartBackground 服务（图库 {} 张，AI 引擎：{}）",
+                    image_count,
+                    if model_ready {
+                        "已就绪"
+                    } else {
+                        "显著性降级"
+                    }
+                ));
             }
             BackgroundClientEvent::Disconnected => {
                 self.bg_connected = false;
             }
             BackgroundClientEvent::Cleared => {
-                self.bg_visual = None;
+                self.bg_layer.clear();
+                self.fade_task = None;
             }
             BackgroundClientEvent::Frame(frame) => {
                 self.bg_connected = true;
-                self.bg_visual = decode_frame_to_render_image(frame);
+                let animating = self.bg_layer.apply_frame(frame);
+                if animating {
+                    self.start_fade_ticker(cx);
+                }
             }
         }
     }
 
-    fn ensure_webview_for_tab(
+    fn start_fade_ticker(&mut self, cx: &mut Context<Self>) {
+        self.fade_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                let still_running = this
+                    .update(cx, |view, cx| {
+                        let active = view.bg_layer.tick_fade();
+                        cx.notify();
+                        active
+                    })
+                    .unwrap_or(false);
+                if !still_running {
+                    break;
+                }
+            }
+        }));
+    }
+
+    pub(crate) fn apply_config_patch(
         &mut self,
-        tab: ActiveTab,
+        patch: AppConfigPatch,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match tab {
-            ActiveTab::AyakaMods if self.ayakamods_webview.is_none() => {
-                match HostedWebView::build_ayakamods(window, cx) {
-                    Ok(hosted) => {
-                        self.ayakamods_webview = Some(hosted);
-                        self.webview_error = None;
-                    }
-                    Err(error) => {
-                        warn!("创建 AyakaMods WebView2 失败：{error:#}");
-                        self.webview_error = Some(format!("{error:#}"));
-                    }
+        match update_config(patch) {
+            Ok(next) => {
+                self.config = next.clone();
+                self.settings.sync_from_config(&next, window, cx);
+            }
+            Err(error) => {
+                let message = format!("更新配置失败：{error:#}");
+                self.settings.notice = Some(message.clone());
+                AppLogger::global().error(message);
+            }
+        }
+    }
+
+    pub(crate) fn move_category(&mut self, from_idx: usize, to_idx: usize) {
+        swap_category_order(&mut self.config, from_idx, to_idx);
+    }
+
+    fn sync_window_metrics(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let vp = window.viewport_size();
+        let w = f32::from(vp.width).round().max(1.0) as u32;
+        let h = f32::from(vp.height).round().max(1.0) as u32;
+        let maximized = window.is_maximized();
+
+        // 若此前手动最小化暂停了轮播，窗口再次渲染且可见时自动恢复。
+        if self.bg_suspended && window.is_window_active() {
+            self.bg_suspended = false;
+            if let Some(handle) = &self.bg_handle {
+                handle.set_suspended(false);
+            }
+        }
+
+        let size_changed = (w, h) != self.last_viewport;
+        let max_changed = maximized != self.last_window_state.maximized;
+        if !size_changed && !max_changed {
+            return;
+        }
+
+        self.last_viewport = (w, h);
+        if !maximized {
+            self.last_window_state.width = w as f32;
+            self.last_window_state.height = h as f32;
+        }
+        self.last_window_state.maximized = maximized;
+
+        let state_to_save = self.last_window_state;
+        self.resize_debounce_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
+            let _ = this.update(cx, |view, _| {
+                if let Some(handle) = &view.bg_handle {
+                    handle.update_viewport(w, h);
+                }
+                save_window_state(state_to_save);
+            });
+        }));
+    }
+
+    fn ensure_active_webview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_page == AppPage::Community && self.ayakamods_webview.is_none() {
+            match HostedWebView::build_ayakamods(window, cx) {
+                Ok(hosted) => {
+                    self.ayakamods_webview = Some(hosted);
+                    self.webview_error = None;
+                }
+                Err(error) => {
+                    warn!("创建 AyakaMods WebView2 失败：{error:#}");
+                    self.webview_error = Some(format!("{error:#}"));
                 }
             }
-            ActiveTab::ModelViewer if self.model_webview.is_none() => {
-                match HostedWebView::build_offline_model_viewer(window, cx) {
-                    Ok(hosted) => {
-                        self.model_webview = Some(hosted);
-                        self.webview_error = None;
-                    }
-                    Err(error) => {
-                        warn!("创建离线 3D WebView2 失败：{error:#}");
-                        self.webview_error = Some(format!("{error:#}"));
-                    }
+        } else if self.active_page == AppPage::Workbench
+            && self.workbench_tab == WorkbenchSubTab::ModelViewer
+            && self.model_webview.is_none()
+        {
+            match HostedWebView::build_offline_model_viewer(window, cx) {
+                Ok(hosted) => {
+                    self.model_webview = Some(hosted);
+                    self.webview_error = None;
+                }
+                Err(error) => {
+                    warn!("创建离线 3D WebView2 失败：{error:#}");
+                    self.webview_error = Some(format!("{error:#}"));
                 }
             }
-            _ => {}
         }
     }
 
     fn sync_webview_airspace(&self, cx: &mut Context<Self>) {
-        let show_ayaka =
-            !self.chrome_hidden && !self.modal_open && self.active_tab == ActiveTab::AyakaMods;
-        let show_model =
-            !self.chrome_hidden && !self.modal_open && self.active_tab == ActiveTab::ModelViewer;
+        let show_ayaka = !self.chrome_hidden && self.active_page == AppPage::Community;
+        let show_model = !self.chrome_hidden
+            && self.active_page == AppPage::Workbench
+            && self.workbench_tab == WorkbenchSubTab::ModelViewer;
 
         if let Some(hosted) = &self.ayakamods_webview {
             hosted.sync_visibility(show_ayaka, cx);
@@ -192,19 +404,22 @@ impl ModStudioApp {
         }
     }
 
-    fn switch_tab(&mut self, tab: ActiveTab, window: &mut Window, cx: &mut Context<Self>) {
-        self.active_tab = tab;
-        self.ensure_webview_for_tab(tab, window, cx);
+    fn switch_page(&mut self, page: AppPage, window: &mut Window, cx: &mut Context<Self>) {
+        self.active_page = page;
+        if page == AppPage::Settings {
+            self.settings.cache_sizes = modstudio_core::cache::measure_cache_sizes();
+        }
+        self.ensure_active_webview(window, cx);
         self.sync_webview_airspace(cx);
         cx.notify();
     }
 
     fn open_current_background_file(&self) {
-        let Some(visual) = &self.bg_visual else {
+        let Some(path) = self.bg_layer.current_path() else {
             return;
         };
         let _ = std::process::Command::new("explorer.exe")
-            .arg(format!("/select,{}", visual.path.display()))
+            .arg(format!("/select,{}", path.display()))
             .spawn();
     }
 
@@ -228,54 +443,119 @@ impl ModStudioApp {
             }
             "f12" => {
                 self.debug_overlay_enabled = !self.debug_overlay_enabled;
-                self.bg_handle.set_debug_overlay(self.debug_overlay_enabled);
+                if let Some(handle) = &self.bg_handle {
+                    handle.set_debug_overlay(self.debug_overlay_enabled);
+                }
                 cx.notify();
             }
-            "down" if !self.modal_open => {
-                self.bg_handle.next_background();
+            "down" => {
+                if let Some(handle) = &self.bg_handle {
+                    handle.next_background();
+                }
             }
             _ => {}
         }
     }
 
-    /// 渲染窗口标题栏：顶部空白区域可拖动，右上角 6 按钮严格遵守仅此 6 键配悬浮提示的约定。
+    fn record_fps(&mut self) -> Option<usize> {
+        if !self.config.fps_counter_enabled && !self.fps_force_env {
+            return None;
+        }
+        let now = Instant::now();
+        self.frame_times.push_back(now);
+        while let Some(front) = self.frame_times.front() {
+            if now.duration_since(*front) > Duration::from_secs(1) {
+                self.frame_times.pop_front();
+            } else {
+                break;
+            }
+        }
+        Some(self.frame_times.len())
+    }
+
+    /// 渲染无边框标题栏：左侧品牌与主导航，右侧严格保留 6 个配 Tooltip 的窗口控制按钮。
     fn render_title_bar(
         &self,
         window: &Window,
+        fps: Option<usize>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let is_maximized = window.is_maximized();
         let chrome_hidden = self.chrome_hidden;
+        let active_page = self.active_page;
+
+        let nav_mods = render_page_nav("nav-mods", "模组库", AppPage::Mods, active_page, cx);
+        let nav_comm = render_page_nav("nav-comm", "社区", AppPage::Community, active_page, cx);
+        let nav_wb = render_page_nav("nav-wb", "工作台", AppPage::Workbench, active_page, cx);
+        let nav_logs = render_page_nav("nav-logs", "日志", AppPage::Logs, active_page, cx);
+        let nav_set = render_page_nav("nav-set", "设置", AppPage::Settings, active_page, cx);
+
+        let bg_dot_text = if !self.config.bg_service_enabled {
+            "背景已关".to_string()
+        } else if self.bg_connected {
+            format!("背景 {} 张", self.bg_image_count)
+        } else {
+            "纯底降级".to_string()
+        };
 
         div()
             .flex()
             .items_center()
             .justify_between()
-            .h(px(36.0))
+            .h(px(40.0))
             .w_full()
             .px_3()
             .bg(theme::surface_ink())
             .text_color(theme::paper())
             .child(
                 div()
-                    .flex_1()
-                    .h_full()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .window_control_area(WindowControlArea::Drag)
                     .child(
                         div()
+                            .pr_2()
                             .text_sm()
                             .font_semibold()
-                            .child("ModStudio — Rust ＋ GPUI Phase 0 验证台"),
-                    ),
+                            .window_control_area(WindowControlArea::Drag)
+                            .child("NTE 模组管理器"),
+                    )
+                    .child(nav_mods)
+                    .child(nav_comm)
+                    .child(nav_wb)
+                    .child(nav_logs)
+                    .child(nav_set),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .window_control_area(WindowControlArea::Drag),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_1()
+                    .when_some(fps, |el, value| {
+                        el.child(
+                            div()
+                                .px_2()
+                                .py(px(2.0))
+                                .rounded(px(4.0))
+                                .bg(theme::surface_ink_hover())
+                                .text_xs()
+                                .text_color(theme::ink_muted())
+                                .child(format!("{value} FPS")),
+                        )
+                    })
+                    .child(
+                        div()
+                            .pr_2()
+                            .text_xs()
+                            .text_color(theme::ink_muted())
+                            .child(bg_dot_text),
+                    )
                     .child(title_control_button(
                         "win-toggle-chrome",
                         if chrome_hidden { "显" } else { "隐" },
@@ -311,7 +591,10 @@ impl ModStudioApp {
                         "—",
                         "最小化",
                         cx.listener(|this, _, window, _| {
-                            this.bg_handle.set_suspended(true);
+                            this.bg_suspended = true;
+                            if let Some(handle) = &this.bg_handle {
+                                handle.set_suspended(true);
+                            }
                             window.minimize_window();
                         }),
                     ))
@@ -327,197 +610,188 @@ impl ModStudioApp {
                         "win-close",
                         "×",
                         "关闭",
-                        cx.listener(|_, _, window, _| {
+                        cx.listener(|this, _, window, _| {
+                            save_window_state(this.last_window_state);
                             window.remove_window();
                         }),
                     )),
             )
     }
 
-    fn render_overview_panel(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let bg_status = if self.bg_connected {
-            match &self.bg_visual {
-                Some(visual) => format!(
-                    "已连接 SmartBackground（图库 {} 张，第 {} 代：{}，{}）",
-                    self.bg_image_count,
-                    visual.generation,
-                    visual.path.display(),
-                    visual.debug_status
-                ),
-                None => format!("已连接 SmartBackground（图库 {} 张）", self.bg_image_count),
+    fn render_community_view(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let reload_btn = Button::new("btn-reload-ayaka")
+            .secondary()
+            .xsmall()
+            .label("刷新页面")
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(wv) = &this.ayakamods_webview {
+                    wv.reload(cx);
+                }
+            }));
+
+        if let Some(hosted) = &self.ayakamods_webview {
+            let count = hosted.intercepted_downloads().len();
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(
+                    div()
+                        .px_4()
+                        .py_1()
+                        .bg(theme::surface_cream())
+                        .border_b_1()
+                        .border_color(theme::rule())
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme::muted_ink())
+                                .child(format!(
+                                    "AyakaMods 内嵌社区浏览（已拦截压缩包下载 {count} 次）"
+                                )),
+                        )
+                        .child(reload_btn),
+                )
+                .child(div().flex_1().size_full().child(hosted.entity().clone()))
+        } else {
+            div()
+                .p_6()
+                .bg(theme::surface_paper())
+                .size_full()
+                .text_xs()
+                .text_color(theme::muted_ink())
+                .child(
+                    self.webview_error
+                        .clone()
+                        .unwrap_or_else(|| "正在初始化 AyakaMods WebView2……".to_string()),
+                )
+        }
+    }
+
+    fn render_workbench_view(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let tab = self.workbench_tab;
+        let btn_3d = {
+            let b = Button::new("wb-tab-3d")
+                .xsmall()
+                .label("离线 3D 预览（WebView2）");
+            let b = if tab == WorkbenchSubTab::ModelViewer {
+                b.primary()
+            } else {
+                b.secondary()
+            };
+            b.on_click(cx.listener(|this, _, window, cx| {
+                this.workbench_tab = WorkbenchSubTab::ModelViewer;
+                this.ensure_active_webview(window, cx);
+                this.sync_webview_airspace(cx);
+                cx.notify();
+            }))
+        };
+        let btn_2d = {
+            let b = Button::new("wb-tab-2d")
+                .xsmall()
+                .label("Spine 2D 离屏画布（wgpu）");
+            let b = if tab == WorkbenchSubTab::Spine2d {
+                b.primary()
+            } else {
+                b.secondary()
+            };
+            b.on_click(cx.listener(|this, _, _, cx| {
+                this.workbench_tab = WorkbenchSubTab::Spine2d;
+                this.sync_webview_airspace(cx);
+                cx.notify();
+            }))
+        };
+
+        let body = match tab {
+            WorkbenchSubTab::ModelViewer => {
+                if let Some(hosted) = &self.model_webview {
+                    div()
+                        .size_full()
+                        .child(hosted.entity().clone())
+                        .into_any_element()
+                } else {
+                    div()
+                        .p_6()
+                        .text_xs()
+                        .text_color(theme::muted_ink())
+                        .child(
+                            self.webview_error
+                                .clone()
+                                .unwrap_or_else(|| "正在初始化离线 3D WebView2……".to_string()),
+                        )
+                        .into_any_element()
+                }
             }
-        } else {
-            "未检测到 SmartBackground 服务（静默降级为暖白底色，后台自动重连）".to_string()
-        };
-
-        let dropped_text = if self.dropped_files.is_empty() {
-            "请从资源管理器拖放任意 .zip／.rar／.7z 文件到窗口任意位置以验证外部拖放。".to_string()
-        } else {
-            self.dropped_files
-                .iter()
-                .map(|path| path.display().to_string())
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .p_5()
-            .size_full()
-            .child(
+            WorkbenchSubTab::Spine2d => {
+                let info_line = match &self.spine_state.error {
+                    Some(err) => format!("wgpu 离屏渲染初始化失败：{err}"),
+                    None => format!(
+                        "适配器：{} ｜ 最近单帧渲染＋BGRA 回读耗时：{:.2} 毫秒",
+                        self.spine_state.adapter_name, self.spine_state.last_render_ms
+                    ),
+                };
                 div()
-                    .p_4()
-                    .rounded(px(8.0))
-                    .bg(theme::surface_cream())
-                    .border_1()
-                    .border_color(theme::rule())
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_semibold()
-                            .child("1. SmartBackground 命名管道联调（策略 A）"),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme::muted_ink())
-                            .child(bg_status),
-                    )
+                    .p_4()
+                    .size_full()
                     .child(
                         div()
                             .flex()
-                            .gap_2()
+                            .items_center()
+                            .justify_between()
+                            .child(div().text_xs().font_semibold().child(info_line))
                             .child(
-                                Button::new("btn-next-bg")
+                                Button::new("btn-rerender-spine")
                                     .primary()
-                                    .small()
-                                    .label("切换背景（↓）")
-                                    .on_click(cx.listener(|this, _, _, _| {
-                                        this.bg_handle.next_background();
-                                    })),
-                            )
-                            .child(
-                                Button::new("btn-debug-overlay")
-                                    .secondary()
-                                    .small()
-                                    .label(if self.debug_overlay_enabled {
-                                        "关闭调试线框（F12）"
-                                    } else {
-                                        "开启调试线框（F12）"
-                                    })
+                                    .xsmall()
+                                    .label("重绘离屏帧")
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.debug_overlay_enabled = !this.debug_overlay_enabled;
-                                        this.bg_handle
-                                            .set_debug_overlay(this.debug_overlay_enabled);
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("btn-test-modal")
-                                    .secondary()
-                                    .small()
-                                    .label("测试防遮挡弹层")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.modal_open = true;
-                                        this.sync_webview_airspace(cx);
+                                        this.spine_state = render_initial_spine_preview();
                                         cx.notify();
                                     })),
                             ),
-                    ),
-            )
-            .child(
-                div()
-                    .p_4()
-                    .rounded(px(8.0))
-                    .bg(theme::surface_cream())
-                    .border_1()
-                    .border_color(theme::rule())
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_semibold()
-                            .child("2. Windows 中文输入法（IME）验证"),
-                    )
-                    .child(Input::new(&self.ime_input)),
-            )
-            .child(
-                div()
-                    .p_4()
-                    .rounded(px(8.0))
-                    .bg(theme::surface_cream())
-                    .border_1()
-                    .border_color(theme::rule())
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_semibold()
-                            .child("3. Win32 外部文件拖放验证"),
                     )
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(theme::muted_ink())
-                            .child(dropped_text),
-                    ),
-            )
-    }
-
-    fn render_spine_panel(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let info_line = match &self.spine_state.error {
-            Some(err) => format!("wgpu 离屏渲染初始化失败：{err}"),
-            None => format!(
-                "适配器：{} ｜ 最近单帧渲染＋BGRA 回读耗时：{:.2} 毫秒",
-                self.spine_state.adapter_name, self.spine_state.last_render_ms
-            ),
+                            .flex_1()
+                            .rounded(px(8.0))
+                            .bg(theme::surface_ink())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .overflow_hidden()
+                            .when_some(self.spine_state.frame.clone(), |el, frame| {
+                                el.child(img(frame).w(px(640.0)).h(px(360.0)))
+                            }),
+                    )
+                    .into_any_element()
+            }
         };
 
         div()
             .flex()
             .flex_col()
-            .gap_3()
-            .p_5()
             .size_full()
+            .bg(theme::surface_paper())
             .child(
                 div()
+                    .px_4()
+                    .py_2()
+                    .bg(theme::surface_cream())
+                    .border_b_1()
+                    .border_color(theme::rule())
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .child(div().text_sm().font_semibold().child(info_line))
-                    .child(
-                        Button::new("btn-rerender-spine")
-                            .primary()
-                            .small()
-                            .label("重绘离屏帧")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.spine_state = render_initial_spine_preview();
-                                cx.notify();
-                            })),
-                    ),
+                    .gap_2()
+                    .child(btn_3d)
+                    .child(btn_2d),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .rounded(px(8.0))
-                    .bg(theme::surface_ink())
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .overflow_hidden()
-                    .when_some(self.spine_state.frame.clone(), |el, frame| {
-                        el.child(img(frame).w(px(640.0)).h(px(360.0)))
-                    }),
-            )
+            .child(div().flex_1().min_h_0().size_full().child(body))
     }
 }
 
@@ -529,89 +803,23 @@ impl Focusable for ModStudioApp {
 
 impl Render for ModStudioApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_window_metrics(window, cx);
         self.sync_webview_airspace(cx);
 
-        let title_bar = self.render_title_bar(window, cx);
-        let active_tab = self.active_tab;
-        let overview_btn = render_nav_button(
-            "tab-overview",
-            "总览与拖放／IME",
-            ActiveTab::Overview,
-            active_tab == ActiveTab::Overview,
-            cx,
-        );
-        let ayaka_btn = render_nav_button(
-            "tab-ayaka",
-            "AyakaMods（WebView2）",
-            ActiveTab::AyakaMods,
-            active_tab == ActiveTab::AyakaMods,
-            cx,
-        );
-        let model_btn = render_nav_button(
-            "tab-model",
-            "离线 3D 预览（WebView2）",
-            ActiveTab::ModelViewer,
-            active_tab == ActiveTab::ModelViewer,
-            cx,
-        );
-        let spine_btn = render_nav_button(
-            "tab-spine",
-            "Spine 2D（wgpu）",
-            ActiveTab::SpinePreview,
-            active_tab == ActiveTab::SpinePreview,
-            cx,
-        );
-        let content_area = match active_tab {
-            ActiveTab::Overview => self.render_overview_panel(cx).into_any_element(),
-            ActiveTab::SpinePreview => self.render_spine_panel(cx).into_any_element(),
-            ActiveTab::AyakaMods => {
-                if let Some(hosted) = &self.ayakamods_webview {
-                    let count = hosted.intercepted_downloads().len();
-                    div()
-                        .flex()
-                        .flex_col()
-                        .size_full()
-                        .child(
-                            div()
-                                .px_4()
-                                .py_1()
-                                .bg(theme::peach())
-                                .text_xs()
-                                .child(format!(
-                                    "已挂载域名白名单与下载拦截器（已拦截压缩包 {} 次）",
-                                    count
-                                )),
-                        )
-                        .child(div().flex_1().size_full().child(hosted.entity().clone()))
-                        .into_any_element()
-                } else {
-                    div()
-                        .p_6()
-                        .child(
-                            self.webview_error
-                                .clone()
-                                .unwrap_or_else(|| "正在初始化 AyakaMods WebView2……".to_string()),
-                        )
-                        .into_any_element()
-                }
-            }
-            ActiveTab::ModelViewer => {
-                if let Some(hosted) = &self.model_webview {
-                    div()
-                        .size_full()
-                        .child(hosted.entity().clone())
-                        .into_any_element()
-                } else {
-                    div()
-                        .p_6()
-                        .child(
-                            self.webview_error
-                                .clone()
-                                .unwrap_or_else(|| "正在初始化离线 3D WebView2……".to_string()),
-                        )
-                        .into_any_element()
-                }
-            }
+        let fps = self.record_fps();
+        let vp = window.viewport_size();
+        let vw = f32::from(vp.width);
+        let vh = f32::from(vp.height);
+        let bg_element = self.bg_layer.render(vw, vh);
+        let mask_opacity = (self.config.background_mask_opacity as f32 / 100.0).clamp(0.0, 1.0);
+
+        let title_bar = self.render_title_bar(window, fps, cx);
+        let content_area = match self.active_page {
+            AppPage::Mods => render_mod_library_view(self, cx).into_any_element(),
+            AppPage::Community => self.render_community_view(cx).into_any_element(),
+            AppPage::Workbench => self.render_workbench_view(cx).into_any_element(),
+            AppPage::Logs => render_logs_view(self, cx).into_any_element(),
+            AppPage::Settings => render_settings_view(self, cx).into_any_element(),
         };
 
         div()
@@ -623,141 +831,98 @@ impl Render for ModStudioApp {
             .on_key_down(cx.listener(Self::handle_key_down))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.dropped_files = paths.paths().to_vec();
-                info!("收到外部拖放文件 {} 个", this.dropped_files.len());
+                let count = this.dropped_files.len();
+                AppLogger::global().info(format!(
+                    "收到外部拖放文件 {count} 个（Phase 2 将自动进入导入流程）"
+                ));
+                info!("收到外部拖放文件 {count} 个");
                 cx.notify();
             }))
-            // 底层：策略 A 本地无损背景图与可选调试线框。
-            .when_some(self.bg_visual.as_ref(), |root, visual| {
+            // 底层：策略 A 双槽 900ms 交叉淡化背景图与可选 F12 调试线框。
+            .child(bg_element)
+            // 隐藏界面时双击背景任意位置即可恢复界面。
+            .when(self.chrome_hidden, |root| {
                 root.child(
                     div()
+                        .id("hidden-chrome-restore-surface")
                         .absolute()
                         .inset_0()
-                        .overflow_hidden()
-                        .child(img(visual.image.clone()).size_full())
-                        .when_some(visual.debug_overlay.clone(), |layer, overlay| {
-                            layer.child(img(overlay).absolute().inset_0().size_full())
-                        }),
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                                if event.click_count >= 2 {
+                                    this.chrome_hidden = false;
+                                    this.sync_webview_airspace(cx);
+                                    cx.notify();
+                                }
+                            }),
+                        ),
                 )
             })
-            // 背景半透明暖白色彩遮罩。
+            // 暖白半透明背景遮罩。
             .when(!self.chrome_hidden, |root| {
                 root.child(
                     div()
                         .absolute()
                         .inset_0()
-                        .bg(theme::background_mask(0.50)),
+                        .bg(theme::background_mask(mask_opacity)),
                 )
             })
-            // 顶层窗口框架与内容。
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .size_full()
-                    .child(title_bar)
-                    .when(!self.chrome_hidden, |shell| {
-                        shell
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .px_4()
-                                    .py_2()
-                                    .bg(theme::surface_paper())
-                                    .border_b_1()
-                                    .border_color(theme::rule())
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .gap_2()
-                                            .child(overview_btn)
-                                            .child(ayaka_btn)
-                                            .child(model_btn)
-                                            .child(spine_btn),
-                                    )
-                                    .when(active_tab == ActiveTab::AyakaMods, |bar| {
-                                        bar.child(
-                                            Button::new("btn-reload-ayaka")
-                                                .secondary()
-                                                .small()
-                                                .label("刷新社区页")
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    if let Some(wv) = &this.ayakamods_webview {
-                                                        wv.reload(cx);
-                                                    }
-                                                })),
-                                        )
-                                    }),
-                            )
-                            .child(div().flex_1().min_h_0().w_full().child(content_area))
-                    }),
-            )
-            // Airspace Guard 弹层验证对话框（打开时 WebView2 已自动隐藏，确保零遮挡）。
-            .when(self.modal_open, |root| {
+            // 顶层无边框应用框架与业务内容。
+            .when(!self.chrome_hidden, |root| {
                 root.child(
                     div()
-                        .absolute()
-                        .inset_0()
-                        .bg(gpui::rgba(0x20201e99))
+                        .relative()
                         .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .w(px(420.0))
-                                .p_5()
-                                .rounded(px(8.0))
-                                .bg(theme::surface_cream())
-                                .border_1()
-                                .border_color(theme::rule())
-                                .flex()
-                                .flex_col()
-                                .gap_3()
-                                .child(div().text_base().font_semibold().child("WebView2 防空域遮挡确认"))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme::muted_ink())
-                                        .child("打开此弹窗时，底层 WebView2 子窗口已自动隐藏，关闭后即时恢复。"),
-                                )
-                                .child(
-                                    div().flex().justify_end().child(
-                                        Button::new("btn-close-modal")
-                                            .primary()
-                                            .small()
-                                            .label("关闭弹层")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.modal_open = false;
-                                                this.sync_webview_airspace(cx);
-                                                cx.notify();
-                                            })),
-                                    ),
-                                ),
-                        ),
+                        .flex_col()
+                        .size_full()
+                        .child(title_bar)
+                        .child(div().flex_1().min_h_0().w_full().child(content_area)),
                 )
             })
     }
 }
 
-/// 顶部标签页导航按钮（不添加悬浮提示）。
-fn render_nav_button(
+/// 顶栏页面切换按钮（不挂载悬浮提示）。
+fn render_page_nav(
     id: &'static str,
     label: &'static str,
-    tab: ActiveTab,
-    active: bool,
+    target: AppPage,
+    active: AppPage,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
-    let btn = Button::new(id).small().label(label);
-    let btn = if active {
-        btn.primary()
-    } else {
-        btn.secondary()
-    };
-    btn.on_click(cx.listener(move |this, _, window, cx| {
-        this.switch_tab(tab, window, cx);
-    }))
+    let is_active = target == active;
+    div()
+        .id(id)
+        .px_3()
+        .py_1()
+        .rounded(px(5.0))
+        .cursor_pointer()
+        .text_xs()
+        .font_semibold()
+        .bg(if is_active {
+            theme::vermilion()
+        } else {
+            gpui::transparent_black()
+        })
+        .text_color(if is_active {
+            theme::paper()
+        } else {
+            theme::ink_muted()
+        })
+        .hover(move |style| {
+            if is_active {
+                style
+            } else {
+                style
+                    .bg(theme::surface_ink_hover())
+                    .text_color(theme::paper())
+            }
+        })
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.switch_page(target, window, cx);
+        }))
+        .child(label)
 }
 
 /// 标题栏专用控制按钮：仅窗口标题栏 6 键允许挂载 Tooltip。
@@ -782,29 +947,6 @@ fn title_control_button(
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .on_click(on_click)
         .child(label)
-}
-
-fn decode_frame_to_render_image(frame: DecodedBackgroundFrame) -> Option<BackgroundVisual> {
-    let buffer = RgbaImage::from_raw(frame.width, frame.height, frame.bgra_pixels)?;
-    let image = Arc::new(RenderImage::new(smallvec![Frame::new(buffer)]));
-    let debug_overlay = frame.debug_overlay_png.and_then(|png_bytes| {
-        let decoded = image::load_from_memory(&png_bytes).ok()?.to_rgba8();
-        let (w, h) = (decoded.width(), decoded.height());
-        let mut bgra = decoded.into_raw();
-        for px_bytes in bgra.as_chunks_mut::<4>().0 {
-            px_bytes.swap(0, 2);
-        }
-        let buf = RgbaImage::from_raw(w, h, bgra)?;
-        Some(Arc::new(RenderImage::new(smallvec![Frame::new(buf)])))
-    });
-
-    Some(BackgroundVisual {
-        generation: frame.generation,
-        path: frame.path,
-        image,
-        debug_overlay,
-        debug_status: frame.debug_status,
-    })
 }
 
 fn render_initial_spine_preview() -> SpinePreviewState {
@@ -858,28 +1000,38 @@ fn render_initial_spine_preview() -> SpinePreviewState {
     }
 }
 
-/// 启动 ModStudio Phase 0 桌面窗口。
+/// 启动 ModStudio 桌面主窗口（自动恢复持久化尺寸与最大化态）。
 pub fn run_app(runtime: tokio::runtime::Handle) {
+    let saved_state = load_window_state();
+
     gpui::application()
         .with_assets(gpui::assets::Assets)
         .run(move |cx| {
             gpui::init(cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::centered(
+            let bounds = if saved_state.maximized {
+                WindowBounds::Maximized(gpui::Bounds::centered(
                     None,
-                    size(px(1200.0), px(780.0)),
+                    size(px(saved_state.width), px(saved_state.height)),
                     cx,
-                )),
-                window_min_size: Some(size(px(940.0), px(600.0))),
+                ))
+            } else {
+                WindowBounds::centered(
+                    None,
+                    size(px(saved_state.width), px(saved_state.height)),
+                    cx,
+                )
+            };
+            let options = WindowOptions {
+                window_bounds: Some(bounds),
+                window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))),
                 ..TitleBar::window_options()
             };
             let runtime_handle = runtime.clone();
             gpui::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| ModStudioApp::new(window, cx, runtime_handle))
+                cx.new(|cx| ModStudioApp::new(window, cx, runtime_handle, saved_state))
             })
             .detach_and_log_err(cx);
 
-            // 若配置了自动退出烟测秒数，便于 CI 无人值守验证窗口启动链路。
             if let Ok(secs) = std::env::var("MODSTUDIO_SMOKE_EXIT_SECS")
                 && let Ok(seconds) = secs.parse::<u64>()
             {
