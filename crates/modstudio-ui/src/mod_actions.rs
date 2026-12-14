@@ -372,13 +372,8 @@ impl ModStudioApp {
         self.run_mod_task(
             format!("正在重新安装 {mod_name}……"),
             move |report| {
-                report(&format!("正在卸载 {mod_name}……"), Some(15));
-                let u = uninstall(&paths, &item);
-                if !u.success {
-                    return (u, None);
-                }
                 let res = repository::install(&paths, &item, |pct| {
-                    report(&format!("正在安装 {mod_name}……"), Some(20 + (pct * 4) / 5));
+                    report(&format!("正在安装 {mod_name}……"), Some(pct));
                 });
                 (res, None)
             },

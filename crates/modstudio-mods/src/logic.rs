@@ -161,6 +161,7 @@ mod tests {
             files: Vec::new(),
             imported_at: String::new(),
             installed: false,
+            installation: None,
             invalid: false,
             sub_mods: None,
         }

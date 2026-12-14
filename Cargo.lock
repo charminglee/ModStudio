@@ -4909,6 +4909,7 @@ dependencies = [
  "anyhow",
  "encoding_rs",
  "modstudio-core",
+ "same-file",
  "serde",
  "serde_json",
  "tempfile",

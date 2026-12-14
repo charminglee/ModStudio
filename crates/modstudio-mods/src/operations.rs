@@ -74,6 +74,16 @@ where
     let sec_name = secondary_name_for_mod(mod_info, &normalized);
 
     if !sec_name.is_empty() && !exempt_groups.iter().any(|g| g == sec_name) {
+        let disabled = mod_info
+            .sub_mods
+            .iter()
+            .flatten()
+            .filter(|child| !child.enabled)
+            .map(|child| child.name.clone())
+            .collect::<Vec<_>>();
+        if let Err(error) = repository::InstallPlan::from_entries(&mod_info.files, &disabled) {
+            return OperationResult::err(error.to_string());
+        }
         let all_mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap_or_default();
         for installed in all_mods {
             if !installed.installed || installed.name == mod_info.name {
@@ -230,15 +240,10 @@ where
                 if !item.installed {
                     OperationResult::err("未安装，无法重新安装")
                 } else {
-                    let u = repository::uninstall(&paths, item);
-                    if u.success {
-                        repository::install(&paths, item, |pct| {
-                            let overall = ((idx * 100 + pct as usize) / total).min(99) as u8;
-                            report(&header, overall);
-                        })
-                    } else {
-                        u
-                    }
+                    repository::install(&paths, item, |pct| {
+                        let overall = ((idx * 100 + pct as usize) / total).min(99) as u8;
+                        report(&header, overall);
+                    })
                 }
             }
         };
@@ -307,10 +312,6 @@ where
 
     if mod_info.installed {
         report("正在重新安装更新后的模组……", 88);
-        let u = repository::uninstall(&paths, mod_info);
-        if !u.success {
-            return u;
-        }
         let i = repository::install(&paths, mod_info, |pct| {
             report("正在重新安装更新后的模组……", 88 + (pct / 9).min(12));
         });
@@ -464,7 +465,9 @@ mod tests {
         for name in ["黑羽-泳装-白", "黑羽-泳装-黑", "黑羽-UI-一", "黑羽-UI-二"] {
             let dir = paths.backups_dir.join(name);
             fs::create_dir_all(&dir).unwrap();
-            fs::write(dir.join("m_P.pak"), "data").unwrap();
+            for ext in ["pak", "ucas", "utoc"] {
+                fs::write(dir.join(format!("m_P.{ext}")), "data").unwrap();
+            }
         }
         let cats = vec!["黑羽".to_string()];
         let exempt = vec!["UI".to_string()];

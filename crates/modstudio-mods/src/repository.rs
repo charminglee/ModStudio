@@ -13,8 +13,9 @@ use crate::archive::{
 };
 use crate::logic::bundle_children;
 use crate::manifest::{load_manifest, record_action, remove_entry, rename_entry, save_manifest};
-use crate::scanner::scan_directory_entries;
+use crate::scanner::read_directory_entries;
 use crate::{ModFileEntry, ModInfo, OperationResult};
+use anyhow::{Context, Result as AnyResult, bail};
 
 const IGNORED_COPY_EXTENSIONS: &[&str] = &["zip", "txt", "png", "jpg", "md", "json"];
 const PACKAGE_EXTENSIONS: [&str; 3] = ["pak", "ucas", "utoc"];
@@ -242,85 +243,6 @@ fn remove_dir_with_retry(path: &Path) -> OperationResult {
     ))
 }
 
-fn copy_directory_filtered<F>(
-    source: &Path,
-    target: &Path,
-    disabled_top_dirs: &HashSet<String>,
-    on_file_copied: &mut F,
-) -> OperationResult
-where
-    F: FnMut(),
-{
-    if !source.is_dir() {
-        return OperationResult::err(format!("模组源文件夹不存在：{}", source.display()));
-    }
-    if let Err(error) = fs::create_dir_all(target) {
-        return OperationResult::err(format!(
-            "无法创建模组安装目录：{}：{error}",
-            target.display()
-        ));
-    }
-
-    fn walk<F: FnMut()>(
-        cur_src: &Path,
-        cur_dst: &Path,
-        is_root: bool,
-        disabled_top_dirs: &HashSet<String>,
-        on_file_copied: &mut F,
-    ) -> OperationResult {
-        let entries = match fs::read_dir(cur_src) {
-            Ok(rd) => rd,
-            Err(error) => {
-                return OperationResult::err(format!(
-                    "无法读取目录：{}：{error}",
-                    cur_src.display()
-                ));
-            }
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            let src_path = entry.path();
-            let dst_path = cur_dst.join(&name);
-            if src_path.is_dir() {
-                if is_root && disabled_top_dirs.contains(&name) {
-                    continue;
-                }
-                if let Err(error) = fs::create_dir_all(&dst_path) {
-                    return OperationResult::err(format!(
-                        "无法创建目录：{}：{error}",
-                        dst_path.display()
-                    ));
-                }
-                let nested = walk(
-                    &src_path,
-                    &dst_path,
-                    false,
-                    disabled_top_dirs,
-                    on_file_copied,
-                );
-                if !nested.success {
-                    return nested;
-                }
-            } else {
-                if is_ignored_copy_ext(&name) {
-                    continue;
-                }
-                if let Err(error) = fs::copy(&src_path, &dst_path) {
-                    return OperationResult::err(format!("无法复制文件：{}：{error}", name));
-                }
-                on_file_copied();
-            }
-        }
-        OperationResult::ok("")
-    }
-
-    let result = walk(source, target, true, disabled_top_dirs, on_file_copied);
-    if !result.success {
-        let _ = fs::remove_dir_all(target);
-    }
-    result
-}
-
 fn copy_dir_raw(source: &Path, target: &Path) -> OperationResult {
     if !source.is_dir() {
         return OperationResult::err(format!("源文件夹不存在：{}", source.display()));
@@ -383,8 +305,10 @@ fn merge_directory(source: &Path, target: &Path) -> OperationResult {
             if dst_path.is_dir() {
                 return OperationResult::err(format!("无法覆盖目录：{}", dst_path.display()));
             }
-            if dst_path.exists() {
-                let _ = fs::remove_file(&dst_path);
+            if dst_path.exists()
+                && let Err(error) = fs::remove_file(&dst_path)
+            {
+                return OperationResult::err(format!("无法替换 {}：{error}", dst_path.display()));
             }
             if let Err(error) = fs::copy(&src_path, &dst_path) {
                 return OperationResult::err(format!(
@@ -397,117 +321,202 @@ fn merge_directory(source: &Path, target: &Path) -> OperationResult {
     OperationResult::ok("")
 }
 
-fn count_copyable_files(entries: &[ModFileEntry]) -> usize {
-    entries
-        .iter()
-        .map(|entry| {
-            if entry.directory {
-                count_copyable_files(&entry.children)
-            } else if is_ignored_copy_ext(&entry.name) {
-                0
-            } else {
-                1
-            }
-        })
-        .sum()
+#[derive(Default)]
+pub(crate) struct InstallPlan {
+    dirs: Vec<PathBuf>,
+    pub packages: Vec<PathBuf>,
+    files: Vec<PathBuf>,
 }
 
-fn copy_selected_mod<F>(
-    paths: &RepoPaths,
-    mod_info: &ModInfo,
-    install_path: &Path,
-    mut on_progress: F,
-) -> OperationResult
-where
-    F: FnMut(u8),
-{
-    let source = Path::new(&mod_info.source_path);
-    let (entries, _) = scan_directory_entries(source);
-    let manifest = load_manifest(&paths.backups_dir);
-    let disabled_list = manifest
-        .mods
-        .get(&mod_info.name)
-        .map(|m| m.disabled_sub_mods.as_slice())
-        .unwrap_or(&[]);
-    let children = bundle_children(&entries, disabled_list);
-    let disabled_set: HashSet<String> = children
-        .into_iter()
-        .filter(|child| !child.enabled)
-        .map(|child| child.name)
-        .collect();
-
-    let visible_entries: Vec<&ModFileEntry> = entries
-        .iter()
-        .filter(|e| !e.directory || !disabled_set.contains(&e.name))
-        .collect();
-    let total: usize = visible_entries
-        .iter()
-        .map(|e| {
-            if e.directory {
-                count_copyable_files(&e.children)
-            } else if is_ignored_copy_ext(&e.name) {
-                0
-            } else {
-                1
+impl InstallPlan {
+    pub fn from_entries(entries: &[ModFileEntry], disabled: &[String]) -> AnyResult<Self> {
+        let mut plan = Self::default();
+        let children = bundle_children(entries, disabled);
+        for entry in entries {
+            if !children
+                .iter()
+                .any(|child| !child.enabled && child.name == entry.name)
+            {
+                plan.collect(entry, Path::new(""));
             }
-        })
-        .sum();
-
-    if total == 0 {
-        return copy_directory_filtered(source, install_path, &disabled_set, &mut || {});
+        }
+        let mut groups = std::collections::HashMap::new();
+        for file in &plan.packages {
+            let ext = file
+                .extension()
+                .unwrap()
+                .to_string_lossy()
+                .to_ascii_lowercase();
+            let group = file.with_extension("").to_string_lossy().to_lowercase();
+            groups.entry(group).or_insert_with(HashSet::new).insert(ext);
+        }
+        for (stem, present) in groups {
+            if present.len() != PACKAGE_EXTENSIONS.len() {
+                bail!("三件套不完整：{stem}，需要同名的 .pak、.ucas 和 .utoc 文件。");
+            }
+        }
+        Ok(plan)
     }
 
-    let mut copied = 0usize;
-    let mut last_pct = 0u8;
-    on_progress(0);
-    copy_directory_filtered(source, install_path, &disabled_set, &mut || {
-        copied += 1;
-        let next = ((copied * 100) / total).min(99) as u8;
-        if next != last_pct {
-            last_pct = next;
-            on_progress(next);
+    fn collect(&mut self, entry: &ModFileEntry, parent: &Path) {
+        let path = parent.join(&entry.name);
+        if entry.directory {
+            for child in &entry.children {
+                self.collect(child, &path);
+            }
+            self.dirs.push(path);
+        } else if is_package_ext(&extension_of(&entry.name)) {
+            self.packages.push(path);
+        } else if !is_ignored_copy_ext(&entry.name) {
+            self.files.push(path);
         }
-    })
+    }
+
+    fn stage(&self, source: &Path, target: &Path, mut progress: impl FnMut(u8)) -> AnyResult<bool> {
+        fs::create_dir(target)?;
+        for dir in &self.dirs {
+            fs::create_dir_all(target.join(dir))?;
+        }
+        let total = (self.packages.len() + self.files.len()).max(1);
+        let mut last = 0;
+        progress(0);
+        let mut report = |done: usize| {
+            let pct = (done * 99 / total) as u8;
+            if pct > last {
+                progress(pct);
+                last = pct;
+            }
+        };
+        let mut copied = false;
+        for (idx, path) in self.packages.iter().enumerate() {
+            if let Err(error) = fs::hard_link(source.join(path), target.join(path)) {
+                if !matches!(
+                    error.kind(),
+                    std::io::ErrorKind::CrossesDevices
+                        | std::io::ErrorKind::Unsupported
+                        | std::io::ErrorKind::TooManyLinks
+                ) && !matches!(error.raw_os_error(), Some(1 | 17 | 50 | 1142))
+                {
+                    return Err(error)
+                        .with_context(|| format!("无法创建硬链接：{}", path.display()));
+                }
+                // 先解除本轮已创建的链接，避免复制时写回源文件。
+                for linked in &self.packages[..idx] {
+                    fs::remove_file(target.join(linked))?;
+                }
+                AppLogger::global().info(format!(
+                    "{} 无法使用硬链接，改为复制安装：{error}",
+                    source.display()
+                ));
+                copied = true;
+                break;
+            }
+            report(idx + 1);
+        }
+        let skip = if copied { 0 } else { self.packages.len() };
+        for (idx, path) in self
+            .packages
+            .iter()
+            .chain(&self.files)
+            .enumerate()
+            .skip(skip)
+        {
+            fs::copy(source.join(path), target.join(path))
+                .with_context(|| format!("无法复制文件：{}", path.display()))?;
+            report(idx + 1);
+        }
+        Ok(copied)
+    }
 }
 
-/// 安装单个模组（支持整合包禁用子模组过滤与进度回调）。
-pub fn install<F>(paths: &RepoPaths, mod_info: &ModInfo, mut on_progress: F) -> OperationResult
-where
-    F: FnMut(u8),
-{
-    let res = (|| {
-        let source = Path::new(&mod_info.source_path);
-        if !source.is_dir() {
-            return OperationResult::err(format!("模组源文件夹不存在：{}", mod_info.name));
+fn deploy(
+    paths: &RepoPaths,
+    item: &ModInfo,
+    mut manifest: crate::manifest::Manifest,
+    record_install: bool,
+    mut progress: impl FnMut(u8),
+) -> AnyResult<String> {
+    let source = Path::new(&item.source_path);
+    let target = paths.mods_dir.join(&item.name);
+    let actual_source = fs::canonicalize(source)?;
+    let actual_target = fs::canonicalize(&paths.mods_dir)?.join(&item.name);
+    if actual_target.starts_with(&actual_source) || actual_source.starts_with(&actual_target) {
+        bail!("模组源目录和安装目录不能重叠。");
+    }
+    let entry = manifest.mods.entry(item.name.clone()).or_default();
+    let (files, _) = read_directory_entries(source).context("无法读取模组源目录")?;
+    let plan = InstallPlan::from_entries(&files, &entry.disabled_sub_mods)?;
+    let stage = tempfile::Builder::new()
+        .prefix(".install-")
+        .tempdir_in(&paths.mods_dir)
+        .context("无法创建临时安装目录，请检查游戏目录写入权限")?;
+    let next = stage.path().join("new");
+    let old = stage.path().join("old");
+    let copied = plan.stage(source, &next, &mut progress)?;
+    entry.copied_packages = copied;
+    if record_install {
+        entry.record("installed");
+    }
+    let replace = target.try_exists()?;
+    if replace {
+        use std::os::windows::fs::MetadataExt;
+        let metadata = fs::symlink_metadata(&target)?;
+        if !item.installed || !metadata.is_dir() || metadata.file_attributes() & 0x400 != 0 {
+            bail!("安装位置已被占用：{}", target.display());
         }
-        let init = initialize(paths);
-        if !init.success {
-            return init;
+        let moved = move_directory_with_retry(&target, &old);
+        if !moved.success {
+            bail!("{}", moved.message);
         }
-        let install_path = paths.mods_dir.join(&mod_info.name);
-        if install_path.exists() {
-            if install_path.is_dir() {
-                return OperationResult::ok("模组已经安装。");
-            }
-            return OperationResult::err(format!(
-                "安装目录中存在同名文件，已停止以保护该文件：{}",
-                mod_info.name
-            ));
+    }
+    let swapped = move_directory_with_retry(&next, &target);
+    let result = if swapped.success {
+        save_manifest(&paths.backups_dir, &manifest)
+    } else {
+        swapped.clone()
+    };
+    if !result.success {
+        if (swapped.success && !move_directory_with_retry(&target, &next).success)
+            || (replace && !move_directory_with_retry(&old, &target).success)
+        {
+            bail!(
+                "{}，回滚失败，文件保留在 {}",
+                result.message,
+                stage.keep().display()
+            );
         }
-        let copied = copy_selected_mod(paths, mod_info, &install_path, &mut on_progress);
-        if !copied.success {
-            return copied;
-        }
-        let rec = record_action(&paths.backups_dir, &mod_info.name, "installed");
-        if !rec.success {
-            return OperationResult::err(format!(
-                "模组文件已复制，但状态记录失败：{}",
-                rec.message
-            ));
-        }
-        on_progress(100);
-        OperationResult::ok(format!("已安装 {}", mod_info.name))
-    })();
+        bail!("{}", result.message);
+    }
+    if let Err(error) = stage.close() {
+        AppLogger::global().warning(format!("旧安装文件清理失败：{error}"));
+    }
+    progress(100);
+    let method = if copied {
+        "（无法使用硬链接，已复制安装）"
+    } else {
+        ""
+    };
+    Ok(format!("已安装 {}{method}", item.name))
+}
+
+pub fn install(paths: &RepoPaths, item: &ModInfo, on_progress: impl FnMut(u8)) -> OperationResult {
+    let init = initialize(paths);
+    if !init.success {
+        return init;
+    }
+    if !item.installed && paths.mods_dir.join(&item.name).is_dir() {
+        return OperationResult::ok("模组已经安装。");
+    }
+    let res = match deploy(
+        paths,
+        item,
+        load_manifest(&paths.backups_dir),
+        true,
+        on_progress,
+    ) {
+        Ok(message) => OperationResult::ok(message),
+        Err(error) => OperationResult::err(format!("{error:#}")),
+    };
     finalize("安装模组", res)
 }
 
@@ -517,6 +526,9 @@ pub fn uninstall(paths: &RepoPaths, mod_info: &ModInfo) -> OperationResult {
         let install_path = paths.mods_dir.join(&mod_info.name);
         if !install_path.exists() {
             return OperationResult::ok("模组未安装。");
+        }
+        if same_file::is_same_file(&mod_info.source_path, &install_path).unwrap_or(true) {
+            return OperationResult::err("无法确认安装目录与模组源目录独立，已取消卸载。");
         }
         let deleted = remove_dir_with_retry(&install_path);
         if !deleted.success {
@@ -688,89 +700,15 @@ pub fn set_sub_mod_enabled(
         disabled_vec.sort();
         entry.disabled_sub_mods = disabled_vec;
 
-        let target_path = paths.mods_dir.join(&mod_info.name).join(child_name);
-        let backup_copy_path = paths
-            .backups_dir
-            .join(format!(".submod-old-{}", Uuid::new_v4()));
-        let mut backed_up_prev = false;
-        let mut copied_new = false;
-
-        let restore_prev = |backup: &Path, target: &Path| -> OperationResult {
-            let restored = copy_directory_filtered(backup, target, &HashSet::new(), &mut || {});
-            if restored.success {
-                let _ = fs::remove_dir_all(backup);
-            }
-            restored
-        };
-
         if mod_info.installed {
-            AppLogger::global().info(format!(
-                "正在{}子模组：{}／{child_name}",
-                if enabled { "启用" } else { "停用" },
-                mod_info.name
-            ));
-            if target_path.exists() {
-                if !target_path.is_dir() {
-                    return OperationResult::err("子模组安装位置被同名文件占用。");
-                }
-                let backed = copy_directory_filtered(
-                    &target_path,
-                    &backup_copy_path,
-                    &HashSet::new(),
-                    &mut || {},
-                );
-                if !backed.success {
-                    return backed;
-                }
-                backed_up_prev = true;
-                let removed = remove_dir_with_retry(&target_path);
-                if !removed.success {
-                    AppLogger::global().warning(format!(
-                        "子模组切换已取消，回滚副本保留在：{}",
-                        backup_copy_path.display()
-                    ));
-                    return removed;
-                }
+            if let Err(error) = deploy(paths, mod_info, manifest, false, |_| {}) {
+                return OperationResult::err(format!("{error:#}"));
             }
-            if enabled {
-                let src_child = Path::new(&mod_info.source_path).join(child_name);
-                let copied =
-                    copy_directory_filtered(&src_child, &target_path, &HashSet::new(), &mut || {});
-                if !copied.success {
-                    if backed_up_prev {
-                        let rb = restore_prev(&backup_copy_path, &target_path);
-                        if !rb.success {
-                            return OperationResult::err(format!(
-                                "{}。回滚失败：{}",
-                                copied.message, rb.message
-                            ));
-                        }
-                    }
-                    return copied;
-                }
-                copied_new = true;
+        } else {
+            let saved = save_manifest(&paths.backups_dir, &manifest);
+            if !saved.success {
+                return saved;
             }
-        }
-
-        let saved = save_manifest(&paths.backups_dir, &manifest);
-        if !saved.success {
-            if copied_new {
-                let _ = remove_dir_with_retry(&target_path);
-            }
-            if backed_up_prev {
-                let rb = restore_prev(&backup_copy_path, &target_path);
-                if !rb.success {
-                    return OperationResult::err(format!(
-                        "{}。回滚失败：{}",
-                        saved.message, rb.message
-                    ));
-                }
-            }
-            return saved;
-        }
-
-        if backed_up_prev {
-            let _ = fs::remove_dir_all(&backup_copy_path);
         }
 
         OperationResult::ok(format!(
@@ -1238,16 +1176,9 @@ pub fn add_from_archive(
         }
 
         if mod_info.installed {
-            let install_path = paths.mods_dir.join(&mod_info.name);
-            if install_path.exists() {
-                let del = remove_dir_with_retry(&install_path);
-                if !del.success {
-                    return del;
-                }
-            }
-            let copied = copy_selected_mod(paths, mod_info, &install_path, |_| {});
-            if !copied.success {
-                return copied;
+            let installed = install(paths, mod_info, |_| {});
+            if !installed.success {
+                return installed;
             }
         }
         if !keep_archive {
@@ -1302,21 +1233,26 @@ pub fn replace_from_archive(
                 previous_path.display()
             ));
         }
-        let _ = fs::remove_dir_all(&previous_path);
-
         if mod_info.installed {
-            let install_path = paths.mods_dir.join(&mod_info.name);
-            if install_path.exists() {
-                let del = remove_dir_with_retry(&install_path);
-                if !del.success {
-                    return del;
+            let installed = install(paths, mod_info, |_| {});
+            if !installed.success {
+                let failed = paths
+                    .backups_dir
+                    .join(format!(".replace-failed-{}", Uuid::new_v4()));
+                if !move_directory_with_retry(source, &failed).success
+                    || !move_directory_with_retry(&previous_path, source).success
+                {
+                    return OperationResult::err(format!(
+                        "{}，旧源文件保留在 {}",
+                        installed.message,
+                        previous_path.display()
+                    ));
                 }
-            }
-            let copied = copy_selected_mod(paths, mod_info, &install_path, |_| {});
-            if !copied.success {
-                return copied;
+                let _ = fs::remove_dir_all(failed);
+                return installed;
             }
         }
+        let _ = fs::remove_dir_all(&previous_path);
         if !keep_archive {
             let _ = fs::remove_file(archive_path);
         }
@@ -1464,7 +1400,58 @@ pub fn replace_packaged_mod(mod_info: &ModInfo, package_dir: &Path) -> Operation
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Installation;
     use crate::scanner::scan_mod_library;
+
+    #[test]
+    fn hard_links_survive_failed_updates_and_repair_replaced_packages() {
+        let (_tmp, paths) = setup_repo();
+        let src = paths.backups_dir.join("角色");
+        let dst = paths.mods_dir.join("角色");
+        write_triplet(&src, "A_P", "old");
+        fs::write(src.join("A.sig"), "sig").unwrap();
+        let scan = || {
+            scan_mod_library(&paths.backups_dir, &paths.mods_dir)
+                .unwrap()
+                .remove(0)
+        };
+        assert!(install(&paths, &scan(), |_| {}).success);
+        assert_eq!(scan().installation, Some(Installation::HardLink));
+        assert!(!same_file::is_same_file(src.join("A.sig"), dst.join("A.sig")).unwrap());
+        fs::remove_file(src.join("A_P.ucas")).unwrap();
+        assert_eq!(scan().installation, Some(Installation::NeedsRepair));
+        assert!(!install(&paths, &scan(), |_| {}).success);
+        assert_eq!(fs::read(dst.join("A_P.ucas")).unwrap(), b"old");
+        fs::write(src.join("A_P.ucas"), "new").unwrap();
+        assert_eq!(scan().installation, Some(Installation::NeedsRepair));
+        assert!(install(&paths, &scan(), |_| {}).success);
+        assert_eq!(scan().installation, Some(Installation::HardLink));
+        assert_eq!(fs::read(dst.join("A_P.ucas")).unwrap(), b"new");
+        assert!(uninstall(&paths, &scan()).success);
+        assert_eq!(fs::read(src.join("A_P.ucas")).unwrap(), b"new");
+    }
+
+    #[test]
+    fn manifest_error_restores_the_installed_directory() {
+        let (_tmp, paths) = setup_repo();
+        let src = paths.backups_dir.join("M");
+        let dst = paths.mods_dir.join("M");
+        write_triplet(&src, "A_P", "old");
+        let scan = || {
+            scan_mod_library(&paths.backups_dir, &paths.mods_dir)
+                .unwrap()
+                .remove(0)
+        };
+        assert!(install(&paths, &scan(), |_| {}).success);
+        fs::remove_file(src.join("A_P.pak")).unwrap();
+        fs::write(src.join("A_P.pak"), "new").unwrap();
+        let manifest = paths.backups_dir.join(crate::logic::MANIFEST_FILE_NAME);
+        fs::remove_file(&manifest).unwrap();
+        fs::create_dir(&manifest).unwrap();
+        assert!(!install(&paths, &scan(), |_| {}).success);
+        assert_eq!(fs::read(dst.join("A_P.pak")).unwrap(), b"old");
+        assert_eq!(fs::read_dir(&paths.mods_dir).unwrap().count(), 1);
+    }
 
     fn setup_repo() -> (tempfile::TempDir, RepoPaths) {
         let tmp = tempfile::tempdir().unwrap();
@@ -1536,6 +1523,16 @@ mod tests {
                 .is_file()
         );
 
+        assert!(
+            same_file::is_same_file(
+                mod_dir.join("款式B/B_P.pak"),
+                paths.mods_dir.join("黑羽-整合包/款式B/B_P.pak")
+            )
+            .unwrap()
+        );
+        assert!(set_sub_mod_enabled(&paths, &mods[0], "款式B", false).success);
+        assert!(!paths.mods_dir.join("黑羽-整合包/款式B").exists());
+        assert!(mod_dir.join("款式B/B_P.pak").is_file());
         // 卸载后目录被清除
         let mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
         assert!(uninstall(&paths, &mods[0]).success);

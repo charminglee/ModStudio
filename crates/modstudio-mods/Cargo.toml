@@ -10,6 +10,7 @@ encoding_rs = { workspace = true }
 modstudio-core = { path = "../modstudio-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+same-file = "1.0.6"
 tempfile = { workspace = true }
 uuid = { workspace = true }
 windows = { workspace = true }

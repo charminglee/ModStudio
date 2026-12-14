@@ -5,24 +5,32 @@ use std::path::Path;
 
 use crate::logic::bundle_children;
 use crate::manifest::{format_system_time_iso8601, load_manifest};
-use crate::{ModFileEntry, ModInfo};
+use crate::repository::InstallPlan;
+use crate::{Installation, ModFileEntry, ModInfo};
 
 /// 递归扫描单个目录构建排序后的文件树与总字节数。
 pub fn scan_directory_entries(dir: &Path) -> (Vec<ModFileEntry>, u64) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return (Vec::new(), 0);
-    };
+    read_directory_entries(dir).unwrap_or_default()
+}
+
+pub(crate) fn read_directory_entries(dir: &Path) -> std::io::Result<(Vec<ModFileEntry>, u64)> {
+    use std::os::windows::fs::MetadataExt;
     let mut dirs = Vec::new();
     let mut files = Vec::new();
-    for entry in entries.flatten() {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
         let name = entry.file_name().to_string_lossy().to_string();
-        let path = entry.path();
-        if let Ok(meta) = entry.metadata() {
-            if meta.is_dir() {
-                dirs.push((name, path));
-            } else if meta.is_file() {
-                files.push((name, meta.len()));
-            }
+        let meta = entry.metadata()?;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err(std::io::Error::other(format!(
+                "模组目录包含重解析点：{}",
+                entry.path().display()
+            )));
+        }
+        if meta.is_dir() {
+            dirs.push((name, entry.path()));
+        } else if meta.is_file() {
+            files.push((name, meta.len()));
         }
     }
     dirs.sort_by_key(|a| a.0.to_lowercase());
@@ -31,7 +39,7 @@ pub fn scan_directory_entries(dir: &Path) -> (Vec<ModFileEntry>, u64) {
     let mut result = Vec::with_capacity(dirs.len() + files.len());
     let mut total_size = 0u64;
     for (name, path) in dirs {
-        let (children, sub_size) = scan_directory_entries(&path);
+        let (children, sub_size) = read_directory_entries(&path)?;
         total_size = total_size.saturating_add(sub_size);
         result.push(ModFileEntry {
             name,
@@ -49,7 +57,7 @@ pub fn scan_directory_entries(dir: &Path) -> (Vec<ModFileEntry>, u64) {
             children: Vec::new(),
         });
     }
-    (result, total_size)
+    Ok((result, total_size))
 }
 
 /// 扫描备份目录与安装目录，生成模组清单（已安装排在前，稳定排序）；备份目录不可读时返回 `None`。
@@ -72,11 +80,51 @@ pub fn scan_mod_library(backups_dir: &Path, mods_dir: &Path) -> Option<Vec<ModIn
     let mut mods = Vec::with_capacity(names.len());
     for name in names {
         let source_path = backups_dir.join(&name);
-        let (files, size_bytes) = scan_directory_entries(&source_path);
+        let scanned = read_directory_entries(&source_path);
+        let unreadable = scanned.is_err();
+        let (files, size_bytes) = scanned.unwrap_or_default();
         let meta = manifest.mods.get(&name);
         let disabled = meta.map(|m| m.disabled_sub_mods.as_slice()).unwrap_or(&[]);
         let subs = bundle_children(&files, disabled);
-        let installed = mods_dir.join(&name).is_dir();
+        let install_path = mods_dir.join(&name);
+        let installed = install_path.is_dir();
+        let installation = installed.then(|| {
+            if unreadable {
+                return Installation::NeedsRepair;
+            }
+            let Ok(plan) = InstallPlan::from_entries(&files, disabled) else {
+                return Installation::NeedsRepair;
+            };
+            let Ok((installed_files, _)) = read_directory_entries(&install_path) else {
+                return Installation::NeedsRepair;
+            };
+            let Ok(installed_plan) = InstallPlan::from_entries(&installed_files, &[]) else {
+                return Installation::NeedsRepair;
+            };
+            if plan.packages.len() != installed_plan.packages.len() {
+                return Installation::NeedsRepair;
+            }
+            let copied = meta.is_some_and(|entry| entry.copied_packages);
+            for path in &plan.packages {
+                let src = source_path.join(path);
+                let dst = install_path.join(path);
+                if copied {
+                    if !dst.is_file()
+                        || fs::metadata(src).map(|m| m.len()).ok()
+                            != fs::metadata(dst).map(|m| m.len()).ok()
+                    {
+                        return Installation::NeedsRepair;
+                    }
+                } else if !same_file::is_same_file(src, dst).unwrap_or(false) {
+                    return Installation::NeedsRepair;
+                }
+            }
+            if copied || plan.packages.is_empty() {
+                Installation::Copy
+            } else {
+                Installation::HardLink
+            }
+        });
         let imported_at = meta
             .and_then(|m| m.imported_at.clone())
             .filter(|s| !s.is_empty())
@@ -94,6 +142,7 @@ pub fn scan_mod_library(backups_dir: &Path, mods_dir: &Path) -> Option<Vec<ModIn
             files,
             imported_at,
             installed,
+            installation,
             invalid: meta.is_some_and(|m| m.invalid),
             sub_mods: if subs.is_empty() { None } else { Some(subs) },
         });

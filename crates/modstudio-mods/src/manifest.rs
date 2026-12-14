@@ -32,6 +32,8 @@ pub struct ManifestMod {
     pub status: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub invalid: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub copied_packages: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_packaging_path: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -138,26 +140,32 @@ pub fn save_manifest(backups_dir: &Path, manifest: &Manifest) -> OperationResult
     OperationResult::ok("")
 }
 
+impl ManifestMod {
+    pub fn record(&mut self, action: &str) {
+        let now = now_iso8601_utc();
+
+        match action {
+            "imported" => self.imported_at = Some(now.clone()),
+            "installed" => self.last_installed_at = Some(now.clone()),
+            "uninstalled" => self.last_uninstalled_at = Some(now.clone()),
+            _ => {}
+        }
+        self.status = Some(if action == "installed" {
+            "installed".to_string()
+        } else {
+            "not-installed".to_string()
+        });
+        self.history.push(HistoryEntry {
+            action: action.to_string(),
+            at: now,
+        });
+    }
+}
+
 pub fn record_action(backups_dir: &Path, mod_name: &str, action: &str) -> OperationResult {
     let mut manifest = load_manifest(backups_dir);
     let entry = manifest.mods.entry(mod_name.to_string()).or_default();
-    let now = now_iso8601_utc();
-
-    match action {
-        "imported" => entry.imported_at = Some(now.clone()),
-        "installed" => entry.last_installed_at = Some(now.clone()),
-        "uninstalled" => entry.last_uninstalled_at = Some(now.clone()),
-        _ => {}
-    }
-    entry.status = Some(if action == "installed" {
-        "installed".to_string()
-    } else {
-        "not-installed".to_string()
-    });
-    entry.history.push(HistoryEntry {
-        action: action.to_string(),
-        at: now,
-    });
+    entry.record(action);
     manifest.version = 1;
     save_manifest(backups_dir, &manifest)
 }

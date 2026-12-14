@@ -25,6 +25,13 @@ pub struct SubModInfo {
     pub enabled: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Installation {
+    HardLink,
+    Copy,
+    NeedsRepair,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModInfo {
     pub name: String,
@@ -33,6 +40,7 @@ pub struct ModInfo {
     pub files: Vec<ModFileEntry>,
     pub imported_at: String,
     pub installed: bool,
+    pub installation: Option<Installation>,
     pub invalid: bool,
     pub sub_mods: Option<Vec<SubModInfo>>,
 }
