@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result};
 use gpui_kit::{App, AppContext as _, Entity, Window};
 use gpui_webview::WebView;
+use modstudio_core::logger::AppLogger;
+use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 const AYAKA_MODS_URL: &str = "https://ayakamods.com/games/neverness-to-everness.417/";
@@ -61,7 +63,7 @@ const OFFLINE_MODEL_VIEWER_HTML: &str = r#"<!doctype html>
 </body>
 </html>"#;
 
-/// AyakaMods 下载拦截记录（供 Phase 0 验证与 Phase 3 下载队列接管）。
+/// AyakaMods 下载拦截记录（供社区统一下载队列接管）。
 #[derive(Debug, Clone)]
 pub struct InterceptedDownload {
     pub url: String,
@@ -75,8 +77,12 @@ pub struct HostedWebView {
 }
 
 impl HostedWebView {
-    /// 创建 AyakaMods 社区内嵌 WebView2，挂载域名白名单守卫与压缩包下载拦截。
-    pub fn build_ayakamods(window: &mut Window, cx: &mut App) -> Result<Self> {
+    /// 创建 AyakaMods 社区内嵌 WebView2，挂载域名白名单守卫与压缩包下载拦截通道。
+    pub fn build_ayakamods(
+        window: &mut Window,
+        cx: &mut App,
+        download_tx: mpsc::UnboundedSender<InterceptedDownload>,
+    ) -> Result<Self> {
         let downloads: Arc<Mutex<Vec<InterceptedDownload>>> = Arc::new(Mutex::new(Vec::new()));
         let downloads_for_hook = Arc::clone(&downloads);
 
@@ -85,7 +91,10 @@ impl HostedWebView {
             .with_navigation_handler(|url| {
                 let allowed = is_ayakamods_url(&url);
                 if !allowed {
-                    warn!("已拦截 AyakaMods 外站导航：{url}");
+                    warn!("已拦截 AyakaMods 外站导航并交由系统浏览器：{url}");
+                    if url.starts_with("https://") || url.starts_with("http://") {
+                        let _ = std::process::Command::new("explorer.exe").arg(&url).spawn();
+                    }
                 }
                 allowed
             })
@@ -97,16 +106,20 @@ impl HostedWebView {
                 let lower = name.to_ascii_lowercase();
                 if lower.ends_with(".zip") || lower.ends_with(".rar") || lower.ends_with(".7z") {
                     info!("已拦截 AyakaMods 压缩包下载：{name}（{url}）");
+                    AppLogger::global().info(format!("已拦截 AyakaMods 模组下载：{name}"));
+                    let record = InterceptedDownload {
+                        url,
+                        suggested_file_name: name,
+                    };
                     if let Ok(mut list) = downloads_for_hook.lock() {
-                        list.push(InterceptedDownload {
-                            url,
-                            suggested_file_name: name,
-                        });
+                        list.push(record.clone());
                     }
+                    let _ = download_tx.send(record);
                 } else {
-                    warn!("已忽略不受支持的 AyakaMods 下载文件：{name}");
+                    AppLogger::global()
+                        .warning(format!("AyakaMods 下载已取消，文件格式不受支持：{name}"));
                 }
-                // Phase 0 阶段取消浏览器默认落盘，后续 Phase 3 由确认弹窗控制接管下载。
+                // 阻止 WebView2 直接落盘，由 ModStudio 确认弹层接管至统一下载导入队列。
                 false
             });
 

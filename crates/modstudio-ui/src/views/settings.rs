@@ -8,6 +8,8 @@ use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
+use modstudio_community::YoudaoCredentialsStatus;
+use modstudio_community::youdao::{clear_credentials, get_credentials_status, save_credentials};
 use modstudio_core::cache::{
     CacheKind, CacheSizes, clear_cache, format_bytes, measure_cache_sizes,
 };
@@ -35,6 +37,9 @@ pub struct SettingsViewState {
     pub exempt_groups_input: Entity<InputState>,
     pub aes_key_input: Entity<InputState>,
     pub mapping_input: Entity<InputState>,
+    pub youdao_id_input: Entity<InputState>,
+    pub youdao_secret_input: Entity<InputState>,
+    pub youdao_status: YoudaoCredentialsStatus,
     pub ini_editor: Entity<EditorState>,
     pub ini_original: String,
     pub cache_sizes: CacheSizes,
@@ -77,6 +82,17 @@ impl SettingsViewState {
             s.set_value(config.workbench_mapping.clone(), window, cx);
             s
         });
+        let youdao_status = get_credentials_status().unwrap_or_default();
+        let initial_youdao_id = youdao_status.app_id.clone();
+        let youdao_id_input = cx.new(|cx| {
+            let mut s = InputState::new(window, cx).placeholder("有道智云大模型翻译应用 ID");
+            s.set_value(initial_youdao_id, window, cx);
+            s
+        });
+        let youdao_secret_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("有道应用密钥（更新应用 ID 时留空可沿用已保存密钥）")
+        });
 
         let ini_raw = read_config_file().unwrap_or_default();
         let ini_for_editor = ini_raw.clone();
@@ -94,6 +110,9 @@ impl SettingsViewState {
             exempt_groups_input,
             aes_key_input,
             mapping_input,
+            youdao_id_input,
+            youdao_secret_input,
+            youdao_status,
             ini_editor,
             ini_original: ini_raw,
             cache_sizes: measure_cache_sizes(),
@@ -630,7 +649,7 @@ fn render_preferences_section(
             cx.notify();
         }));
 
-    div()
+    let pref_card = div()
         .p_4()
         .rounded(px(8.0))
         .bg(theme::surface_cream())
@@ -692,7 +711,129 @@ fn render_preferences_section(
                 )
                 .child(Input::new(&app.settings.exempt_groups_input)),
         )
-        .child(div().flex().justify_end().child(save_pref_btn))
+        .child(div().flex().justify_end().child(save_pref_btn));
+
+    let save_youdao = Button::new("save-youdao-creds")
+        .primary()
+        .small()
+        .label("加密保存凭据")
+        .on_click(cx.listener(|this, _, window, cx| {
+            let app_id = this.settings.youdao_id_input.read(cx).value().to_string();
+            let app_secret = this
+                .settings
+                .youdao_secret_input
+                .read(cx)
+                .value()
+                .to_string();
+            match save_credentials(&app_id, &app_secret) {
+                Ok(status) => {
+                    this.settings.youdao_status = status;
+                    this.settings
+                        .youdao_secret_input
+                        .update(cx, |s, cx| s.set_value("", window, cx));
+                    this.settings.notice =
+                        Some("已使用 Win32 DPAPI 加密保存有道大模型翻译凭据。".to_string());
+                }
+                Err(error) => {
+                    this.settings.notice = Some(format!("保存有道凭据失败：{error:#}"));
+                }
+            }
+            cx.notify();
+        }));
+    let clear_youdao = Button::new("clear-youdao-creds")
+        .secondary()
+        .small()
+        .label("清除凭据")
+        .on_click(cx.listener(|this, _, window, cx| {
+            match clear_credentials() {
+                Ok(status) => {
+                    this.settings.youdao_status = status;
+                    this.settings
+                        .youdao_id_input
+                        .update(cx, |s, cx| s.set_value("", window, cx));
+                    this.settings
+                        .youdao_secret_input
+                        .update(cx, |s, cx| s.set_value("", window, cx));
+                    this.settings.notice = Some("已清除有道翻译凭据。".to_string());
+                }
+                Err(error) => {
+                    this.settings.notice = Some(format!("清除凭据失败：{error:#}"));
+                }
+            }
+            cx.notify();
+        }));
+
+    let youdao_card = div()
+        .p_4()
+        .rounded(px(8.0))
+        .bg(theme::surface_cream())
+        .border_1()
+        .border_color(theme::rule())
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .child("有道大模型翻译（Win32 DPAPI 加密）"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(if app.settings.youdao_status.configured {
+                            theme::success()
+                        } else {
+                            theme::muted_ink()
+                        })
+                        .child(if app.settings.youdao_status.configured {
+                            "已配置加密凭据"
+                        } else {
+                            "未配置"
+                        }),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().text_xs().font_semibold().child("应用 ID"))
+                .child(Input::new(&app.settings.youdao_id_input)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .child("应用密钥（不明文回显）"),
+                )
+                .child(Input::new(&app.settings.youdao_secret_input)),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(clear_youdao)
+                .child(save_youdao),
+        );
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(pref_card)
+        .child(youdao_card)
 }
 
 fn render_workbench_section(

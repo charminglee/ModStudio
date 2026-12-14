@@ -9,6 +9,7 @@ anyhow = { workspace = true }
 gpui-kit = { workspace = true }
 gpui-webview = { workspace = true }
 image = { workspace = true }
+modstudio-community = { path = "../modstudio-community" }
 modstudio-core = { path = "../modstudio-core" }
 modstudio-mods = { path = "../modstudio-mods" }
 modstudio-render = { path = "../modstudio-render" }
@@ -17,5 +18,6 @@ smallvec = { workspace = true }
 smart-background-protocol = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
+uuid = { workspace = true }
 windows = { workspace = true }
 wry = { workspace = true }

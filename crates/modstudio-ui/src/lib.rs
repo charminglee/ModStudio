@@ -39,11 +39,12 @@ use tracing::warn;
 
 use crate::avatar_cache::AvatarCache;
 use crate::background::BackgroundLayerState;
-use crate::hosted_webview::HostedWebView;
+use crate::hosted_webview::{HostedWebView, InterceptedDownload};
 use crate::mod_actions::{ActionBanner, BusyActivity};
+use crate::views::community::{CommunityState, CommunitySubTab, render_community_page};
 use crate::views::logs::{LogViewState, render_logs_view};
 use crate::views::mod_library::{ModLibraryState, render_mod_library_view, swap_category_order};
-use crate::views::modals::{ModalState, render_active_modal};
+use crate::views::modals::{ActiveModal, ModalState, render_active_modal};
 use crate::views::settings::{SettingsViewState, render_settings_view};
 
 /// 供 Win32 单实例锁唤醒定位使用的主窗口标题。
@@ -77,9 +78,10 @@ pub struct ModStudioApp {
     pub(crate) runtime: tokio::runtime::Handle,
     pub(crate) config: AppConfigData,
     pub(crate) avatars: AvatarCache,
-    pub(crate) mod_lib: ModLibraryState,
+    pub(crate) mod_lib: Box<ModLibraryState>,
     pub(crate) log_state: LogViewState,
-    pub(crate) settings: SettingsViewState,
+    pub(crate) settings: Box<SettingsViewState>,
+    pub(crate) community: Box<CommunityState>,
     pub(crate) modal: ModalState,
     pub(crate) busy_activity: Option<BusyActivity>,
     pub(crate) action_banner: Option<ActionBanner>,
@@ -97,9 +99,11 @@ pub struct ModStudioApp {
     resize_debounce_task: Option<Task<()>>,
     last_window_state: SavedWindowState,
     last_viewport: (u32, u32),
-    ayakamods_webview: Option<HostedWebView>,
+    pub(crate) ayakamods_webview: Option<HostedWebView>,
+    ayaka_download_tx: tokio::sync::mpsc::UnboundedSender<InterceptedDownload>,
+    pending_ayaka_download: Option<InterceptedDownload>,
     model_webview: Option<HostedWebView>,
-    webview_error: Option<String>,
+    pub(crate) webview_error: Option<String>,
     spine_state: SpinePreviewState,
     fps_force_env: bool,
     frame_times: VecDeque<Instant>,
@@ -162,14 +166,30 @@ impl ModStudioApp {
         let init_w = initial_window_state.width.round().max(1.0) as u32;
         let init_h = initial_window_state.height.round().max(1.0) as u32;
 
+        let (ayaka_download_tx, mut ayaka_download_rx) =
+            tokio::sync::mpsc::unbounded_channel::<InterceptedDownload>();
+        cx.spawn(async move |this, cx| {
+            while let Some(download) = ayaka_download_rx.recv().await {
+                let updated = this.update(cx, |view, cx| {
+                    view.pending_ayaka_download = Some(download);
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
         let mut app = Self {
             focus_handle,
             runtime,
             config,
             avatars,
-            mod_lib,
+            mod_lib: Box::new(mod_lib),
             log_state,
-            settings,
+            settings: Box::new(settings),
+            community: Box::new(CommunityState::default()),
             modal,
             busy_activity: None,
             action_banner: None,
@@ -188,6 +208,8 @@ impl ModStudioApp {
             last_window_state: initial_window_state,
             last_viewport: (init_w, init_h),
             ayakamods_webview: None,
+            ayaka_download_tx,
+            pending_ayaka_download: None,
             model_webview: None,
             webview_error: None,
             spine_state,
@@ -368,9 +390,12 @@ impl ModStudioApp {
         }));
     }
 
-    fn ensure_active_webview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_page == AppPage::Community && self.ayakamods_webview.is_none() {
-            match HostedWebView::build_ayakamods(window, cx) {
+    pub(crate) fn ensure_active_webview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_page == AppPage::Community
+            && self.community.sub_tab == CommunitySubTab::AyakaMods
+            && self.ayakamods_webview.is_none()
+        {
+            match HostedWebView::build_ayakamods(window, cx, self.ayaka_download_tx.clone()) {
                 Ok(hosted) => {
                     self.ayakamods_webview = Some(hosted);
                     self.webview_error = None;
@@ -399,8 +424,11 @@ impl ModStudioApp {
 
     pub(crate) fn sync_webview_airspace(&self, cx: &mut Context<Self>) {
         let modal_open = self.modal.active.is_some();
-        let show_ayaka =
-            !self.chrome_hidden && !modal_open && self.active_page == AppPage::Community;
+        let show_ayaka = !self.chrome_hidden
+            && !modal_open
+            && !self.community.drawer_open
+            && self.active_page == AppPage::Community
+            && self.community.sub_tab == CommunitySubTab::AyakaMods;
         let show_model = !self.chrome_hidden
             && !modal_open
             && self.active_page == AppPage::Workbench
@@ -418,6 +446,11 @@ impl ModStudioApp {
         self.active_page = page;
         if page == AppPage::Settings {
             self.settings.cache_sizes = modstudio_core::cache::measure_cache_sizes();
+        } else if page == AppPage::Community
+            && self.community.sub_tab == CommunitySubTab::GameBanana
+            && !self.community.loaded_once
+        {
+            self.load_gamebanana_page(1, cx);
         }
         self.ensure_active_webview(window, cx);
         self.sync_webview_airspace(cx);
@@ -633,59 +666,6 @@ impl ModStudioApp {
             )
     }
 
-    fn render_community_view(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let reload_btn = Button::new("btn-reload-ayaka")
-            .secondary()
-            .xsmall()
-            .label("刷新页面")
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(wv) = &this.ayakamods_webview {
-                    wv.reload(cx);
-                }
-            }));
-
-        if let Some(hosted) = &self.ayakamods_webview {
-            let count = hosted.intercepted_downloads().len();
-            div()
-                .flex()
-                .flex_col()
-                .size_full()
-                .child(
-                    div()
-                        .px_4()
-                        .py_1()
-                        .bg(theme::surface_cream())
-                        .border_b_1()
-                        .border_color(theme::rule())
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme::muted_ink())
-                                .child(format!(
-                                    "AyakaMods 内嵌社区浏览（已拦截压缩包下载 {count} 次）"
-                                )),
-                        )
-                        .child(reload_btn),
-                )
-                .child(div().flex_1().size_full().child(hosted.entity().clone()))
-        } else {
-            div()
-                .p_6()
-                .bg(theme::surface_paper())
-                .size_full()
-                .text_xs()
-                .text_color(theme::muted_ink())
-                .child(
-                    self.webview_error
-                        .clone()
-                        .unwrap_or_else(|| "正在初始化 AyakaMods WebView2……".to_string()),
-                )
-        }
-    }
-
     fn render_workbench_view(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let tab = self.workbench_tab;
         let btn_3d = {
@@ -818,6 +798,26 @@ impl Focusable for ModStudioApp {
 
 impl Render for ModStudioApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(dl) = self.pending_ayaka_download.take() {
+            let stem = std::path::Path::new(&dl.suggested_file_name)
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| dl.suggested_file_name.clone());
+            let clean_name = modstudio_mods::repository::sanitize_directory_name(&stem);
+            let auto_install = self.config.gamebanana_install_after_download;
+            self.modal.open_with_text(
+                ActiveModal::CommunityDownload {
+                    source: modstudio_community::DownloadSource::AyakaMods,
+                    file_name: dl.suggested_file_name,
+                    download_url: dl.url,
+                    size_bytes: None,
+                    auto_install,
+                },
+                clean_name,
+                window,
+                cx,
+            );
+        }
         self.sync_window_metrics(window, cx);
         self.sync_webview_airspace(cx);
 
@@ -879,7 +879,7 @@ impl Render for ModStudioApp {
         });
         let content_area = match self.active_page {
             AppPage::Mods => render_mod_library_view(self, cx).into_any_element(),
-            AppPage::Community => self.render_community_view(cx).into_any_element(),
+            AppPage::Community => render_community_page(self, cx).into_any_element(),
             AppPage::Workbench => self.render_workbench_view(cx).into_any_element(),
             AppPage::Logs => render_logs_view(self, cx).into_any_element(),
             AppPage::Settings => render_settings_view(self, cx).into_any_element(),

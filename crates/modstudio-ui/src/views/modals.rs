@@ -11,6 +11,8 @@ use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Styled as _, Window, div,
     px, rgba,
 };
+use modstudio_community::DownloadSource;
+use modstudio_core::cache::format_bytes;
 use modstudio_mods::BatchModAction;
 
 use crate::{ModStudioApp, theme};
@@ -44,6 +46,14 @@ pub enum ActiveModal {
     ConfirmDeleteMod { mod_name: String },
     /// 确认批量永久删除多个模组。
     ConfirmBatchDelete { mod_names: Vec<String> },
+    /// 社区下载（GameBanana 与 AyakaMods 共享）命名与自动安装确认。
+    CommunityDownload {
+        source: DownloadSource,
+        file_name: String,
+        download_url: String,
+        size_bytes: Option<u64>,
+        auto_install: bool,
+    },
 }
 
 pub struct ModalState {
@@ -473,6 +483,115 @@ pub fn render_active_modal(
                         )),
                 )
                 .child(div().flex().justify_end().gap_2().child(cancel_btn).child(confirm_btn))
+        }
+        ActiveModal::CommunityDownload {
+            source,
+            file_name,
+            download_url,
+            size_bytes,
+            auto_install,
+        } => {
+            let size_hint = size_bytes
+                .filter(|&n| n > 0)
+                .map(|n| format!("（{}）", format_bytes(n)))
+                .unwrap_or_default();
+            let toggle_auto = {
+                let b = Button::new("modal-dl-toggle-auto")
+                    .xsmall()
+                    .label(if auto_install {
+                        "下载导入后自动安装"
+                    } else {
+                        "仅下载并导入"
+                    });
+                let b = if auto_install {
+                    b.primary()
+                } else {
+                    b.secondary()
+                };
+                b.on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(ActiveModal::CommunityDownload {
+                        auto_install: flag, ..
+                    }) = &mut this.modal.active
+                    {
+                        *flag = !*flag;
+                        cx.notify();
+                    }
+                }))
+            };
+            let cancel_btn = Button::new("modal-cancel")
+                .secondary()
+                .small()
+                .label("取消")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.modal.close();
+                    this.sync_webview_airspace(cx);
+                    cx.notify();
+                }));
+            let f_name = file_name.clone();
+            let dl_url = download_url.clone();
+            let confirm_btn = Button::new("modal-community-dl-confirm")
+                .primary()
+                .small()
+                .label("开始下载")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let mod_name = this.modal.text_input.read(cx).value().trim().to_string();
+                    if mod_name.is_empty() {
+                        return;
+                    }
+                    this.modal.close();
+                    this.sync_webview_airspace(cx);
+                    this.start_community_download(
+                        source,
+                        mod_name,
+                        f_name.clone(),
+                        dl_url.clone(),
+                        size_bytes,
+                        auto_install,
+                        cx,
+                    );
+                }));
+            modal_card_shell()
+                .child(
+                    div()
+                        .text_base()
+                        .font_semibold()
+                        .child(format!("从 {} 下载模组", source.label())),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::muted_ink())
+                        .child(format!("文件：{file_name}{size_hint}")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_xs().font_semibold().child("导入模组名称"))
+                        .child(Input::new(&app.modal.text_input)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme::muted_ink())
+                                .child("完成后操作"),
+                        )
+                        .child(toggle_auto),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(cancel_btn)
+                        .child(confirm_btn),
+                )
         }
     };
 
