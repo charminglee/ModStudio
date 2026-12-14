@@ -23,6 +23,9 @@ const SVG_WIN_MAXIMIZE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" view
 const SVG_WIN_RESTORE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5v-3h8v8h-3"/><path d="M2.5 5.5h8v8h-8z"/></svg>"#;
 const SVG_WIN_CLOSE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>"#;
 
+/// 原版 `app-header.tsx` 1:1 城市天际线剪影（两份 720×100 无缝拼接为 1440×100，用于 GPUI Scene 级零重绘卷动）。
+const SVG_LAUNCH_CITY: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 100" fill="none"><g fill="currentColor"><path d="M0 95h720v5H0zM6 78h24v17H6zM36 64h23v31H36zM64 82h18v13H64zM88 46h27v49H88zM95 28h13v20H95zM99 12h5v20h-5zM123 73h24v22h-24zM154 57h24v38h-24zM161 39h10v19h-10zM183 80h16v15h-16zM206 28h8v67h-8zM203 44h14v4h-14zM207 14h6v18h-6zM209 2h2v14h-2zM227 62h29v33h-29zM264 74h18v21h-18z"/><path d="M288 75h70v4h-70zM300 35h4v60h-4zM340 35h4v60h-4z"/><path d="M365 81h25v14h-25zM397 60h22v35h-22zM403 46h10v14h-10zM427 72h18v23h-18zM453 35h30v60h-30zM459 26h18v9h-18zM467 12h3v14h-3zM491 77h23v18h-23zM522 55h26v40h-26zM529 43h12v12h-12zM556 69h20v26h-20zM584 47h29v48h-29zM590 37h17v10h-17zM620 78h20v17h-20zM650 57h24v38h-24zM657 41h10v16h-10zM683 73h25v22h-25z"/></g><path d="M288 75Q296 66 302 37Q322 83 342 37Q348 66 358 75M294 65v10M310 52v23M318 59v16M326 59v16M334 52v23M352 67v8" stroke="currentColor" stroke-width="2"/><g transform="translate(720 0)"><g fill="currentColor"><path d="M0 95h720v5H0zM6 78h24v17H6zM36 64h23v31H36zM64 82h18v13H64zM88 46h27v49H88zM95 28h13v20H95zM99 12h5v20h-5zM123 73h24v22h-24zM154 57h24v38h-24zM161 39h10v19h-10zM183 80h16v15h-16zM206 28h8v67h-8zM203 44h14v4h-14zM207 14h6v18h-6zM209 2h2v14h-2zM227 62h29v33h-29zM264 74h18v21h-18z"/><path d="M288 75h70v4h-70zM300 35h4v60h-4zM340 35h4v60h-4z"/><path d="M365 81h25v14h-25zM397 60h22v35h-22zM403 46h10v14h-10zM427 72h18v23h-18zM453 35h30v60h-30zM459 26h18v9h-18zM467 12h3v14h-3zM491 77h23v18h-23zM522 55h26v40h-26zM529 43h12v12h-12zM556 69h20v26h-20zM584 47h29v48h-29zM590 37h17v10h-17zM620 78h20v17h-20zM650 57h24v38h-24zM657 41h10v16h-10zM683 73h25v22h-25z"/></g><path d="M288 75Q296 66 302 37Q322 83 342 37Q348 66 358 75M294 65v10M310 52v23M318 59v16M326 59v16M334 52v23M352 67v8" stroke="currentColor" stroke-width="2"/></g></svg>"#;
+
 /// 合并原版标题栏自定义 SVG 与 `gpui_kit::assets::AllAssets` 全量 Lucide 图标集。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ModStudioAssets;
@@ -38,6 +41,7 @@ impl AssetSource for ModStudioAssets {
             "custom/win-maximize.svg" => Some(SVG_WIN_MAXIMIZE),
             "custom/win-restore.svg" => Some(SVG_WIN_RESTORE),
             "custom/win-close.svg" => Some(SVG_WIN_CLOSE),
+            "custom/launch-city.svg" => Some(SVG_LAUNCH_CITY),
             _ => None,
         };
         if let Some(bytes) = custom {
@@ -88,4 +92,38 @@ pub fn svg_icon(path: &'static str, size_px: f32, color: Hsla) -> impl IntoEleme
         .h(px(size_px))
         .flex_shrink_0()
         .text_color(color)
+}
+
+/// 渲染带变换（旋转／缩放）的 SVG 矢量图标。
+pub fn svg_icon_transformed(
+    path: &'static str,
+    size_px: f32,
+    color: Hsla,
+    transformation: gpui_kit::Transformation,
+) -> impl IntoElement + use<> {
+    svg()
+        .path(path)
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_shrink_0()
+        .text_color(color)
+        .with_transformation(transformation)
+}
+
+/// 渲染 GPUI Scene 级零重绘旋转加载图标（自动遵守 `App::reduce_motion`）。
+pub fn spinning_loader_icon(size_px: f32, color: Hsla, animate: bool) -> impl IntoElement + use<> {
+    let icon = svg()
+        .path("icons/loader-circle.svg")
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_shrink_0()
+        .text_color(color);
+    if animate {
+        icon.with_timed_transformation(gpui_kit::TimedTransformation::rotation(
+            std::time::Duration::from_secs(1),
+            gpui_kit::Transformation::default(),
+        ))
+    } else {
+        icon
+    }
 }
