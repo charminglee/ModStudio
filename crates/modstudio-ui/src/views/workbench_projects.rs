@@ -378,7 +378,7 @@ pub fn render_projects_view(
         .xsmall()
         .label("打开项目目录")
         .on_click(move |_, _, _| {
-            crate::spawn_explorer_detached(open_proj_dir.clone());
+            crate::open_path_detached(open_proj_dir.clone());
         });
     let open_builds_btn = Button::new("wb-open-builds-dir")
         .secondary()
@@ -386,7 +386,7 @@ pub fn render_projects_view(
         .label("打开 Builds")
         .on_click(move |_, _, _| {
             let _ = std::fs::create_dir_all(&open_builds_dir);
-            crate::spawn_explorer_detached(open_builds_dir.clone());
+            crate::open_path_detached(open_builds_dir.clone());
         });
 
     let add_asset_btn = Button::new("wb-add-assets")

@@ -2202,7 +2202,11 @@ fn normalize_windows_shell_path(path: &Path) -> String {
 
 /// 在独立后台线程通过 Win32 `ShellExecuteW` 以系统默认关联程序打开本地文件或目录，
 /// 避免在 GPUI `AppCell` 借用期阻塞或重入消息循环，同时避免 `explorer.exe` 因正斜杠／空格回退到「文档」目录。
-pub(crate) fn open_path_detached(path: std::path::PathBuf) {
+pub(crate) fn open_path_detached(path: impl Into<std::path::PathBuf>) {
+    let path = path.into();
+    if path.as_os_str().is_empty() {
+        return;
+    }
     let _ = std::thread::Builder::new()
         .name("modstudio-shell-open".to_string())
         .spawn(move || {

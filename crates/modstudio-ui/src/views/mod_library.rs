@@ -1838,7 +1838,7 @@ fn render_mod_detail_drawer(
         "打开源目录",
         !interactive,
         move |_, _, _| {
-            crate::spawn_explorer_detached(src_open.clone());
+            crate::open_path_detached(src_open.clone());
         },
     );
     let b_open_ins = drawer_white_btn(
@@ -1847,7 +1847,7 @@ fn render_mod_detail_drawer(
         "打开安装目录",
         !installed || !interactive,
         move |_, _, _| {
-            crate::spawn_explorer_detached(ins_open.clone());
+            crate::open_path_detached(ins_open.clone());
         },
     );
     let b_more = drawer_white_btn(
