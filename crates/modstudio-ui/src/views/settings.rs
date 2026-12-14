@@ -5,11 +5,10 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::StyledExt as _;
-use gpui_kit::component::input::{Editor, EditorState, Input, InputState};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState};
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use modstudio_community::YoudaoCredentialsStatus;
 use modstudio_community::youdao::{clear_credentials, get_credentials_status, save_credentials};
@@ -18,7 +17,7 @@ use modstudio_core::cache::{
 };
 use modstudio_core::config::{
     AppConfigData, AppConfigPatch, BACKGROUND_MASK_OPACITY_MAX, BACKGROUND_MASK_OPACITY_MIN,
-    read_config_file, save_config_file, update_config,
+    read_config_file, save_config_file,
 };
 use modstudio_core::logger::AppLogger;
 
@@ -65,7 +64,7 @@ pub struct SettingsViewState {
     pub ini_editor: Entity<EditorState>,
     pub ini_original: String,
     pub cache_sizes: CacheSizes,
-    pub notice: Option<String>,
+    _subscriptions: Vec<Subscription>,
     sidebar_motion: SidebarMotionState,
     heading_enter: OneShotTransition,
     items_enter: OneShotTransition,
@@ -160,6 +159,97 @@ impl SettingsViewState {
             ScalarTransition::new(if config.fps_counter_enabled { 1.0 } else { 0.0 }),
         );
 
+        let subscriptions = vec![
+            cx.subscribe_in(
+                &game_dir_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.commit_game_dir(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &backups_dir_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.commit_backups_dir(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &bg_service_exe_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.commit_bg_service_exe(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &aes_key_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.commit_aes_key(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &mapping_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.commit_workbench_mapping(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &exempt_groups_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.commit_exempt_groups(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &youdao_id_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.commit_youdao_credentials(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &youdao_secret_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.commit_youdao_credentials(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &ini_editor,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(
+                        event,
+                        InputEvent::Blur
+                            | InputEvent::PressEnter {
+                                secondary: true,
+                                ..
+                            }
+                    ) {
+                        this.commit_ini_file(window, cx);
+                    }
+                },
+            ),
+        ];
+
         Self {
             section: SettingsSection::General,
             game_dir_input,
@@ -174,7 +264,7 @@ impl SettingsViewState {
             ini_editor,
             ini_original: ini_raw,
             cache_sizes: measure_cache_sizes(),
-            notice: None,
+            _subscriptions: subscriptions,
             sidebar_motion: SidebarMotionState::new(),
             heading_enter: OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut),
             items_enter: OneShotTransition::start_staggered(
@@ -257,32 +347,313 @@ impl SettingsViewState {
         window: &mut Window,
         cx: &mut Context<ModStudioApp>,
     ) {
-        self.game_dir_input.update(cx, |s, cx| {
-            s.set_value(config.game_directory.clone(), window, cx)
-        });
-        self.backups_dir_input.update(cx, |s, cx| {
-            s.set_value(config.backups_directory.clone(), window, cx)
-        });
-        self.bg_service_exe_input.update(cx, |s, cx| {
-            s.set_value(config.bg_service_exe.clone(), window, cx)
-        });
-        self.exempt_groups_input.update(cx, |s, cx| {
-            s.set_value(config.exclusive_install_exempt_groups.join(","), window, cx)
-        });
-        self.aes_key_input.update(cx, |s, cx| {
-            s.set_value(config.workbench_aes_key.clone(), window, cx)
-        });
-        self.mapping_input.update(cx, |s, cx| {
-            s.set_value(config.workbench_mapping.clone(), window, cx)
-        });
+        set_input_if_changed(&self.game_dir_input, &config.game_directory, window, cx);
+        set_input_if_changed(
+            &self.backups_dir_input,
+            &config.backups_directory,
+            window,
+            cx,
+        );
+        set_input_if_changed(
+            &self.bg_service_exe_input,
+            &config.bg_service_exe,
+            window,
+            cx,
+        );
+        set_input_if_changed(
+            &self.exempt_groups_input,
+            &config.exclusive_install_exempt_groups.join(","),
+            window,
+            cx,
+        );
+        set_input_if_changed(&self.aes_key_input, &config.workbench_aes_key, window, cx);
+        set_input_if_changed(&self.mapping_input, &config.workbench_mapping, window, cx);
         self.reload_ini_text(window, cx);
     }
 
     pub fn reload_ini_text(&mut self, window: &mut Window, cx: &mut Context<ModStudioApp>) {
         if let Ok(raw) = read_config_file() {
+            let changed = self.ini_editor.read(cx).value().as_ref() != raw.as_str();
             self.ini_original = raw.clone();
-            self.ini_editor
-                .update(cx, |e, cx| e.set_value(raw, window, cx));
+            if changed {
+                self.ini_editor
+                    .update(cx, |e, cx| e.set_value(raw, window, cx));
+            }
+        }
+    }
+}
+
+fn normalize_path_input(raw: &str) -> String {
+    raw.trim()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_string()
+}
+
+fn set_input_if_changed(
+    input: &Entity<InputState>,
+    target: &str,
+    window: &mut Window,
+    cx: &mut Context<ModStudioApp>,
+) {
+    if input.read(cx).value().as_ref() != target {
+        input.update(cx, |s, cx| s.set_value(target.to_string(), window, cx));
+    }
+}
+
+impl ModStudioApp {
+    pub(crate) fn flush_current_settings_section(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.flush_settings_section(self.settings.section, window, cx);
+    }
+
+    fn flush_settings_section(
+        &mut self,
+        section: SettingsSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match section {
+            SettingsSection::General => {
+                self.commit_game_dir(window, cx);
+                self.commit_backups_dir(window, cx);
+                self.commit_bg_service_exe(window, cx);
+            }
+            SettingsSection::Workbench => {
+                self.commit_aes_key(window, cx);
+                self.commit_workbench_mapping(window, cx);
+            }
+            SettingsSection::Preferences => {
+                self.commit_exempt_groups(window, cx);
+            }
+            SettingsSection::Translation => {
+                self.commit_youdao_credentials(window, cx);
+            }
+            SettingsSection::Advanced => {
+                self.commit_ini_file(window, cx);
+            }
+        }
+    }
+
+    fn commit_game_dir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let value = normalize_path_input(self.settings.game_dir_input.read(cx).value().as_ref());
+        if value.is_empty() {
+            AppLogger::global().warning("游戏安装目录不能为空，已恢复为原配置");
+            set_input_if_changed(
+                &self.settings.game_dir_input,
+                &self.config.game_directory,
+                window,
+                cx,
+            );
+            cx.notify();
+            return;
+        }
+        if value == self.config.game_directory {
+            set_input_if_changed(&self.settings.game_dir_input, &value, window, cx);
+            return;
+        }
+        self.apply_config_patch(
+            AppConfigPatch {
+                game_directory: Some(value),
+                ..Default::default()
+            },
+            window,
+            cx,
+        );
+        self.mod_lib.rescan(&self.config);
+        cx.notify();
+    }
+
+    fn commit_backups_dir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let value = normalize_path_input(self.settings.backups_dir_input.read(cx).value().as_ref());
+        if value.is_empty() {
+            AppLogger::global().warning("模组备份目录不能为空，已恢复为原配置");
+            set_input_if_changed(
+                &self.settings.backups_dir_input,
+                &self.config.backups_directory,
+                window,
+                cx,
+            );
+            cx.notify();
+            return;
+        }
+        if value == self.config.backups_directory {
+            set_input_if_changed(&self.settings.backups_dir_input, &value, window, cx);
+            return;
+        }
+        self.apply_config_patch(
+            AppConfigPatch {
+                backups_directory: Some(value),
+                ..Default::default()
+            },
+            window,
+            cx,
+        );
+        self.mod_lib.rescan(&self.config);
+        cx.notify();
+    }
+
+    fn commit_bg_service_exe(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let value =
+            normalize_path_input(self.settings.bg_service_exe_input.read(cx).value().as_ref());
+        if value == self.config.bg_service_exe {
+            set_input_if_changed(&self.settings.bg_service_exe_input, &value, window, cx);
+            return;
+        }
+        if !value.is_empty() && !Path::new(&value).is_file() {
+            AppLogger::global().warning(format!("指定的背景服务程序不存在，未保存：{value}"));
+            return;
+        }
+        self.apply_config_patch(
+            AppConfigPatch {
+                bg_service_exe: Some(value),
+                ..Default::default()
+            },
+            window,
+            cx,
+        );
+        self.reconnect_background(cx);
+        cx.notify();
+    }
+
+    fn commit_aes_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let aes = self
+            .settings
+            .aes_key_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        if aes == self.config.workbench_aes_key {
+            set_input_if_changed(&self.settings.aes_key_input, &aes, window, cx);
+            return;
+        }
+        self.apply_config_patch(
+            AppConfigPatch {
+                workbench_aes_key: Some(aes),
+                ..Default::default()
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn commit_workbench_mapping(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let value = normalize_path_input(self.settings.mapping_input.read(cx).value().as_ref());
+        if value == self.config.workbench_mapping {
+            set_input_if_changed(&self.settings.mapping_input, &value, window, cx);
+            return;
+        }
+        self.apply_config_patch(
+            AppConfigPatch {
+                workbench_mapping: Some(value),
+                ..Default::default()
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn commit_exempt_groups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.settings.exempt_groups_input.read(cx).value();
+        let groups: Vec<String> = raw
+            .split([',', '，'])
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if groups == self.config.exclusive_install_exempt_groups {
+            set_input_if_changed(
+                &self.settings.exempt_groups_input,
+                &groups.join(","),
+                window,
+                cx,
+            );
+            return;
+        }
+        self.apply_config_patch(
+            AppConfigPatch {
+                exclusive_install_exempt_groups: Some(groups),
+                ..Default::default()
+            },
+            window,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn commit_youdao_credentials(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let app_id = self
+            .settings
+            .youdao_id_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        let app_secret = self
+            .settings
+            .youdao_secret_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+
+        if app_id.is_empty() {
+            return;
+        }
+        if app_secret.is_empty()
+            && (!self.settings.youdao_status.configured
+                || app_id == self.settings.youdao_status.app_id)
+        {
+            return;
+        }
+
+        match save_credentials(&app_id, &app_secret) {
+            Ok(status) => {
+                self.settings.youdao_status = status;
+                set_input_if_changed(&self.settings.youdao_id_input, &app_id, window, cx);
+                set_input_if_changed(&self.settings.youdao_secret_input, "", window, cx);
+                cx.notify();
+            }
+            Err(error) => {
+                AppLogger::global().error(format!("保存有道凭据失败：{error:#}"));
+            }
+        }
+    }
+
+    fn commit_ini_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let content = self.settings.ini_editor.read(cx).value().to_string();
+        if content == self.settings.ini_original {
+            return;
+        }
+        let original = self.settings.ini_original.clone();
+        let prev_game_dir = self.config.game_directory.clone();
+        let prev_backups_dir = self.config.backups_directory.clone();
+        let prev_bg_exe = self.config.bg_service_exe.clone();
+
+        match save_config_file(&original, &content) {
+            Ok(next) => {
+                self.config = next.clone();
+                self.settings.sync_from_config(&next, window, cx);
+                self.sync_mask_opacity_target(Instant::now());
+                if next.game_directory != prev_game_dir
+                    || next.backups_directory != prev_backups_dir
+                {
+                    self.mod_lib.rescan(&next);
+                }
+                if next.bg_service_exe != prev_bg_exe {
+                    self.reconnect_background(cx);
+                }
+                AppLogger::global().info("已自动保存原始 INI 配置文件");
+                cx.notify();
+            }
+            Err(error) => {
+                AppLogger::global().error(format!("保存 INI 失败：{error:#}"));
+            }
         }
     }
 }
@@ -344,7 +715,11 @@ pub fn render_settings_view(
         .into_iter()
         .map(|(id, label, icon_path, target)| {
             let on_select = cx.listener(move |this, _: &(), window, cx| {
-                let switched = this.settings.section != target;
+                let prev = this.settings.section;
+                let switched = prev != target;
+                if switched {
+                    this.flush_settings_section(prev, window, cx);
+                }
                 this.settings.section = target;
                 if switched {
                     this.settings
@@ -389,8 +764,6 @@ pub fn render_settings_view(
         SettingsSection::Translation => render_translation_section(app, cx).into_any_element(),
         SettingsSection::Advanced => render_advanced_section(app, cx).into_any_element(),
     };
-
-    let notice = app.settings.notice.clone();
 
     div().flex().size_full().min_h_0().child(sidebar).child(
         div()
@@ -437,20 +810,6 @@ pub fn render_settings_view(
                             .flex()
                             .flex_col()
                             .gap(px(27.0))
-                            .when_some(notice, |col, msg| {
-                                col.child(
-                                    div()
-                                        .px(px(14.0))
-                                        .py(px(10.0))
-                                        .rounded(px(6.0))
-                                        .bg(theme::peach())
-                                        .border_1()
-                                        .border_color(theme::vermilion())
-                                        .text_size(px(12.0))
-                                        .text_color(theme::ink())
-                                        .child(msg),
-                                )
-                            })
                             .child(body),
                     ),
             ),
@@ -499,40 +858,9 @@ fn render_general_section(
                         cx,
                     );
                     this.mod_lib.rescan(&this.config);
-                    this.settings.notice = Some("已更新游戏安装目录并重新扫描模组库。".to_string());
                     cx.notify();
                 },
             );
-        }),
-    );
-
-    let save_game = secondary_text_button(
-        "set-save-game",
-        "保存",
-        cx.listener(|this, _, window, cx| {
-            let value = this
-                .settings
-                .game_dir_input
-                .read(cx)
-                .value()
-                .trim()
-                .replace('\\', "/");
-            if value.is_empty() {
-                this.settings.notice = Some("游戏安装目录不能为空。".to_string());
-                cx.notify();
-                return;
-            }
-            this.apply_config_patch(
-                AppConfigPatch {
-                    game_directory: Some(value),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            );
-            this.mod_lib.rescan(&this.config);
-            this.settings.notice = Some("已保存游戏安装目录。".to_string());
-            cx.notify();
         }),
     );
 
@@ -559,40 +887,9 @@ fn render_general_section(
                         cx,
                     );
                     this.mod_lib.rescan(&this.config);
-                    this.settings.notice = Some("已更新模组备份目录并重新扫描模组库。".to_string());
                     cx.notify();
                 },
             );
-        }),
-    );
-
-    let save_backups = secondary_text_button(
-        "set-save-backups",
-        "保存",
-        cx.listener(|this, _, window, cx| {
-            let value = this
-                .settings
-                .backups_dir_input
-                .read(cx)
-                .value()
-                .trim()
-                .replace('\\', "/");
-            if value.is_empty() {
-                this.settings.notice = Some("模组备份目录不能为空。".to_string());
-                cx.notify();
-                return;
-            }
-            this.apply_config_patch(
-                AppConfigPatch {
-                    backups_directory: Some(value),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            );
-            this.mod_lib.rescan(&this.config);
-            this.settings.notice = Some("已保存模组备份目录。".to_string());
-            cx.notify();
         }),
     );
 
@@ -620,45 +917,9 @@ fn render_general_section(
                         cx,
                     );
                     this.reconnect_background(cx);
-                    this.settings.notice = Some("已更新背景服务程序路径并启动连接。".to_string());
                     cx.notify();
                 },
             );
-        }),
-    );
-
-    let save_bg_exe = secondary_text_button(
-        "set-save-bg-exe",
-        "保存",
-        cx.listener(|this, _, window, cx| {
-            let value = this
-                .settings
-                .bg_service_exe_input
-                .read(cx)
-                .value()
-                .trim()
-                .replace('\\', "/");
-            if !value.is_empty() && !Path::new(&value).is_file() {
-                this.settings.notice = Some("指定的背景服务程序不存在，请检查路径。".to_string());
-                cx.notify();
-                return;
-            }
-            let cleared = value.is_empty();
-            this.apply_config_patch(
-                AppConfigPatch {
-                    bg_service_exe: Some(value),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            );
-            this.reconnect_background(cx);
-            this.settings.notice = Some(if cleared {
-                "已清空背景服务程序路径并停止背景连接。".to_string()
-            } else {
-                "已保存背景服务程序路径并启动连接。".to_string()
-            });
-            cx.notify();
         }),
     );
 
@@ -670,11 +931,10 @@ fn render_general_section(
             match clear_cache(&[CacheKind::Image, CacheKind::Translation, CacheKind::Runtime]) {
                 Ok(sizes) => {
                     this.settings.cache_sizes = sizes;
-                    this.settings.notice = Some("已清理应用缓存。".to_string());
                     AppLogger::global().info("已清理应用缓存");
                 }
                 Err(error) => {
-                    this.settings.notice = Some(format!("清理缓存失败：{error:#}"));
+                    AppLogger::global().error(format!("清理缓存失败：{error:#}"));
                 }
             }
             cx.notify();
@@ -734,8 +994,7 @@ fn render_general_section(
                     .gap(px(10.0))
                     .w_full()
                     .child(settings_input_wrap(&app.settings.game_dir_input))
-                    .child(browse_game)
-                    .child(save_game),
+                    .child(browse_game),
             ),
         ))
         .child(stagger_settings_item(
@@ -750,8 +1009,7 @@ fn render_general_section(
                     .gap(px(10.0))
                     .w_full()
                     .child(settings_input_wrap(&app.settings.backups_dir_input))
-                    .child(browse_backups)
-                    .child(save_backups),
+                    .child(browse_backups),
             ),
         ))
         .child(stagger_settings_item(
@@ -766,8 +1024,7 @@ fn render_general_section(
                     .gap(px(10.0))
                     .w_full()
                     .child(settings_input_wrap(&app.settings.bg_service_exe_input))
-                    .child(browse_bg_exe)
-                    .child(save_bg_exe),
+                    .child(browse_bg_exe),
             ),
         ))
         .child(stagger_settings_item(
@@ -829,30 +1086,6 @@ fn render_workbench_section(
     app: &ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
-    let save_aes = secondary_text_button(
-        "set-save-aes",
-        "保存",
-        cx.listener(|this, _, window, cx| {
-            let aes = this
-                .settings
-                .aes_key_input
-                .read(cx)
-                .value()
-                .trim()
-                .to_string();
-            this.apply_config_patch(
-                AppConfigPatch {
-                    workbench_aes_key: Some(aes),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            );
-            this.settings.notice = Some("已保存 AES 密钥。".to_string());
-            cx.notify();
-        }),
-    );
-
     let browse_mapping = secondary_icon_button(
         "set-browse-mapping",
         "icons/folder-open.svg",
@@ -876,7 +1109,6 @@ fn render_workbench_section(
                         window,
                         cx,
                     );
-                    this.settings.notice = Some("已更新属性映射文件路径。".to_string());
                     cx.notify();
                 },
             );
@@ -893,13 +1125,7 @@ fn render_workbench_section(
             settings_field_row(
                 "AES 密钥",
                 "用于读取游戏的加密容器。",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .w_full()
-                    .child(settings_input_wrap(&app.settings.aes_key_input))
-                    .child(save_aes),
+                settings_input_wrap(&app.settings.aes_key_input),
             ),
         ))
         .child(stagger_settings_item(
@@ -926,29 +1152,6 @@ fn render_preferences_section(
     let auto_pack = app.config.auto_use_last_packaging_path;
     let restore_cat = app.config.restore_last_category;
     let auto_install_gb = app.config.gamebanana_install_after_download;
-
-    let save_exempt = secondary_text_button(
-        "set-save-exempt",
-        "保存",
-        cx.listener(|this, _, window, cx| {
-            let raw = this.settings.exempt_groups_input.read(cx).value();
-            let groups: Vec<String> = raw
-                .split([',', '，'])
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
-            this.apply_config_patch(
-                AppConfigPatch {
-                    exclusive_install_exempt_groups: Some(groups),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            );
-            this.settings.notice = Some("已更新独占安装豁免分组。".to_string());
-            cx.notify();
-        }),
-    );
 
     let pack_t = app.settings.toggle_thumb_t(
         "set-toggle-pack",
@@ -1066,13 +1269,7 @@ fn render_preferences_section(
             settings_field_row(
                 "独占安装豁免分组",
                 "逗号分隔的二级分组名，列表中的分组允许同时安装多个模组。",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .w_full()
-                    .child(settings_input_wrap(&app.settings.exempt_groups_input))
-                    .child(save_exempt),
+                settings_input_wrap(&app.settings.exempt_groups_input),
             ),
         ))
 }
@@ -1091,40 +1288,6 @@ fn render_translation_section(
             .to_string()
     };
 
-    let save_btn = primary_text_button(
-        "set-youdao-save",
-        "保存凭据",
-        cx.listener(|this, _, window, cx| {
-            let app_id = this
-                .settings
-                .youdao_id_input
-                .read(cx)
-                .value()
-                .trim()
-                .to_string();
-            let app_secret = this
-                .settings
-                .youdao_secret_input
-                .read(cx)
-                .value()
-                .trim()
-                .to_string();
-            match save_credentials(&app_id, &app_secret) {
-                Ok(status) => {
-                    this.settings.youdao_status = status;
-                    this.settings
-                        .youdao_secret_input
-                        .update(cx, |s, cx| s.set_value(String::new(), window, cx));
-                    this.settings.notice = Some("已加密保存有道翻译凭据。".to_string());
-                }
-                Err(error) => {
-                    this.settings.notice = Some(format!("保存有道凭据失败：{error:#}"));
-                }
-            }
-            cx.notify();
-        }),
-    );
-
     let clear_btn = secondary_text_button(
         "set-youdao-clear",
         "清除凭据",
@@ -1132,16 +1295,11 @@ fn render_translation_section(
             match clear_credentials() {
                 Ok(status) => {
                     this.settings.youdao_status = status;
-                    this.settings
-                        .youdao_id_input
-                        .update(cx, |s, cx| s.set_value(String::new(), window, cx));
-                    this.settings
-                        .youdao_secret_input
-                        .update(cx, |s, cx| s.set_value(String::new(), window, cx));
-                    this.settings.notice = Some("已清除有道翻译凭据。".to_string());
+                    set_input_if_changed(&this.settings.youdao_id_input, "", window, cx);
+                    set_input_if_changed(&this.settings.youdao_secret_input, "", window, cx);
                 }
                 Err(error) => {
-                    this.settings.notice = Some(format!("清除有道凭据失败：{error:#}"));
+                    AppLogger::global().error(format!("清除有道凭据失败：{error:#}"));
                 }
             }
             cx.notify();
@@ -1181,12 +1339,7 @@ fn render_translation_section(
         .child(stagger_settings_item(
             app,
             3,
-            div()
-                .flex()
-                .justify_end()
-                .gap(px(10.0))
-                .child(clear_btn)
-                .child(save_btn),
+            div().flex().justify_end().gap(px(10.0)).child(clear_btn),
         ))
 }
 
@@ -1202,30 +1355,6 @@ fn render_advanced_section(
         "重新读取",
         cx.listener(|this, _, window, cx| {
             this.settings.reload_ini_text(window, cx);
-            this.settings.notice = Some("已重新读取磁盘 INI 文件。".to_string());
-            cx.notify();
-        }),
-    );
-
-    let save_ini = primary_text_button(
-        "set-ini-save",
-        "保存配置文件",
-        cx.listener(|this, _, window, cx| {
-            let content = this.settings.ini_editor.read(cx).value().to_string();
-            let original = this.settings.ini_original.clone();
-            match save_config_file(&original, &content) {
-                Ok(next) => {
-                    this.config = next.clone();
-                    this.settings.sync_from_config(&next, window, cx);
-                    this.mod_lib.rescan(&next);
-                    this.reconnect_background(cx);
-                    this.settings.notice = Some("配置文件已保存并生效。".to_string());
-                    AppLogger::global().info("已保存原始 INI 配置文件");
-                }
-                Err(error) => {
-                    this.settings.notice = Some(format!("保存 INI 失败：{error:#}"));
-                }
-            }
             cx.notify();
         }),
     );
@@ -1251,6 +1380,7 @@ fn render_advanced_section(
                 fps_enabled,
                 fps_t,
                 cx.listener(move |this, _, window, cx| {
+                    this.commit_ini_file(window, cx);
                     let next = !fps_enabled;
                     this.settings.animate_toggle(
                         "set-toggle-fps",
@@ -1258,13 +1388,14 @@ fn render_advanced_section(
                         Instant::now(),
                         this.reduced_motion,
                     );
-                    if let Ok(cfg) = update_config(AppConfigPatch {
-                        fps_counter_enabled: Some(next),
-                        ..Default::default()
-                    }) {
-                        this.config = cfg;
-                    }
-                    let _ = window;
+                    this.apply_config_patch(
+                        AppConfigPatch {
+                            fps_counter_enabled: Some(next),
+                            ..Default::default()
+                        },
+                        window,
+                        cx,
+                    );
                     cx.notify();
                 }),
             ),
@@ -1302,14 +1433,7 @@ fn render_advanced_section(
                                         .child(config_path),
                                 ),
                         )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(10.0))
-                                .child(reload_ini)
-                                .child(save_ini),
-                        ),
+                        .child(reload_ini),
                 )
                 .child(
                     div()
@@ -1530,35 +1654,6 @@ where
         .text_size(px(14.0))
         .font_semibold()
         .text_color(theme::ink())
-        .on_click(on_click)
-        .child(label)
-}
-
-fn primary_text_button<F>(
-    id: &'static str,
-    label: &'static str,
-    on_click: F,
-) -> impl IntoElement + use<F>
-where
-    F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
-{
-    div()
-        .id(id)
-        .h(px(36.0))
-        .px(px(16.0))
-        .rounded(px(6.0))
-        .bg(theme::vermilion())
-        .border_1()
-        .border_color(theme::vermilion())
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::vermilion_hover()))
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .text_size(px(14.0))
-        .font_semibold()
-        .text_color(theme::cream())
         .on_click(on_click)
         .child(label)
 }

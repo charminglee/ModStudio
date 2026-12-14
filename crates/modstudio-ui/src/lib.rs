@@ -307,6 +307,17 @@ impl ModStudioApp {
             }
         }));
 
+        let weak_app = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            let _ = weak_app.update(cx, |this, cx| {
+                if this.active_page == AppPage::Settings {
+                    this.flush_current_settings_section(window, cx);
+                }
+                save_window_state(this.last_window_state);
+            });
+            true
+        });
+
         // 订阅各页面实时搜索框内容变化，消除此前对 33ms 轮询的隐式依赖（光标闪烁不触发重绘）。
         subscriptions.push(cx.subscribe(
             &mod_lib.search_input,
@@ -874,9 +885,7 @@ impl ModStudioApp {
                 self.sync_mask_opacity_target(Instant::now());
             }
             Err(error) => {
-                let message = format!("更新配置失败：{error:#}");
-                self.settings.notice = Some(message.clone());
-                AppLogger::global().error(message);
+                AppLogger::global().error(format!("更新配置失败：{error:#}"));
             }
         }
     }
@@ -1029,6 +1038,9 @@ impl ModStudioApp {
     fn switch_page(&mut self, page: AppPage, window: &mut Window, cx: &mut Context<Self>) {
         if self.active_page == page {
             return;
+        }
+        if self.active_page == AppPage::Settings {
+            self.flush_current_settings_section(window, cx);
         }
         let now = Instant::now();
         self.active_page = page;
@@ -1708,7 +1720,10 @@ impl Render for ModStudioApp {
                     "custom/win-close.svg",
                     "关闭",
                     true,
-                    cx.listener(|this, _, window, _| {
+                    cx.listener(|this, _, window, cx| {
+                        if this.active_page == AppPage::Settings {
+                            this.flush_current_settings_section(window, cx);
+                        }
                         save_window_state(this.last_window_state);
                         window.remove_window();
                     }),
