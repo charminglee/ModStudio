@@ -22,13 +22,16 @@ dirs = "7.0"
 gpui-kit = { version = "0.13.0", features = ["tree-sitter"] }
 gpui-webview = "0.13.0"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+rfd = "0.18"
 serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 smallvec = "1.16"
 smart-background-protocol = { path = "../SmartBackground/crates/smart-background-protocol", features = ["tokio-io"] }
 tokio = { version = "1.54", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 wgpu = "31.0"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 wry = "0.57.3"
 
 [package]
@@ -39,7 +42,9 @@ license.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
+modstudio-core = { path = "crates/modstudio-core" }
 modstudio-ui = { path = "crates/modstudio-ui" }
 tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+windows = { workspace = true }
