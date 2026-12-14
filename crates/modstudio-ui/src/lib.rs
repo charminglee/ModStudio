@@ -1092,11 +1092,18 @@ impl ModStudioApp {
             .detach();
     }
 
-    fn open_current_background_file(&self) {
-        let Some(path) = self.bg_layer.current_path() else {
+    fn open_current_background_file(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.bg_layer.current_path().cloned() else {
+            self.show_toast(false, "当前没有可打开的背景图。", cx);
             return;
         };
-        spawn_explorer_detached(format!("/select,{}", path.display()));
+        if !path.is_file() {
+            let msg = format!("当前背景图文件不存在：{}", path.display());
+            AppLogger::global().warning(msg.clone());
+            self.show_toast(false, msg, cx);
+            return;
+        }
+        open_path_detached(path);
     }
 
     fn handle_key_down(
@@ -1111,7 +1118,7 @@ impl ModStudioApp {
                 self.set_chrome_hidden(!self.chrome_hidden, cx);
             }
             "f10" => {
-                self.open_current_background_file();
+                self.open_current_background_file(cx);
             }
             "f11" => {
                 window.toggle_fullscreen();
@@ -1656,8 +1663,8 @@ impl Render for ModStudioApp {
                     "custom/win-image.svg",
                     "打开当前背景图文件（F10）",
                     false,
-                    cx.listener(|this, _, _, _| {
-                        this.open_current_background_file();
+                    cx.listener(|this, _, _, cx| {
+                        this.open_current_background_file(cx);
                     }),
                 ))
                 .child(window_control_btn(
@@ -2158,6 +2165,87 @@ pub fn run_app(runtime: tokio::runtime::Handle) {
         });
 }
 
+/// 将本地路径规范化为 Windows Shell 可识别的标准反斜杠路径（移除 `\\?\` 前缀并统一 `/`）。
+fn normalize_windows_shell_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let mut normalized = raw.replace('/', "\\");
+    if let Some(unc) = normalized.strip_prefix(r"\\?\UNC\") {
+        normalized = format!(r"\\{unc}");
+    } else if let Some(rest) = normalized.strip_prefix(r"\\?\") {
+        normalized = rest.to_string();
+    }
+
+    let is_unc = normalized.starts_with(r"\\");
+    let body = if is_unc {
+        normalized.trim_start_matches('\\')
+    } else {
+        normalized.as_str()
+    };
+    let mut collapsed = String::with_capacity(normalized.len());
+    if is_unc {
+        collapsed.push_str(r"\\");
+    }
+    let mut prev_sep = false;
+    for ch in body.chars() {
+        if ch == '\\' {
+            if !prev_sep {
+                collapsed.push('\\');
+                prev_sep = true;
+            }
+        } else {
+            collapsed.push(ch);
+            prev_sep = false;
+        }
+    }
+    collapsed
+}
+
+/// 在独立后台线程通过 Win32 `ShellExecuteW` 以系统默认关联程序打开本地文件或目录，
+/// 避免在 GPUI `AppCell` 借用期阻塞或重入消息循环，同时避免 `explorer.exe` 因正斜杠／空格回退到「文档」目录。
+pub(crate) fn open_path_detached(path: std::path::PathBuf) {
+    let _ = std::thread::Builder::new()
+        .name("modstudio-shell-open".to_string())
+        .spawn(move || {
+            use windows::Win32::System::Com::{
+                COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+            };
+            use windows::Win32::UI::Shell::ShellExecuteW;
+            use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+            use windows::core::{PCWSTR, w};
+
+            let abs = std::path::absolute(&path).unwrap_or(path);
+            let normalized = normalize_windows_shell_path(&abs);
+            let wide: Vec<u16> = normalized
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+
+            unsafe {
+                let com_ok =
+                    CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
+
+                let result = ShellExecuteW(
+                    None,
+                    w!("open"),
+                    PCWSTR(wide.as_ptr()),
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                    SW_SHOWNORMAL,
+                );
+                let code = result.0 as isize;
+                if code <= 32 {
+                    AppLogger::global().error(format!(
+                        "调用系统默认程序打开路径失败（ShellExecuteW 返回码 {code}）：{normalized}"
+                    ));
+                }
+
+                if com_ok {
+                    CoUninitialize();
+                }
+            }
+        });
+}
+
 /// 在独立后台线程启动 `explorer.exe`，避免 `CreateProcessW` 在 GPUI `AppCell` 借用期或 WebView 回调内阻塞／重入消息循环。
 pub(crate) fn spawn_explorer_detached(arg: impl Into<std::ffi::OsString>) {
     let arg = arg.into();
@@ -2166,4 +2254,31 @@ pub(crate) fn spawn_explorer_detached(arg: impl Into<std::ffi::OsString>) {
         .spawn(move || {
             let _ = Command::new("explorer.exe").arg(arg).spawn();
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::normalize_windows_shell_path;
+
+    #[test]
+    fn normalize_windows_shell_path_handles_slashes_and_verbatim_prefixes() {
+        assert_eq!(
+            normalize_windows_shell_path(Path::new(r"D:/pictures/真人\01\sample image.jpg")),
+            r"D:\pictures\真人\01\sample image.jpg"
+        );
+        assert_eq!(
+            normalize_windows_shell_path(Path::new(r"\\?\D:\pictures//wallpapers\\bg.png")),
+            r"D:\pictures\wallpapers\bg.png"
+        );
+        assert_eq!(
+            normalize_windows_shell_path(Path::new(r"\\?\UNC\fileserver\share/sub\\img.png")),
+            r"\\fileserver\share\sub\img.png"
+        );
+        assert_eq!(
+            normalize_windows_shell_path(Path::new(r"\\fileserver\share/sub//img.png")),
+            r"\\fileserver\share\sub\img.png"
+        );
+    }
 }
