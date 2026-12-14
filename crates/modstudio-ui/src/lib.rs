@@ -5,11 +5,11 @@ extern crate gpui_kit as gpui;
 pub mod avatar_cache;
 pub mod background;
 pub mod hosted_webview;
+pub mod mod_actions;
 pub mod theme;
 pub mod views;
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -35,13 +35,15 @@ use modstudio_core::window_state::{
 use modstudio_render::{SpineOffscreenRenderer, SpineVertex};
 use smallvec::smallvec;
 use smart_background_protocol::ViewportSize;
-use tracing::{info, warn};
+use tracing::warn;
 
 use crate::avatar_cache::AvatarCache;
 use crate::background::BackgroundLayerState;
 use crate::hosted_webview::HostedWebView;
+use crate::mod_actions::{ActionBanner, BusyActivity};
 use crate::views::logs::{LogViewState, render_logs_view};
 use crate::views::mod_library::{ModLibraryState, render_mod_library_view, swap_category_order};
+use crate::views::modals::{ModalState, render_active_modal};
 use crate::views::settings::{SettingsViewState, render_settings_view};
 
 /// 供 Win32 单实例锁唤醒定位使用的主窗口标题。
@@ -69,15 +71,18 @@ struct SpinePreviewState {
     error: Option<String>,
 }
 
-/// ModStudio Phase 1 应用根视图。
+/// ModStudio 应用根视图。
 pub struct ModStudioApp {
     focus_handle: FocusHandle,
-    runtime: tokio::runtime::Handle,
+    pub(crate) runtime: tokio::runtime::Handle,
     pub(crate) config: AppConfigData,
     pub(crate) avatars: AvatarCache,
     pub(crate) mod_lib: ModLibraryState,
     pub(crate) log_state: LogViewState,
     pub(crate) settings: SettingsViewState,
+    pub(crate) modal: ModalState,
+    pub(crate) busy_activity: Option<BusyActivity>,
+    pub(crate) action_banner: Option<ActionBanner>,
     active_page: AppPage,
     workbench_tab: WorkbenchSubTab,
     chrome_hidden: bool,
@@ -85,14 +90,13 @@ pub struct ModStudioApp {
     bg_connected: bool,
     bg_image_count: usize,
     bg_epoch: u64,
-    bg_suspended: bool,
-    bg_handle: Option<BackgroundClientHandle>,
+    pub(crate) bg_suspended: bool,
+    pub(crate) bg_handle: Option<BackgroundClientHandle>,
     bg_layer: BackgroundLayerState,
     fade_task: Option<Task<()>>,
     resize_debounce_task: Option<Task<()>>,
     last_window_state: SavedWindowState,
     last_viewport: (u32, u32),
-    dropped_files: Vec<PathBuf>,
     ayakamods_webview: Option<HostedWebView>,
     model_webview: Option<HostedWebView>,
     webview_error: Option<String>,
@@ -126,6 +130,7 @@ impl ModStudioApp {
         let mod_lib = ModLibraryState::new(&config, window, cx);
         let log_state = LogViewState::new();
         let settings = SettingsViewState::new(&config, window, cx);
+        let modal = ModalState::new(window, cx);
         let spine_state = render_initial_spine_preview();
         let fps_force_env = std::env::var("NTEMM_FPS")
             .ok()
@@ -165,6 +170,9 @@ impl ModStudioApp {
             mod_lib,
             log_state,
             settings,
+            modal,
+            busy_activity: None,
+            action_banner: None,
             active_page: AppPage::Mods,
             workbench_tab: WorkbenchSubTab::ModelViewer,
             chrome_hidden: false,
@@ -179,7 +187,6 @@ impl ModStudioApp {
             resize_debounce_task: None,
             last_window_state: initial_window_state,
             last_viewport: (init_w, init_h),
-            dropped_files: Vec::new(),
             ayakamods_webview: None,
             model_webview: None,
             webview_error: None,
@@ -390,9 +397,12 @@ impl ModStudioApp {
         }
     }
 
-    fn sync_webview_airspace(&self, cx: &mut Context<Self>) {
-        let show_ayaka = !self.chrome_hidden && self.active_page == AppPage::Community;
+    pub(crate) fn sync_webview_airspace(&self, cx: &mut Context<Self>) {
+        let modal_open = self.modal.active.is_some();
+        let show_ayaka =
+            !self.chrome_hidden && !modal_open && self.active_page == AppPage::Community;
         let show_model = !self.chrome_hidden
+            && !modal_open
             && self.active_page == AppPage::Workbench
             && self.workbench_tab == WorkbenchSubTab::ModelViewer;
 
@@ -448,7 +458,12 @@ impl ModStudioApp {
                 }
                 cx.notify();
             }
-            "down" => {
+            "escape" if self.modal.active.is_some() => {
+                self.modal.close();
+                self.sync_webview_airspace(cx);
+                cx.notify();
+            }
+            "down" if self.modal.active.is_none() => {
                 if let Some(handle) = &self.bg_handle {
                     handle.next_background();
                 }
@@ -814,6 +829,54 @@ impl Render for ModStudioApp {
         let mask_opacity = (self.config.background_mask_opacity as f32 / 100.0).clamp(0.0, 1.0);
 
         let title_bar = self.render_title_bar(window, fps, cx);
+        let active_modal = render_active_modal(self, cx);
+        let busy_bar = self.busy_activity.clone().map(|act| {
+            let pct_label = act.percent.map(|p| format!("（{p}%）")).unwrap_or_default();
+            div()
+                .px_4()
+                .py_1()
+                .bg(theme::warning_soft())
+                .border_b_1()
+                .border_color(theme::rule())
+                .text_xs()
+                .text_color(theme::warning())
+                .child(format!("{}{pct_label}", act.message))
+        });
+        let result_banner = self.action_banner.clone().map(|banner| {
+            let close_banner = Button::new("banner-close")
+                .secondary()
+                .xsmall()
+                .label("关闭")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.action_banner = None;
+                    cx.notify();
+                }));
+            div()
+                .px_4()
+                .py_1()
+                .bg(if banner.success {
+                    theme::success_soft()
+                } else {
+                    theme::peach()
+                })
+                .border_b_1()
+                .border_color(theme::rule())
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(if banner.success {
+                            theme::success()
+                        } else {
+                            theme::vermilion()
+                        })
+                        .child(banner.message),
+                )
+                .child(close_banner)
+        });
         let content_area = match self.active_page {
             AppPage::Mods => render_mod_library_view(self, cx).into_any_element(),
             AppPage::Community => self.render_community_view(cx).into_any_element(),
@@ -829,14 +892,8 @@ impl Render for ModStudioApp {
             .text_color(theme::ink())
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                this.dropped_files = paths.paths().to_vec();
-                let count = this.dropped_files.len();
-                AppLogger::global().info(format!(
-                    "收到外部拖放文件 {count} 个（Phase 2 将自动进入导入流程）"
-                ));
-                info!("收到外部拖放文件 {count} 个");
-                cx.notify();
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                this.enqueue_imports(paths.paths().to_vec(), window, cx);
             }))
             // 底层：策略 A 双槽 900ms 交叉淡化背景图与可选 F12 调试线框。
             .child(bg_element)
@@ -877,9 +934,12 @@ impl Render for ModStudioApp {
                         .flex_col()
                         .size_full()
                         .child(title_bar)
+                        .when_some(busy_bar, |shell, bar| shell.child(bar))
+                        .when_some(result_banner, |shell, bar| shell.child(bar))
                         .child(div().flex_1().min_h_0().w_full().child(content_area)),
                 )
             })
+            .when_some(active_modal, |root, modal_el| root.child(modal_el))
     }
 }
 

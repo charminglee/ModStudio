@@ -1,4 +1,4 @@
-//! 模组库三栏只读主视图：角色分类侧栏（头像／排序／计数）＋ 分组筛选列表 ＋ 可关闭详情与折叠文件树。
+//! 模组库三栏主视图（Phase 2 全写操作）：分类侧栏 ＋ 批量／筛选／导入打包工具栏 ＋ 交互卡片 ＋ 全功能详情与文件树。
 
 use std::collections::HashSet;
 
@@ -18,8 +18,9 @@ use modstudio_mods::logic::{
     normalize_categories, ordered_categories,
 };
 use modstudio_mods::scanner::scan_mod_library;
-use modstudio_mods::{ModFileEntry, ModInfo};
+use modstudio_mods::{BatchModAction, ModFileEntry, ModInfo};
 
+use crate::views::modals::ActiveModal;
 use crate::{ModStudioApp, theme};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +38,8 @@ pub struct ModLibraryState {
     pub selected_mod_name: Option<String>,
     pub detail_open: bool,
     pub expanded_dirs: HashSet<String>,
+    pub batch_mode: bool,
+    pub selected_batch: HashSet<String>,
     pub mods: Vec<ModInfo>,
     pub backups_unavailable: bool,
 }
@@ -62,6 +65,8 @@ impl ModLibraryState {
             selected_mod_name: None,
             detail_open: false,
             expanded_dirs: HashSet::new(),
+            batch_mode: false,
+            selected_batch: HashSet::new(),
             mods: Vec::new(),
             backups_unavailable: false,
         };
@@ -77,8 +82,11 @@ impl ModLibraryState {
                 let count = list.len();
                 self.mods = list;
                 self.backups_unavailable = false;
+                let existing: HashSet<&str> = self.mods.iter().map(|m| m.name.as_str()).collect();
+                self.selected_batch
+                    .retain(|name| existing.contains(name.as_str()));
                 if let Some(selected) = &self.selected_mod_name
-                    && !self.mods.iter().any(|m| &m.name == selected)
+                    && !existing.contains(selected.as_str())
                 {
                     self.selected_mod_name = None;
                     self.detail_open = false;
@@ -90,6 +98,7 @@ impl ModLibraryState {
             }
             None => {
                 self.mods.clear();
+                self.selected_batch.clear();
                 self.backups_unavailable = true;
                 self.selected_mod_name = None;
                 self.detail_open = false;
@@ -137,7 +146,6 @@ fn render_sidebar(
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
     let selected = app.mod_lib.selected_category.clone();
-
     let all_count = *counts.get(ALL_CATEGORY).unwrap_or(&0);
     let other_count = *counts.get(OTHER_CATEGORY).unwrap_or(&0);
 
@@ -355,6 +363,8 @@ fn render_mod_list(
         .to_lowercase();
     let status_filter = app.mod_lib.status_filter;
     let selected_mod = app.mod_lib.selected_mod_name.clone();
+    let batch_mode = app.mod_lib.batch_mode;
+    let busy = app.busy_activity.is_some();
 
     let by_cat = filter_by_category(
         &app.mod_lib.mods,
@@ -371,6 +381,7 @@ fn render_mod_list(
         })
         .filter(|m| query.is_empty() || m.name.to_lowercase().contains(&query))
         .collect();
+    let filtered_names: Vec<String> = filtered.iter().map(|m| m.name.clone()).collect();
     let groups = group_by_secondary_name(&filtered, normalized_categories);
 
     let filter_btn = |id: &'static str,
@@ -399,6 +410,59 @@ fn render_mod_list(
     );
     let f_invalid = filter_btn("mod-filter-invalid", "已失效", StatusFilter::Invalid, cx);
 
+    let import_btn = Button::new("mod-import-archive")
+        .secondary()
+        .xsmall()
+        .label("导入")
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.pick_and_enqueue_archives(window, cx);
+        }));
+    let pack_btn = Button::new("mod-package-import")
+        .secondary()
+        .xsmall()
+        .label("打包")
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.pick_and_open_package_import(window, cx);
+        }));
+    let install_all_btn = Button::new("mod-install-all")
+        .secondary()
+        .xsmall()
+        .label("全装")
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.start_install_or_uninstall_all(true, cx);
+        }));
+    let uninstall_all_btn = Button::new("mod-uninstall-all")
+        .secondary()
+        .xsmall()
+        .label("全卸")
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.start_install_or_uninstall_all(false, cx);
+        }));
+    let batch_toggle = {
+        let b = Button::new("mod-batch-toggle")
+            .xsmall()
+            .label(if batch_mode { "退出多选" } else { "多选" });
+        let b = if batch_mode {
+            b.primary()
+        } else {
+            b.secondary()
+        };
+        b.on_click(cx.listener(|this, _, _, cx| {
+            this.mod_lib.batch_mode = !this.mod_lib.batch_mode;
+            if !this.mod_lib.batch_mode {
+                this.mod_lib.selected_batch.clear();
+            }
+            cx.notify();
+        }))
+    };
+    let launch_btn = Button::new("mod-launch-game")
+        .primary()
+        .xsmall()
+        .label("启动游戏")
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.launch_game(window, cx);
+        }));
+
     let has_query = !query.is_empty();
     let clear_search = Button::new("mod-search-clear")
         .secondary()
@@ -410,7 +474,6 @@ fn render_mod_list(
                 .update(cx, |input, cx| input.set_value("", window, cx));
             cx.notify();
         }));
-
     let rescan_btn = Button::new("mod-rescan")
         .secondary()
         .xsmall()
@@ -419,6 +482,104 @@ fn render_mod_list(
             this.mod_lib.rescan(&this.config);
             cx.notify();
         }));
+
+    // 批量操作条（仅多选模式显示）
+    let batch_bar = batch_mode.then(|| {
+        let selected_count = app.mod_lib.selected_batch.len();
+        let selected_list: Vec<String> = app.mod_lib.selected_batch.iter().cloned().collect();
+        let all_visible = filtered_names.clone();
+
+        let sel_all = Button::new("batch-sel-all")
+            .secondary()
+            .xsmall()
+            .label("全选当前")
+            .on_click(cx.listener(move |this, _, _, cx| {
+                for name in &all_visible {
+                    this.mod_lib.selected_batch.insert(name.clone());
+                }
+                cx.notify();
+            }));
+        let sel_clear = Button::new("batch-sel-clear")
+            .secondary()
+            .xsmall()
+            .label("取消全选")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.mod_lib.selected_batch.clear();
+                cx.notify();
+            }));
+
+        let make_batch = |id: &'static str,
+                          label: &'static str,
+                          action: BatchModAction,
+                          cx: &mut Context<ModStudioApp>| {
+            let names = selected_list.clone();
+            Button::new(id)
+                .secondary()
+                .xsmall()
+                .label(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.start_batch_action(action, names.clone(), cx);
+                }))
+        };
+        let b_inst = make_batch("batch-inst", "安装", BatchModAction::Install, cx);
+        let b_uninst = make_batch("batch-uninst", "卸载", BatchModAction::Uninstall, cx);
+        let b_reinst = make_batch("batch-reinst", "重装", BatchModAction::Reinstall, cx);
+        let b_inv = make_batch("batch-inv", "标失效", BatchModAction::MarkInvalid, cx);
+        let b_uninv = make_batch("batch-uninv", "取消失效", BatchModAction::UnmarkInvalid, cx);
+        let del_names = selected_list.clone();
+        let b_del = Button::new("batch-del")
+            .primary()
+            .xsmall()
+            .label("删除")
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if del_names.is_empty() {
+                    return;
+                }
+                this.modal.active = Some(ActiveModal::ConfirmBatchDelete {
+                    mod_names: del_names.clone(),
+                });
+                this.sync_webview_airspace(cx);
+                cx.notify();
+            }));
+
+        div()
+            .px_4()
+            .py_2()
+            .bg(theme::peach())
+            .border_b_1()
+            .border_color(theme::rule())
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .child(format!("已选 {selected_count} 项")),
+                    )
+                    .child(sel_all)
+                    .child(sel_clear),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(b_inst)
+                    .child(b_uninst)
+                    .child(b_reinst)
+                    .child(b_inv)
+                    .child(b_uninv)
+                    .child(b_del),
+            )
+    });
 
     let mut content = div()
         .id("mod-list-scroll")
@@ -467,7 +628,9 @@ fn render_mod_list(
                 .border_color(theme::rule())
                 .text_xs()
                 .text_color(theme::muted_ink())
-                .child("当前分类或筛选条件下没有匹配的模组。"),
+                .child(
+                    "当前分类或筛选条件下没有匹配的模组（可将压缩包或文件夹直接拖入窗口导入）。",
+                ),
         );
     } else {
         for (g_idx, group) in groups.into_iter().enumerate() {
@@ -482,8 +645,12 @@ fn render_mod_list(
             );
 
             for (m_idx, item) in group.mods.into_iter().enumerate() {
+                let card_idx = g_idx * 10_000 + m_idx;
                 let is_selected = selected_mod.as_deref() == Some(item.name.as_str());
-                let name_for_click = item.name.clone();
+                let is_checked = app.mod_lib.selected_batch.contains(&item.name);
+                let name_for_card = item.name.clone();
+                let name_for_action = item.name.clone();
+                let installed = item.installed;
                 let is_bundle = item.sub_mods.as_ref().is_some_and(|s| s.len() >= 2);
                 let size_text = format_bytes(item.size_bytes);
 
@@ -536,54 +703,116 @@ fn render_mod_list(
                     );
                 }
 
-                section =
-                    section.child(
-                        div()
-                            .id(("mod-card", g_idx * 10_000 + m_idx))
-                            .px_3()
-                            .py_2()
-                            .rounded(px(6.0))
-                            .cursor_pointer()
-                            .bg(if is_selected {
-                                theme::peach()
+                if !batch_mode {
+                    let quick_btn = {
+                        let b = Button::new(("mod-quick-act", card_idx))
+                            .xsmall()
+                            .label(if installed { "卸载" } else { "安装" });
+                        let b = if installed {
+                            b.secondary()
+                        } else {
+                            b.primary()
+                        };
+                        b.on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            if busy {
+                                return;
+                            }
+                            if installed {
+                                this.start_uninstall_mod(name_for_action.clone(), cx);
                             } else {
-                                theme::surface_cream()
-                            })
+                                this.start_install_mod(name_for_action.clone(), cx);
+                            }
+                        }))
+                    };
+                    badges = badges.child(quick_btn);
+                }
+
+                let mut left = div().flex().items_center().gap_2().min_w_0().flex_1();
+                if batch_mode {
+                    left = left.child(
+                        div()
+                            .w(px(18.0))
+                            .h(px(18.0))
+                            .rounded(px(4.0))
+                            .flex_shrink_0()
                             .border_1()
-                            .border_color(if is_selected {
+                            .border_color(if is_checked {
                                 theme::vermilion()
                             } else {
-                                theme::card_border()
+                                theme::rule()
                             })
+                            .bg(if is_checked {
+                                theme::vermilion()
+                            } else {
+                                theme::paper()
+                            })
+                            .text_color(theme::paper())
+                            .text_xs()
                             .flex()
                             .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.mod_lib.selected_mod_name = Some(name_for_click.clone());
+                            .justify_center()
+                            .child(if is_checked { "✓" } else { "" }),
+                    );
+                }
+                left = left.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .flex_1()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .truncate()
+                                .child(item.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme::muted_ink())
+                                .child(format!("{size_text} ｜ 顶层 {} 项", item.files.len())),
+                        ),
+                );
+
+                section = section.child(
+                    div()
+                        .id(("mod-card", card_idx))
+                        .px_3()
+                        .py_2()
+                        .rounded(px(6.0))
+                        .cursor_pointer()
+                        .bg(if is_selected || (batch_mode && is_checked) {
+                            theme::peach()
+                        } else {
+                            theme::surface_cream()
+                        })
+                        .border_1()
+                        .border_color(if is_selected || (batch_mode && is_checked) {
+                            theme::vermilion()
+                        } else {
+                            theme::card_border()
+                        })
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.mod_lib.batch_mode {
+                                if !this.mod_lib.selected_batch.remove(&name_for_card) {
+                                    this.mod_lib.selected_batch.insert(name_for_card.clone());
+                                }
+                            } else {
+                                this.mod_lib.selected_mod_name = Some(name_for_card.clone());
                                 this.mod_lib.detail_open = true;
                                 this.mod_lib.expanded_dirs.clear();
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_semibold()
-                                            .truncate()
-                                            .child(item.name.clone()),
-                                    )
-                                    .child(div().text_xs().text_color(theme::muted_ink()).child(
-                                        format!("{size_text} ｜ 顶层 {} 项", item.files.len()),
-                                    )),
-                            )
-                            .child(badges),
-                    );
+                            }
+                            cx.notify();
+                        }))
+                        .child(left)
+                        .child(badges),
+                );
             }
             content = content.child(section);
         }
@@ -594,14 +823,14 @@ fn render_mod_list(
         .items_center()
         .gap_2()
         .flex_1()
-        .min_w(px(180.0))
-        .max_w(px(320.0))
+        .min_w(px(160.0))
+        .max_w(px(280.0))
         .child(div().flex_1().child(Input::new(&app.mod_lib.search_input)));
     if has_query {
         search_bar = search_bar.child(clear_search);
     }
 
-    div()
+    let mut root = div()
         .flex_1()
         .min_w_0()
         .h_full()
@@ -616,30 +845,53 @@ fn render_mod_list(
                 .border_color(theme::rule())
                 .bg(theme::surface_cream())
                 .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
+                .flex_col()
                 .gap_2()
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
-                        .gap_1()
-                        .child(f_all)
-                        .child(f_inst)
-                        .child(f_uninst)
-                        .child(f_invalid),
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(f_all)
+                                .child(f_inst)
+                                .child(f_uninst)
+                                .child(f_invalid),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(import_btn)
+                                .child(pack_btn)
+                                .child(install_all_btn)
+                                .child(uninstall_all_btn)
+                                .child(batch_toggle)
+                                .child(launch_btn),
+                        ),
                 )
                 .child(
                     div()
                         .flex()
                         .items_center()
+                        .justify_between()
                         .gap_2()
                         .child(search_bar)
                         .child(rescan_btn),
                 ),
-        )
-        .child(content)
+        );
+
+    if let Some(bar) = batch_bar {
+        root = root.child(bar);
+    }
+    root.child(content)
 }
 
 fn render_mod_detail(
@@ -648,6 +900,9 @@ fn render_mod_detail(
 ) -> Option<impl IntoElement + use<>> {
     let selected_name = app.mod_lib.selected_mod_name.as_deref()?;
     let item = app.mod_lib.mods.iter().find(|m| m.name == selected_name)?;
+    let mod_name = item.name.clone();
+    let installed = item.installed;
+    let invalid = item.invalid;
 
     let source_path = item.source_path.clone();
     let close_btn = Button::new("detail-close")
@@ -661,12 +916,152 @@ fn render_mod_detail(
     let open_src_btn = Button::new("detail-open-source")
         .secondary()
         .xsmall()
-        .label("打开源目录")
+        .label("目录")
         .on_click(move |_, _, _| {
             let _ = std::process::Command::new("explorer.exe")
                 .arg(&source_path)
                 .spawn();
         });
+
+    let primary_action = {
+        let name = mod_name.clone();
+        let b = Button::new("detail-install-toggle")
+            .small()
+            .label(if installed {
+                "卸载模组"
+            } else {
+                "安装模组"
+            });
+        let b = if installed {
+            b.secondary()
+        } else {
+            b.primary()
+        };
+        b.on_click(cx.listener(move |this, _, _, cx| {
+            if installed {
+                this.start_uninstall_mod(name.clone(), cx);
+            } else {
+                this.start_install_mod(name.clone(), cx);
+            }
+        }))
+    };
+
+    let mut action_grid = div().flex().flex_wrap().gap_1().child(primary_action);
+
+    if installed {
+        let name = mod_name.clone();
+        action_grid = action_grid.child(
+            Button::new("detail-reinstall")
+                .secondary()
+                .xsmall()
+                .label("重新安装")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.start_reinstall_mod(name.clone(), cx);
+                })),
+        );
+    }
+
+    {
+        let name = mod_name.clone();
+        action_grid = action_grid.child(
+            Button::new("detail-repackage")
+                .secondary()
+                .xsmall()
+                .label("重新打包")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.start_repackage_mod(name.clone(), cx);
+                })),
+        );
+    }
+    {
+        let name = mod_name.clone();
+        action_grid = action_grid.child(
+            Button::new("detail-rename")
+                .secondary()
+                .xsmall()
+                .label("重命名")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.modal.open_with_text(
+                        ActiveModal::RenameMod {
+                            mod_name: name.clone(),
+                        },
+                        name.clone(),
+                        window,
+                        cx,
+                    );
+                    this.sync_webview_airspace(cx);
+                    cx.notify();
+                })),
+        );
+    }
+    {
+        let name = mod_name.clone();
+        action_grid = action_grid.child(
+            Button::new("detail-replace-archive")
+                .secondary()
+                .xsmall()
+                .label("更新源文件")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.start_replace_from_archive(name.clone(), cx);
+                })),
+        );
+    }
+    {
+        let name = mod_name.clone();
+        action_grid = action_grid.child(
+            Button::new("detail-add-archive")
+                .secondary()
+                .xsmall()
+                .label("添加文件")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.start_add_from_archive(name.clone(), cx);
+                })),
+        );
+    }
+    {
+        let name = mod_name.clone();
+        action_grid = action_grid.child(
+            Button::new("detail-export-zip")
+                .secondary()
+                .xsmall()
+                .label("导出 ZIP")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.start_export_zip(name.clone(), cx);
+                })),
+        );
+    }
+    {
+        let name = mod_name.clone();
+        action_grid = action_grid.child(
+            Button::new("detail-toggle-invalid")
+                .secondary()
+                .xsmall()
+                .label(if invalid {
+                    "取消失效"
+                } else {
+                    "标记失效"
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.start_toggle_invalid(name.clone(), !invalid, cx);
+                })),
+        );
+    }
+    {
+        let name = mod_name.clone();
+        action_grid = action_grid.child(
+            Button::new("detail-delete")
+                .secondary()
+                .xsmall()
+                .label("删除模组")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.modal.active = Some(ActiveModal::ConfirmDeleteMod {
+                        mod_name: name.clone(),
+                    });
+                    this.sync_webview_airspace(cx);
+                    cx.notify();
+                })),
+        );
+    }
 
     let mut body = div()
         .id("mod-detail-scroll")
@@ -677,6 +1072,7 @@ fn render_mod_detail(
         .flex()
         .flex_col()
         .gap_3()
+        .child(action_grid)
         .child(
             div()
                 .p_3()
@@ -690,12 +1086,8 @@ fn render_mod_detail(
                 .text_xs()
                 .child(format!(
                     "状态：{}{}",
-                    if item.installed {
-                        "已安装"
-                    } else {
-                        "未安装"
-                    },
-                    if item.invalid { "（已失效）" } else { "" }
+                    if installed { "已安装" } else { "未安装" },
+                    if invalid { "（已失效）" } else { "" }
                 ))
                 .child(format!("总大小：{}", format_bytes(item.size_bytes)))
                 .child(format!("导入时间：{}", item.imported_at))
@@ -715,32 +1107,83 @@ fn render_mod_detail(
             .border_color(theme::rule())
             .flex()
             .flex_col()
-            .gap_1()
-            .child(div().text_xs().font_semibold().child(format!(
-                "整合包子模组（{} 项，Phase 2 解锁启停）",
-                subs.len()
-            )));
-        for sub in subs {
+            .gap_2()
+            .child(
+                div()
+                    .text_xs()
+                    .font_semibold()
+                    .child(format!("整合包子模组（{} 项）", subs.len())),
+            );
+        for (sub_idx, sub) in subs.iter().enumerate() {
+            let m_toggle = mod_name.clone();
+            let c_toggle = sub.name.clone();
+            let next_enabled = !sub.enabled;
+            let toggle_btn = {
+                let b = Button::new(("sub-toggle", sub_idx))
+                    .xsmall()
+                    .label(if sub.enabled {
+                        "已启用"
+                    } else {
+                        "已停用"
+                    });
+                let b = if sub.enabled {
+                    b.primary()
+                } else {
+                    b.secondary()
+                };
+                b.on_click(cx.listener(move |this, _, _, cx| {
+                    this.start_toggle_sub_mod(m_toggle.clone(), c_toggle.clone(), next_enabled, cx);
+                }))
+            };
+
+            let m_rename = mod_name.clone();
+            let c_rename = sub.name.clone();
+            let rename_btn = Button::new(("sub-rename", sub_idx))
+                .secondary()
+                .xsmall()
+                .label("改名")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.modal.open_with_text(
+                        ActiveModal::RenameSubMod {
+                            mod_name: m_rename.clone(),
+                            child_name: c_rename.clone(),
+                        },
+                        c_rename.clone(),
+                        window,
+                        cx,
+                    );
+                    this.sync_webview_airspace(cx);
+                    cx.notify();
+                }));
+
             bundle_box = bundle_box.child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
+                    .gap_2()
                     .text_xs()
-                    .child(div().truncate().child(sub.name.clone()))
                     .child(
                         div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .flex_1()
+                            .child(div().font_semibold().truncate().child(sub.name.clone()))
+                            .child(
+                                div()
+                                    .text_color(theme::muted_ink())
+                                    .child(format_bytes(sub.size_bytes)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
                             .flex_shrink_0()
-                            .text_color(if sub.enabled {
-                                theme::success()
-                            } else {
-                                theme::muted_ink()
-                            })
-                            .child(format!(
-                                "{} · {}",
-                                if sub.enabled { "启用" } else { "停用" },
-                                format_bytes(sub.size_bytes)
-                            )),
+                            .child(toggle_btn)
+                            .child(rename_btn),
                     ),
             );
         }
@@ -756,7 +1199,12 @@ fn render_mod_detail(
         .flex()
         .flex_col()
         .gap_1()
-        .child(div().text_xs().font_semibold().child("文件树（只读预览）"));
+        .child(
+            div()
+                .text_xs()
+                .font_semibold()
+                .child("文件树（支持 _P 三件套联动改名）"),
+        );
 
     let mut flat_rows = Vec::new();
     flatten_file_tree(
@@ -799,6 +1247,36 @@ fn render_mod_detail(
                     .child(div().text_color(theme::muted_ink()).child(size_label)),
             );
         } else {
+            let m_file = mod_name.clone();
+            let rel_for_rename = row.rel_path.clone();
+            let orig_name = row.name.clone();
+            let is_pkg = orig_name.to_ascii_lowercase().ends_with(".pak")
+                || orig_name.to_ascii_lowercase().ends_with(".ucas")
+                || orig_name.to_ascii_lowercase().ends_with(".utoc");
+
+            let rename_file_btn = div()
+                .id(("ft-rename", row_idx))
+                .px_1()
+                .rounded(px(3.0))
+                .cursor_pointer()
+                .text_color(theme::vermilion())
+                .hover(|s| s.bg(theme::peach()))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.modal.open_with_text(
+                        ActiveModal::RenameFile {
+                            mod_name: m_file.clone(),
+                            rel_path: rel_for_rename.clone(),
+                            is_package_file: is_pkg,
+                        },
+                        orig_name.clone(),
+                        window,
+                        cx,
+                    );
+                    this.sync_webview_airspace(cx);
+                    cx.notify();
+                }))
+                .child("改名");
+
             tree_box = tree_box.child(
                 div()
                     .pl(indent + px(12.0))
@@ -806,9 +1284,18 @@ fn render_mod_detail(
                     .flex()
                     .items_center()
                     .justify_between()
+                    .gap_2()
                     .text_xs()
-                    .child(div().truncate().child(row.name))
-                    .child(div().text_color(theme::muted_ink()).child(size_label)),
+                    .child(div().min_w_0().flex_1().truncate().child(row.name))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_shrink_0()
+                            .child(div().text_color(theme::muted_ink()).child(size_label))
+                            .child(rename_file_btn),
+                    ),
             );
         }
     }
@@ -816,7 +1303,7 @@ fn render_mod_detail(
 
     Some(
         div()
-            .w(px(340.0))
+            .w(px(360.0))
             .h_full()
             .flex_shrink_0()
             .bg(theme::surface_panel())

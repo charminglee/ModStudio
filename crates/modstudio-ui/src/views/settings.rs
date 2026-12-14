@@ -311,6 +311,54 @@ fn render_paths_section(
             cx.notify();
         }));
 
+    let migrate_backups_btn = Button::new("migrate-backups-btn")
+        .secondary()
+        .small()
+        .label("迁移现有备份到新目录")
+        .on_click(cx.listener(|this, _, window, cx| {
+            if this.busy_activity.is_some() {
+                return;
+            }
+            let target_dir = this
+                .settings
+                .backups_dir_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            if target_dir.is_empty() {
+                this.settings.notice = Some("请先填写目标模组备份目录。".to_string());
+                cx.notify();
+                return;
+            }
+            let old_dir = std::path::PathBuf::from(&this.config.backups_directory);
+            let new_dir = std::path::PathBuf::from(&target_dir);
+            let cfg_path = this.config.config_path.clone();
+            match modstudio_mods::operations::migrate_backups(&old_dir, &new_dir, &cfg_path) {
+                Ok(()) => match update_config(AppConfigPatch {
+                    backups_directory: Some(target_dir),
+                    ..Default::default()
+                }) {
+                    Ok(next) => {
+                        this.config = next.clone();
+                        this.settings.sync_from_config(&next, window, cx);
+                        this.mod_lib.rescan(&this.config);
+                        this.settings.notice =
+                            Some("模组备份目录已完成原子迁移并更新配置。".to_string());
+                    }
+                    Err(error) => {
+                        this.settings.notice =
+                            Some(format!("目录已迁移，但写入配置失败：{error:#}"));
+                    }
+                },
+                Err(error) => {
+                    this.settings.notice = Some(format!("迁移失败：{error:#}"));
+                    AppLogger::global().error(format!("备份目录迁移失败：{error:#}"));
+                }
+            }
+            cx.notify();
+        }));
+
     div()
         .p_4()
         .rounded(px(8.0))
@@ -369,7 +417,14 @@ fn render_paths_section(
                         .child(pick_backup_btn),
                 ),
         )
-        .child(div().flex().justify_end().child(save_paths_btn))
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(migrate_backups_btn)
+                .child(save_paths_btn),
+        )
 }
 
 fn render_toggle_row<F>(
