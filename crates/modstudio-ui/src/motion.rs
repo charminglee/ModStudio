@@ -34,6 +34,18 @@ pub const MOTION_BATCH_BAR_IN: Duration = Duration::from_millis(300);
 pub const MOTION_TOAST: Duration = Duration::from_millis(360);
 /// Toast 图标弹入时长（`.toast-surface > svg: 280ms`）。
 pub const MOTION_TOAST_ICON: Duration = Duration::from_millis(280);
+/// 按下反馈时长（`button:active { scale: 0.975; transition-duration: 70ms }`）。
+pub const MOTION_PRESS: Duration = Duration::from_millis(70);
+/// 社区卡片悬停过渡时长（`.gamebanana-mod-card: 160ms ease`）。
+pub const MOTION_CARD_HOVER: Duration = Duration::from_millis(160);
+/// 社区截图悬停放大时长（`.gamebanana-screenshots img: 180ms ease`）。
+pub const MOTION_SHOT_HOVER: Duration = Duration::from_millis(180);
+/// 下载进度条宽度过渡时长（`.gamebanana-progress-track span: 180ms ease-out`）。
+pub const MOTION_DOWNLOAD_BAR: Duration = Duration::from_millis(180);
+/// 悬浮提示入场时长（`[role='tooltip']: 140ms --motion-out`）。
+pub const MOTION_TOOLTIP_IN: Duration = Duration::from_millis(140);
+/// 悬浮提示退场时长（`[role='tooltip'][data-state='closed']: 100ms ease-in`）。
+pub const MOTION_TOOLTIP_OUT: Duration = Duration::from_millis(100);
 /// 角色点击扩散涟漪时长（`.character-wave: 620ms`）。
 pub const MOTION_CHARACTER_WAVE: Duration = Duration::from_millis(620);
 
@@ -861,6 +873,342 @@ impl NavHighlightState {
     }
 }
 
+/// 单个交互控件的瞬态动画采样结果（所有通道均在静止后自动落定，零空转开销）。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct InteractionSample {
+    /// 短促悬停过渡（默认 `140ms ease-out`，用于颜色／阴影／复选框渐显）。
+    pub hover_fast: f32,
+    /// 标准悬停过渡（默认 `240ms --motion-out`，用于侧栏文字右移、模组行底色、包图标上浮）。
+    pub hover_normal: f32,
+    /// 弹性悬停过渡（默认 `240ms --motion-settle`，用于侧栏图标轻微放大回弹）。
+    pub hover_settle: f32,
+    /// 按压反馈进度（按下 `70ms ease-out -> 1.0`，松开 `140ms ease-out -> 0.0`）。
+    pub press: f32,
+}
+
+impl InteractionSample {
+    /// 按原版 `scale: 0.975` 计算按下时的图标缩放比例（减少动态效果时固定为 `1.0`）。
+    #[inline]
+    pub fn press_scale(self, reduced_motion: bool) -> f32 {
+        if reduced_motion {
+            1.0
+        } else {
+            1.0 - 0.025 * self.press.clamp(0.0, 1.0)
+        }
+    }
+
+    /// 计算按下时按钮内缩视觉边距（约 `0.0..=1.1px`，不改变外层布局占位，零连锁抖动）。
+    #[inline]
+    pub fn press_inset(self, reduced_motion: bool) -> f32 {
+        if reduced_motion {
+            0.0
+        } else {
+            1.1 * self.press.clamp(0.0, 1.0)
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct InteractionSlot {
+    hovered: bool,
+    pressed: bool,
+    hover_fast: ScalarTransition,
+    hover_normal: ScalarTransition,
+    hover_settle: ScalarTransition,
+    press: ScalarTransition,
+}
+
+impl InteractionSlot {
+    fn new() -> Self {
+        Self {
+            hovered: false,
+            pressed: false,
+            hover_fast: ScalarTransition::new(0.0),
+            hover_normal: ScalarTransition::new(0.0),
+            hover_settle: ScalarTransition::new(0.0),
+            press: ScalarTransition::new(0.0),
+        }
+    }
+
+    fn is_idle_zero(&self, now: Instant, reduced_motion: bool) -> bool {
+        !self.hovered
+            && !self.pressed
+            && !self.hover_fast.is_active(now, reduced_motion)
+            && !self.hover_normal.is_active(now, reduced_motion)
+            && !self.hover_settle.is_active(now, reduced_motion)
+            && !self.press.is_active(now, reduced_motion)
+            && self.hover_fast.target().abs() < 1e-4
+            && self.hover_normal.target().abs() < 1e-4
+            && self.hover_settle.target().abs() < 1e-4
+            && self.press.target().abs() < 1e-4
+    }
+}
+
+/// 全站按钮／侧栏／模组行／卡片／输入框统一交互动效仓库（按需启动、落定即清、闲时零开销）。
+#[derive(Debug, Default)]
+pub struct InteractionMotionBank {
+    slots: HashMap<String, InteractionSlot>,
+}
+
+impl InteractionMotionBank {
+    /// 设置元素的悬停状态，使用原版标准三通道曲线（`140ms ease-out` / `240ms --motion-out` / `240ms --motion-settle`）。
+    pub fn set_hover(
+        &mut self,
+        key: impl Into<String>,
+        hovered: bool,
+        now: Instant,
+        reduced_motion: bool,
+    ) {
+        self.set_hover_custom(
+            key,
+            hovered,
+            MOTION_FAST,
+            MotionCurve::EaseOut,
+            MOTION_NORMAL,
+            MotionCurve::MotionOut,
+            now,
+            reduced_motion,
+        );
+    }
+
+    /// 设置元素的悬停状态并指定自定义时长与曲线（例如 GameBanana 卡片 `160ms ease`、截图 `180ms ease`）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_hover_custom(
+        &mut self,
+        key: impl Into<String>,
+        hovered: bool,
+        fast_dur: Duration,
+        fast_curve: MotionCurve,
+        normal_dur: Duration,
+        normal_curve: MotionCurve,
+        now: Instant,
+        reduced_motion: bool,
+    ) {
+        let key = key.into();
+        if !hovered && !self.slots.contains_key(&key) {
+            return;
+        }
+        let slot = self.slots.entry(key).or_insert_with(InteractionSlot::new);
+        if slot.hovered == hovered {
+            return;
+        }
+        slot.hovered = hovered;
+        let target = if hovered { 1.0 } else { 0.0 };
+        slot.hover_fast
+            .set_target(target, fast_dur, fast_curve, now, reduced_motion);
+        slot.hover_normal
+            .set_target(target, normal_dur, normal_curve, now, reduced_motion);
+        slot.hover_settle.set_target(
+            target,
+            MOTION_NORMAL,
+            MotionCurve::MotionSettle,
+            now,
+            reduced_motion,
+        );
+    }
+
+    /// 设置元素按压状态（按下 `70ms ease-out`，松开 `140ms ease-out` 柔和弹回）。
+    pub fn set_press(
+        &mut self,
+        key: impl Into<String>,
+        pressed: bool,
+        now: Instant,
+        reduced_motion: bool,
+    ) {
+        let key = key.into();
+        if !pressed && !self.slots.contains_key(&key) {
+            return;
+        }
+        let slot = self.slots.entry(key).or_insert_with(InteractionSlot::new);
+        if slot.pressed == pressed {
+            return;
+        }
+        slot.pressed = pressed;
+        let (target, dur) = if pressed {
+            (1.0, MOTION_PRESS)
+        } else {
+            (0.0, MOTION_FAST)
+        };
+        slot.press
+            .set_target(target, dur, MotionCurve::EaseOut, now, reduced_motion);
+    }
+
+    /// 窗口级鼠标抬起兜底，释放所有仍处于按下态的按钮（防止拖出元素后松手卡住）。
+    pub fn release_all_press(&mut self, now: Instant, reduced_motion: bool) -> bool {
+        let mut changed = false;
+        for slot in self.slots.values_mut() {
+            if slot.pressed {
+                slot.pressed = false;
+                slot.press
+                    .set_target(0.0, MOTION_FAST, MotionCurve::EaseOut, now, reduced_motion);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// 设置输入框聚焦高亮状态（`140ms ease-out` 过渡边框高亮，复用 `hover_fast` 通道）。
+    pub fn set_focus(
+        &mut self,
+        key: impl Into<String>,
+        focused: bool,
+        now: Instant,
+        reduced_motion: bool,
+    ) {
+        let key = key.into();
+        if !focused && !self.slots.contains_key(&key) {
+            return;
+        }
+        let slot = self.slots.entry(key).or_insert_with(InteractionSlot::new);
+        if slot.hovered == focused {
+            return;
+        }
+        slot.hovered = focused;
+        let target = if focused { 1.0 } else { 0.0 };
+        slot.hover_fast.set_target(
+            target,
+            MOTION_FAST,
+            MotionCurve::EaseOut,
+            now,
+            reduced_motion,
+        );
+    }
+
+    /// 采样指定元素的交互动画进度（未命中时零分配返回全 0）。
+    pub fn sample(&self, key: &str, now: Instant, reduced_motion: bool) -> InteractionSample {
+        let Some(slot) = self.slots.get(key) else {
+            return InteractionSample::default();
+        };
+        InteractionSample {
+            hover_fast: slot.hover_fast.value(now, reduced_motion).clamp(0.0, 1.0),
+            hover_normal: slot.hover_normal.value(now, reduced_motion).clamp(0.0, 1.0),
+            hover_settle: slot.hover_settle.value(now, reduced_motion),
+            press: slot.press.value(now, reduced_motion).clamp(0.0, 1.0),
+        }
+    }
+
+    /// 推进所有活跃交互过渡，并自动清理已归零的闲置槽位。
+    pub fn advance(&mut self, now: Instant, reduced_motion: bool) -> bool {
+        let mut active = false;
+        self.slots.retain(|_, slot| {
+            let mut running = false;
+            running |= slot.hover_fast.advance(now, reduced_motion);
+            running |= slot.hover_normal.advance(now, reduced_motion);
+            running |= slot.hover_settle.advance(now, reduced_motion);
+            running |= slot.press.advance(now, reduced_motion);
+            if running {
+                active = true;
+                true
+            } else {
+                !slot.is_idle_zero(now, reduced_motion)
+            }
+        });
+        active
+    }
+
+    pub fn is_active(&self, now: Instant, reduced_motion: bool) -> bool {
+        self.slots.values().any(|slot| {
+            slot.hover_fast.is_active(now, reduced_motion)
+                || slot.hover_normal.is_active(now, reduced_motion)
+                || slot.hover_settle.is_active(now, reduced_motion)
+                || slot.press.is_active(now, reduced_motion)
+        })
+    }
+}
+
+/// 模组安装／失效状态标签枚举（用于 `.mod-status` 变更时的 240ms 淡入与 140ms 色彩平滑过渡）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModStatusKind {
+    Uninstalled,
+    Installed,
+    Invalid,
+}
+
+impl ModStatusKind {
+    pub const fn from_flags(installed: bool, invalid: bool) -> Self {
+        if invalid {
+            Self::Invalid
+        } else if installed {
+            Self::Installed
+        } else {
+            Self::Uninstalled
+        }
+    }
+}
+
+/// 追踪每个模组的状态变化并播放原版 `.mod-status` 淡入与颜色平滑过渡。
+#[derive(Debug, Default)]
+pub struct ModStatusTransitionTracker {
+    last_states: HashMap<String, ModStatusKind>,
+    active_fades: HashMap<String, (ModStatusKind, Instant)>,
+}
+
+impl ModStatusTransitionTracker {
+    pub fn sync_mods(
+        &mut self,
+        mods: impl IntoIterator<Item = (String, ModStatusKind)>,
+        now: Instant,
+        reduced_motion: bool,
+    ) {
+        let mut next_states = HashMap::new();
+        for (name, kind) in mods {
+            if !reduced_motion
+                && let Some(&prev) = self.last_states.get(&name)
+                && prev != kind
+            {
+                self.active_fades.insert(name.clone(), (prev, now));
+            }
+            next_states.insert(name, kind);
+        }
+        self.last_states = next_states;
+        if reduced_motion {
+            self.active_fades.clear();
+        }
+    }
+
+    /// 采样指定模组的状态过渡：返回 `(previous_kind, color_t_140ms, fade_alpha_240ms)`。
+    pub fn sample(
+        &self,
+        mod_name: &str,
+        now: Instant,
+        reduced_motion: bool,
+    ) -> Option<(ModStatusKind, f32, f32)> {
+        if reduced_motion {
+            return None;
+        }
+        let &(prev_kind, started) = self.active_fades.get(mod_name)?;
+        let elapsed = now.saturating_duration_since(started);
+        if elapsed >= MOTION_NORMAL {
+            return None;
+        }
+        let color_t =
+            MotionCurve::EaseOut.sample(elapsed.as_secs_f32() / MOTION_FAST.as_secs_f32());
+        let fade_t =
+            MotionCurve::EaseOut.sample(elapsed.as_secs_f32() / MOTION_NORMAL.as_secs_f32());
+        let alpha = clamp_opacity(0.25 + 0.75 * fade_t);
+        Some((prev_kind, color_t.clamp(0.0, 1.0), alpha))
+    }
+
+    pub fn advance(&mut self, now: Instant, reduced_motion: bool) -> bool {
+        if reduced_motion {
+            self.active_fades.clear();
+            return false;
+        }
+        self.active_fades
+            .retain(|_, (_, started)| now.saturating_duration_since(*started) < MOTION_NORMAL);
+        !self.active_fades.is_empty()
+    }
+
+    pub fn is_active(&self, now: Instant, reduced_motion: bool) -> bool {
+        if reduced_motion {
+            return false;
+        }
+        self.active_fades
+            .values()
+            .any(|(_, started)| now.saturating_duration_since(*started) < MOTION_NORMAL)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -990,5 +1338,50 @@ mod tests {
         assert_eq!(stagger_delay(3), Some(Duration::from_millis(72)));
         assert_eq!(stagger_delay(5), Some(Duration::from_millis(72)));
         assert_eq!(stagger_delay(6), None);
+    }
+
+    #[test]
+    fn interaction_bank_transitions_and_prunes_idle_slots() {
+        let t0 = Instant::now();
+        let mut bank = InteractionMotionBank::default();
+
+        bank.set_hover("btn-a", true, t0, false);
+        bank.set_press("btn-a", true, t0, false);
+        assert!(bank.is_active(t0 + Duration::from_millis(35), false));
+        let mid = bank.sample("btn-a", t0 + Duration::from_millis(35), false);
+        assert!(mid.hover_fast > 0.1 && mid.hover_fast < 1.0);
+        assert!(mid.press > 0.3 && mid.press <= 1.0);
+        assert!(mid.press_scale(false) < 1.0 && mid.press_scale(false) >= 0.975);
+        assert_eq!(mid.press_scale(true), 1.0);
+
+        let t1 = t0 + Duration::from_millis(300);
+        assert!(!bank.advance(t1, false));
+        // 离开并释放按压后，等待过渡完成应自动清理槽位
+        bank.set_hover("btn-a", false, t1, false);
+        bank.release_all_press(t1, false);
+        assert!(bank.is_active(t1 + Duration::from_millis(50), false));
+        let t2 = t1 + Duration::from_millis(300);
+        assert!(!bank.advance(t2, false));
+        assert!(bank.slots.is_empty());
+    }
+
+    #[test]
+    fn mod_status_tracker_triggers_only_on_status_change() {
+        let t0 = Instant::now();
+        let mut tracker = ModStatusTransitionTracker::default();
+        tracker.sync_mods(vec![("m1".into(), ModStatusKind::Uninstalled)], t0, false);
+        assert!(tracker.sample("m1", t0, false).is_none());
+
+        let t1 = t0 + Duration::from_millis(50);
+        tracker.sync_mods(vec![("m1".into(), ModStatusKind::Installed)], t1, false);
+        let (prev, color_t, alpha) = tracker
+            .sample("m1", t1 + Duration::from_millis(70), false)
+            .expect("status change should animate");
+        assert_eq!(prev, ModStatusKind::Uninstalled);
+        assert!(color_t > 0.3 && color_t < 1.0);
+        assert!(alpha > 0.4 && alpha < 1.0);
+
+        assert!(!tracker.advance(t1 + MOTION_NORMAL + Duration::from_millis(1), false));
+        assert!(tracker.sample("m1", t1 + MOTION_NORMAL, false).is_none());
     }
 }

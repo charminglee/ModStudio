@@ -274,6 +274,41 @@ pub fn sample_character_color(palette: [u32; 4], phase: f32, alpha: f32) -> Hsla
     .into()
 }
 
+/// 菜单项悬停前景色（`--accent-foreground: #9b2720`）。
+pub fn menu_accent_fg() -> Hsla {
+    rgb(0x9b2720).into()
+}
+
+/// 菜单危险项悬停底色（`hsl(var(--destructive) / 15%)`）。
+pub fn menu_destructive_hover() -> Hsla {
+    rgb_with_alpha(0xb93028, 0.15)
+}
+
+/// 模组包裹图标边框色（`#655f54`）。
+pub fn mod_package_border() -> Hsla {
+    rgb(0x655f54).into()
+}
+
+/// 在 RGBA 空间线性插值两个 `Hsla` 颜色（避免暖白与朱红在 HSL 色环上绕经绿色）。
+pub fn lerp_hsla(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    let t = t.clamp(0.0, 1.0);
+    if t <= 0.0 {
+        return a;
+    }
+    if t >= 1.0 {
+        return b;
+    }
+    let ra = Rgba::from(a);
+    let rb = Rgba::from(b);
+    Rgba {
+        r: lerp(ra.r, rb.r, t),
+        g: lerp(ra.g, rb.g, t),
+        b: lerp(ra.b, rb.b, t),
+        a: lerp(ra.a, rb.a, t),
+    }
+    .into()
+}
+
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
@@ -342,4 +377,22 @@ pub fn apply_ntemm_theme(cx: &mut App) {
         c.switch = rgba(0x20201e26).into();
         c.switch_thumb = rgb(0xffffff).into();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lerp_hsla_interpolates_linearly_in_rgba_space() {
+        let a = cream();
+        let b = vermilion();
+        let mid = Rgba::from(lerp_hsla(a, b, 0.5));
+        let ra = Rgba::from(a);
+        let rb = Rgba::from(b);
+        assert!((mid.r - (ra.r + rb.r) * 0.5).abs() < 0.01);
+        assert!((mid.g - (ra.g + rb.g) * 0.5).abs() < 0.01);
+        assert!((mid.b - (ra.b + rb.b) * 0.5).abs() < 0.01);
+        assert!((mid.a - 1.0).abs() < 0.01);
+    }
 }

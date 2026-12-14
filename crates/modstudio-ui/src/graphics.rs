@@ -6,6 +6,8 @@
 //! - 模组分组斜切墨黑梯形标签
 //! - 角色侧边栏 6 秒 4 色呼吸发光边框、流光底纹与 620ms 点击波纹
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::StyledExt as _;
@@ -383,12 +385,12 @@ pub fn toast_card_view(
     let offset_y = if reduced_motion {
         0.0
     } else {
-        (1.0 - presence_progress) * 14.0
+        (1.0 - presence_progress) * 24.0
     };
     let icon_scale = if reduced_motion {
         1.0
     } else {
-        (0.92 + 0.08 * icon_progress).max(0.85)
+        (0.85 + 0.15 * icon_progress).clamp(0.82, 1.06)
     };
     let icon_alpha = if reduced_motion {
         1.0
@@ -423,4 +425,189 @@ pub fn toast_card_view(
                 .font_medium()
                 .child(message),
         )
+}
+
+/// 标题栏 6 键专用带进退场动画的悬浮提示气泡（1:1 对齐原版 `[role='tooltip']`：`140ms --motion-out` 弹入、`100ms ease-in` 退场）。
+pub fn titlebar_tooltip_bubble(
+    text: &'static str,
+    right_offset_px: f32,
+    progress: f32,
+    exiting: bool,
+    reduced_motion: bool,
+) -> impl IntoElement + use<> {
+    let alpha = clamp_opacity(progress);
+    let shift_y = if reduced_motion {
+        0.0
+    } else if exiting {
+        (1.0 - alpha) * -3.0
+    } else {
+        (1.0 - alpha) * -4.0
+    };
+    let pad_scale = if reduced_motion {
+        0.0
+    } else {
+        (1.0 - alpha) * 2.0
+    };
+
+    div()
+        .absolute()
+        .top(px(39.0 + shift_y))
+        .right(px(right_offset_px.max(6.0)))
+        .opacity(alpha)
+        .px(px((10.0 - pad_scale).max(6.0)))
+        .py(px((5.0 - pad_scale * 0.4).max(3.0)))
+        .rounded(px(6.0))
+        .bg(theme::cream())
+        .text_color(theme::ink())
+        .border_1()
+        .border_color(theme::border_control())
+        .text_size(px(12.0))
+        .whitespace_nowrap()
+        .child(text)
+}
+
+/// 原版 `.menu-surface` 暖白黑框硬投影弹出菜单外壳（`200ms --motion-out` 缩放淡入 / `120ms ease-in` 退场）。
+pub fn popup_menu_surface(
+    min_width_px: f32,
+    progress: f32,
+    exiting: bool,
+    reduced_motion: bool,
+    content: impl IntoElement,
+) -> impl IntoElement {
+    let alpha = clamp_opacity(progress);
+    let inset_scale = if reduced_motion {
+        0.0
+    } else if exiting {
+        (1.0 - alpha) * 2.5
+    } else {
+        (1.0 - alpha) * 4.5
+    };
+    let shift_y = if reduced_motion {
+        0.0
+    } else if exiting {
+        (1.0 - alpha) * -2.0
+    } else {
+        (1.0 - alpha) * -4.0
+    };
+    let shadow_color = theme::rgb_with_alpha(0x20201e, 0.135 * alpha);
+
+    div()
+        .relative()
+        .top(px(shift_y))
+        .opacity(alpha)
+        .min_w(px((min_width_px - inset_scale * 2.0).max(120.0)))
+        .child(
+            // 硬投影 `4px 5px 0 #20201e22`
+            div()
+                .absolute()
+                .left(px(4.0))
+                .top(px(5.0))
+                .right(px(-4.0))
+                .bottom(px(-5.0))
+                .rounded(px(12.0))
+                .bg(shadow_color),
+        )
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .py(px(4.0))
+                .rounded(px(12.0))
+                .bg(theme::cream())
+                .text_color(theme::ink())
+                .border_1()
+                .border_color(theme::ink())
+                .flex()
+                .flex_col()
+                .child(content),
+        )
+}
+
+/// 弹出菜单水平分割线（对齐 `.menu-separator`）。
+pub fn popup_menu_separator() -> impl IntoElement + use<> {
+    div()
+        .my(px(4.0))
+        .h(px(1.0))
+        .w_full()
+        .bg(theme::border_control())
+}
+
+/// 模组分组 `.mod-group-surface` 随滚动视口边缘动态收口裁剪的 8px 圆角棕色描边叠层
+/// （1:1 复刻原版 `motion.css:55-80` + `index.css:1231-1243` 的视口贴边圆角边框效果）。
+pub fn mod_group_viewport_border_overlay(
+    viewport_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+) -> impl IntoElement + use<> {
+    let border_color = theme::card_border();
+    canvas(
+        |_, _, _| (),
+        move |bounds: Bounds<Pixels>, _, window, _| {
+            let bx = f32::from(bounds.origin.x);
+            let by = f32::from(bounds.origin.y);
+            let bw = f32::from(bounds.size.width);
+            let bh = f32::from(bounds.size.height);
+            if bw <= 4.0 || bh <= 4.0 {
+                return;
+            }
+            let (vis_top, vis_bottom) = if let Some(vp) = *viewport_bounds.borrow() {
+                let vp_top = f32::from(vp.origin.y);
+                let vp_bottom = vp_top + f32::from(vp.size.height);
+                (by.max(vp_top), (by + bh).min(vp_bottom))
+            } else {
+                (by, by + bh)
+            };
+            let vis_h = vis_bottom - vis_top;
+            if vis_h < 6.0 {
+                return;
+            }
+            // 以 2px 描边居于 `[bx + 1, vis_top + 1, bw - 2, vis_h - 2]`，圆角半径 7px（对应外径 8px）
+            let x0 = bx + 1.0;
+            let y0 = vis_top + 1.0;
+            let w = (bw - 2.0).max(2.0);
+            let h = (vis_h - 2.0).max(2.0);
+            let r = 7.0_f32.min(w * 0.5).min(h * 0.5);
+            if let Ok(path) = build_rounded_rect_stroke_path(x0, y0, w, h, r, 2.0) {
+                window.paint_path(path, border_color);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+fn build_rounded_rect_stroke_path(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    r: f32,
+    stroke_width: f32,
+) -> anyhow::Result<gpui_kit::Path> {
+    const ARC_STEPS: usize = 6;
+    let mut pts = Vec::with_capacity((ARC_STEPS + 1) * 4);
+    let corners = [
+        (x + w - r, y + r, -std::f32::consts::FRAC_PI_2, 0.0_f32),
+        (x + w - r, y + h - r, 0.0_f32, std::f32::consts::FRAC_PI_2),
+        (
+            x + r,
+            y + h - r,
+            std::f32::consts::FRAC_PI_2,
+            std::f32::consts::PI,
+        ),
+        (
+            x + r,
+            y + r,
+            std::f32::consts::PI,
+            std::f32::consts::PI * 1.5,
+        ),
+    ];
+    for (cx, cy, start, end) in corners {
+        for i in 0..=ARC_STEPS {
+            let t = i as f32 / ARC_STEPS as f32;
+            let a = start + (end - start) * t;
+            pts.push(point(px(cx + r * a.cos()), px(cy + r * a.sin())));
+        }
+    }
+    let mut pb = PathBuilder::stroke(px(stroke_width));
+    pb.add_polygon(&pts, true);
+    pb.build()
 }

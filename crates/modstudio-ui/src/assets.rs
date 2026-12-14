@@ -110,10 +110,15 @@ pub fn svg_icon_transformed(
         .with_transformation(transformation)
 }
 
-/// 渲染 GPUI Scene 级零重绘旋转加载图标（自动遵守 `App::reduce_motion`）。
-pub fn spinning_loader_icon(size_px: f32, color: Hsla, animate: bool) -> impl IntoElement + use<> {
+/// 渲染 GPUI Scene 级零重绘旋转矢量图标（自动遵守 `App::reduce_motion`）。
+pub fn spinning_icon(
+    path: &'static str,
+    size_px: f32,
+    color: Hsla,
+    animate: bool,
+) -> impl IntoElement + use<> {
     let icon = svg()
-        .path("icons/loader-circle.svg")
+        .path(path)
         .w(px(size_px))
         .h(px(size_px))
         .flex_shrink_0()
@@ -126,4 +131,9 @@ pub fn spinning_loader_icon(size_px: f32, color: Hsla, animate: bool) -> impl In
     } else {
         icon
     }
+}
+
+/// 渲染 GPUI Scene 级零重绘旋转加载图标（自动遵守 `App::reduce_motion`）。
+pub fn spinning_loader_icon(size_px: f32, color: Hsla, animate: bool) -> impl IntoElement + use<> {
+    spinning_icon("icons/loader-circle.svg", size_px, color, animate)
 }
