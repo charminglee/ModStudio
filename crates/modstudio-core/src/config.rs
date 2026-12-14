@@ -79,7 +79,7 @@ pub struct AppConfigData {
     pub mods_directory: String,
     pub backups_directory: String,
     pub game_launcher: String,
-    pub bg_service_enabled: bool,
+    pub bg_service_exe: String,
     pub workbench_aes_key: String,
     pub workbench_mapping: String,
     pub auto_use_last_packaging_path: bool,
@@ -101,7 +101,7 @@ pub struct AppConfigPatch {
     pub mods_directory: Option<String>,
     pub backups_directory: Option<String>,
     pub game_launcher: Option<String>,
-    pub bg_service_enabled: Option<bool>,
+    pub bg_service_exe: Option<String>,
     pub workbench_aes_key: Option<String>,
     pub workbench_mapping: Option<String>,
     pub auto_use_last_packaging_path: Option<bool>,
@@ -151,7 +151,7 @@ fn default_ini() -> IniFile {
         "game_launcher",
         format!("{DEFAULT_GAME_DIRECTORY}/{GAME_LAUNCHER_FILENAME}"),
     );
-    ini.set("BgService", "enabled", "1");
+    ini.set("BgService", "exe_path", "");
     ini.set("Categories", "names", DEFAULT_MOD_CATEGORIES.join(","));
     ini.set(
         "Preferences",
@@ -210,6 +210,7 @@ pub fn save_config_file(original: &str, next_content: &str) -> Result<AppConfigD
         bail!("配置文件在编辑期间已被外部修改，请重新加载后再保存。");
     }
     let mut next_ini = parse_ini(next_content, true)?;
+    next_ini.remove_key("BgService", "enabled");
     next_ini.remove_key("BgService", "pipe_name");
     let sanitized = update_ini_text(next_content, &next_ini);
     write_text_atomically(&path, &sanitized)?;
@@ -273,7 +274,10 @@ fn build_config_from_ini(ini: &IniFile, path: PathBuf) -> AppConfigData {
         mods_directory,
         backups_directory,
         game_launcher,
-        bg_service_enabled: get_bool(ini, "BgService", "enabled", true),
+        bg_service_exe: ini
+            .get("BgService", "exe_path")
+            .map(|v| unquote(v).trim().replace('\\', "/"))
+            .unwrap_or_default(),
         workbench_aes_key: ini
             .get("Workbench", "aes_key")
             .map(unquote)
@@ -369,9 +373,10 @@ pub fn update_config(patch: AppConfigPatch) -> Result<AppConfigData> {
     if let Some(launcher) = patch.game_launcher {
         ini.set("Paths", "game_launcher", normalize_slashes(&launcher));
     }
-    if let Some(enabled) = patch.bg_service_enabled {
-        ini.set("BgService", "enabled", if enabled { "1" } else { "0" });
+    if let Some(exe) = patch.bg_service_exe {
+        ini.set("BgService", "exe_path", normalize_slashes(&exe));
     }
+    ini.remove_key("BgService", "enabled");
     ini.remove_key("BgService", "pipe_name");
     if let Some(aes) = patch.workbench_aes_key {
         ini.set("Workbench", "aes_key", aes.trim());

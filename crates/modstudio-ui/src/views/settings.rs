@@ -1,5 +1,7 @@
 //! 分组设置工作区（严格对齐原版 `SettingsView`：5 项墨黑侧栏 ＋ 950px 居中极简表单 ＋ 胶囊开关）。
 
+use std::path::Path;
+
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::input::{Editor, EditorState, Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -47,6 +49,7 @@ pub struct SettingsViewState {
     pub section: SettingsSection,
     pub game_dir_input: Entity<InputState>,
     pub backups_dir_input: Entity<InputState>,
+    pub bg_service_exe_input: Entity<InputState>,
     pub exempt_groups_input: Entity<InputState>,
     pub aes_key_input: Entity<InputState>,
     pub mapping_input: Entity<InputState>,
@@ -73,6 +76,12 @@ impl SettingsViewState {
         let backups_dir_input = cx.new(|cx| {
             let mut s = InputState::new(window, cx).placeholder("模组备份目录");
             s.set_value(config.backups_directory.clone(), window, cx);
+            s
+        });
+        let bg_service_exe_input = cx.new(|cx| {
+            let mut s = InputState::new(window, cx)
+                .placeholder("选择 SmartBackground 可执行文件（.exe），留空则不启用");
+            s.set_value(config.bg_service_exe.clone(), window, cx);
             s
         });
         let exempt_groups_input = cx.new(|cx| {
@@ -114,6 +123,7 @@ impl SettingsViewState {
             section: SettingsSection::General,
             game_dir_input,
             backups_dir_input,
+            bg_service_exe_input,
             exempt_groups_input,
             aes_key_input,
             mapping_input,
@@ -138,6 +148,9 @@ impl SettingsViewState {
         });
         self.backups_dir_input.update(cx, |s, cx| {
             s.set_value(config.backups_directory.clone(), window, cx)
+        });
+        self.bg_service_exe_input.update(cx, |s, cx| {
+            s.set_value(config.bg_service_exe.clone(), window, cx)
         });
         self.exempt_groups_input.update(cx, |s, cx| {
             s.set_value(config.exclusive_install_exempt_groups.join(","), window, cx)
@@ -310,14 +323,14 @@ fn render_general_section(
             + app.settings.cache_sizes.translation_bytes
             + app.settings.cache_sizes.image_bytes,
     );
-    let bg_enabled = app.config.bg_service_enabled;
+    let bg_configured = !app.config.bg_service_exe.trim().is_empty();
     let opacity = app.config.background_mask_opacity;
-    let bg_status = if !bg_enabled {
-        "已关闭背景连接"
+    let bg_help = if !bg_configured {
+        "当前状态：未配置路径（纯底色降级中）。配置 .exe 路径后，启动管理器时自动启动背景服务；留空则使用暖白纸面底色。"
     } else if app.bg_connected {
-        "已连接 SmartBackground 服务"
+        "当前状态：已连接 SmartBackground 服务。启动管理器时自动启动此程序；留空则使用暖白纸面底色。"
     } else {
-        "等待 SmartBackground 上线（纯底色降级中）"
+        "当前状态：等待 SmartBackground 上线（纯底色降级中）。启动管理器时自动启动此程序；留空则使用暖白纸面底色。"
     };
 
     let browse_game = secondary_icon_button(
@@ -430,6 +443,67 @@ fn render_general_section(
         }),
     );
 
+    let browse_bg_exe = secondary_icon_button(
+        "set-browse-bg-exe",
+        "icons/folder-open.svg",
+        "浏览",
+        cx.listener(|this, _, window, cx| {
+            if let Some(file) = rfd::FileDialog::new()
+                .set_title("选择 SmartBackground 背景服务程序（.exe）")
+                .add_filter("可执行文件", &["exe"])
+                .pick_file()
+            {
+                let path = file.to_string_lossy().replace('\\', "/");
+                this.apply_config_patch(
+                    AppConfigPatch {
+                        bg_service_exe: Some(path),
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                );
+                this.reconnect_background(cx);
+                this.settings.notice = Some("已更新背景服务程序路径并启动连接。".to_string());
+                cx.notify();
+            }
+        }),
+    );
+
+    let save_bg_exe = secondary_text_button(
+        "set-save-bg-exe",
+        "保存",
+        cx.listener(|this, _, window, cx| {
+            let value = this
+                .settings
+                .bg_service_exe_input
+                .read(cx)
+                .value()
+                .trim()
+                .replace('\\', "/");
+            if !value.is_empty() && !Path::new(&value).is_file() {
+                this.settings.notice = Some("指定的背景服务程序不存在，请检查路径。".to_string());
+                cx.notify();
+                return;
+            }
+            let cleared = value.is_empty();
+            this.apply_config_patch(
+                AppConfigPatch {
+                    bg_service_exe: Some(value),
+                    ..Default::default()
+                },
+                window,
+                cx,
+            );
+            this.reconnect_background(cx);
+            this.settings.notice = Some(if cleared {
+                "已清空背景服务程序路径并停止背景连接。".to_string()
+            } else {
+                "已保存背景服务程序路径并启动连接。".to_string()
+            });
+            cx.notify();
+        }),
+    );
+
     let clear_cache_btn = secondary_icon_button(
         "set-clear-cache",
         "icons/trash.svg",
@@ -514,23 +588,17 @@ fn render_general_section(
                 .child(browse_backups)
                 .child(save_backups),
         ))
-        .child(settings_toggle_row(
-            "set-toggle-bg",
-            "连接 SmartBackground 背景服务",
-            &format!("当前状态：{bg_status}。关闭后始终使用暖白纸面底色。"),
-            bg_enabled,
-            cx.listener(move |this, _, window, cx| {
-                this.apply_config_patch(
-                    AppConfigPatch {
-                        bg_service_enabled: Some(!bg_enabled),
-                        ..Default::default()
-                    },
-                    window,
-                    cx,
-                );
-                this.reconnect_background(cx);
-                cx.notify();
-            }),
+        .child(settings_field_row(
+            "SmartBackground 背景服务程序",
+            bg_help,
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .w_full()
+                .child(settings_input_wrap(&app.settings.bg_service_exe_input))
+                .child(browse_bg_exe)
+                .child(save_bg_exe),
         ))
         .child(settings_field_row(
             "背景遮罩不透明度",

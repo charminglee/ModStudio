@@ -13,6 +13,9 @@ pub mod theme;
 pub mod views;
 
 use std::collections::VecDeque;
+use std::os::windows::process::CommandExt as _;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use gpui::component::StyledExt as _;
@@ -56,6 +59,8 @@ use crate::views::workbench::{WorkbenchState, WorkbenchSubTab, render_workbench_
 /// 供 Win32 单实例锁唤醒定位使用的主窗口标题。
 pub const WINDOW_TITLE: &str = "ModStudio - NTE 模组管理器";
 
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 /// 主导航 6 个平级视图（1:1 对齐原版 `AppView`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppPage {
@@ -90,6 +95,8 @@ pub struct ModStudioApp {
     bg_epoch: u64,
     pub(crate) bg_suspended: bool,
     pub(crate) bg_handle: Option<BackgroundClientHandle>,
+    bg_service_process: Option<Child>,
+    bg_service_launched_exe: Option<String>,
     bg_layer: BackgroundLayerState,
     fade_task: Option<Task<()>>,
     resize_debounce_task: Option<Task<()>>,
@@ -266,6 +273,8 @@ impl ModStudioApp {
             bg_epoch: 0,
             bg_suspended: false,
             bg_handle: None,
+            bg_service_process: None,
+            bg_service_launched_exe: None,
             bg_layer: BackgroundLayerState::default(),
             fade_task: None,
             resize_debounce_task: None,
@@ -314,7 +323,61 @@ impl ModStudioApp {
         (self.anim_started_at.elapsed().as_secs_f32() / 1.4).rem_euclid(1.0)
     }
 
-    /// 按当前配置重新连接或关闭 SmartBackground 命名管道客户端。
+    fn stop_managed_bg_service(&mut self) {
+        if let Some(mut child) = self.bg_service_process.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        self.bg_service_launched_exe = None;
+    }
+
+    fn ensure_bg_service_started(&mut self, exe: &str) {
+        if self.bg_service_launched_exe.as_deref() != Some(exe) {
+            self.stop_managed_bg_service();
+        } else if let Some(child) = self.bg_service_process.as_mut() {
+            match child.try_wait() {
+                Ok(None) => return,
+                Ok(Some(_)) | Err(_) => {
+                    self.bg_service_process = None;
+                    self.bg_service_launched_exe = None;
+                }
+            }
+        }
+
+        let exe_path = Path::new(exe);
+        if !exe_path.is_file() {
+            AppLogger::global().warning(format!(
+                "配置的 SmartBackground 程序不存在，无法自动启动：{exe}"
+            ));
+            return;
+        }
+
+        let mut cmd = Command::new(exe_path);
+        cmd.arg("--parent-pid")
+            .arg(std::process::id().to_string())
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if let Some(parent) = exe_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            cmd.current_dir(parent);
+        }
+
+        match cmd.spawn() {
+            Ok(child) => {
+                AppLogger::global().info(format!("已自动启动 SmartBackground 背景服务：{exe}"));
+                self.bg_service_process = Some(child);
+                self.bg_service_launched_exe = Some(exe.to_string());
+            }
+            Err(error) => {
+                AppLogger::global().warning(format!(
+                    "自动启动 SmartBackground 背景服务失败（{exe}）：{error}"
+                ));
+            }
+        }
+    }
+
+    /// 按当前配置启动或停止 SmartBackground 背景服务，并重新连接命名管道客户端。
     pub(crate) fn reconnect_background(&mut self, cx: &mut Context<Self>) {
         self.bg_epoch = self.bg_epoch.wrapping_add(1);
         let epoch = self.bg_epoch;
@@ -322,13 +385,17 @@ impl ModStudioApp {
         self.bg_connected = false;
         self.bg_image_count = 0;
 
-        if !self.config.bg_service_enabled {
+        let exe = self.config.bg_service_exe.trim().to_string();
+        if exe.is_empty() {
+            self.stop_managed_bg_service();
             self.bg_layer.clear();
             self.fade_task = None;
-            AppLogger::global().info("已关闭 SmartBackground 连接，主界面使用暖白底色");
+            AppLogger::global().info("未配置 SmartBackground 服务路径，主界面使用暖白底色");
             cx.notify();
             return;
         }
+
+        self.ensure_bg_service_started(&exe);
 
         let initial_viewport = ViewportSize {
             width: self.last_viewport.0.max(1),
