@@ -1,2 +1,6 @@
 [build]
 target-dir = "build"
+
+[target.x86_64-pc-windows-msvc]
+# 对齐 Linux/macOS 默认 8 MB 主线程栈，防止 Windows Debug 下 GPUI 深层元素树触发 1 MB 默认栈溢出。
+rustflags = ["-C", "link-arg=/STACK:8388608"]
