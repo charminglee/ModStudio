@@ -1,4 +1,7 @@
-//! 模组仓库与事务引擎（Phase 2 完整实现）。
+//! 模组仓库与分类分组引擎（Phase 1 提供完整只读扫描与分类／分组／整合包识别）。
+
+pub mod logic;
+pub mod scanner;
 
 use serde::{Deserialize, Serialize};
 
