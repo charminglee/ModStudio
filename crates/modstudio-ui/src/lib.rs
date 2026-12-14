@@ -27,14 +27,13 @@ use std::time::{Duration, Instant};
 use gpui::component::StyledExt as _;
 use gpui::component::TitleBar;
 use gpui::component::input::InputEvent;
-use gpui::component::tooltip::Tooltip;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, AppContext as _, Bounds, Context, DragMoveEvent, ExternalPaths, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    TaskExt as _, Window, WindowBounds, WindowControlArea, WindowOptions, WindowVisibility, canvas,
-    div, img, px, size,
+    Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task, TaskExt as _,
+    Transformation, Window, WindowBounds, WindowControlArea, WindowOptions, WindowVisibility,
+    canvas, div, img, px, size,
 };
 use modstudio_core::background_client::{
     BackgroundClientEvent, BackgroundClientHandle, spawn_background_client,
@@ -48,23 +47,25 @@ use modstudio_core::window_state::{
 use smart_background_protocol::ViewportSize;
 use tracing::warn;
 
-use crate::assets::{BrandImages, ModStudioAssets, svg_icon};
+use crate::assets::{BrandImages, ModStudioAssets, svg_icon, svg_icon_transformed};
 use crate::avatar_cache::AvatarCache;
 use crate::background::BackgroundLayerState;
 use crate::graphics::{
-    brand_barcode, brand_slash, launch_city_svg, operation_progress_bar, toast_card_view,
+    brand_barcode, brand_slash, launch_city_svg, operation_progress_bar, titlebar_tooltip_bubble,
+    toast_card_view,
 };
 use crate::hosted_webview::{HostedWebView, InterceptedDownload};
 use crate::mod_actions::{ActionBanner, BusyActivity};
 use crate::motion::{
-    MOTION_EXIT, MOTION_FAST, MOTION_NORMAL, MOTION_SLOW, MOTION_TOAST, MOTION_TOAST_ICON,
-    MotionCurve, NavHighlightState, OneShotTransition, PresenceTransition, ScalarTransition,
-    clamp_opacity,
+    InteractionMotionBank, InteractionSample, MOTION_EXIT, MOTION_FAST, MOTION_NORMAL, MOTION_SLOW,
+    MOTION_TOAST, MOTION_TOAST_ICON, MOTION_TOOLTIP_IN, MOTION_TOOLTIP_OUT, MotionCurve,
+    NavHighlightState, OneShotTransition, PresenceTransition, ScalarTransition, clamp_opacity,
 };
 use crate::views::community::{CommunityState, render_ayakamods_page, render_gamebanana_page};
 use crate::views::logs::{LogViewState, render_logs_view};
 use crate::views::mod_library::{
-    ModLibraryState, render_mod_detail_overlay, render_mod_library_view,
+    ModLibraryState, render_mod_context_menu_overlay, render_mod_detail_overlay,
+    render_mod_library_view,
 };
 use crate::views::modals::{ActiveModal, ModalState, render_active_modal};
 use crate::views::settings::{SettingsSection, SettingsViewState, render_settings_view};
@@ -100,6 +101,14 @@ impl AppPage {
             Self::Settings => "nav-set",
         }
     }
+}
+
+/// 标题栏 6 键悬浮提示内容与右对齐定位。
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TitlebarTooltip {
+    key: &'static str,
+    text: &'static str,
+    right_offset: f32,
 }
 
 /// 顶栏主导航容器与各按钮布局几何采集表（供 240ms 高亮滑块精确对位）。
@@ -169,6 +178,7 @@ pub struct ModStudioApp {
     last_webview_airspace: Option<(bool, bool)>,
     pub(crate) reduced_motion: bool,
     pub(crate) frame_now: Instant,
+    pub(crate) interactions: InteractionMotionBank,
     anim_started_at: Instant,
     shell_enter: OneShotTransition,
     shell_opacity: ScalarTransition,
@@ -177,6 +187,8 @@ pub struct ModStudioApp {
     header_nav_bounds: Rc<RefCell<NavBoundsCollector>>,
     header_nav_highlight: NavHighlightState,
     header_mod_actions: PresenceTransition<()>,
+    header_mod_actions_width: ScalarTransition,
+    titlebar_tooltip: PresenceTransition<TitlebarTooltip>,
     progress_presence: PresenceTransition<BusyActivity>,
     progress_percent_anim: ScalarTransition,
     toast_presence: PresenceTransition<ActionBanner>,
@@ -319,39 +331,79 @@ impl ModStudioApp {
             true
         });
 
-        // 订阅各页面实时搜索框内容变化，消除此前对 33ms 轮询的隐式依赖（光标闪烁不触发重绘）。
+        // 订阅各页面实时搜索框内容变化与焦点高亮（光标闪烁不触发重绘）。
         subscriptions.push(cx.subscribe(
             &mod_lib.search_input,
-            |this, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
+            |this, _, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
                     this.mod_lib.mark_filter_changed();
                     cx.notify();
                 }
+                InputEvent::Focus | InputEvent::Blur => {
+                    this.interactions.set_focus(
+                        "input-mod-search",
+                        matches!(event, InputEvent::Focus),
+                        Instant::now(),
+                        this.reduced_motion,
+                    );
+                    cx.notify();
+                }
+                _ => {}
             },
         ));
         subscriptions.push(cx.subscribe(
             &log_state.search_input,
-            |this, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
+            |this, _, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
                     this.log_state.invalidate_cache();
                     cx.notify();
                 }
+                InputEvent::Focus | InputEvent::Blur => {
+                    this.interactions.set_focus(
+                        "input-log-search",
+                        matches!(event, InputEvent::Focus),
+                        Instant::now(),
+                        this.reduced_motion,
+                    );
+                    cx.notify();
+                }
+                _ => {}
             },
         ));
         subscriptions.push(cx.subscribe(
             &community.search_input,
-            |_, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
+            |this, _, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
                     cx.notify();
                 }
+                InputEvent::Focus | InputEvent::Blur => {
+                    this.interactions.set_focus(
+                        "input-gb-search",
+                        matches!(event, InputEvent::Focus),
+                        Instant::now(),
+                        this.reduced_motion,
+                    );
+                    cx.notify();
+                }
+                _ => {}
             },
         ));
         subscriptions.push(cx.subscribe(
             &workbench.assets.search_input,
-            |_, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
+            |this, _, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
                     cx.notify();
                 }
+                InputEvent::Focus | InputEvent::Blur => {
+                    this.interactions.set_focus(
+                        "input-wb-search",
+                        matches!(event, InputEvent::Focus),
+                        Instant::now(),
+                        this.reduced_motion,
+                    );
+                    cx.notify();
+                }
+                _ => {}
             },
         ));
         subscriptions.push(cx.subscribe(
@@ -362,6 +414,19 @@ impl ModStudioApp {
                 }
             },
         ));
+        subscriptions.push(
+            cx.subscribe(&modal.text_input, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Focus | InputEvent::Blur) {
+                    this.interactions.set_focus(
+                        "input-modal-text",
+                        matches!(event, InputEvent::Focus),
+                        Instant::now(),
+                        this.reduced_motion,
+                    );
+                    cx.notify();
+                }
+            }),
+        );
 
         // 订阅全局日志总线，实时刷新日志页面。
         let mut log_rx = AppLogger::global().subscribe();
@@ -411,6 +476,11 @@ impl ModStudioApp {
             MOTION_FAST,
             MotionCurve::EaseIn,
         );
+        let header_mod_actions_width = ScalarTransition::new(if initial_page == AppPage::Mods {
+            1.0
+        } else {
+            0.0
+        });
         if initial_page == AppPage::Mods {
             header_mod_actions.snap_present(());
         }
@@ -458,6 +528,7 @@ impl ModStudioApp {
             last_webview_airspace: None,
             reduced_motion,
             frame_now: now,
+            interactions: InteractionMotionBank::default(),
             anim_started_at: now,
             shell_enter: OneShotTransition::start(now, MOTION_SLOW, MotionCurve::EaseOut),
             shell_opacity: ScalarTransition::new(1.0),
@@ -466,6 +537,13 @@ impl ModStudioApp {
             header_nav_bounds: Rc::new(RefCell::new(NavBoundsCollector::default())),
             header_nav_highlight: NavHighlightState::new(),
             header_mod_actions,
+            header_mod_actions_width,
+            titlebar_tooltip: PresenceTransition::new(
+                MOTION_TOOLTIP_IN,
+                MotionCurve::MotionOut,
+                MOTION_TOOLTIP_OUT,
+                MotionCurve::EaseIn,
+            ),
             progress_presence: PresenceTransition::new(
                 MOTION_NORMAL,
                 MotionCurve::MotionOut,
@@ -537,6 +615,51 @@ impl ModStudioApp {
         self.page_enter
             .sample(self.frame_now, Duration::ZERO, self.reduced_motion)
             .0
+    }
+
+    /// 采样指定交互控件的悬停／按压动画进度。
+    pub(crate) fn interaction_sample(&self, key: &str) -> InteractionSample {
+        self.interactions
+            .sample(key, self.frame_now, self.reduced_motion)
+    }
+
+    /// 生成标准的悬停事件处理器，驱动 `InteractionMotionBank` 的 140ms/240ms 平滑过渡。
+    pub(crate) fn bind_hover(
+        cx: &mut Context<Self>,
+        key: impl Into<String>,
+    ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+        let key = key.into();
+        cx.listener(move |this, &hovered: &bool, _, cx| {
+            this.interactions
+                .set_hover(key.clone(), hovered, Instant::now(), this.reduced_motion);
+            cx.notify();
+        })
+    }
+
+    /// 生成标准的鼠标按下事件处理器，驱动 70ms `scale: 0.975` 按压反馈。
+    pub(crate) fn bind_press_down(
+        cx: &mut Context<Self>,
+        key: impl Into<String>,
+    ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+        let key = key.into();
+        cx.listener(move |this, _: &gpui::MouseDownEvent, _, cx| {
+            this.interactions
+                .set_press(key.clone(), true, Instant::now(), this.reduced_motion);
+            cx.notify();
+        })
+    }
+
+    /// 生成标准的鼠标抬起事件处理器，驱动 140ms 按压弹回。
+    pub(crate) fn bind_press_up(
+        cx: &mut Context<Self>,
+        key: impl Into<String>,
+    ) -> impl Fn(&gpui::MouseUpEvent, &mut Window, &mut App) + 'static {
+        let key = key.into();
+        cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| {
+            this.interactions
+                .set_press(key.clone(), false, Instant::now(), this.reduced_motion);
+            cx.notify();
+        })
     }
 
     /// 显示右下角 Toast 通知（360ms 滑入＋280ms 图标弹入，4.2s 后自动柔和退场）。
@@ -1152,9 +1275,26 @@ impl ModStudioApp {
         self.page_enter = OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut);
         if page == AppPage::Mods {
             self.header_mod_actions.open((), now, self.reduced_motion);
+            self.header_mod_actions_width.set_target(
+                1.0,
+                MOTION_FAST,
+                MotionCurve::MotionOut,
+                now,
+                self.reduced_motion,
+            );
             self.mod_lib.trigger_entry_motion(now, self.reduced_motion);
         } else {
             self.header_mod_actions.close(now, self.reduced_motion);
+            self.header_mod_actions_width.set_target(
+                0.0,
+                MOTION_FAST,
+                MotionCurve::MotionOut,
+                now,
+                self.reduced_motion,
+            );
+            self.mod_lib.close_context_menu(now, self.reduced_motion);
+            self.mod_lib
+                .close_batch_invalid_menu(now, self.reduced_motion);
         }
         if page == AppPage::Settings {
             if self.settings.section == SettingsSection::General {
@@ -1252,6 +1392,15 @@ impl ModStudioApp {
             "escape" if self.modal.is_open() => {
                 self.close_modal(cx);
             }
+            "escape" if self.mod_lib.is_context_menu_open() => {
+                self.mod_lib.close_context_menu(now, self.reduced_motion);
+                cx.notify();
+            }
+            "escape" if self.mod_lib.is_batch_invalid_menu_open() => {
+                self.mod_lib
+                    .close_batch_invalid_menu(now, self.reduced_motion);
+                cx.notify();
+            }
             "escape" if self.mod_lib.is_detail_open() => {
                 self.mod_lib.close_detail(now, self.reduced_motion);
                 cx.notify();
@@ -1306,8 +1455,11 @@ impl ModStudioApp {
         active |= self.shell_opacity.advance(now, reduced);
         active |= self.mask_opacity_anim.advance(now, reduced);
         active |= self.page_enter.advance(now, reduced);
+        active |= self.interactions.advance(now, reduced);
         active |= self.header_nav_highlight.advance(now, reduced);
         active |= self.header_mod_actions.advance(now, reduced);
+        active |= self.header_mod_actions_width.advance(now, reduced);
+        active |= self.titlebar_tooltip.advance(now, reduced);
         active |= self.progress_presence.advance(now, reduced);
         active |= self.progress_percent_anim.advance(now, reduced);
         active |= self.toast_presence.advance(now, reduced);
@@ -1445,6 +1597,8 @@ impl ModStudioApp {
             AppPage::Mods,
             active_page,
             has_highlight_slider,
+            self.interaction_sample("nav-mods"),
+            reduced,
             Rc::clone(&nav_bounds),
             cx,
         );
@@ -1455,6 +1609,8 @@ impl ModStudioApp {
             AppPage::Workbench,
             active_page,
             has_highlight_slider,
+            self.interaction_sample("nav-wb"),
+            reduced,
             Rc::clone(&nav_bounds),
             cx,
         );
@@ -1465,6 +1621,8 @@ impl ModStudioApp {
             AppPage::GameBanana,
             active_page,
             has_highlight_slider,
+            self.interaction_sample("nav-gb"),
+            reduced,
             Rc::clone(&nav_bounds),
             cx,
         );
@@ -1475,6 +1633,8 @@ impl ModStudioApp {
             AppPage::AyakaMods,
             active_page,
             has_highlight_slider,
+            self.interaction_sample("nav-ayaka"),
+            reduced,
             Rc::clone(&nav_bounds),
             cx,
         );
@@ -1485,6 +1645,8 @@ impl ModStudioApp {
             AppPage::Logs,
             active_page,
             has_highlight_slider,
+            self.interaction_sample("nav-logs"),
+            reduced,
             Rc::clone(&nav_bounds),
             cx,
         );
@@ -1495,119 +1657,218 @@ impl ModStudioApp {
             AppPage::Settings,
             active_page,
             has_highlight_slider,
+            self.interaction_sample("nav-set"),
+            reduced,
             Rc::clone(&nav_bounds),
             cx,
         );
 
+        let import_sample = self.interaction_sample("hdr-import-mod");
+        let package_sample = self.interaction_sample("hdr-package-mod");
+        let actions_width_t = self
+            .header_mod_actions_width
+            .value(now, reduced)
+            .clamp(0.0, 1.0);
         let mod_actions_group = self.header_mod_actions.sample(now, reduced).map(|frame| {
             let alpha = clamp_opacity(frame.progress);
             let interactive = !frame.exiting;
-            let shift_x = if reduced {
-                0.0
-            } else {
-                (1.0 - frame.progress) * 6.0
-            };
+            let container_w = 204.0 * actions_width_t;
+            let import_bg = theme::lerp_hsla(
+                theme::vermilion(),
+                theme::vermilion_hover(),
+                import_sample.hover_fast,
+            );
+            let import_inset = import_sample.press_inset(reduced);
+            let import_scale = import_sample.press_scale(reduced);
+            let pkg_bg = theme::lerp_hsla(
+                theme::cream(),
+                theme::sand_pill(),
+                package_sample.hover_fast,
+            );
+            let pkg_inset = package_sample.press_inset(reduced);
+            let pkg_scale = package_sample.press_scale(reduced);
+
             div()
-                .relative()
-                .left(px(shift_x))
-                .opacity(alpha)
+                .w(px(container_w))
+                .overflow_hidden()
+                .flex_shrink_0()
                 .flex()
                 .items_center()
-                .gap(px(10.0))
+                .justify_end()
                 .child(
                     div()
-                        .id("hdr-import-mod")
-                        .h(px(38.0))
-                        .px(px(16.0))
-                        .rounded(px(6.0))
-                        .bg(theme::vermilion())
-                        .border_1()
-                        .border_color(theme::border_control())
-                        .when(interactive, |b| {
-                            b.cursor_pointer()
-                                .hover(|s| s.bg(theme::vermilion_hover()))
-                                .active(|s| s.opacity(0.9))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.pick_and_enqueue_archives(window, cx);
-                                }))
-                        })
+                        .opacity(alpha)
+                        .flex_shrink_0()
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
-                        .text_size(px(14.0))
-                        .font_semibold()
-                        .text_color(theme::cream())
-                        .child(svg_icon("icons/import.svg", 16.0, theme::cream()))
-                        .child("导入"),
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .id("hdr-import-mod")
+                                .relative()
+                                .h(px(38.0))
+                                .w(px(88.0))
+                                .when(interactive, |b| {
+                                    b.cursor_pointer()
+                                        .on_hover(Self::bind_hover(cx, "hdr-import-mod"))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            Self::bind_press_down(cx, "hdr-import-mod"),
+                                        )
+                                        .on_mouse_up(
+                                            MouseButton::Left,
+                                            Self::bind_press_up(cx, "hdr-import-mod"),
+                                        )
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.pick_and_enqueue_archives(window, cx);
+                                        }))
+                                })
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .inset(px(import_inset))
+                                        .rounded(px(6.0))
+                                        .bg(import_bg)
+                                        .border_1()
+                                        .border_color(theme::border_control())
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap(px(8.0))
+                                        .text_size(px(14.0))
+                                        .font_semibold()
+                                        .text_color(theme::cream())
+                                        .child(svg_icon_transformed(
+                                            "icons/import.svg",
+                                            16.0,
+                                            theme::cream(),
+                                            Transformation::scale(size(import_scale, import_scale)),
+                                        ))
+                                        .child("导入"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("hdr-package-mod")
+                                .relative()
+                                .h(px(38.0))
+                                .w(px(88.0))
+                                .when(interactive, |b| {
+                                    b.cursor_pointer()
+                                        .on_hover(Self::bind_hover(cx, "hdr-package-mod"))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            Self::bind_press_down(cx, "hdr-package-mod"),
+                                        )
+                                        .on_mouse_up(
+                                            MouseButton::Left,
+                                            Self::bind_press_up(cx, "hdr-package-mod"),
+                                        )
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.pick_and_open_package_import(window, cx);
+                                        }))
+                                })
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .inset(px(pkg_inset))
+                                        .rounded(px(6.0))
+                                        .bg(pkg_bg)
+                                        .border_1()
+                                        .border_color(theme::border_control())
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap(px(8.0))
+                                        .text_size(px(14.0))
+                                        .font_semibold()
+                                        .text_color(theme::ink())
+                                        .child(svg_icon_transformed(
+                                            "icons/package.svg",
+                                            16.0,
+                                            theme::ink(),
+                                            Transformation::scale(size(pkg_scale, pkg_scale)),
+                                        ))
+                                        .child("打包"),
+                                ),
+                        )
+                        .child(toolbar_divider()),
                 )
-                .child(
-                    div()
-                        .id("hdr-package-mod")
-                        .h(px(38.0))
-                        .px(px(16.0))
-                        .rounded(px(6.0))
-                        .bg(theme::cream())
-                        .border_1()
-                        .border_color(theme::border_control())
-                        .when(interactive, |b| {
-                            b.cursor_pointer()
-                                .hover(|s| s.bg(theme::sand_pill()))
-                                .active(|s| s.opacity(0.9))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.pick_and_open_package_import(window, cx);
-                                }))
-                        })
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .text_size(px(14.0))
-                        .font_semibold()
-                        .text_color(theme::ink())
-                        .child(svg_icon("icons/package.svg", 16.0, theme::ink()))
-                        .child("打包"),
-                )
-                .child(toolbar_divider())
         });
 
         let animate_city =
             self.window_visible && self.window_active && !self.chrome_hidden && !reduced;
         let launch_disabled = busy || !has_game_path;
+        let launch_sample = self.interaction_sample("hdr-launch-game");
+        let launch_bg = theme::lerp_hsla(
+            theme::cream(),
+            theme::sand_pill(),
+            if launch_disabled {
+                0.0
+            } else {
+                launch_sample.hover_fast
+            },
+        );
+        let launch_inset = if launch_disabled {
+            0.0
+        } else {
+            launch_sample.press_inset(reduced)
+        };
+        let launch_scale = if launch_disabled {
+            1.0
+        } else {
+            launch_sample.press_scale(reduced)
+        };
         let launch_btn = div()
             .id("hdr-launch-game")
             .relative()
-            .overflow_hidden()
             .h(px(38.0))
-            .px(px(19.0))
-            .rounded(px(6.0))
-            .bg(theme::cream())
-            .border_1()
-            .border_color(theme::paper())
+            .w(px(122.0))
+            .flex_shrink_0()
             .opacity(if launch_disabled { 0.55 } else { 1.0 })
             .when(!launch_disabled, |b| {
                 b.cursor_pointer()
-                    .hover(|s| s.bg(theme::sand_pill()))
-                    .active(|s| s.opacity(0.92))
+                    .on_hover(Self::bind_hover(cx, "hdr-launch-game"))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        Self::bind_press_down(cx, "hdr-launch-game"),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        Self::bind_press_up(cx, "hdr-launch-game"),
+                    )
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.launch_game(window, cx);
                     }))
             })
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(px(9.0))
-            .child(launch_city_svg(animate_city))
             .child(
                 div()
-                    .relative()
-                    .child(svg_icon("icons/play.svg", 17.0, theme::ink())),
-            )
-            .child(
-                div()
-                    .relative()
-                    .text_size(px(14.0))
-                    .font_extrabold()
-                    .text_color(theme::ink())
-                    .child("启动游戏"),
+                    .absolute()
+                    .inset(px(launch_inset))
+                    .overflow_hidden()
+                    .rounded(px(6.0))
+                    .bg(launch_bg)
+                    .border_1()
+                    .border_color(theme::paper())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(9.0))
+                    .child(launch_city_svg(animate_city))
+                    .child(div().relative().child(svg_icon_transformed(
+                        "icons/play.svg",
+                        17.0,
+                        theme::ink(),
+                        Transformation::scale(size(launch_scale, launch_scale)),
+                    )))
+                    .child(
+                        div()
+                            .relative()
+                            .text_size(px(14.0))
+                            .font_extrabold()
+                            .text_color(theme::ink())
+                            .child("启动游戏"),
+                    ),
             );
 
         // 第 2 层 64px 主工具栏
@@ -1749,9 +2010,15 @@ impl Render for ModStudioApp {
         } else {
             None
         };
+        let mod_context_menu = if !self.chrome_hidden && self.active_page == AppPage::Mods {
+            render_mod_context_menu_overlay(self, cx)
+        } else {
+            None
+        };
         let window_controls_overlay = (!window.is_fullscreen()).then(|| {
             let is_maximized = window.is_maximized();
             let chrome_hidden = self.chrome_hidden;
+            let reduced = self.reduced_motion;
             div()
                 .absolute()
                 .top_0()
@@ -1772,34 +2039,49 @@ impl Render for ModStudioApp {
                     } else {
                         "隐藏界面（F9）"
                     },
+                    220.0,
                     false,
+                    self.interaction_sample("win-toggle-chrome"),
+                    reduced,
                     cx.listener(|this, _, _, cx| {
                         this.set_chrome_hidden(!this.chrome_hidden, cx);
                     }),
+                    cx,
                 ))
                 .child(window_control_btn(
                     "win-open-bg",
                     "custom/win-image.svg",
                     "打开当前背景图文件（F10）",
+                    166.0,
                     false,
+                    self.interaction_sample("win-open-bg"),
+                    reduced,
                     cx.listener(|this, _, _, cx| {
                         this.open_current_background_file(cx);
                     }),
+                    cx,
                 ))
                 .child(window_control_btn(
                     "win-fullscreen",
                     "custom/win-fullscreen.svg",
                     "切换全屏（F11）",
+                    130.0,
                     false,
+                    self.interaction_sample("win-fullscreen"),
+                    reduced,
                     cx.listener(|_, _, window, _| {
                         window.toggle_fullscreen();
                     }),
+                    cx,
                 ))
                 .child(window_control_btn(
                     "win-minimize",
                     "custom/win-minimize.svg",
                     "最小化",
+                    94.0,
                     false,
+                    self.interaction_sample("win-minimize"),
+                    reduced,
                     cx.listener(|this, _, window, _| {
                         this.bg_suspended = true;
                         this.ambient_glow_task = None;
@@ -1808,6 +2090,7 @@ impl Render for ModStudioApp {
                         }
                         window.minimize_window();
                     }),
+                    cx,
                 ))
                 .child(window_control_btn(
                     "win-maximize",
@@ -1817,16 +2100,23 @@ impl Render for ModStudioApp {
                         "custom/win-maximize.svg"
                     },
                     if is_maximized { "还原" } else { "最大化" },
+                    48.0,
                     false,
+                    self.interaction_sample("win-maximize"),
+                    reduced,
                     cx.listener(|_, _, window, _| {
                         window.zoom_window();
                     }),
+                    cx,
                 ))
                 .child(window_control_btn(
                     "win-close",
                     "custom/win-close.svg",
                     "关闭",
+                    8.0,
                     true,
+                    self.interaction_sample("win-close"),
+                    reduced,
                     cx.listener(|this, _, window, cx| {
                         if this.active_page == AppPage::Settings {
                             this.flush_current_settings_section(window, cx);
@@ -1834,8 +2124,21 @@ impl Render for ModStudioApp {
                         save_window_state(this.last_window_state);
                         window.remove_window();
                     }),
+                    cx,
                 ))
         });
+        let titlebar_tooltip_overlay = (!window.is_fullscreen())
+            .then(|| self.titlebar_tooltip.sample(now, self.reduced_motion))
+            .flatten()
+            .map(|frame| {
+                titlebar_tooltip_bubble(
+                    frame.value.text,
+                    frame.value.right_offset,
+                    frame.progress,
+                    frame.exiting,
+                    self.reduced_motion,
+                )
+            });
         let active_modal = render_active_modal(self, cx);
 
         let sweep = self.progress_sweep_phase();
@@ -1951,10 +2254,15 @@ impl Render for ModStudioApp {
             AppPage::Settings => render_settings_view(self, cx).into_any_element(),
         });
 
-        // 汇总本帧视图构建期间新启动的过渡（例如顶栏／侧栏滑块、同分类筛选 FLIP 补间）。
+        // 汇总本帧视图构建期间新启动的过渡（例如顶栏／侧栏滑块、同分类筛选 FLIP 补间、交互悬停／按压）。
+        need_fast_frame |= self.interactions.is_active(now, self.reduced_motion);
         need_fast_frame |= self
             .header_nav_highlight
             .is_active(now, self.reduced_motion);
+        need_fast_frame |= self
+            .header_mod_actions_width
+            .is_active(now, self.reduced_motion);
+        need_fast_frame |= self.titlebar_tooltip.is_animating(now, self.reduced_motion);
         need_fast_frame |= self.mod_lib.has_pending_motion(now, self.reduced_motion);
         need_fast_frame |= self.settings.has_pending_motion(now, self.reduced_motion);
         need_fast_frame |= self.workbench.has_pending_motion(now, self.reduced_motion);
@@ -1970,6 +2278,17 @@ impl Render for ModStudioApp {
             .text_color(theme::ink())
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &gpui::MouseUpEvent, _, cx| {
+                    if this
+                        .interactions
+                        .release_all_press(Instant::now(), this.reduced_motion)
+                    {
+                        cx.notify();
+                    }
+                }),
+            )
             .on_drag_move(
                 cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
                     if this.busy_activity.is_none() && !this.drag_overlay.is_open() {
@@ -2068,9 +2387,11 @@ impl Render for ModStudioApp {
                 )
             })
             .when_some(mod_detail_drawer, |root, drawer| root.child(drawer))
+            .when_some(mod_context_menu, |root, menu| root.child(menu))
             .when_some(window_controls_overlay, |root, controls| {
                 root.child(controls)
             })
+            .when_some(titlebar_tooltip_overlay, |root, tip| root.child(tip))
             .when_some(drag_overlay, |root, overlay| root.child(overlay))
             .when_some(active_modal, |root, modal_el| root.child(modal_el))
             .when_some(toast_overlay, |root, toast| root.child(toast))
@@ -2086,7 +2407,7 @@ fn toolbar_divider() -> impl IntoElement + use<> {
         .flex_shrink_0()
 }
 
-/// 主工具栏带 Lucide SVG 图标的导航按钮（不挂悬浮提示）。
+/// 主工具栏带 Lucide SVG 图标的导航按钮（140ms 平滑悬停淡入＋70ms 按压微缩回弹，不挂悬浮提示）。
 #[allow(clippy::too_many_arguments)]
 fn render_toolbar_nav_svg(
     id: &'static str,
@@ -2095,10 +2416,33 @@ fn render_toolbar_nav_svg(
     target: AppPage,
     active: AppPage,
     has_highlight_slider: bool,
+    sample: InteractionSample,
+    reduced_motion: bool,
     bounds_collector: Rc<RefCell<NavBoundsCollector>>,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
     let is_active = target == active;
+    let hover_bg = if is_active {
+        if has_highlight_slider {
+            gpui::transparent_black()
+        } else {
+            theme::vermilion()
+        }
+    } else {
+        theme::lerp_hsla(
+            gpui::transparent_black(),
+            theme::nav_hover(),
+            sample.hover_fast,
+        )
+    };
+    let press_inset = sample.press_inset(reduced_motion);
+    let icon_scale = sample.press_scale(reduced_motion);
+    let press_shift_y = if reduced_motion {
+        0.0
+    } else {
+        sample.press * 0.6
+    };
+
     div()
         .id(id)
         .relative()
@@ -2106,29 +2450,15 @@ fn render_toolbar_nav_svg(
         .px(px(17.0))
         .rounded(px(6.0))
         .cursor_pointer()
-        .bg(if is_active && !has_highlight_slider {
-            theme::vermilion()
-        } else {
-            gpui::transparent_black()
-        })
-        .hover(move |style| {
-            if is_active {
-                style
-            } else {
-                style.bg(theme::nav_hover())
-            }
-        })
-        .active(|s| s.opacity(0.9))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(9.0))
-        .text_size(px(17.0))
-        .font_extrabold()
-        .text_color(theme::paper())
+        .on_hover(ModStudioApp::bind_hover(cx, id))
+        .on_mouse_down(MouseButton::Left, ModStudioApp::bind_press_down(cx, id))
+        .on_mouse_up(MouseButton::Left, ModStudioApp::bind_press_up(cx, id))
         .on_click(cx.listener(move |this, _, window, cx| {
             this.switch_page(target, window, cx);
         }))
+        .flex()
+        .items_center()
+        .justify_center()
         .child(
             canvas(
                 |_, _, _| (),
@@ -2139,11 +2469,35 @@ fn render_toolbar_nav_svg(
             .absolute()
             .inset_0(),
         )
-        .child(svg_icon(icon_path, 19.0, theme::paper()))
-        .child(label)
+        .child(
+            div()
+                .absolute()
+                .inset(px(press_inset))
+                .rounded(px(6.0))
+                .bg(hover_bg),
+        )
+        .child(
+            div()
+                .relative()
+                .top(px(press_shift_y))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(9.0))
+                .text_size(px(17.0))
+                .font_extrabold()
+                .text_color(theme::paper())
+                .child(svg_icon_transformed(
+                    icon_path,
+                    19.0,
+                    theme::paper(),
+                    Transformation::scale(size(icon_scale, icon_scale)),
+                ))
+                .child(label),
+        )
 }
 
-/// 主工具栏带社区彩色 PNG 图标的导航按钮（GameBanana / AyakaMods，不挂悬浮提示）。
+/// 主工具栏带社区彩色 PNG 图标的导航按钮（GameBanana / AyakaMods，140ms 平滑悬停淡入＋70ms 按压微缩回弹）。
 #[allow(clippy::too_many_arguments)]
 fn render_toolbar_nav_img(
     id: &'static str,
@@ -2152,10 +2506,33 @@ fn render_toolbar_nav_img(
     target: AppPage,
     active: AppPage,
     has_highlight_slider: bool,
+    sample: InteractionSample,
+    reduced_motion: bool,
     bounds_collector: Rc<RefCell<NavBoundsCollector>>,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
     let is_active = target == active;
+    let hover_bg = if is_active {
+        if has_highlight_slider {
+            gpui::transparent_black()
+        } else {
+            theme::vermilion()
+        }
+    } else {
+        theme::lerp_hsla(
+            gpui::transparent_black(),
+            theme::nav_hover(),
+            sample.hover_fast,
+        )
+    };
+    let press_inset = sample.press_inset(reduced_motion);
+    let icon_size = 19.0 * sample.press_scale(reduced_motion);
+    let press_shift_y = if reduced_motion {
+        0.0
+    } else {
+        sample.press * 0.6
+    };
+
     div()
         .id(id)
         .relative()
@@ -2163,29 +2540,15 @@ fn render_toolbar_nav_img(
         .px(px(17.0))
         .rounded(px(6.0))
         .cursor_pointer()
-        .bg(if is_active && !has_highlight_slider {
-            theme::vermilion()
-        } else {
-            gpui::transparent_black()
-        })
-        .hover(move |style| {
-            if is_active {
-                style
-            } else {
-                style.bg(theme::nav_hover())
-            }
-        })
-        .active(|s| s.opacity(0.9))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(9.0))
-        .text_size(px(17.0))
-        .font_extrabold()
-        .text_color(theme::paper())
+        .on_hover(ModStudioApp::bind_hover(cx, id))
+        .on_mouse_down(MouseButton::Left, ModStudioApp::bind_press_down(cx, id))
+        .on_mouse_up(MouseButton::Left, ModStudioApp::bind_press_up(cx, id))
         .on_click(cx.listener(move |this, _, window, cx| {
             this.switch_page(target, window, cx);
         }))
+        .flex()
+        .items_center()
+        .justify_center()
         .child(
             canvas(
                 |_, _, _| (),
@@ -2196,40 +2559,97 @@ fn render_toolbar_nav_img(
             .absolute()
             .inset_0(),
         )
-        .when_some(image, |btn, ico| {
-            btn.child(img(ico).w(px(19.0)).h(px(19.0)))
-        })
-        .child(label)
+        .child(
+            div()
+                .absolute()
+                .inset(px(press_inset))
+                .rounded(px(6.0))
+                .bg(hover_bg),
+        )
+        .child(
+            div()
+                .relative()
+                .top(px(press_shift_y))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(9.0))
+                .text_size(px(17.0))
+                .font_extrabold()
+                .text_color(theme::paper())
+                .when_some(image, |btn, ico| {
+                    btn.child(
+                        div()
+                            .w(px(19.0))
+                            .h(px(19.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(img(ico).w(px(icon_size)).h(px(icon_size))),
+                    )
+                })
+                .child(label),
+        )
 }
 
-/// 标题栏专用 6 键矢量控制按钮（46×35px，14×14 原版 SVG，严格仅此 6 键允许挂载 Tooltip）。
+/// 标题栏专用 6 键矢量控制按钮（46×35px，14×14 原版 SVG，140ms 平滑悬停变色＋自定义动画悬浮提示）。
+#[allow(clippy::too_many_arguments)]
 fn window_control_btn(
     id: &'static str,
     svg_path: &'static str,
     tooltip: &'static str,
+    tooltip_right_offset: f32,
     is_close: bool,
+    sample: InteractionSample,
+    reduced_motion: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement {
-    let tip = SharedString::from(tooltip);
+    let target_bg = if is_close {
+        theme::vermilion()
+    } else {
+        theme::window_control_hover()
+    };
+    let bg = theme::lerp_hsla(gpui::transparent_black(), target_bg, sample.hover_fast);
+    let icon_scale = sample.press_scale(reduced_motion);
+
     div()
         .id(id)
         .w(px(46.0))
         .h(px(35.0))
+        .bg(bg)
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .hover(move |style| {
-            if is_close {
-                style.bg(theme::vermilion())
-            } else {
-                style.bg(theme::window_control_hover())
+        .on_hover(cx.listener(move |this, &hovered: &bool, _, cx| {
+            let now = Instant::now();
+            this.interactions
+                .set_hover(id, hovered, now, this.reduced_motion);
+            if hovered {
+                this.titlebar_tooltip.open(
+                    TitlebarTooltip {
+                        key: id,
+                        text: tooltip,
+                        right_offset: tooltip_right_offset,
+                    },
+                    now,
+                    this.reduced_motion,
+                );
+            } else if this.titlebar_tooltip.value().is_some_and(|t| t.key == id) {
+                this.titlebar_tooltip.close(now, this.reduced_motion);
             }
-        })
-        .active(|s| s.opacity(0.85))
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            cx.notify();
+        }))
+        .on_mouse_down(MouseButton::Left, ModStudioApp::bind_press_down(cx, id))
+        .on_mouse_up(MouseButton::Left, ModStudioApp::bind_press_up(cx, id))
         .on_click(on_click)
-        .child(svg_icon(svg_path, 14.0, theme::paper()))
+        .child(svg_icon_transformed(
+            svg_path,
+            14.0,
+            theme::paper(),
+            Transformation::scale(size(icon_scale, icon_scale)),
+        ))
 }
 
 /// 启动 ModStudio 桌面主窗口（自动恢复持久化尺寸与最大化态，并加载原版 NTEMM 主题色板）。

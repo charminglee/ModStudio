@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState};
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    px,
 };
 use modstudio_community::YoudaoCredentialsStatus;
 use modstudio_community::youdao::{clear_credentials, get_credentials_status, save_credentials};
@@ -187,73 +188,177 @@ impl SettingsViewState {
             cx.subscribe_in(
                 &game_dir_input,
                 window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Focus | InputEvent::Blur => {
+                        this.interactions.set_focus(
+                            "input-set-game",
+                            matches!(event, InputEvent::Focus),
+                            Instant::now(),
+                            this.reduced_motion,
+                        );
+                        if matches!(event, InputEvent::Blur) {
+                            this.commit_game_dir(window, cx);
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } => {
                         this.commit_game_dir(window, cx);
                     }
+                    _ => {}
                 },
             ),
             cx.subscribe_in(
                 &backups_dir_input,
                 window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Focus | InputEvent::Blur => {
+                        this.interactions.set_focus(
+                            "input-set-backups",
+                            matches!(event, InputEvent::Focus),
+                            Instant::now(),
+                            this.reduced_motion,
+                        );
+                        if matches!(event, InputEvent::Blur) {
+                            this.commit_backups_dir(window, cx);
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } => {
                         this.commit_backups_dir(window, cx);
                     }
+                    _ => {}
                 },
             ),
             cx.subscribe_in(
                 &bg_service_exe_input,
                 window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Focus | InputEvent::Blur => {
+                        this.interactions.set_focus(
+                            "input-set-bg-exe",
+                            matches!(event, InputEvent::Focus),
+                            Instant::now(),
+                            this.reduced_motion,
+                        );
+                        if matches!(event, InputEvent::Blur) {
+                            this.commit_bg_service_exe(window, cx);
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } => {
                         this.commit_bg_service_exe(window, cx);
                     }
+                    _ => {}
                 },
             ),
             cx.subscribe_in(
                 &aes_key_input,
                 window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Focus | InputEvent::Blur => {
+                        this.interactions.set_focus(
+                            "input-set-aes",
+                            matches!(event, InputEvent::Focus),
+                            Instant::now(),
+                            this.reduced_motion,
+                        );
+                        if matches!(event, InputEvent::Blur) {
+                            this.commit_aes_key(window, cx);
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } => {
                         this.commit_aes_key(window, cx);
                     }
+                    _ => {}
                 },
             ),
             cx.subscribe_in(
                 &mapping_input,
                 window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Focus | InputEvent::Blur => {
+                        this.interactions.set_focus(
+                            "input-set-mapping",
+                            matches!(event, InputEvent::Focus),
+                            Instant::now(),
+                            this.reduced_motion,
+                        );
+                        if matches!(event, InputEvent::Blur) {
+                            this.commit_workbench_mapping(window, cx);
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } => {
                         this.commit_workbench_mapping(window, cx);
                     }
+                    _ => {}
                 },
             ),
             cx.subscribe_in(
                 &exempt_groups_input,
                 window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Focus | InputEvent::Blur => {
+                        this.interactions.set_focus(
+                            "input-set-exempt",
+                            matches!(event, InputEvent::Focus),
+                            Instant::now(),
+                            this.reduced_motion,
+                        );
+                        if matches!(event, InputEvent::Blur) {
+                            this.commit_exempt_groups(window, cx);
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } => {
                         this.commit_exempt_groups(window, cx);
                     }
+                    _ => {}
                 },
             ),
             cx.subscribe_in(
                 &youdao_id_input,
                 window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Focus | InputEvent::Blur => {
+                        this.interactions.set_focus(
+                            "input-set-youdao-id",
+                            matches!(event, InputEvent::Focus),
+                            Instant::now(),
+                            this.reduced_motion,
+                        );
+                        if matches!(event, InputEvent::Blur) {
+                            this.commit_youdao_credentials(window, cx);
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } => {
                         this.commit_youdao_credentials(window, cx);
                     }
+                    _ => {}
                 },
             ),
             cx.subscribe_in(
                 &youdao_secret_input,
                 window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Focus | InputEvent::Blur => {
+                        this.interactions.set_focus(
+                            "input-set-youdao-secret",
+                            matches!(event, InputEvent::Focus),
+                            Instant::now(),
+                            this.reduced_motion,
+                        );
+                        if matches!(event, InputEvent::Blur) {
+                            this.commit_youdao_credentials(window, cx);
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } => {
                         this.commit_youdao_credentials(window, cx);
                     }
+                    _ => {}
                 },
             ),
             cx.subscribe_in(
@@ -795,7 +900,9 @@ pub fn render_settings_view(
         sidebar_enter,
         reduced,
         now,
+        &app.interactions,
         &mut app.settings.sidebar_motion,
+        cx,
     );
 
     let body = match active_section {
@@ -873,6 +980,7 @@ fn render_general_section(
     };
 
     let browse_game = secondary_icon_button(
+        app,
         "set-browse-game",
         "icons/folder-open.svg",
         "浏览",
@@ -899,9 +1007,11 @@ fn render_general_section(
                 },
             );
         }),
+        cx,
     );
 
     let browse_backups = secondary_icon_button(
+        app,
         "set-browse-backups",
         "icons/folder-open.svg",
         "浏览",
@@ -928,9 +1038,11 @@ fn render_general_section(
                 },
             );
         }),
+        cx,
     );
 
     let browse_bg_exe = secondary_icon_button(
+        app,
         "set-browse-bg-exe",
         "icons/folder-open.svg",
         "浏览",
@@ -958,18 +1070,22 @@ fn render_general_section(
                 },
             );
         }),
+        cx,
     );
 
     let clear_cache_btn = secondary_icon_button(
+        app,
         "set-clear-cache",
         "icons/trash.svg",
         "清除缓存",
         cx.listener(|this, _, _, cx| {
             this.open_clear_cache_modal(cx);
         }),
+        cx,
     );
 
     let dec_opacity = secondary_text_button(
+        app,
         "set-opacity-dec",
         "－5%",
         cx.listener(move |this, _, window, cx| {
@@ -986,8 +1102,10 @@ fn render_general_section(
             );
             cx.notify();
         }),
+        cx,
     );
     let inc_opacity = secondary_text_button(
+        app,
         "set-opacity-inc",
         "＋5%",
         cx.listener(move |this, _, window, cx| {
@@ -1004,6 +1122,7 @@ fn render_general_section(
             );
             cx.notify();
         }),
+        cx,
     );
 
     div()
@@ -1021,7 +1140,11 @@ fn render_general_section(
                     .items_center()
                     .gap(px(10.0))
                     .w_full()
-                    .child(settings_input_wrap(&app.settings.game_dir_input))
+                    .child(settings_input_wrap(
+                        app,
+                        "input-set-game",
+                        &app.settings.game_dir_input,
+                    ))
                     .child(browse_game),
             ),
         ))
@@ -1036,7 +1159,11 @@ fn render_general_section(
                     .items_center()
                     .gap(px(10.0))
                     .w_full()
-                    .child(settings_input_wrap(&app.settings.backups_dir_input))
+                    .child(settings_input_wrap(
+                        app,
+                        "input-set-backups",
+                        &app.settings.backups_dir_input,
+                    ))
                     .child(browse_backups),
             ),
         ))
@@ -1051,7 +1178,11 @@ fn render_general_section(
                     .items_center()
                     .gap(px(10.0))
                     .w_full()
-                    .child(settings_input_wrap(&app.settings.bg_service_exe_input))
+                    .child(settings_input_wrap(
+                        app,
+                        "input-set-bg-exe",
+                        &app.settings.bg_service_exe_input,
+                    ))
                     .child(browse_bg_exe),
             ),
         ))
@@ -1115,6 +1246,7 @@ fn render_workbench_section(
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
     let browse_mapping = secondary_icon_button(
+        app,
         "set-browse-mapping",
         "icons/folder-open.svg",
         "浏览",
@@ -1141,6 +1273,7 @@ fn render_workbench_section(
                 },
             );
         }),
+        cx,
     );
 
     div()
@@ -1153,7 +1286,7 @@ fn render_workbench_section(
             settings_field_row(
                 "AES 密钥",
                 "用于读取游戏的加密容器。",
-                settings_input_wrap(&app.settings.aes_key_input),
+                settings_input_wrap(app, "input-set-aes", &app.settings.aes_key_input),
             ),
         ))
         .child(stagger_settings_item(
@@ -1167,7 +1300,11 @@ fn render_workbench_section(
                     .items_center()
                     .gap(px(10.0))
                     .w_full()
-                    .child(settings_input_wrap(&app.settings.mapping_input))
+                    .child(settings_input_wrap(
+                        app,
+                        "input-set-mapping",
+                        &app.settings.mapping_input,
+                    ))
                     .child(browse_mapping),
             ),
         ))
@@ -1297,7 +1434,7 @@ fn render_preferences_section(
             settings_field_row(
                 "独占安装豁免分组",
                 "逗号分隔的二级分组名，列表中的分组允许同时安装多个模组。",
-                settings_input_wrap(&app.settings.exempt_groups_input),
+                settings_input_wrap(app, "input-set-exempt", &app.settings.exempt_groups_input),
             ),
         ))
 }
@@ -1317,6 +1454,7 @@ fn render_translation_section(
     };
 
     let clear_btn = secondary_text_button(
+        app,
         "set-youdao-clear",
         "清除凭据",
         cx.listener(|this, _, window, cx| {
@@ -1332,6 +1470,7 @@ fn render_translation_section(
             }
             cx.notify();
         }),
+        cx,
     );
 
     div()
@@ -1352,7 +1491,7 @@ fn render_translation_section(
             settings_field_row(
                 "应用 ID",
                 "有道智云控制台创建的大模型翻译应用 ID。",
-                settings_input_wrap(&app.settings.youdao_id_input),
+                settings_input_wrap(app, "input-set-youdao-id", &app.settings.youdao_id_input),
             ),
         ))
         .child(stagger_settings_item(
@@ -1361,7 +1500,11 @@ fn render_translation_section(
             settings_field_row(
                 "应用密钥",
                 "仅当前 Windows 用户可读的 DPAPI 加密密文存储。",
-                settings_input_wrap(&app.settings.youdao_secret_input),
+                settings_input_wrap(
+                    app,
+                    "input-set-youdao-secret",
+                    &app.settings.youdao_secret_input,
+                ),
             ),
         ))
         .child(stagger_settings_item(
@@ -1379,12 +1522,14 @@ fn render_advanced_section(
     let config_path = app.config.config_path.display().to_string();
 
     let reload_ini = secondary_text_button(
+        app,
         "set-ini-reload",
         "重新读取",
         cx.listener(|this, _, window, cx| {
             this.settings.reload_ini_text(window, cx);
             cx.notify();
         }),
+        cx,
     );
 
     let fps_t = app.settings.toggle_thumb_t(
@@ -1535,12 +1680,12 @@ fn stagger_settings_item(
         .child(child)
 }
 
-/// 原版 `.settings-toggle` 开关行（右侧为 36×20 圆胶囊开关，带 240ms `--motion-settle` 滑块过渡）。
+/// 原版 `.settings-toggle` 开关行（右侧为 36×20 圆胶囊开关，带 240ms `--motion-settle` 滑块与轨道色同步过渡）。
 fn settings_toggle_row<F>(
     id: &'static str,
     title: &'static str,
     help: &str,
-    checked: bool,
+    _checked: bool,
     thumb_t: f32,
     on_click: F,
 ) -> impl IntoElement + use<F>
@@ -1549,6 +1694,11 @@ where
 {
     let help = help.to_string();
     let thumb_left = 2.0 + thumb_t * 16.0;
+    let track_bg = theme::lerp_hsla(
+        theme::rgb_with_alpha(0x20201e, 0.16),
+        theme::vermilion(),
+        thumb_t,
+    );
     div()
         .w_full()
         .flex()
@@ -1585,11 +1735,7 @@ where
                 .cursor_pointer()
                 .flex_shrink_0()
                 .relative()
-                .bg(if checked {
-                    theme::vermilion()
-                } else {
-                    theme::rgb_with_alpha(0x20201e, 0.16)
-                })
+                .bg(track_bg)
                 .on_click(on_click)
                 .child(
                     div()
@@ -1606,7 +1752,16 @@ where
         )
 }
 
-fn settings_input_wrap(state: &Entity<InputState>) -> impl IntoElement + use<> {
+fn settings_input_wrap(
+    app: &ModStudioApp,
+    focus_key: &'static str,
+    state: &Entity<InputState>,
+) -> impl IntoElement + use<> {
+    let border = theme::lerp_hsla(
+        theme::border_control(),
+        theme::vermilion(),
+        app.interaction_sample(focus_key).hover_fast,
+    );
     div()
         .flex_1()
         .min_w_0()
@@ -1615,7 +1770,7 @@ fn settings_input_wrap(state: &Entity<InputState>) -> impl IntoElement + use<> {
         .rounded(px(6.0))
         .bg(theme::cream())
         .border_1()
-        .border_color(theme::border_control())
+        .border_color(border)
         .flex()
         .items_center()
         .child(
@@ -1627,61 +1782,97 @@ fn settings_input_wrap(state: &Entity<InputState>) -> impl IntoElement + use<> {
 }
 
 fn secondary_icon_button<F>(
+    app: &ModStudioApp,
     id: &'static str,
     icon_path: &'static str,
     label: &'static str,
     on_click: F,
+    cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<F>
 where
     F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 {
+    let sample = app.interaction_sample(id);
+    let bg = theme::lerp_hsla(theme::cream(), theme::sand_pill(), sample.hover_fast);
+    let inset = sample.press_inset(app.reduced_motion);
     div()
         .id(id)
+        .relative()
         .h(px(36.0))
         .px(px(14.0))
-        .rounded(px(6.0))
-        .bg(theme::cream())
-        .border_1()
-        .border_color(theme::border_control())
+        .flex_shrink_0()
         .cursor_pointer()
-        .hover(|s| s.bg(theme::sand_pill()))
+        .on_hover(ModStudioApp::bind_hover(cx, id))
+        .on_mouse_down(MouseButton::Left, ModStudioApp::bind_press_down(cx, id))
+        .on_mouse_up(MouseButton::Left, ModStudioApp::bind_press_up(cx, id))
+        .on_click(on_click)
         .flex()
         .items_center()
-        .gap(px(7.0))
-        .flex_shrink_0()
-        .text_size(px(14.0))
-        .font_semibold()
-        .text_color(theme::ink())
-        .on_click(on_click)
-        .child(svg_icon(icon_path, 15.0, theme::ink()))
-        .child(label)
+        .child(
+            div()
+                .absolute()
+                .inset(px(inset))
+                .rounded(px(6.0))
+                .bg(bg)
+                .border_1()
+                .border_color(theme::border_control()),
+        )
+        .child(
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .gap(px(7.0))
+                .text_size(px(14.0))
+                .font_semibold()
+                .text_color(theme::ink())
+                .child(svg_icon(icon_path, 15.0, theme::ink()))
+                .child(label),
+        )
 }
 
 fn secondary_text_button<F>(
+    app: &ModStudioApp,
     id: &'static str,
     label: &'static str,
     on_click: F,
+    cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<F>
 where
     F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 {
+    let sample = app.interaction_sample(id);
+    let bg = theme::lerp_hsla(theme::cream(), theme::sand_pill(), sample.hover_fast);
+    let inset = sample.press_inset(app.reduced_motion);
     div()
         .id(id)
+        .relative()
         .h(px(36.0))
         .px(px(14.0))
-        .rounded(px(6.0))
-        .bg(theme::cream())
-        .border_1()
-        .border_color(theme::border_control())
+        .flex_shrink_0()
         .cursor_pointer()
-        .hover(|s| s.bg(theme::sand_pill()))
+        .on_hover(ModStudioApp::bind_hover(cx, id))
+        .on_mouse_down(MouseButton::Left, ModStudioApp::bind_press_down(cx, id))
+        .on_mouse_up(MouseButton::Left, ModStudioApp::bind_press_up(cx, id))
+        .on_click(on_click)
         .flex()
         .items_center()
         .justify_center()
-        .flex_shrink_0()
-        .text_size(px(14.0))
-        .font_semibold()
-        .text_color(theme::ink())
-        .on_click(on_click)
-        .child(label)
+        .child(
+            div()
+                .absolute()
+                .inset(px(inset))
+                .rounded(px(6.0))
+                .bg(bg)
+                .border_1()
+                .border_color(theme::border_control()),
+        )
+        .child(
+            div()
+                .relative()
+                .text_size(px(14.0))
+                .font_semibold()
+                .text_color(theme::ink())
+                .child(label),
+        )
 }

@@ -5,16 +5,18 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb,
 };
 use modstudio_core::logger::{AppLogger, LogEntry, LogLevel};
 
-use crate::assets::svg_icon;
+use crate::assets::{spinning_icon, svg_icon};
 use crate::motion::{
     MOTION_NORMAL, MotionCurve, OneShotTransition, clamp_opacity, content_in_offset_y,
 };
 use crate::{ModStudioApp, theme};
+
+const LOG_REFRESH_SPIN: Duration = Duration::from_millis(450);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogFilter {
@@ -58,7 +60,9 @@ pub struct LogViewState {
     cached_query: String,
     cached_visible: Vec<LogEntry>,
     cache_valid: bool,
+    was_empty: bool,
     empty_enter: OneShotTransition,
+    refresh_spin_until: Option<Instant>,
 }
 
 impl LogViewState {
@@ -75,11 +79,13 @@ impl LogViewState {
             cached_query: String::new(),
             cached_visible: Vec::new(),
             cache_valid: false,
+            was_empty: false,
             empty_enter: OneShotTransition::start(
                 Instant::now(),
                 MOTION_NORMAL,
                 MotionCurve::MotionOut,
             ),
+            refresh_spin_until: None,
         }
     }
 
@@ -97,11 +103,29 @@ impl LogViewState {
         self.cache_valid = false;
     }
 
-    pub fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
-        self.empty_enter.advance(now, reduced_motion)
+    pub fn trigger_refresh_spin(&mut self, now: Instant, reduced_motion: bool) {
+        if !reduced_motion {
+            self.refresh_spin_until = Some(now + LOG_REFRESH_SPIN);
+        }
     }
 
-    fn ensure_visible_cache(&mut self, query: &str) {
+    pub fn is_refresh_spinning(&self, now: Instant, reduced_motion: bool) -> bool {
+        !reduced_motion && self.refresh_spin_until.is_some_and(|u| now < u)
+    }
+
+    pub fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
+        let mut active = self.empty_enter.advance(now, reduced_motion);
+        if let Some(until) = self.refresh_spin_until {
+            if reduced_motion || now >= until {
+                self.refresh_spin_until = None;
+            } else {
+                active = true;
+            }
+        }
+        active
+    }
+
+    fn ensure_visible_cache(&mut self, query: &str, now: Instant, reduced_motion: bool) {
         if self.cache_valid
             && self.cached_epoch == self.data_epoch
             && self.cached_filter == self.filter
@@ -127,6 +151,11 @@ impl LogViewState {
             .take(500)
             .cloned()
             .collect();
+        let now_empty = self.cached_visible.is_empty();
+        if now_empty && !self.was_empty && !reduced_motion {
+            self.empty_enter = OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut);
+        }
+        self.was_empty = now_empty;
         self.cached_epoch = self.data_epoch;
         self.cached_filter = filter;
         self.cached_query = query.to_string();
@@ -157,9 +186,14 @@ pub fn render_logs_view(
         .value()
         .trim()
         .to_ascii_lowercase();
-    app.log_state.ensure_visible_cache(&query);
+    app.log_state.ensure_visible_cache(&query, now, reduced);
 
-    // 原版搜索栏：带放大镜图标，宽 320px，高 36px，米白圆角底
+    // 原版搜索栏：带放大镜图标，宽 320px，高 36px，米白圆角底，聚焦 140ms 朱红边框高亮
+    let search_border = theme::lerp_hsla(
+        theme::border_control(),
+        theme::vermilion(),
+        app.interaction_sample("input-log-search").hover_fast,
+    );
     let search_box = div()
         .w(px(320.0))
         .h(px(36.0))
@@ -167,7 +201,7 @@ pub fn render_logs_view(
         .rounded(px(6.0))
         .bg(theme::cream())
         .border_1()
-        .border_color(theme::border_control())
+        .border_color(search_border)
         .flex()
         .items_center()
         .gap(px(6.0))
@@ -179,87 +213,154 @@ pub fn render_logs_view(
                 .child(Input::new(&app.log_state.search_input).appearance(false)),
         );
 
+    let level_s = app.interaction_sample("log-level-cycle");
     let level_select = div()
         .id("log-level-cycle")
+        .relative()
         .h(px(36.0))
         .px(px(12.0))
-        .rounded(px(6.0))
-        .bg(theme::cream())
-        .border_1()
-        .border_color(theme::border_control())
         .cursor_pointer()
-        .hover(|s| s.bg(theme::sand_pill()))
-        .active(|s| s.opacity(0.9))
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .text_size(px(13.0))
-        .text_color(theme::ink())
+        .on_hover(ModStudioApp::bind_hover(cx, "log-level-cycle"))
+        .on_mouse_down(
+            MouseButton::Left,
+            ModStudioApp::bind_press_down(cx, "log-level-cycle"),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            ModStudioApp::bind_press_up(cx, "log-level-cycle"),
+        )
         .on_click(cx.listener(|this, _, _, cx| {
             this.log_state.filter = this.log_state.filter.next();
             this.log_state.invalidate_cache();
             cx.notify();
         }))
-        .child(filter.label())
-        .child(svg_icon("icons/chevron-down.svg", 14.0, theme::muted_ink()));
-
-    let follow_btn = div()
-        .id("log-follow-toggle")
-        .h(px(36.0))
-        .px(px(16.0))
-        .rounded(px(6.0))
-        .cursor_pointer()
-        .bg(if follow {
-            theme::vermilion()
-        } else {
-            theme::cream()
-        })
-        .border_1()
-        .border_color(if follow {
-            theme::vermilion()
-        } else {
-            theme::border_control()
-        })
-        .hover(move |s| {
-            if follow {
-                s.bg(theme::vermilion_hover())
-            } else {
-                s.bg(theme::sand_pill())
-            }
-        })
-        .active(|s| s.opacity(0.9))
         .flex()
         .items_center()
-        .justify_center()
-        .text_size(px(14.0))
-        .font_semibold()
-        .text_color(if follow { theme::cream() } else { theme::ink() })
+        .child(
+            div()
+                .absolute()
+                .inset(px(level_s.press_inset(reduced)))
+                .rounded(px(6.0))
+                .bg(theme::lerp_hsla(
+                    theme::cream(),
+                    theme::sand_pill(),
+                    level_s.hover_fast,
+                ))
+                .border_1()
+                .border_color(theme::border_control()),
+        )
+        .child(
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .text_size(px(13.0))
+                .text_color(theme::ink())
+                .child(filter.label())
+                .child(svg_icon("icons/chevron-down.svg", 14.0, theme::muted_ink())),
+        );
+
+    let follow_s = app.interaction_sample("log-follow-toggle");
+    let follow_bg = if follow {
+        theme::lerp_hsla(
+            theme::vermilion(),
+            theme::vermilion_hover(),
+            follow_s.hover_fast,
+        )
+    } else {
+        theme::lerp_hsla(theme::cream(), theme::sand_pill(), follow_s.hover_fast)
+    };
+    let follow_btn = div()
+        .id("log-follow-toggle")
+        .relative()
+        .h(px(36.0))
+        .px(px(16.0))
+        .cursor_pointer()
+        .on_hover(ModStudioApp::bind_hover(cx, "log-follow-toggle"))
+        .on_mouse_down(
+            MouseButton::Left,
+            ModStudioApp::bind_press_down(cx, "log-follow-toggle"),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            ModStudioApp::bind_press_up(cx, "log-follow-toggle"),
+        )
         .on_click(cx.listener(|this, _, _, cx| {
             this.log_state.follow = !this.log_state.follow;
             cx.notify();
         }))
-        .child("跟随滚动");
-
-    let refresh_btn = div()
-        .id("log-refresh")
-        .w(px(36.0))
-        .h(px(36.0))
-        .rounded(px(6.0))
-        .bg(theme::cream())
-        .border_1()
-        .border_color(theme::border_control())
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::sand_pill()))
-        .active(|s| s.opacity(0.9))
         .flex()
         .items_center()
         .justify_center()
+        .child(
+            div()
+                .absolute()
+                .inset(px(follow_s.press_inset(reduced)))
+                .rounded(px(6.0))
+                .bg(follow_bg)
+                .border_1()
+                .border_color(if follow {
+                    theme::vermilion()
+                } else {
+                    theme::border_control()
+                }),
+        )
+        .child(
+            div()
+                .relative()
+                .text_size(px(14.0))
+                .font_semibold()
+                .text_color(if follow { theme::cream() } else { theme::ink() })
+                .child("跟随滚动"),
+        );
+
+    let refresh_s = app.interaction_sample("log-refresh");
+    let refresh_spinning = app.log_state.is_refresh_spinning(now, reduced);
+    let refresh_btn = div()
+        .id("log-refresh")
+        .relative()
+        .w(px(36.0))
+        .h(px(36.0))
+        .cursor_pointer()
+        .on_hover(ModStudioApp::bind_hover(cx, "log-refresh"))
+        .on_mouse_down(
+            MouseButton::Left,
+            ModStudioApp::bind_press_down(cx, "log-refresh"),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            ModStudioApp::bind_press_up(cx, "log-refresh"),
+        )
         .on_click(cx.listener(|this, _, _, cx| {
+            this.log_state
+                .trigger_refresh_spin(Instant::now(), this.reduced_motion);
             this.log_state.entries = AppLogger::global().snapshot();
             this.log_state.invalidate_cache();
             cx.notify();
         }))
-        .child(svg_icon("icons/refresh-cw.svg", 16.0, theme::ink()));
+        .child(
+            div()
+                .absolute()
+                .inset(px(refresh_s.press_inset(reduced)))
+                .rounded(px(6.0))
+                .bg(theme::lerp_hsla(
+                    theme::cream(),
+                    theme::sand_pill(),
+                    refresh_s.hover_fast,
+                ))
+                .border_1()
+                .border_color(theme::border_control())
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(spinning_icon(
+                    "icons/refresh-cw.svg",
+                    16.0,
+                    theme::ink(),
+                    refresh_spinning,
+                )),
+        );
 
     let table_head = div()
         .w_full()

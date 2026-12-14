@@ -8,9 +8,11 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderImage, StatefulInteractiveElement as _, Styled as _, Window, div, img, px,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, RenderImage, StatefulInteractiveElement as _, Styled as _, Window, div,
+    img, px,
 };
 use image::{Frame, RgbaImage};
 use modstudio_render::{SpineOffscreenRenderer, SpineVertex};
@@ -20,7 +22,7 @@ use modstudio_workbench::spine_native::{
 };
 use smallvec::smallvec;
 
-use crate::assets::svg_icon;
+use crate::assets::{spinning_loader_icon, svg_icon};
 use crate::{ModStudioApp, theme};
 
 const DEFAULT_SAMPLE_SPINE_JSON: &str = r#"{
@@ -343,50 +345,105 @@ pub fn render_spine_toolbar(
                 .child(Input::new(&st.skeleton_query_input).appearance(false)),
         );
 
+    let reduced = app.reduced_motion;
+    let ext_s = app.interaction_sample("wb-spine-extract");
     let extract_btn = div()
         .id("wb-spine-extract")
+        .relative()
         .h(px(36.0))
         .px(px(16.0))
-        .rounded(px(6.0))
-        .bg(theme::vermilion())
-        .border_1()
-        .border_color(theme::vermilion())
         .cursor_pointer()
-        .hover(|s| s.bg(theme::vermilion_hover()))
-        .flex()
-        .items_center()
-        .text_size(px(14.0))
-        .font_semibold()
-        .text_color(theme::cream())
+        .on_hover(ModStudioApp::bind_hover(cx, "wb-spine-extract"))
+        .on_mouse_down(
+            MouseButton::Left,
+            ModStudioApp::bind_press_down(cx, "wb-spine-extract"),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            ModStudioApp::bind_press_up(cx, "wb-spine-extract"),
+        )
         .on_click(cx.listener(|this, _, _, cx| {
             this.workbench.spine.has_loaded_skeleton = true;
             this.wb_spine_load_from_game(cx);
         }))
-        .child(if busy {
-            "载入中……"
-        } else {
-            "从游戏载入"
-        });
-
-    let import_btn = div()
-        .id("wb-spine-import")
-        .h(px(36.0))
-        .px(px(14.0))
-        .rounded(px(6.0))
-        .bg(theme::cream())
-        .border_1()
-        .border_color(theme::border_control())
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::sand_pill()))
         .flex()
         .items_center()
-        .gap(px(7.0))
-        .text_size(px(14.0))
-        .font_semibold()
-        .text_color(theme::ink())
+        .child(
+            div()
+                .absolute()
+                .inset(px(ext_s.press_inset(reduced)))
+                .rounded(px(6.0))
+                .bg(theme::lerp_hsla(
+                    theme::vermilion(),
+                    theme::vermilion_hover(),
+                    ext_s.hover_fast,
+                ))
+                .border_1()
+                .border_color(theme::vermilion()),
+        )
+        .child(
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .text_size(px(14.0))
+                .font_semibold()
+                .text_color(theme::cream())
+                .when(busy, |el| {
+                    el.child(spinning_loader_icon(14.0, theme::cream(), !reduced))
+                })
+                .child(if busy {
+                    "载入中……"
+                } else {
+                    "从游戏载入"
+                }),
+        );
+
+    let imp_s = app.interaction_sample("wb-spine-import");
+    let import_btn = div()
+        .id("wb-spine-import")
+        .relative()
+        .h(px(36.0))
+        .px(px(14.0))
+        .cursor_pointer()
+        .on_hover(ModStudioApp::bind_hover(cx, "wb-spine-import"))
+        .on_mouse_down(
+            MouseButton::Left,
+            ModStudioApp::bind_press_down(cx, "wb-spine-import"),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            ModStudioApp::bind_press_up(cx, "wb-spine-import"),
+        )
         .on_click(cx.listener(|this, _, window, cx| this.wb_spine_import_local(window, cx)))
-        .child(svg_icon("icons/folder-open.svg", 15.0, theme::ink()))
-        .child("打开本地骨架");
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .absolute()
+                .inset(px(imp_s.press_inset(reduced)))
+                .rounded(px(6.0))
+                .bg(theme::lerp_hsla(
+                    theme::cream(),
+                    theme::sand_pill(),
+                    imp_s.hover_fast,
+                ))
+                .border_1()
+                .border_color(theme::border_control()),
+        )
+        .child(
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .gap(px(7.0))
+                .text_size(px(14.0))
+                .font_semibold()
+                .text_color(theme::ink())
+                .child(svg_icon("icons/folder-open.svg", 15.0, theme::ink()))
+                .child("打开本地骨架"),
+        );
 
     div()
         .flex()

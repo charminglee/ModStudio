@@ -3,14 +3,17 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderImage, StatefulInteractiveElement as _, Styled as _, Window, div, img, px, rgb,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, RenderImage, StatefulInteractiveElement as _, Styled as _, Window, div,
+    img, px, rgb,
 };
 use image::{Frame, RgbaImage};
 use modstudio_core::cache::format_bytes;
@@ -24,7 +27,10 @@ use modstudio_workbench::blueprint_lex::{
 };
 use smallvec::smallvec;
 
-use crate::assets::svg_icon;
+use crate::assets::{spinning_loader_icon, svg_icon};
+use crate::motion::{
+    MOTION_NORMAL, MotionCurve, OneShotTransition, clamp_opacity, content_in_offset_y,
+};
 use crate::{ModStudioApp, theme};
 
 const PAGE_LIMIT: usize = 200;
@@ -68,6 +74,8 @@ pub struct AssetBrowserState {
     pub last_export_dir: Option<PathBuf>,
     pub busy: bool,
     pub status_notice: Option<String>,
+    list_enter: OneShotTransition,
+    preview_enter: OneShotTransition,
 }
 
 impl AssetBrowserState {
@@ -98,7 +106,36 @@ impl AssetBrowserState {
             last_export_dir: None,
             busy: false,
             status_notice: None,
+            list_enter: OneShotTransition::settled(),
+            preview_enter: OneShotTransition::settled(),
         }
+    }
+
+    pub fn trigger_list_enter(&mut self, now: Instant, reduced_motion: bool) {
+        self.list_enter = if reduced_motion {
+            OneShotTransition::settled()
+        } else {
+            OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut)
+        };
+    }
+
+    pub fn trigger_preview_enter(&mut self, now: Instant, reduced_motion: bool) {
+        self.preview_enter = if reduced_motion {
+            OneShotTransition::settled()
+        } else {
+            OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut)
+        };
+    }
+
+    pub fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
+        let a = self.list_enter.advance(now, reduced_motion);
+        let b = self.preview_enter.advance(now, reduced_motion);
+        a || b
+    }
+
+    pub fn has_pending_motion(&self, now: Instant, reduced_motion: bool) -> bool {
+        self.list_enter.is_active(now, reduced_motion)
+            || self.preview_enter.is_active(now, reduced_motion)
     }
 
     pub fn is_showing_3d_model(&self) -> bool {
@@ -221,6 +258,9 @@ impl ModStudioApp {
             Ok(dir) => {
                 self.workbench.assets.directory_view = dir;
                 self.workbench.assets.visible_limit = PAGE_LIMIT;
+                self.workbench
+                    .assets
+                    .trigger_list_enter(Instant::now(), self.reduced_motion);
             }
             Err(error) => {
                 self.workbench.assets.status_notice = Some(format!("查询失败：{error:#}"));
@@ -288,6 +328,9 @@ impl ModStudioApp {
                                 view.workbench.assets.status_notice = None;
                             }
                         }
+                        view.workbench
+                            .assets
+                            .trigger_preview_enter(Instant::now(), view.reduced_motion);
                         view.sync_webview_airspace(cx);
                     }
                     Ok(Err(error)) => {
@@ -419,7 +462,13 @@ pub fn render_assets_toolbar(
     let mode = st.mode;
     let only_ht = st.only_ht_content;
     let busy = st.busy;
+    let reduced = app.reduced_motion;
 
+    let search_border = theme::lerp_hsla(
+        theme::border_control(),
+        theme::vermilion(),
+        app.interaction_sample("input-wb-search").hover_fast,
+    );
     let search_box = div()
         .w(px(290.0))
         .h(px(36.0))
@@ -427,7 +476,7 @@ pub fn render_assets_toolbar(
         .rounded(px(6.0))
         .bg(theme::cream())
         .border_1()
-        .border_color(theme::border_control())
+        .border_color(search_border)
         .flex()
         .items_center()
         .gap(px(6.0))
@@ -450,30 +499,57 @@ pub fn render_assets_toolbar(
         AssetMode::New => AssetMode::Modified,
         AssetMode::Modified => AssetMode::Effective,
     };
+    let mode_s = app.interaction_sample("wb-mode-cycle");
     let mode_btn = div()
         .id("wb-mode-cycle")
+        .relative()
         .h(px(36.0))
         .px(px(12.0))
-        .rounded(px(6.0))
-        .bg(theme::cream())
-        .border_1()
-        .border_color(theme::border_control())
         .cursor_pointer()
-        .hover(|s| s.bg(theme::sand_pill()))
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .text_size(px(13.0))
-        .font_semibold()
-        .text_color(theme::ink())
+        .on_hover(ModStudioApp::bind_hover(cx, "wb-mode-cycle"))
+        .on_mouse_down(
+            MouseButton::Left,
+            ModStudioApp::bind_press_down(cx, "wb-mode-cycle"),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            ModStudioApp::bind_press_up(cx, "wb-mode-cycle"),
+        )
         .on_click(cx.listener(move |this, _, _, cx| {
             this.workbench.assets.mode = next_mode;
             this.wb_refresh_asset_query(cx);
         }))
-        .child(mode_label)
-        .child(svg_icon("icons/chevron-down.svg", 14.0, theme::muted_ink()));
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .absolute()
+                .inset(px(mode_s.press_inset(reduced)))
+                .rounded(px(6.0))
+                .bg(theme::lerp_hsla(
+                    theme::cream(),
+                    theme::sand_pill(),
+                    mode_s.hover_fast,
+                ))
+                .border_1()
+                .border_color(theme::border_control()),
+        )
+        .child(
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .text_size(px(13.0))
+                .font_semibold()
+                .text_color(theme::ink())
+                .child(mode_label)
+                .child(svg_icon("icons/chevron-down.svg", 14.0, theme::muted_ink())),
+        );
 
-    // 「加载」＋ 下拉保存快照组合按钮
+    // 「加载」＋ 下拉保存快照组合按钮（加载中显示零重绘旋转图标）
+    let rebuild_s = app.interaction_sample("wb-idx-rebuild");
+    let snap_s = app.interaction_sample("wb-idx-snap");
     let load_group = div()
         .h(px(36.0))
         .rounded(px(6.0))
@@ -488,16 +564,25 @@ pub fn render_assets_toolbar(
                 .id("wb-idx-rebuild")
                 .h_full()
                 .px(px(14.0))
+                .bg(theme::lerp_hsla(
+                    theme::cream(),
+                    theme::sand_pill(),
+                    rebuild_s.hover_fast,
+                ))
                 .cursor_pointer()
-                .hover(|s| s.bg(theme::sand_pill()))
+                .on_hover(ModStudioApp::bind_hover(cx, "wb-idx-rebuild"))
                 .flex()
                 .items_center()
+                .gap(px(6.0))
                 .text_size(px(13.0))
                 .font_semibold()
                 .text_color(theme::ink())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.wb_rebuild_asset_index(cx);
                 }))
+                .when(busy, |el| {
+                    el.child(spinning_loader_icon(14.0, theme::ink(), !reduced))
+                })
                 .child(if busy { "加载中……" } else { "加载" }),
         )
         .child(div().w(px(1.0)).h_full().bg(theme::rule()))
@@ -506,8 +591,13 @@ pub fn render_assets_toolbar(
                 .id("wb-idx-snap")
                 .w(px(30.0))
                 .h_full()
+                .bg(theme::lerp_hsla(
+                    theme::cream(),
+                    theme::sand_pill(),
+                    snap_s.hover_fast,
+                ))
                 .cursor_pointer()
-                .hover(|s| s.bg(theme::sand_pill()))
+                .on_hover(ModStudioApp::bind_hover(cx, "wb-idx-snap"))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -517,46 +607,60 @@ pub fn render_assets_toolbar(
                 .child(svg_icon("icons/chevron-down.svg", 14.0, theme::muted_ink())),
         );
 
+    let filter_s = app.interaction_sample("wb-only-ht");
+    let filter_bg = if only_ht {
+        theme::lerp_hsla(theme::cream(), theme::sand_pill(), filter_s.hover_fast)
+    } else {
+        theme::lerp_hsla(
+            theme::vermilion(),
+            theme::vermilion_hover(),
+            filter_s.hover_fast,
+        )
+    };
     let filter_btn = div()
         .id("wb-only-ht")
+        .relative()
         .w(px(36.0))
         .h(px(36.0))
-        .rounded(px(6.0))
-        .bg(if only_ht {
-            theme::cream()
-        } else {
-            theme::vermilion()
-        })
-        .border_1()
-        .border_color(if only_ht {
-            theme::border_control()
-        } else {
-            theme::vermilion()
-        })
         .cursor_pointer()
-        .hover(move |s| {
-            if only_ht {
-                s.bg(theme::sand_pill())
-            } else {
-                s.bg(theme::vermilion_hover())
-            }
-        })
-        .flex()
-        .items_center()
-        .justify_center()
+        .on_hover(ModStudioApp::bind_hover(cx, "wb-only-ht"))
+        .on_mouse_down(
+            MouseButton::Left,
+            ModStudioApp::bind_press_down(cx, "wb-only-ht"),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            ModStudioApp::bind_press_up(cx, "wb-only-ht"),
+        )
         .on_click(cx.listener(|this, _, _, cx| {
             this.workbench.assets.only_ht_content = !this.workbench.assets.only_ht_content;
             this.wb_refresh_asset_query(cx);
         }))
-        .child(svg_icon(
-            "icons/funnel.svg",
-            15.0,
-            if only_ht {
-                theme::ink()
-            } else {
-                theme::cream()
-            },
-        ));
+        .child(
+            div()
+                .absolute()
+                .inset(px(filter_s.press_inset(reduced)))
+                .rounded(px(6.0))
+                .bg(filter_bg)
+                .border_1()
+                .border_color(if only_ht {
+                    theme::border_control()
+                } else {
+                    theme::vermilion()
+                })
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(svg_icon(
+                    "icons/funnel.svg",
+                    15.0,
+                    if only_ht {
+                        theme::ink()
+                    } else {
+                        theme::cream()
+                    },
+                )),
+        );
 
     let mut row = div()
         .flex()
@@ -569,24 +673,47 @@ pub fn render_assets_toolbar(
 
     if !st.selected_keys.is_empty() {
         let count = st.selected_keys.len();
+        let exp_s = app.interaction_sample("wb-idx-export");
         row = row.child(
             div()
                 .id("wb-idx-export")
+                .relative()
                 .h(px(36.0))
                 .px(px(14.0))
-                .rounded(px(6.0))
-                .bg(theme::vermilion())
                 .cursor_pointer()
-                .hover(|s| s.bg(theme::vermilion_hover()))
-                .flex()
-                .items_center()
-                .text_size(px(13.0))
-                .font_semibold()
-                .text_color(theme::cream())
+                .on_hover(ModStudioApp::bind_hover(cx, "wb-idx-export"))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    ModStudioApp::bind_press_down(cx, "wb-idx-export"),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    ModStudioApp::bind_press_up(cx, "wb-idx-export"),
+                )
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.wb_export_selected(window, cx);
                 }))
-                .child(format!("导出（{count}）")),
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .absolute()
+                        .inset(px(exp_s.press_inset(reduced)))
+                        .rounded(px(6.0))
+                        .bg(theme::lerp_hsla(
+                            theme::vermilion(),
+                            theme::vermilion_hover(),
+                            exp_s.hover_fast,
+                        )),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .text_size(px(13.0))
+                        .font_semibold()
+                        .text_color(theme::cream())
+                        .child(format!("导出（{count}）")),
+                ),
         );
     }
 
@@ -614,8 +741,20 @@ pub fn render_assets_view(
             }))
     });
 
+    let list_p = st
+        .list_enter
+        .sample(app.frame_now, Duration::ZERO, app.reduced_motion)
+        .0;
+    let list_dy = if app.reduced_motion {
+        0.0
+    } else {
+        content_in_offset_y(list_p)
+    };
     let mut tree_list = div()
         .id("wb-asset-tree-scroll")
+        .relative()
+        .top(px(list_dy))
+        .opacity(clamp_opacity(list_p))
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
@@ -1121,5 +1260,23 @@ fn render_preview_pane(
         );
     }
 
-    pane.child(div().flex_1().min_h_0().size_full().child(content))
+    let preview_p = st
+        .preview_enter
+        .sample(app.frame_now, Duration::ZERO, app.reduced_motion)
+        .0;
+    let preview_dy = if app.reduced_motion {
+        0.0
+    } else {
+        content_in_offset_y(preview_p)
+    };
+    pane.child(
+        div()
+            .relative()
+            .top(px(preview_dy))
+            .opacity(clamp_opacity(preview_p))
+            .flex_1()
+            .min_h_0()
+            .size_full()
+            .child(content),
+    )
 }

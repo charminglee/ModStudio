@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use modstudio_workbench::projects::{
@@ -15,7 +16,7 @@ use modstudio_workbench::projects::{
 };
 use tokio::sync::mpsc;
 
-use crate::assets::svg_icon;
+use crate::assets::{spinning_loader_icon, svg_icon};
 use crate::{ModStudioApp, theme};
 
 #[derive(Default)]
@@ -244,44 +245,93 @@ pub fn render_projects_toolbar(
     let st = &app.workbench.projects;
     let building = st.building;
     let has_project = st.project.is_some();
+    let reduced = app.reduced_motion;
 
+    let open_s = app.interaction_sample("wb-proj-open");
     let btn_open = div()
         .id("wb-proj-open")
+        .relative()
         .h(px(36.0))
         .px(px(14.0))
-        .rounded(px(6.0))
-        .bg(theme::cream())
-        .border_1()
-        .border_color(theme::border_control())
         .cursor_pointer()
-        .hover(|s| s.bg(theme::sand_pill()))
+        .on_hover(ModStudioApp::bind_hover(cx, "wb-proj-open"))
+        .on_mouse_down(
+            MouseButton::Left,
+            ModStudioApp::bind_press_down(cx, "wb-proj-open"),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            ModStudioApp::bind_press_up(cx, "wb-proj-open"),
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.wb_open_project(window, cx)))
         .flex()
         .items_center()
-        .gap(px(7.0))
-        .text_size(px(14.0))
-        .font_semibold()
-        .text_color(theme::ink())
-        .on_click(cx.listener(|this, _, window, cx| this.wb_open_project(window, cx)))
-        .child(svg_icon("icons/folder-open.svg", 15.0, theme::ink()))
-        .child("打开项目");
+        .child(
+            div()
+                .absolute()
+                .inset(px(open_s.press_inset(reduced)))
+                .rounded(px(6.0))
+                .bg(theme::lerp_hsla(
+                    theme::cream(),
+                    theme::sand_pill(),
+                    open_s.hover_fast,
+                ))
+                .border_1()
+                .border_color(theme::border_control()),
+        )
+        .child(
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .gap(px(7.0))
+                .text_size(px(14.0))
+                .font_semibold()
+                .text_color(theme::ink())
+                .child(svg_icon("icons/folder-open.svg", 15.0, theme::ink()))
+                .child("打开项目"),
+        );
 
+    let new_s = app.interaction_sample("wb-proj-new");
     let btn_new = div()
         .id("wb-proj-new")
+        .relative()
         .h(px(36.0))
         .px(px(16.0))
-        .rounded(px(6.0))
-        .bg(theme::vermilion())
-        .border_1()
-        .border_color(theme::vermilion())
         .cursor_pointer()
-        .hover(|s| s.bg(theme::vermilion_hover()))
+        .on_hover(ModStudioApp::bind_hover(cx, "wb-proj-new"))
+        .on_mouse_down(
+            MouseButton::Left,
+            ModStudioApp::bind_press_down(cx, "wb-proj-new"),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            ModStudioApp::bind_press_up(cx, "wb-proj-new"),
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.wb_create_project(window, cx)))
         .flex()
         .items_center()
-        .text_size(px(14.0))
-        .font_semibold()
-        .text_color(theme::cream())
-        .on_click(cx.listener(|this, _, window, cx| this.wb_create_project(window, cx)))
-        .child("新建项目");
+        .child(
+            div()
+                .absolute()
+                .inset(px(new_s.press_inset(reduced)))
+                .rounded(px(6.0))
+                .bg(theme::lerp_hsla(
+                    theme::vermilion(),
+                    theme::vermilion_hover(),
+                    new_s.hover_fast,
+                ))
+                .border_1()
+                .border_color(theme::vermilion()),
+        )
+        .child(
+            div()
+                .relative()
+                .text_size(px(14.0))
+                .font_semibold()
+                .text_color(theme::cream())
+                .child("新建项目"),
+        );
 
     let mut row = div().flex().items_center().gap(px(8.0));
 
@@ -325,6 +375,7 @@ pub fn render_projects_view(
     let mut root = div().flex().flex_col().size_full().gap(px(12.0));
 
     if let Some(notice) = st.notice.clone() {
+        let building = st.building;
         root = root.child(
             div()
                 .px(px(14.0))
@@ -333,8 +384,18 @@ pub fn render_projects_view(
                 .bg(theme::peach())
                 .border_1()
                 .border_color(theme::rule())
+                .flex()
+                .items_center()
+                .gap(px(8.0))
                 .text_xs()
                 .text_color(theme::ink())
+                .when(building, |el| {
+                    el.child(spinning_loader_icon(
+                        14.0,
+                        theme::vermilion(),
+                        !app.reduced_motion,
+                    ))
+                })
                 .child(notice),
         );
     }

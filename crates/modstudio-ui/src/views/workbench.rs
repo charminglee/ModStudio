@@ -72,12 +72,14 @@ impl WorkbenchState {
 
     pub fn has_pending_motion(&self, now: Instant, reduced_motion: bool) -> bool {
         self.sidebar_motion.is_active(now, reduced_motion)
+            || self.assets.has_pending_motion(now, reduced_motion)
     }
 
     pub fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
         let a = self.sidebar_motion.advance(now, reduced_motion);
         let b = self.content_enter.advance(now, reduced_motion);
-        a || b
+        let c = self.assets.advance_motion(now, reduced_motion);
+        a || b || c
     }
 
     /// 供主壳判断当前是否应显示底层离线 3D `model-viewer` WebView2。
@@ -163,7 +165,9 @@ pub fn render_workbench_page(
         sidebar_enter,
         reduced,
         now,
+        &app.interactions,
         &mut app.workbench.sidebar_motion,
+        cx,
     );
 
     let heading_toolbar = match active {

@@ -6,8 +6,10 @@
 //! - 详情抽屉 180ms 滑入／150ms 滑出退场与可中断反向过渡、更多操作菜单 200ms／120ms 弹出退场；
 //! - 文件树 `MotionReveal` 240ms 高度展开收起＋箭头 90° 平滑旋转、底部批量操作栏 300ms 回弹入场／160ms 退场。
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::motion::MotionReveal;
@@ -15,8 +17,9 @@ use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Transformation, Window, div, px, radians, rgb,
+    AppContext as _, Bounds, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement as _, Pixels, StatefulInteractiveElement as _,
+    Styled as _, Transformation, Window, canvas, div, px, radians, rgb, size,
 };
 use modstudio_core::cache::format_bytes;
 use modstudio_core::config::{AppConfigData, set_category_order, set_last_category};
@@ -28,13 +31,17 @@ use modstudio_mods::logic::{
 use modstudio_mods::scanner::scan_mod_library;
 use modstudio_mods::{BatchModAction, ModFileEntry, ModInfo};
 
-use crate::assets::{svg_icon, svg_icon_transformed};
-use crate::graphics::{CharacterWave, trapezoid_group_heading};
+use crate::assets::{spinning_icon, svg_icon, svg_icon_transformed};
+use crate::graphics::{
+    CharacterWave, mod_group_viewport_border_overlay, popup_menu_separator, popup_menu_surface,
+    trapezoid_group_heading,
+};
 use crate::motion::{
-    MAX_STAGGER_DELAY, MOTION_BATCH_BAR_IN, MOTION_CHARACTER_WAVE, MOTION_DRAWER_IN,
-    MOTION_DRAWER_OUT, MOTION_EXIT, MOTION_NORMAL, MOTION_POPOVER_IN, MOTION_POPOVER_OUT,
-    MOTION_SLOW, MOTION_STAGGER_ITEM, ModListFlipTracker, MotionCurve, OneShotTransition,
-    PresenceTransition, ScalarTransition, clamp_opacity, content_in_offset_y, stagger_delay,
+    InteractionSample, MAX_STAGGER_DELAY, MOTION_BATCH_BAR_IN, MOTION_CHARACTER_WAVE,
+    MOTION_DRAWER_IN, MOTION_DRAWER_OUT, MOTION_EXIT, MOTION_NORMAL, MOTION_POPOVER_IN,
+    MOTION_POPOVER_OUT, MOTION_SLOW, MOTION_STAGGER_ITEM, ModListFlipTracker, ModStatusKind,
+    ModStatusTransitionTracker, MotionCurve, OneShotTransition, PresenceTransition,
+    ScalarTransition, clamp_opacity, content_in_offset_y, stagger_delay,
 };
 use crate::views::modals::ActiveModal;
 use crate::views::sidebar::{SidebarEntry, SidebarIcon, SidebarMotionState, render_sidebar};
@@ -43,6 +50,15 @@ use crate::{ModStudioApp, theme};
 const ESTIMATED_GROUP_HEADING_H: f32 = 39.0;
 const ESTIMATED_GROUP_GAP: f32 = 10.0;
 const ESTIMATED_ROW_H: f32 = 67.0;
+const RESCAN_SPIN_DURATION: Duration = Duration::from_millis(450);
+
+/// 模组行右键上下文菜单快照与屏幕定位。
+#[derive(Debug, Clone)]
+pub struct ModContextMenu {
+    pub mod_name: String,
+    pub x: f32,
+    pub y: f32,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusFilter {
@@ -113,12 +129,18 @@ pub struct ModLibraryState {
     header_enter: OneShotTransition,
     list_enter: OneShotTransition,
     empty_enter: OneShotTransition,
+    was_empty: bool,
     flip_tracker: ModListFlipTracker,
+    status_tracker: ModStatusTransitionTracker,
+    list_viewport: Rc<RefCell<Option<Bounds<Pixels>>>>,
     batch_bar_presence: PresenceTransition<Vec<String>>,
+    batch_invalid_menu: PresenceTransition<()>,
+    context_menu: PresenceTransition<ModContextMenu>,
     detail_presence: PresenceTransition<ModInfo>,
     detail_content_enter: OneShotTransition,
     detail_more_presence: PresenceTransition<()>,
     dir_reveal: HashMap<String, ScalarTransition>,
+    rescan_spin_until: Option<Instant>,
 }
 
 impl ModLibraryState {
@@ -159,11 +181,26 @@ impl ModLibraryState {
                 MAX_STAGGER_DELAY,
             ),
             empty_enter: OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut),
+            was_empty: false,
             flip_tracker: ModListFlipTracker::default(),
+            status_tracker: ModStatusTransitionTracker::default(),
+            list_viewport: Rc::new(RefCell::new(None)),
             batch_bar_presence: PresenceTransition::new(
                 MOTION_BATCH_BAR_IN,
                 MotionCurve::MotionSettle,
                 MOTION_EXIT,
+                MotionCurve::EaseIn,
+            ),
+            batch_invalid_menu: PresenceTransition::new(
+                MOTION_POPOVER_IN,
+                MotionCurve::MotionOut,
+                MOTION_POPOVER_OUT,
+                MotionCurve::EaseIn,
+            ),
+            context_menu: PresenceTransition::new(
+                MOTION_POPOVER_IN,
+                MotionCurve::MotionOut,
+                MOTION_POPOVER_OUT,
                 MotionCurve::EaseIn,
             ),
             detail_presence: PresenceTransition::new(
@@ -180,6 +217,7 @@ impl ModLibraryState {
                 MotionCurve::EaseIn,
             ),
             dir_reveal: HashMap::new(),
+            rescan_spin_until: None,
         };
         state.rescan(config);
         state
@@ -194,6 +232,16 @@ impl ModLibraryState {
             Some(list) => {
                 let count = list.len();
                 self.mods = list;
+                self.status_tracker.sync_mods(
+                    self.mods.iter().map(|m| {
+                        (
+                            m.name.clone(),
+                            ModStatusKind::from_flags(m.installed, m.invalid),
+                        )
+                    }),
+                    Instant::now(),
+                    false,
+                );
                 self.backups_unavailable = false;
                 let existing: HashSet<&str> = self.mods.iter().map(|m| m.name.as_str()).collect();
                 self.selected_batch
@@ -263,6 +311,54 @@ impl ModLibraryState {
         self.detail_presence.is_open()
     }
 
+    pub fn is_context_menu_open(&self) -> bool {
+        self.context_menu.is_open()
+    }
+
+    pub fn is_batch_invalid_menu_open(&self) -> bool {
+        self.batch_invalid_menu.is_open()
+    }
+
+    pub fn open_context_menu(
+        &mut self,
+        mod_name: String,
+        x: f32,
+        y: f32,
+        now: Instant,
+        reduced_motion: bool,
+    ) {
+        self.batch_invalid_menu.close(now, reduced_motion);
+        self.context_menu
+            .reopen(ModContextMenu { mod_name, x, y }, now, reduced_motion);
+    }
+
+    pub fn close_context_menu(&mut self, now: Instant, reduced_motion: bool) {
+        self.context_menu.close(now, reduced_motion);
+    }
+
+    pub fn toggle_batch_invalid_menu(&mut self, now: Instant, reduced_motion: bool) {
+        if self.batch_invalid_menu.is_open() {
+            self.batch_invalid_menu.close(now, reduced_motion);
+        } else {
+            self.context_menu.close(now, reduced_motion);
+            self.batch_invalid_menu.open((), now, reduced_motion);
+        }
+    }
+
+    pub fn close_batch_invalid_menu(&mut self, now: Instant, reduced_motion: bool) {
+        self.batch_invalid_menu.close(now, reduced_motion);
+    }
+
+    pub fn trigger_rescan_spin(&mut self, now: Instant, reduced_motion: bool) {
+        if !reduced_motion {
+            self.rescan_spin_until = Some(now + RESCAN_SPIN_DURATION);
+        }
+    }
+
+    pub fn is_rescan_spinning(&self, now: Instant, reduced_motion: bool) -> bool {
+        !reduced_motion && self.rescan_spin_until.is_some_and(|until| now < until)
+    }
+
     pub fn has_selected_character_palette(&self) -> bool {
         theme::character_palette(&self.selected_category).is_some()
     }
@@ -273,6 +369,8 @@ impl ModLibraryState {
         };
         let switched_mod = self.selected_mod_name.as_deref() != Some(mod_name.as_str());
         self.selected_mod_name = Some(mod_name);
+        self.context_menu.close(now, reduced_motion);
+        self.batch_invalid_menu.close(now, reduced_motion);
         self.detail_more_presence.close(now, reduced_motion);
         if !self.detail_presence.is_open() || switched_mod {
             self.detail_content_enter = if reduced_motion {
@@ -305,6 +403,7 @@ impl ModLibraryState {
         self.batch_mode = !self.selected_batch.is_empty();
         if self.selected_batch.is_empty() {
             self.batch_bar_presence.close(now, reduced_motion);
+            self.batch_invalid_menu.close(now, reduced_motion);
         } else {
             let snapshot: Vec<String> = self.selected_batch.iter().cloned().collect();
             self.batch_bar_presence.open(snapshot, now, reduced_motion);
@@ -340,7 +439,13 @@ impl ModLibraryState {
 
     pub fn has_pending_motion(&self, now: Instant, reduced_motion: bool) -> bool {
         self.flip_tracker.is_active(now, reduced_motion)
+            || self.status_tracker.is_active(now, reduced_motion)
             || self.sidebar_motion.is_active(now, reduced_motion)
+            || self.empty_enter.is_active(now, reduced_motion)
+            || self.list_enter.is_active(now, reduced_motion)
+            || self.context_menu.is_animating(now, reduced_motion)
+            || self.batch_invalid_menu.is_animating(now, reduced_motion)
+            || self.is_rescan_spinning(now, reduced_motion)
     }
 
     /// 推进模组库全部短期／交互过渡动画，返回是否仍需要下一帧 vsync 刷新。
@@ -355,12 +460,22 @@ impl ModLibraryState {
                 active = true;
             }
         }
+        if let Some(until) = self.rescan_spin_until {
+            if reduced_motion || now >= until {
+                self.rescan_spin_until = None;
+            } else {
+                active = true;
+            }
+        }
         active |= self.sidebar_motion.advance(now, reduced_motion);
         active |= self.header_enter.advance(now, reduced_motion);
         active |= self.list_enter.advance(now, reduced_motion);
         active |= self.empty_enter.advance(now, reduced_motion);
         active |= self.flip_tracker.advance(now, reduced_motion);
+        active |= self.status_tracker.advance(now, reduced_motion);
         active |= self.batch_bar_presence.advance(now, reduced_motion);
+        active |= self.batch_invalid_menu.advance(now, reduced_motion);
+        active |= self.context_menu.advance(now, reduced_motion);
         active |= self.detail_presence.advance(now, reduced_motion);
         active |= self.detail_content_enter.advance(now, reduced_motion);
         active |= self.detail_more_presence.advance(now, reduced_motion);
@@ -481,6 +596,24 @@ impl ModLibraryState {
             cursor_y += ESTIMATED_GROUP_GAP;
             cached_groups.push(CachedModGroup { label, rows });
         }
+
+        let filter_switched = self.cache.valid
+            && self.cache.selected_category == self.selected_category
+            && (self.cache.status_filter != Some(self.status_filter)
+                || self.cache.search_lower != search_lower);
+        let now_empty = cached_groups.is_empty();
+        if now_empty && (!self.was_empty || filter_switched) && !reduced_motion {
+            self.empty_enter = OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut);
+        } else if !now_empty && filter_switched && !reduced_motion {
+            // 同分类筛选变化时，留存且移动的项播 260ms FLIP，新进入前 6 项播错峰入场
+            self.list_enter = OneShotTransition::start_staggered(
+                now,
+                MOTION_STAGGER_ITEM,
+                MotionCurve::MotionOut,
+                MAX_STAGGER_DELAY,
+            );
+        }
+        self.was_empty = now_empty;
 
         self.flip_tracker
             .sync_positions(category, flip_positions, now, reduced_motion);
@@ -690,7 +823,9 @@ fn render_character_sidebar(
         enter_progress,
         reduced,
         now,
+        &app.interactions,
         &mut app.mod_lib.sidebar_motion,
+        cx,
     )
 }
 
@@ -735,74 +870,141 @@ fn render_mod_list(
         content_in_offset_y(header_p)
     };
 
+    let install_all_s = app.interaction_sample("mod-install-all");
+    let install_all_bg = theme::lerp_hsla(
+        theme::vermilion(),
+        theme::vermilion_hover(),
+        install_all_s.hover_fast,
+    );
+    let install_all_inset = install_all_s.press_inset(reduced);
     let install_all_btn = div()
         .id("mod-install-all")
+        .relative()
         .h(px(36.0))
-        .px(px(16.0))
-        .rounded(px(6.0))
-        .bg(theme::vermilion())
-        .border_1()
-        .border_color(theme::vermilion())
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::vermilion_hover()))
-        .when(!reduced, |b| b.active(|s| s.opacity(0.9)))
-        .flex()
-        .items_center()
-        .justify_center()
+        .w(px(88.0))
         .flex_shrink_0()
-        .text_size(px(14.0))
-        .font_semibold()
-        .text_color(theme::cream())
+        .cursor_pointer()
+        .on_hover(ModStudioApp::bind_hover(cx, "mod-install-all"))
+        .on_mouse_down(
+            MouseButton::Left,
+            ModStudioApp::bind_press_down(cx, "mod-install-all"),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            ModStudioApp::bind_press_up(cx, "mod-install-all"),
+        )
         .on_click(cx.listener(|this, _, _, cx| {
             this.start_install_or_uninstall_all(true, cx);
         }))
-        .child("全部安装");
+        .child(
+            div()
+                .absolute()
+                .inset(px(install_all_inset))
+                .rounded(px(6.0))
+                .bg(install_all_bg)
+                .border_1()
+                .border_color(theme::vermilion())
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(14.0))
+                .font_semibold()
+                .text_color(theme::cream())
+                .child("全部安装"),
+        );
 
+    let uninstall_all_s = app.interaction_sample("mod-uninstall-all");
+    let uninstall_all_bg = theme::lerp_hsla(
+        theme::cream(),
+        theme::sand_pill(),
+        uninstall_all_s.hover_fast,
+    );
+    let uninstall_all_inset = uninstall_all_s.press_inset(reduced);
     let uninstall_all_btn = div()
         .id("mod-uninstall-all")
+        .relative()
         .h(px(36.0))
-        .px(px(16.0))
-        .rounded(px(6.0))
-        .bg(theme::cream())
-        .border_1()
-        .border_color(theme::border_control())
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::sand_pill()))
-        .when(!reduced, |b| b.active(|s| s.opacity(0.9)))
-        .flex()
-        .items_center()
-        .justify_center()
+        .w(px(88.0))
         .flex_shrink_0()
-        .text_size(px(14.0))
-        .font_semibold()
-        .text_color(theme::ink())
+        .cursor_pointer()
+        .on_hover(ModStudioApp::bind_hover(cx, "mod-uninstall-all"))
+        .on_mouse_down(
+            MouseButton::Left,
+            ModStudioApp::bind_press_down(cx, "mod-uninstall-all"),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            ModStudioApp::bind_press_up(cx, "mod-uninstall-all"),
+        )
         .on_click(cx.listener(|this, _, _, cx| {
             this.start_install_or_uninstall_all(false, cx);
         }))
-        .child("全部卸载");
+        .child(
+            div()
+                .absolute()
+                .inset(px(uninstall_all_inset))
+                .rounded(px(6.0))
+                .bg(uninstall_all_bg)
+                .border_1()
+                .border_color(theme::border_control())
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(14.0))
+                .font_semibold()
+                .text_color(theme::ink())
+                .child("全部卸载"),
+        );
 
+    let refresh_s = app.interaction_sample("mod-rescan");
+    let refresh_bg = theme::lerp_hsla(theme::cream(), theme::sand_pill(), refresh_s.hover_fast);
+    let refresh_inset = refresh_s.press_inset(reduced);
+    let refresh_spinning = app.mod_lib.is_rescan_spinning(now, reduced);
     let refresh_btn = div()
         .id("mod-rescan")
+        .relative()
         .w(px(36.0))
         .h(px(36.0))
-        .rounded(px(6.0))
-        .bg(theme::cream())
-        .border_1()
-        .border_color(theme::border_control())
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::sand_pill()))
-        .when(!reduced, |b| b.active(|s| s.opacity(0.9)))
-        .flex()
-        .items_center()
-        .justify_center()
         .flex_shrink_0()
+        .cursor_pointer()
+        .on_hover(ModStudioApp::bind_hover(cx, "mod-rescan"))
+        .on_mouse_down(
+            MouseButton::Left,
+            ModStudioApp::bind_press_down(cx, "mod-rescan"),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            ModStudioApp::bind_press_up(cx, "mod-rescan"),
+        )
         .on_click(cx.listener(|this, _, _, cx| {
+            this.mod_lib
+                .trigger_rescan_spin(Instant::now(), this.reduced_motion);
             this.mod_lib.rescan(&this.config);
             cx.notify();
         }))
-        .child(svg_icon("icons/refresh-cw.svg", 16.0, theme::ink()));
+        .child(
+            div()
+                .absolute()
+                .inset(px(refresh_inset))
+                .rounded(px(6.0))
+                .bg(refresh_bg)
+                .border_1()
+                .border_color(theme::border_control())
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(spinning_icon(
+                    "icons/refresh-cw.svg",
+                    16.0,
+                    theme::ink(),
+                    refresh_spinning,
+                )),
+        );
 
-    // 搜索框（原版：左放大镜图标 + 全宽米白输入框，高 36px）
+    // 搜索框（原版：左放大镜图标 + 全宽米白输入框，高 36px，聚焦 140ms 朱红边框平滑高亮）
+    let search_focus_t = app.interaction_sample("input-mod-search").hover_fast;
+    let search_border =
+        theme::lerp_hsla(theme::border_control(), theme::vermilion(), search_focus_t);
     let search_row = div()
         .flex()
         .items_center()
@@ -816,7 +1018,7 @@ fn render_mod_list(
                 .rounded(px(6.0))
                 .bg(theme::cream())
                 .border_1()
-                .border_color(theme::border_control())
+                .border_color(search_border)
                 .flex()
                 .items_center()
                 .gap(px(8.0))
@@ -836,26 +1038,29 @@ fn render_mod_list(
                        label: &'static str,
                        count: usize,
                        target: StatusFilter,
+                       sample: InteractionSample,
                        cx: &mut Context<ModStudioApp>| {
         let active = status_filter == target;
+        let bg = if active {
+            theme::lerp_hsla(
+                theme::vermilion(),
+                theme::vermilion_hover(),
+                sample.hover_fast,
+            )
+        } else {
+            theme::lerp_hsla(theme::sand_pill(), rgb(0xdad0bf).into(), sample.hover_fast)
+        };
+        let press_inset = sample.press_inset(reduced);
         div()
             .id(id)
+            .relative()
             .h(px(30.0))
             .px(px(13.0))
             .rounded(px(6.0))
             .cursor_pointer()
-            .bg(if active {
-                theme::vermilion()
-            } else {
-                theme::sand_pill()
-            })
-            .text_color(if active { theme::cream() } else { theme::ink() })
-            .when(!reduced, |b| b.active(|s| s.opacity(0.9)))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .text_size(px(12.0))
-            .font_bold()
+            .on_hover(ModStudioApp::bind_hover(cx, id))
+            .on_mouse_down(MouseButton::Left, ModStudioApp::bind_press_down(cx, id))
+            .on_mouse_up(MouseButton::Left, ModStudioApp::bind_press_up(cx, id))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if this.mod_lib.status_filter == target {
                     return;
@@ -865,16 +1070,43 @@ fn render_mod_list(
                 this.mod_lib.mark_filter_changed();
                 cx.notify();
             }))
-            .child(label)
-            .child(count.to_string())
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .absolute()
+                    .inset(px(press_inset))
+                    .rounded(px(6.0))
+                    .bg(bg),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .text_size(px(12.0))
+                    .font_bold()
+                    .text_color(if active { theme::cream() } else { theme::ink() })
+                    .child(label)
+                    .child(count.to_string()),
+            )
     };
 
-    let f_all = filter_pill("f-all", "全部", count_all, StatusFilter::All, cx);
+    let f_all = filter_pill(
+        "f-all",
+        "全部",
+        count_all,
+        StatusFilter::All,
+        app.interaction_sample("f-all"),
+        cx,
+    );
     let f_ins = filter_pill(
         "f-ins",
         "已安装",
         count_installed,
         StatusFilter::Installed,
+        app.interaction_sample("f-ins"),
         cx,
     );
     let f_un = filter_pill(
@@ -882,20 +1114,43 @@ fn render_mod_list(
         "未安装",
         count_not_installed,
         StatusFilter::NotInstalled,
+        app.interaction_sample("f-un"),
         cx,
     );
-    let f_inv = filter_pill("f-inv", "失效", count_invalid, StatusFilter::Invalid, cx);
+    let f_inv = filter_pill(
+        "f-inv",
+        "失效",
+        count_invalid,
+        StatusFilter::Invalid,
+        app.interaction_sample("f-inv"),
+        cx,
+    );
 
+    let list_viewport_writer = Rc::clone(&app.mod_lib.list_viewport);
     let mut scroll = div()
         .id("mod-list-scroll")
+        .relative()
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
+        .on_scroll(cx.listener(|_, _, _, cx| {
+            cx.notify();
+        }))
         .pt(px(3.0))
         .pb(if selection_mode { px(110.0) } else { px(20.0) })
         .flex()
         .flex_col()
-        .gap(px(10.0));
+        .gap(px(10.0))
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds: Bounds<Pixels>, _, _, _| {
+                    *list_viewport_writer.borrow_mut() = Some(bounds);
+                },
+            )
+            .absolute()
+            .inset_0(),
+        );
 
     let empty_p = app
         .mod_lib
@@ -981,11 +1236,11 @@ fn render_mod_list(
             let row_count = group.rows.len();
 
             let mut group_rows = div()
+                .relative()
                 .w_full()
+                .p(px(2.0))
                 .rounded(px(8.0))
                 .overflow_hidden()
-                .border_2()
-                .border_color(theme::card_border())
                 .flex()
                 .flex_col();
 
@@ -993,6 +1248,9 @@ fn render_mod_list(
                 let is_last = m_idx + 1 == row_count;
                 let is_active = detail_open && selected_mod.as_deref() == Some(item.name.as_str());
                 let is_checked = selected_batch.contains(&item.name);
+
+                let row_hover_key = format!("mod-row::{}", item.name);
+                let row_sample = app.interaction_sample(&row_hover_key);
 
                 // 列表错峰入场与同分类 FLIP 位移补间（FLIP 优先，避免叠加跳动）
                 let (row_offset_y, row_alpha) = if let Some((flip_dy, flip_op)) =
@@ -1007,27 +1265,42 @@ fn render_mod_list(
                     (0.0, 1.0)
                 };
 
+                // 原版 `.mod-row` 240ms 平滑背景过渡
                 let row_bg = if is_active || is_checked {
                     theme::mod_row_active()
                 } else {
-                    theme::mod_row_bg()
+                    theme::lerp_hsla(
+                        theme::mod_row_bg(),
+                        theme::mod_row_hover(),
+                        row_sample.hover_normal,
+                    )
                 };
 
-                let (status_icon, status_text, status_color) = if item.invalid {
-                    ("icons/triangle-alert.svg", "已失效", theme::warning())
-                } else if item.installed {
-                    ("icons/check.svg", "已安装", theme::success())
+                // 原版 `.mod-status` 状态变更 240ms 淡入与 140ms 颜色平滑过渡
+                let status_kind = ModStatusKind::from_flags(item.installed, item.invalid);
+                let (status_icon, status_text, target_status_color) = status_visual(status_kind);
+                let (status_color, status_alpha) = if let Some((prev_kind, color_t, fade_alpha)) =
+                    app.mod_lib.status_tracker.sample(&item.name, now, reduced)
+                {
+                    let (_, _, prev_color) = status_visual(prev_kind);
+                    (
+                        theme::lerp_hsla(prev_color, target_status_color, color_t),
+                        fade_alpha,
+                    )
                 } else {
-                    ("icons/circle.svg", "未安装", theme::muted_ink())
+                    (target_status_color, 1.0)
                 };
 
                 let name_for_open = item.name.clone();
                 let name_for_check = item.name.clone();
                 let name_for_action = item.name.clone();
+                let name_for_ctx = item.name.clone();
                 let installed = item.installed;
                 let invalid = item.invalid;
 
-                let install_btn_bg = if installed || invalid {
+                let act_key = format!("mod-act::{}", item.name);
+                let act_sample = app.interaction_sample(&act_key);
+                let install_btn_base_bg = if installed || invalid {
                     theme::cream()
                 } else {
                     theme::vermilion()
@@ -1047,6 +1320,12 @@ fn render_mod_list(
                 } else {
                     theme::vermilion_hover()
                 };
+                let install_btn_bg = theme::lerp_hsla(
+                    install_btn_base_bg,
+                    install_btn_hover,
+                    act_sample.hover_fast,
+                );
+                let install_btn_inset = act_sample.press_inset(reduced);
                 let install_label = if installed {
                     "卸载"
                 } else if invalid {
@@ -1057,23 +1336,18 @@ fn render_mod_list(
 
                 let action_btn = div()
                     .id(("mod-act", g_idx * 10000 + m_idx))
+                    .relative()
                     .h(px(32.0))
-                    .min_w(px(59.0))
+                    .min_w(px(64.0))
                     .px(px(12.0))
-                    .rounded(px(6.0))
-                    .bg(install_btn_bg)
-                    .border_1()
-                    .border_color(install_btn_border)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(install_btn_hover))
-                    .when(!reduced, |b| b.active(|s| s.opacity(0.88)))
-                    .flex()
-                    .items_center()
-                    .justify_center()
                     .flex_shrink_0()
-                    .text_size(px(12.0))
-                    .font_semibold()
-                    .text_color(install_btn_fg)
+                    .cursor_pointer()
+                    .on_hover(ModStudioApp::bind_hover(cx, act_key.clone()))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        ModStudioApp::bind_press_down(cx, act_key.clone()),
+                    )
+                    .on_mouse_up(MouseButton::Left, ModStudioApp::bind_press_up(cx, act_key))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if busy {
                             return;
@@ -1084,8 +1358,33 @@ fn render_mod_list(
                             this.start_install_mod(name_for_action.clone(), cx);
                         }
                     }))
-                    .child(install_label);
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .absolute()
+                            .inset(px(install_btn_inset))
+                            .rounded(px(6.0))
+                            .bg(install_btn_bg)
+                            .border_1()
+                            .border_color(install_btn_border),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .text_size(px(12.0))
+                            .font_semibold()
+                            .text_color(install_btn_fg)
+                            .child(install_label),
+                    );
 
+                // 原版复选框：批量模式或已选中常显，平时随行悬停 140ms 平滑渐显
+                let checkbox_alpha = if selection_mode || is_checked {
+                    1.0
+                } else {
+                    row_sample.hover_fast
+                };
                 let checkbox = div()
                     .id(("mod-chk", g_idx * 10000 + m_idx))
                     .w(px(22.0))
@@ -1105,16 +1404,15 @@ fn render_mod_list(
                     }))
                     .child(
                         div()
+                            .opacity(checkbox_alpha)
                             .w(px(16.0))
                             .h(px(16.0))
                             .rounded(px(4.0))
                             .border_1()
                             .border_color(if is_checked {
                                 theme::vermilion()
-                            } else if selection_mode {
-                                theme::muted_ink()
                             } else {
-                                gpui_kit::transparent_black()
+                                theme::muted_ink()
                             })
                             .bg(if is_checked {
                                 theme::vermilion()
@@ -1129,7 +1427,32 @@ fn render_mod_list(
                             }),
                     );
 
-                let mut row_el = div()
+                // 原版 `.mod-package-icon`（37×40px 框线包裹／整合包图标，悬停行 240ms --motion-out 上浮 -1px）
+                let pkg_icon_shift_y = if reduced {
+                    0.0
+                } else {
+                    -row_sample.hover_normal
+                };
+                let pkg_icon_path = if item.bundle_badge.is_some() {
+                    "icons/layers.svg"
+                } else {
+                    "icons/package.svg"
+                };
+                let package_icon = div()
+                    .relative()
+                    .top(px(pkg_icon_shift_y))
+                    .w(px(37.0))
+                    .h(px(40.0))
+                    .flex_shrink_0()
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(theme::mod_package_border())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(svg_icon(pkg_icon_path, 23.0, theme::ink()));
+
+                let row_el = div()
                     .id(("mod-row", g_idx * 10000 + m_idx))
                     .relative()
                     .top(px(row_offset_y))
@@ -1139,14 +1462,37 @@ fn render_mod_list(
                     .px(px(9.0))
                     .py(px(10.0))
                     .bg(row_bg)
-                    .hover(|s| s.bg(theme::mod_row_hover()))
                     .cursor_pointer()
+                    .on_hover(ModStudioApp::bind_hover(cx, row_hover_key))
                     .flex()
                     .items_center()
                     .gap(px(9.0))
                     .when(!is_last, |el| el.border_b_1().border_color(theme::rule()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, ev: &gpui_kit::MouseDownEvent, window, cx| {
+                            if busy {
+                                return;
+                            }
+                            let vp = window.viewport_size();
+                            let max_x = (f32::from(vp.width) - 210.0).max(8.0);
+                            let max_y = (f32::from(vp.height) - 390.0).max(40.0);
+                            let x = f32::from(ev.position.x).clamp(8.0, max_x);
+                            let y = f32::from(ev.position.y).clamp(40.0, max_y);
+                            this.mod_lib.open_context_menu(
+                                name_for_ctx.clone(),
+                                x,
+                                y,
+                                Instant::now(),
+                                this.reduced_motion,
+                            );
+                            cx.notify();
+                        }),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         let click_now = Instant::now();
+                        this.mod_lib
+                            .close_context_menu(click_now, this.reduced_motion);
                         if !this.mod_lib.selected_batch.is_empty() {
                             if !this.mod_lib.selected_batch.remove(&name_for_open) {
                                 this.mod_lib.selected_batch.insert(name_for_open.clone());
@@ -1159,6 +1505,7 @@ fn render_mod_list(
                                 click_now,
                                 this.reduced_motion,
                             );
+                            window.focus(&this.focus_handle(cx), cx);
                         }
                         cx.notify();
                     }))
@@ -1174,10 +1521,12 @@ fn render_mod_list(
                         )
                     })
                     .child(checkbox)
+                    .child(package_icon)
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
+                            .ml(px(3.0))
                             .flex()
                             .flex_col()
                             .gap(px(4.0))
@@ -1209,6 +1558,7 @@ fn render_mod_list(
                     )
                     .child(
                         div()
+                            .opacity(status_alpha)
                             .flex()
                             .items_center()
                             .gap(px(4.0))
@@ -1221,11 +1571,13 @@ fn render_mod_list(
                     )
                     .child(action_btn);
 
-                if is_active {
-                    row_el = row_el.bg(theme::mod_row_active());
-                }
                 group_rows = group_rows.child(row_el);
             }
+
+            // 视口贴边动态裁剪 8px 圆角棕色边框叠层
+            group_rows = group_rows.child(mod_group_viewport_border_overlay(Rc::clone(
+                &app.mod_lib.list_viewport,
+            )));
 
             let mut group_box = div().opacity(group_alpha).flex().flex_col();
             if show_heading {
@@ -1236,7 +1588,7 @@ fn render_mod_list(
         }
     }
 
-    // 底部居中悬浮暗墨批量操作胶囊（对齐 `.batch-surface`＋`MotionPresence` 300ms 回弹入场／160ms 淡出退场）
+    // 底部居中悬浮暗墨批量操作胶囊（对齐 `.batch-surface`＋`MotionPresence` 300ms 回弹入场／160ms 淡出退场＋「标记失效」下拉菜单）
     let batch_bar = app
         .mod_lib
         .batch_bar_presence
@@ -1257,40 +1609,69 @@ fn render_mod_list(
                                   icon: &'static str,
                                   label: &'static str,
                                   action: BatchModAction,
+                                  sample: InteractionSample,
                                   cx: &mut Context<ModStudioApp>| {
                 let targets = names.clone();
+                let bg = theme::lerp_hsla(
+                    theme::cream(),
+                    theme::sand_pill(),
+                    if interactive { sample.hover_fast } else { 0.0 },
+                );
+                let inset = if interactive {
+                    sample.press_inset(reduced)
+                } else {
+                    0.0
+                };
                 div()
                     .id(id)
+                    .relative()
                     .h(px(30.0))
                     .px(px(10.0))
-                    .rounded(px(6.0))
-                    .bg(theme::cream())
                     .when(interactive, |b| {
                         b.cursor_pointer()
-                            .hover(|s| s.bg(theme::sand_pill()))
+                            .on_hover(ModStudioApp::bind_hover(cx, id))
+                            .on_mouse_down(MouseButton::Left, ModStudioApp::bind_press_down(cx, id))
+                            .on_mouse_up(MouseButton::Left, ModStudioApp::bind_press_up(cx, id))
                             .on_click(cx.listener(move |this, _, _, cx| {
+                                this.mod_lib
+                                    .close_batch_invalid_menu(Instant::now(), this.reduced_motion);
                                 this.start_batch_action(action, targets.clone(), cx);
                             }))
                     })
                     .flex()
                     .items_center()
-                    .gap(px(5.0))
-                    .text_size(px(11.0))
-                    .font_semibold()
-                    .text_color(theme::ink())
-                    .child(svg_icon(icon, 13.0, theme::ink()))
-                    .child(label)
+                    .child(div().absolute().inset(px(inset)).rounded(px(6.0)).bg(bg))
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
+                            .text_size(px(11.0))
+                            .font_semibold()
+                            .text_color(theme::ink())
+                            .child(svg_icon(icon, 13.0, theme::ink()))
+                            .child(label),
+                    )
             };
 
+            let all_s = app.interaction_sample("batch-select-all");
             let b_all = div()
                 .id("batch-select-all")
+                .relative()
                 .h(px(30.0))
                 .px(px(10.0))
-                .rounded(px(6.0))
-                .bg(theme::cream())
                 .when(interactive, |b| {
                     b.cursor_pointer()
-                        .hover(|s| s.bg(theme::sand_pill()))
+                        .on_hover(ModStudioApp::bind_hover(cx, "batch-select-all"))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            ModStudioApp::bind_press_down(cx, "batch-select-all"),
+                        )
+                        .on_mouse_up(
+                            MouseButton::Left,
+                            ModStudioApp::bind_press_up(cx, "batch-select-all"),
+                        )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if all_visible_selected {
                                 this.mod_lib.selected_batch.clear();
@@ -1306,18 +1687,40 @@ fn render_mod_list(
                 })
                 .flex()
                 .items_center()
-                .gap(px(5.0))
-                .text_size(px(11.0))
-                .font_semibold()
-                .text_color(theme::ink())
-                .child(svg_icon("icons/list-checks.svg", 13.0, theme::ink()))
-                .child("全选");
+                .child(
+                    div()
+                        .absolute()
+                        .inset(px(if interactive {
+                            all_s.press_inset(reduced)
+                        } else {
+                            0.0
+                        }))
+                        .rounded(px(6.0))
+                        .bg(theme::lerp_hsla(
+                            theme::cream(),
+                            theme::sand_pill(),
+                            if interactive { all_s.hover_fast } else { 0.0 },
+                        )),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .text_size(px(11.0))
+                        .font_semibold()
+                        .text_color(theme::ink())
+                        .child(svg_icon("icons/list-checks.svg", 13.0, theme::ink()))
+                        .child("全选"),
+                );
 
             let b_ins = make_batch_btn(
                 "batch-ins",
                 "icons/download.svg",
                 "安装",
                 BatchModAction::Install,
+                app.interaction_sample("batch-ins"),
                 cx,
             );
             let b_un = make_batch_btn(
@@ -1325,6 +1728,7 @@ fn render_mod_list(
                 "icons/package-open.svg",
                 "卸载",
                 BatchModAction::Uninstall,
+                app.interaction_sample("batch-un"),
                 cx,
             );
             let b_re = make_batch_btn(
@@ -1332,34 +1736,149 @@ fn render_mod_list(
                 "icons/refresh-ccw.svg",
                 "重新安装",
                 BatchModAction::Reinstall,
-                cx,
-            );
-            let b_inv = make_batch_btn(
-                "batch-inv",
-                "icons/triangle-alert.svg",
-                "标记失效",
-                BatchModAction::MarkInvalid,
-                cx,
-            );
-            let b_uninv = make_batch_btn(
-                "batch-uninv",
-                "icons/check.svg",
-                "取消失效",
-                BatchModAction::UnmarkInvalid,
+                app.interaction_sample("batch-re"),
                 cx,
             );
 
+            // 批量「标记失效」按钮＋原版 `.menu-surface` 暖白黑框下拉菜单（200ms 弹出／120ms 退场）
+            let inv_s = app.interaction_sample("batch-inv-trigger");
+            let names_mark_inv = names.clone();
+            let names_unmark_inv = names.clone();
+            let invalid_dropdown =
+                app.mod_lib
+                    .batch_invalid_menu
+                    .sample(now, reduced)
+                    .map(|m_frame| {
+                        let m_interactive = interactive && !m_frame.exiting;
+                        let item_mark = render_menu_item(
+                            "batch-menu-mark-inv",
+                            "icons/triangle-alert.svg",
+                            "标记为失效",
+                            false,
+                            m_interactive,
+                            app.interaction_sample("batch-menu-mark-inv"),
+                            cx.listener(move |this, _, _, cx| {
+                                this.mod_lib
+                                    .close_batch_invalid_menu(Instant::now(), this.reduced_motion);
+                                this.start_batch_action(
+                                    BatchModAction::MarkInvalid,
+                                    names_mark_inv.clone(),
+                                    cx,
+                                );
+                            }),
+                            cx,
+                        );
+                        let item_unmark = render_menu_item(
+                            "batch-menu-unmark-inv",
+                            "icons/check.svg",
+                            "取消失效标记",
+                            false,
+                            m_interactive,
+                            app.interaction_sample("batch-menu-unmark-inv"),
+                            cx.listener(move |this, _, _, cx| {
+                                this.mod_lib
+                                    .close_batch_invalid_menu(Instant::now(), this.reduced_motion);
+                                this.start_batch_action(
+                                    BatchModAction::UnmarkInvalid,
+                                    names_unmark_inv.clone(),
+                                    cx,
+                                );
+                            }),
+                            cx,
+                        );
+                        div()
+                            .absolute()
+                            .right_0()
+                            .bottom(px(38.0))
+                            .child(popup_menu_surface(
+                                150.0,
+                                m_frame.progress,
+                                m_frame.exiting,
+                                reduced,
+                                div().flex().flex_col().child(item_mark).child(item_unmark),
+                            ))
+                    });
+
+            let b_inv_group = div()
+                .relative()
+                .child(
+                    div()
+                        .id("batch-inv-trigger")
+                        .relative()
+                        .h(px(30.0))
+                        .px(px(10.0))
+                        .when(interactive, |b| {
+                            b.cursor_pointer()
+                                .on_hover(ModStudioApp::bind_hover(cx, "batch-inv-trigger"))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    ModStudioApp::bind_press_down(cx, "batch-inv-trigger"),
+                                )
+                                .on_mouse_up(
+                                    MouseButton::Left,
+                                    ModStudioApp::bind_press_up(cx, "batch-inv-trigger"),
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.mod_lib.toggle_batch_invalid_menu(
+                                        Instant::now(),
+                                        this.reduced_motion,
+                                    );
+                                    cx.notify();
+                                }))
+                        })
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .absolute()
+                                .inset(px(if interactive {
+                                    inv_s.press_inset(reduced)
+                                } else {
+                                    0.0
+                                }))
+                                .rounded(px(6.0))
+                                .bg(theme::lerp_hsla(
+                                    theme::cream(),
+                                    theme::sand_pill(),
+                                    if interactive { inv_s.hover_fast } else { 0.0 },
+                                )),
+                        )
+                        .child(
+                            div()
+                                .relative()
+                                .flex()
+                                .items_center()
+                                .gap(px(5.0))
+                                .text_size(px(11.0))
+                                .font_semibold()
+                                .text_color(theme::ink())
+                                .child(svg_icon("icons/triangle-alert.svg", 13.0, theme::ink()))
+                                .child("标记失效"),
+                        ),
+                )
+                .when_some(invalid_dropdown, |wrap, dd| wrap.child(dd));
+
             let names_for_del = names.clone();
+            let del_s = app.interaction_sample("batch-del");
             let b_del = div()
                 .id("batch-del")
+                .relative()
                 .h(px(30.0))
                 .px(px(10.0))
-                .rounded(px(6.0))
-                .bg(theme::destructive())
                 .when(interactive, |b| {
                     b.cursor_pointer()
-                        .hover(|s| s.bg(theme::vermilion_hover()))
+                        .on_hover(ModStudioApp::bind_hover(cx, "batch-del"))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            ModStudioApp::bind_press_down(cx, "batch-del"),
+                        )
+                        .on_mouse_up(
+                            MouseButton::Left,
+                            ModStudioApp::bind_press_up(cx, "batch-del"),
+                        )
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            this.mod_lib
+                                .close_batch_invalid_menu(Instant::now(), this.reduced_motion);
                             this.open_modal(
                                 ActiveModal::ConfirmBatchDelete {
                                     mod_names: names_for_del.clone(),
@@ -1370,22 +1889,51 @@ fn render_mod_list(
                 })
                 .flex()
                 .items_center()
-                .gap(px(5.0))
-                .text_size(px(11.0))
-                .font_semibold()
-                .text_color(theme::cream())
-                .child(svg_icon("icons/trash.svg", 13.0, theme::cream()))
-                .child("删除");
+                .child(
+                    div()
+                        .absolute()
+                        .inset(px(if interactive {
+                            del_s.press_inset(reduced)
+                        } else {
+                            0.0
+                        }))
+                        .rounded(px(6.0))
+                        .bg(theme::lerp_hsla(
+                            theme::destructive(),
+                            theme::vermilion_hover(),
+                            if interactive { del_s.hover_fast } else { 0.0 },
+                        )),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .text_size(px(11.0))
+                        .font_semibold()
+                        .text_color(theme::cream())
+                        .child(svg_icon("icons/trash.svg", 13.0, theme::cream()))
+                        .child("删除"),
+                );
 
+            let cancel_s = app.interaction_sample("batch-cancel");
             let b_cancel = div()
                 .id("batch-cancel")
+                .relative()
                 .h(px(30.0))
                 .px(px(10.0))
-                .rounded(px(6.0))
-                .bg(theme::cream())
                 .when(interactive, |b| {
                     b.cursor_pointer()
-                        .hover(|s| s.bg(theme::sand_pill()))
+                        .on_hover(ModStudioApp::bind_hover(cx, "batch-cancel"))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            ModStudioApp::bind_press_down(cx, "batch-cancel"),
+                        )
+                        .on_mouse_up(
+                            MouseButton::Left,
+                            ModStudioApp::bind_press_up(cx, "batch-cancel"),
+                        )
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.mod_lib.clear_batch_selection(this.reduced_motion);
                             cx.notify();
@@ -1393,12 +1941,37 @@ fn render_mod_list(
                 })
                 .flex()
                 .items_center()
-                .gap(px(5.0))
-                .text_size(px(11.0))
-                .font_semibold()
-                .text_color(theme::ink())
-                .child(svg_icon("icons/x.svg", 13.0, theme::ink()))
-                .child("取消");
+                .child(
+                    div()
+                        .absolute()
+                        .inset(px(if interactive {
+                            cancel_s.press_inset(reduced)
+                        } else {
+                            0.0
+                        }))
+                        .rounded(px(6.0))
+                        .bg(theme::lerp_hsla(
+                            theme::cream(),
+                            theme::sand_pill(),
+                            if interactive {
+                                cancel_s.hover_fast
+                            } else {
+                                0.0
+                            },
+                        )),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .text_size(px(11.0))
+                        .font_semibold()
+                        .text_color(theme::ink())
+                        .child(svg_icon("icons/x.svg", 13.0, theme::ink()))
+                        .child("取消"),
+                );
 
             div()
                 .absolute()
@@ -1431,8 +2004,7 @@ fn render_mod_list(
                         .child(b_ins)
                         .child(b_un)
                         .child(b_re)
-                        .child(b_inv)
-                        .child(b_uninv)
+                        .child(b_inv_group)
                         .child(b_del)
                         .child(div().w(px(1.0)).h(px(20.0)).bg(theme::dark_rule()))
                         .child(b_cancel),
@@ -1812,128 +2384,143 @@ fn render_mod_detail_drawer(
         "icons/package.svg",
         "重新打包",
         busy || !interactive,
+        app.interaction_sample("d-act-repack"),
+        reduced,
         cx.listener(move |this, _, window, cx| {
             this.start_repackage_mod(n_repack.clone(), window, cx)
         }),
+        cx,
     );
     let b_reins = drawer_white_btn(
         "d-act-reins",
         "icons/refresh-cw.svg",
         "重新安装",
         busy || !installed || !interactive,
+        app.interaction_sample("d-act-reins"),
+        reduced,
         cx.listener(move |this, _, _, cx| this.start_reinstall_mod(n_reins.clone(), cx)),
+        cx,
     );
     let b_add = drawer_white_btn(
         "d-act-add",
         "icons/folder-input.svg",
         "添加",
         busy || !interactive,
+        app.interaction_sample("d-act-add"),
+        reduced,
         cx.listener(move |this, _, window, cx| {
             this.start_add_from_archive(n_add.clone(), window, cx)
         }),
+        cx,
     );
     let b_open_src = drawer_white_btn(
         "d-act-open-src",
         "icons/folder-open.svg",
         "打开源目录",
         !interactive,
+        app.interaction_sample("d-act-open-src"),
+        reduced,
         move |_, _, _| {
             crate::open_path_detached(src_open.clone());
         },
+        cx,
     );
     let b_open_ins = drawer_white_btn(
         "d-act-open-ins",
         "icons/folder-open.svg",
         "打开安装目录",
         !installed || !interactive,
+        app.interaction_sample("d-act-open-ins"),
+        reduced,
         move |_, _, _| {
             crate::open_path_detached(ins_open.clone());
         },
+        cx,
     );
     let b_more = drawer_white_btn(
         "d-act-more",
         "icons/ellipsis.svg",
         "更多操作",
         !interactive,
+        app.interaction_sample("d-act-more"),
+        reduced,
         cx.listener(|this, _, _, cx| {
             this.mod_lib
                 .toggle_detail_more(Instant::now(), this.reduced_motion);
             cx.notify();
         }),
+        cx,
     );
 
-    // 更多操作菜单（200ms 弹出／120ms 退场）
+    // 更多操作菜单（原版 `.menu-surface` 暖白黑框硬投影＋200ms 弹出／120ms 退场）
     let more_panel = app
         .mod_lib
         .detail_more_presence
         .sample(now, reduced)
         .map(|more_frame| {
-            let more_alpha = clamp_opacity(more_frame.progress);
-            let more_offset_y = if reduced {
-                0.0
-            } else {
-                (1.0 - more_frame.progress) * 6.0
-            };
             let more_interactive = interactive && !more_frame.exiting;
             let n_rep = item.name.clone();
             let n_exp = item.name.clone();
             let n_inv = item.name.clone();
             let n_del = item.name.clone();
-            div()
-                .relative()
-                .top(px(more_offset_y))
-                .opacity(more_alpha)
-                .mb(px(8.0))
-                .p(px(8.0))
-                .rounded(px(8.0))
-                .bg(theme::dark_header())
-                .border_1()
-                .border_color(theme::dark_border())
+            let menu_list = div()
                 .flex()
-                .flex_wrap()
-                .gap(px(6.0))
-                .child(drawer_small_action(
+                .flex_col()
+                .child(render_menu_item(
                     "d-more-replace",
-                    "替换压缩包",
+                    "icons/circle-arrow-up.svg",
+                    "更新／替换",
                     false,
                     more_interactive,
+                    app.interaction_sample("d-more-replace"),
                     cx.listener(move |this, _, window, cx| {
                         this.mod_lib
                             .close_detail_more(Instant::now(), this.reduced_motion);
                         this.start_replace_from_archive(n_rep.clone(), window, cx);
                     }),
+                    cx,
                 ))
-                .child(drawer_small_action(
+                .child(render_menu_item(
                     "d-more-export",
-                    "导出 ZIP",
+                    "icons/download.svg",
+                    "导出",
                     false,
                     more_interactive,
+                    app.interaction_sample("d-more-export"),
                     cx.listener(move |this, _, window, cx| {
                         this.mod_lib
                             .close_detail_more(Instant::now(), this.reduced_motion);
                         this.start_export_zip(n_exp.clone(), window, cx);
                     }),
+                    cx,
                 ))
-                .child(drawer_small_action(
+                .child(popup_menu_separator())
+                .child(render_menu_item(
                     "d-more-invalid",
+                    "icons/triangle-alert.svg",
                     if invalid {
                         "取消失效标记"
                     } else {
-                        "标记失效"
+                        "标记为失效"
                     },
                     false,
                     more_interactive,
+                    app.interaction_sample("d-more-invalid"),
                     cx.listener(move |this, _, _, cx| {
                         this.mod_lib
                             .close_detail_more(Instant::now(), this.reduced_motion);
                         this.start_toggle_invalid(n_inv.clone(), !invalid, cx);
                     }),
+                    cx,
                 ))
-                .child(drawer_small_action(
+                .child(popup_menu_separator())
+                .child(render_menu_item(
                     "d-more-delete",
+                    "icons/trash.svg",
                     "删除模组",
                     true,
                     more_interactive,
+                    app.interaction_sample("d-more-delete"),
                     cx.listener(move |this, _, _, cx| {
                         this.mod_lib
                             .close_detail_more(Instant::now(), this.reduced_motion);
@@ -1944,36 +2531,71 @@ fn render_mod_detail_drawer(
                             cx,
                         );
                     }),
+                    cx,
+                ));
+            div()
+                .mb(px(10.0))
+                .flex()
+                .justify_end()
+                .child(popup_menu_surface(
+                    188.0,
+                    more_frame.progress,
+                    more_frame.exiting,
+                    reduced,
+                    menu_list,
                 ))
         });
 
     let n_primary = item.name.clone();
+    let primary_s = app.interaction_sample("d-act-primary");
+    let primary_bg = if installed {
+        theme::lerp_hsla(
+            theme::cream(),
+            theme::sand_pill(),
+            if interactive {
+                primary_s.hover_fast
+            } else {
+                0.0
+            },
+        )
+    } else {
+        theme::lerp_hsla(
+            theme::vermilion(),
+            theme::vermilion_hover(),
+            if interactive {
+                primary_s.hover_fast
+            } else {
+                0.0
+            },
+        )
+    };
+    let primary_inset = if interactive {
+        primary_s.press_inset(reduced)
+    } else {
+        0.0
+    };
+    let primary_scale = if interactive {
+        primary_s.press_scale(reduced)
+    } else {
+        1.0
+    };
     let primary_btn = div()
         .id("d-act-primary")
+        .relative()
         .mt(px(8.0))
         .w_full()
         .h(px(43.0))
-        .rounded(px(6.0))
-        .bg(if installed {
-            theme::cream()
-        } else {
-            theme::vermilion()
-        })
-        .border_1()
-        .border_color(if installed {
-            theme::border_control()
-        } else {
-            theme::vermilion()
-        })
         .when(interactive, |b| {
             b.cursor_pointer()
-                .hover(move |s| {
-                    if installed {
-                        s.bg(theme::sand_pill())
-                    } else {
-                        s.bg(theme::vermilion_hover())
-                    }
-                })
+                .on_hover(ModStudioApp::bind_hover(cx, "d-act-primary"))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    ModStudioApp::bind_press_down(cx, "d-act-primary"),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    ModStudioApp::bind_press_up(cx, "d-act-primary"),
+                )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if busy {
                         return;
@@ -1985,51 +2607,75 @@ fn render_mod_detail_drawer(
                     }
                 }))
         })
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(8.0))
-        .text_size(px(15.0))
-        .font_semibold()
-        .text_color(if installed {
-            theme::ink()
-        } else {
-            theme::cream()
-        })
-        .child(svg_icon(
-            "icons/package-open.svg",
-            17.0,
-            if installed {
-                theme::ink()
-            } else {
-                theme::cream()
-            },
-        ))
-        .child(if installed { "卸载" } else { "安装" });
+        .child(
+            div()
+                .absolute()
+                .inset(px(primary_inset))
+                .rounded(px(6.0))
+                .bg(primary_bg)
+                .border_1()
+                .border_color(if installed {
+                    theme::border_control()
+                } else {
+                    theme::vermilion()
+                })
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(8.0))
+                .text_size(px(15.0))
+                .font_semibold()
+                .text_color(if installed {
+                    theme::ink()
+                } else {
+                    theme::cream()
+                })
+                .child(svg_icon_transformed(
+                    "icons/package-open.svg",
+                    17.0,
+                    if installed {
+                        theme::ink()
+                    } else {
+                        theme::cream()
+                    },
+                    Transformation::scale(size(primary_scale, primary_scale)),
+                ))
+                .child(if installed { "卸载" } else { "安装" }),
+        );
 
     Some(
         div()
+            .id("mod-detail-drawer-overlay")
             .absolute()
             .inset_0()
             .overflow_hidden()
             .flex()
+            .when(interactive, |el| el.occlude())
             .child(
-                // 左侧点击关闭抽屉的轻遮罩（随抽屉进退场同步淡入淡出）
+                // 左侧点击关闭抽屉的模态遮罩（随抽屉进退场同步淡入淡出，阻断底层全部鼠标交互）
                 div()
                     .id("drawer-backdrop")
                     .flex_1()
                     .h_full()
                     .bg(overlay_bg)
                     .when(interactive, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| {
-                            this.mod_lib
-                                .close_detail(Instant::now(), this.reduced_motion);
-                            cx.notify();
+                        b.on_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            if event.button == MouseButton::Left {
+                                this.mod_lib
+                                    .close_detail(Instant::now(), this.reduced_motion);
+                                cx.notify();
+                            }
                         }))
                     }),
             )
             .child(
                 div()
+                    .id("mod-detail-drawer-panel")
+                    .occlude()
+                    .on_any_mouse_down(|_, _, cx| {
+                        cx.stop_propagation();
+                    })
                     .w(px(440.0))
                     .h_full()
                     .mr(px(-slide_offset))
@@ -2171,86 +2817,453 @@ fn drawer_meta_row(label: &'static str, value: String) -> impl IntoElement + use
         )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn drawer_white_btn<F>(
     id: &'static str,
     icon_path: &'static str,
     label: &'static str,
     disabled: bool,
+    sample: InteractionSample,
+    reduced_motion: bool,
     on_click: F,
+    cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<F>
 where
     F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 {
+    let bg = theme::lerp_hsla(
+        theme::cream(),
+        theme::sand_pill(),
+        if disabled { 0.0 } else { sample.hover_fast },
+    );
+    let inset = if disabled {
+        0.0
+    } else {
+        sample.press_inset(reduced_motion)
+    };
+    let icon_scale = if disabled {
+        1.0
+    } else {
+        sample.press_scale(reduced_motion)
+    };
+
     div()
         .id(id)
+        .relative()
         .flex_1()
         .min_w_0()
         .h(px(36.0))
-        .px(px(8.0))
-        .rounded(px(6.0))
-        .bg(theme::cream())
-        .border_1()
-        .border_color(theme::border_control())
         .opacity(if disabled { 0.45 } else { 1.0 })
         .when(!disabled, |b| {
             b.cursor_pointer()
-                .hover(|s| s.bg(theme::sand_pill()))
+                .on_hover(ModStudioApp::bind_hover(cx, id))
+                .on_mouse_down(MouseButton::Left, ModStudioApp::bind_press_down(cx, id))
+                .on_mouse_up(MouseButton::Left, ModStudioApp::bind_press_up(cx, id))
                 .on_click(on_click)
         })
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(6.0))
-        .text_size(px(12.0))
-        .font_semibold()
-        .text_color(theme::ink())
-        .child(svg_icon(icon_path, 15.0, theme::ink()))
-        .child(label)
+        .child(
+            div()
+                .absolute()
+                .inset(px(inset))
+                .px(px(8.0))
+                .rounded(px(6.0))
+                .bg(bg)
+                .border_1()
+                .border_color(theme::border_control())
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(6.0))
+                .text_size(px(12.0))
+                .font_semibold()
+                .text_color(theme::ink())
+                .child(svg_icon_transformed(
+                    icon_path,
+                    15.0,
+                    theme::ink(),
+                    Transformation::scale(size(icon_scale, icon_scale)),
+                ))
+                .child(label),
+        )
 }
 
-fn drawer_small_action<F>(
+/// 渲染原版 `.menu-item`（140ms 平滑悬停淡入浅桃红高亮或危险红高亮）。
+#[allow(clippy::too_many_arguments)]
+fn render_menu_item<F>(
     id: &'static str,
+    icon_path: &'static str,
     label: &'static str,
     destructive: bool,
     interactive: bool,
+    sample: InteractionSample,
     on_click: F,
+    cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<F>
 where
     F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 {
-    let bg = if destructive {
-        theme::destructive()
+    let t = if interactive { sample.hover_fast } else { 0.0 };
+    let (bg, fg) = if destructive {
+        (
+            theme::lerp_hsla(
+                gpui_kit::transparent_black(),
+                theme::menu_destructive_hover(),
+                t,
+            ),
+            theme::destructive(),
+        )
     } else {
-        theme::cream()
-    };
-    let fg = if destructive {
-        theme::cream()
-    } else {
-        theme::ink()
+        (
+            theme::lerp_hsla(gpui_kit::transparent_black(), theme::peach(), t),
+            theme::lerp_hsla(theme::ink(), theme::menu_accent_fg(), t),
+        )
     };
     div()
         .id(id)
-        .h(px(30.0))
-        .px(px(10.0))
+        .mx(px(4.0))
+        .px(px(8.0))
+        .py(px(6.0))
         .rounded(px(6.0))
         .bg(bg)
         .when(interactive, |b| {
             b.cursor_pointer()
-                .hover(move |s| {
-                    if destructive {
-                        s.bg(theme::vermilion_hover())
-                    } else {
-                        s.bg(theme::sand_pill())
-                    }
-                })
+                .on_hover(ModStudioApp::bind_hover(cx, id))
                 .on_click(on_click)
         })
         .flex()
         .items_center()
-        .text_size(px(12.0))
-        .font_semibold()
+        .gap(px(8.0))
+        .text_size(px(13.0))
         .text_color(fg)
+        .child(svg_icon(icon_path, 15.0, fg))
         .child(label)
+}
+
+/// 顶层渲染模组行右键上下文菜单（1:1 复刻原版 `ModCardMenu` 与 `.menu-surface` 200ms 弹出／120ms 退场动效）。
+pub fn render_mod_context_menu_overlay(
+    app: &ModStudioApp,
+    cx: &mut Context<ModStudioApp>,
+) -> Option<impl IntoElement + use<>> {
+    let now = app.frame_now;
+    let reduced = app.reduced_motion;
+    let frame = app.mod_lib.context_menu.sample(now, reduced)?;
+    let ctx = frame.value.clone();
+    let item = app
+        .mod_lib
+        .mods
+        .iter()
+        .find(|m| m.name == ctx.mod_name)
+        .cloned()?;
+    let interactive = !frame.exiting;
+    let is_selected = app.mod_lib.selected_batch.contains(&item.name);
+    let installed = item.installed;
+    let invalid = item.invalid;
+
+    let n_detail = item.name.clone();
+    let n_select = item.name.clone();
+    let n_toggle = item.name.clone();
+    let n_reins = item.name.clone();
+    let n_rename = item.name.clone();
+    let n_repack = item.name.clone();
+    let n_add = item.name.clone();
+    let n_rep = item.name.clone();
+    let n_exp = item.name.clone();
+    let src_open = item.source_path.clone();
+    let ins_open = app.config.mods_directory.clone();
+    let n_inv = item.name.clone();
+    let n_del = item.name.clone();
+
+    let mut menu_items = div()
+        .flex()
+        .flex_col()
+        .child(render_menu_item(
+            "ctx-detail",
+            "icons/info.svg",
+            "查看详情",
+            false,
+            interactive,
+            app.interaction_sample("ctx-detail"),
+            cx.listener(move |this, _, window, cx| {
+                let t = Instant::now();
+                this.mod_lib.close_context_menu(t, this.reduced_motion);
+                this.mod_lib
+                    .open_detail(n_detail.clone(), t, this.reduced_motion);
+                window.focus(&this.focus_handle(cx), cx);
+                cx.notify();
+            }),
+            cx,
+        ))
+        .child(render_menu_item(
+            "ctx-select",
+            "icons/list-checks.svg",
+            if is_selected {
+                "取消选中"
+            } else {
+                "选中"
+            },
+            false,
+            interactive,
+            app.interaction_sample("ctx-select"),
+            cx.listener(move |this, _, _, cx| {
+                let t = Instant::now();
+                this.mod_lib.close_context_menu(t, this.reduced_motion);
+                if !this.mod_lib.selected_batch.remove(&n_select) {
+                    this.mod_lib.selected_batch.insert(n_select.clone());
+                }
+                this.mod_lib.sync_batch_presence(t, this.reduced_motion);
+                cx.notify();
+            }),
+            cx,
+        ))
+        .child(popup_menu_separator())
+        .child(render_menu_item(
+            "ctx-install",
+            "icons/package-open.svg",
+            if installed {
+                "卸载"
+            } else if invalid {
+                "仍要安装"
+            } else {
+                "安装"
+            },
+            false,
+            interactive,
+            app.interaction_sample("ctx-install"),
+            cx.listener(move |this, _, _, cx| {
+                this.mod_lib
+                    .close_context_menu(Instant::now(), this.reduced_motion);
+                if installed {
+                    this.start_uninstall_mod(n_toggle.clone(), cx);
+                } else {
+                    this.start_install_mod(n_toggle.clone(), cx);
+                }
+            }),
+            cx,
+        ));
+
+    if installed {
+        menu_items = menu_items.child(render_menu_item(
+            "ctx-reinstall",
+            "icons/refresh-cw.svg",
+            "重新安装",
+            false,
+            interactive,
+            app.interaction_sample("ctx-reinstall"),
+            cx.listener(move |this, _, _, cx| {
+                this.mod_lib
+                    .close_context_menu(Instant::now(), this.reduced_motion);
+                this.start_reinstall_mod(n_reins.clone(), cx);
+            }),
+            cx,
+        ));
+    }
+
+    menu_items = menu_items
+        .child(popup_menu_separator())
+        .child(render_menu_item(
+            "ctx-rename",
+            "icons/pencil.svg",
+            "重命名",
+            false,
+            interactive,
+            app.interaction_sample("ctx-rename"),
+            cx.listener(move |this, _, window, cx| {
+                this.mod_lib
+                    .close_context_menu(Instant::now(), this.reduced_motion);
+                this.open_modal_with_text(
+                    ActiveModal::RenameMod {
+                        mod_name: n_rename.clone(),
+                    },
+                    n_rename.clone(),
+                    window,
+                    cx,
+                );
+            }),
+            cx,
+        ))
+        .child(render_menu_item(
+            "ctx-repack",
+            "icons/package.svg",
+            "重新打包",
+            false,
+            interactive,
+            app.interaction_sample("ctx-repack"),
+            cx.listener(move |this, _, window, cx| {
+                this.mod_lib
+                    .close_context_menu(Instant::now(), this.reduced_motion);
+                this.start_repackage_mod(n_repack.clone(), window, cx);
+            }),
+            cx,
+        ))
+        .child(render_menu_item(
+            "ctx-add",
+            "icons/folder-input.svg",
+            "添加",
+            false,
+            interactive,
+            app.interaction_sample("ctx-add"),
+            cx.listener(move |this, _, window, cx| {
+                this.mod_lib
+                    .close_context_menu(Instant::now(), this.reduced_motion);
+                this.start_add_from_archive(n_add.clone(), window, cx);
+            }),
+            cx,
+        ))
+        .child(render_menu_item(
+            "ctx-replace",
+            "icons/circle-arrow-up.svg",
+            "更新／替换",
+            false,
+            interactive,
+            app.interaction_sample("ctx-replace"),
+            cx.listener(move |this, _, window, cx| {
+                this.mod_lib
+                    .close_context_menu(Instant::now(), this.reduced_motion);
+                this.start_replace_from_archive(n_rep.clone(), window, cx);
+            }),
+            cx,
+        ))
+        .child(render_menu_item(
+            "ctx-export",
+            "icons/download.svg",
+            "导出",
+            false,
+            interactive,
+            app.interaction_sample("ctx-export"),
+            cx.listener(move |this, _, window, cx| {
+                this.mod_lib
+                    .close_context_menu(Instant::now(), this.reduced_motion);
+                this.start_export_zip(n_exp.clone(), window, cx);
+            }),
+            cx,
+        ))
+        .child(popup_menu_separator())
+        .child(render_menu_item(
+            "ctx-open-src",
+            "icons/folder-open.svg",
+            "打开源目录",
+            false,
+            interactive,
+            app.interaction_sample("ctx-open-src"),
+            cx.listener(move |this, _, _, cx| {
+                this.mod_lib
+                    .close_context_menu(Instant::now(), this.reduced_motion);
+                crate::open_path_detached(src_open.clone());
+                cx.notify();
+            }),
+            cx,
+        ));
+
+    if installed {
+        menu_items = menu_items.child(render_menu_item(
+            "ctx-open-ins",
+            "icons/folder-open.svg",
+            "打开安装目录",
+            false,
+            interactive,
+            app.interaction_sample("ctx-open-ins"),
+            cx.listener(move |this, _, _, cx| {
+                this.mod_lib
+                    .close_context_menu(Instant::now(), this.reduced_motion);
+                crate::open_path_detached(ins_open.clone());
+                cx.notify();
+            }),
+            cx,
+        ));
+    }
+
+    menu_items = menu_items
+        .child(popup_menu_separator())
+        .child(render_menu_item(
+            "ctx-invalid",
+            "icons/triangle-alert.svg",
+            if invalid {
+                "取消失效标记"
+            } else {
+                "标记为失效"
+            },
+            false,
+            interactive,
+            app.interaction_sample("ctx-invalid"),
+            cx.listener(move |this, _, _, cx| {
+                this.mod_lib
+                    .close_context_menu(Instant::now(), this.reduced_motion);
+                this.start_toggle_invalid(n_inv.clone(), !invalid, cx);
+            }),
+            cx,
+        ))
+        .child(popup_menu_separator())
+        .child(render_menu_item(
+            "ctx-delete",
+            "icons/trash.svg",
+            "删除模组",
+            true,
+            interactive,
+            app.interaction_sample("ctx-delete"),
+            cx.listener(move |this, _, _, cx| {
+                this.mod_lib
+                    .close_context_menu(Instant::now(), this.reduced_motion);
+                this.open_modal(
+                    ActiveModal::ConfirmDeleteMod {
+                        mod_name: n_del.clone(),
+                    },
+                    cx,
+                );
+            }),
+            cx,
+        ));
+
+    Some(
+        div()
+            .id("mod-context-menu-backdrop")
+            .absolute()
+            .inset_0()
+            .when(interactive, |el| {
+                el.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.mod_lib
+                            .close_context_menu(Instant::now(), this.reduced_motion);
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _, _, cx| {
+                        this.mod_lib
+                            .close_context_menu(Instant::now(), this.reduced_motion);
+                        cx.notify();
+                    }),
+                )
+            })
+            .child(
+                div()
+                    .absolute()
+                    .left(px(ctx.x))
+                    .top(px(ctx.y))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .child(popup_menu_surface(
+                        196.0,
+                        frame.progress,
+                        frame.exiting,
+                        reduced,
+                        menu_items,
+                    )),
+            ),
+    )
+}
+
+fn status_visual(kind: ModStatusKind) -> (&'static str, &'static str, gpui_kit::Hsla) {
+    match kind {
+        ModStatusKind::Invalid => ("icons/triangle-alert.svg", "已失效", theme::warning()),
+        ModStatusKind::Installed => ("icons/check.svg", "已安装", theme::success()),
+        ModStatusKind::Uninstalled => ("icons/circle.svg", "未安装", theme::muted_ink()),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

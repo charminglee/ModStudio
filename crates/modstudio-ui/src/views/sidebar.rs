@@ -11,15 +11,17 @@ use std::time::Instant;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Bounds, ClickEvent, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    RenderImage, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
-    img, px,
+    App, Bounds, ClickEvent, Context, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, RenderImage, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Transformation, Window, canvas, div, img, px, size,
 };
 
-use crate::assets::svg_icon;
+use crate::assets::svg_icon_transformed;
 use crate::graphics::{CharacterWave, character_selection_overlay};
-use crate::motion::{NavHighlightState, clamp_opacity, sidebar_in_offset_x};
-use crate::theme;
+use crate::motion::{
+    InteractionMotionBank, InteractionSample, NavHighlightState, clamp_opacity, sidebar_in_offset_x,
+};
+use crate::{ModStudioApp, theme};
 
 /// 侧栏单项图标来源。
 #[derive(Clone)]
@@ -133,7 +135,7 @@ impl SidebarMotionState {
     }
 }
 
-/// 渲染原版统一墨黑左侧边栏（宽 `205px`、右边框 `3px solid #f3efe6`、`padding: 12px 10px`、360ms 侧栏入场与 240ms 选中滑块）。
+/// 渲染原版统一墨黑左侧边栏（宽 `205px`、右边框 `3px solid #f3efe6`、`padding: 12px 10px`、360ms 侧栏入场、240ms 选中滑块与全套悬停位移动效）。
 #[allow(clippy::too_many_arguments)]
 pub fn render_sidebar(
     scroll_id: &'static str,
@@ -144,7 +146,9 @@ pub fn render_sidebar(
     enter_progress: f32,
     reduced_motion: bool,
     now: Instant,
+    interactions: &InteractionMotionBank,
     motion_state: &mut SidebarMotionState,
+    cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
     let has_items = !items.is_empty();
     let has_footer = !footer_items.is_empty();
@@ -167,8 +171,6 @@ pub fn render_sidebar(
 
     let bounds_container = Rc::clone(&motion_state.bounds);
     let bounds_scroll = Rc::clone(&motion_state.bounds);
-    let bounds_items = Rc::clone(&motion_state.bounds);
-    let bounds_footer = Rc::clone(&motion_state.bounds);
 
     let enter_alpha = if reduced_motion {
         1.0
@@ -180,6 +182,35 @@ pub fn render_sidebar(
     } else {
         sidebar_in_offset_x(enter_progress)
     };
+
+    let mut rendered_items = Vec::with_capacity(items.len());
+    for item in items {
+        let sample = interactions.sample(item.id.as_ref(), now, reduced_motion);
+        rendered_items.push(render_sidebar_row(
+            item,
+            color_phase,
+            reduced_motion,
+            has_slider,
+            true,
+            sample,
+            Rc::clone(&motion_state.bounds),
+            cx,
+        ));
+    }
+    let mut rendered_footer = Vec::with_capacity(footer_items.len());
+    for item in footer_items {
+        let sample = interactions.sample(item.id.as_ref(), now, reduced_motion);
+        rendered_footer.push(render_sidebar_row(
+            item,
+            color_phase,
+            reduced_motion,
+            has_slider,
+            false,
+            sample,
+            Rc::clone(&motion_state.bounds),
+            cx,
+        ));
+    }
 
     div()
         .w(px(205.0))
@@ -232,6 +263,9 @@ pub fn render_sidebar(
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
+                        .on_scroll(cx.listener(|_, _, _, cx| {
+                            cx.notify();
+                        }))
                         .flex()
                         .flex_col()
                         .child(
@@ -244,16 +278,7 @@ pub fn render_sidebar(
                             .absolute()
                             .inset_0(),
                         )
-                        .children(items.into_iter().map(move |item| {
-                            render_sidebar_row(
-                                item,
-                                color_phase,
-                                reduced_motion,
-                                has_slider,
-                                true,
-                                Rc::clone(&bounds_items),
-                            )
-                        }))
+                        .children(rendered_items)
                         .when(!has_items, |col| {
                             col.when_some(empty_message, |c, msg| {
                                 c.child(
@@ -275,28 +300,22 @@ pub fn render_sidebar(
                             .pt(px(6.0))
                             .flex()
                             .flex_col()
-                            .children(footer_items.into_iter().map(move |item| {
-                                render_sidebar_row(
-                                    item,
-                                    color_phase,
-                                    reduced_motion,
-                                    has_slider,
-                                    false,
-                                    Rc::clone(&bounds_footer),
-                                )
-                            })),
+                            .children(rendered_footer),
                     )
                 }),
         )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_sidebar_row(
     entry: SidebarEntry,
     color_phase: f32,
     reduced_motion: bool,
     has_slider: bool,
     in_scroll: bool,
+    sample: InteractionSample,
     bounds_collector: Rc<RefCell<SidebarBoundsCollector>>,
+    cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
     let is_character = entry.palette.is_some();
     let active = entry.active;
@@ -305,24 +324,62 @@ fn render_sidebar_row(
     let on_click = entry.on_click;
     let row_key = entry.id.to_string();
     let row_key_paint = row_key.clone();
+    let row_key_hover = row_key.clone();
+    let row_key_down = row_key.clone();
+    let row_key_up = row_key.clone();
     let collector_click = Rc::clone(&bounds_collector);
 
     let radius = if is_character { px(10.0) } else { px(6.0) };
-    let normal_active_bg = if active && !is_character && !has_slider {
-        theme::vermilion()
+    let surface_bg = if active {
+        if !is_character && !has_slider {
+            theme::vermilion()
+        } else {
+            gpui_kit::transparent_black()
+        }
     } else {
-        gpui_kit::transparent_black()
+        theme::lerp_hsla(
+            gpui_kit::transparent_black(),
+            theme::sidebar_hover(),
+            sample.hover_fast,
+        )
     };
 
+    let press_inset = sample.press_inset(reduced_motion);
+    let press_scale = sample.press_scale(reduced_motion);
+    let press_shift_y = if reduced_motion {
+        0.0
+    } else {
+        sample.press * 0.6
+    };
+    // 原版 `.sidebar-row:hover .sidebar-label { translate: 3px 0; }`（240ms --motion-out）
+    let label_shift_x = if reduced_motion {
+        0.0
+    } else {
+        sample.hover_normal * 3.0
+    };
+    // 原版 `.sidebar-row:hover .sidebar-icon { scale: 1.05; }`（240ms --motion-settle）
+    let icon_hover_scale = if reduced_motion {
+        1.0
+    } else {
+        (1.0 + 0.05 * sample.hover_settle).clamp(0.98, 1.08)
+    };
+    let icon_total_scale = icon_hover_scale * press_scale;
+
     let icon_el = match entry.icon {
-        SidebarIcon::Avatar(image) => div()
-            .w(px(35.0))
-            .h(px(35.0))
-            .flex_shrink_0()
-            .rounded_full()
-            .overflow_hidden()
-            .child(img(image).w(px(35.0)).h(px(35.0)))
-            .into_any_element(),
+        SidebarIcon::Avatar(image) => {
+            let img_size = 35.0 * icon_total_scale;
+            div()
+                .w(px(35.0))
+                .h(px(35.0))
+                .flex_shrink_0()
+                .rounded_full()
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(img(image).w(px(img_size)).h(px(img_size)))
+                .into_any_element()
+        }
         SidebarIcon::Svg(path) => div()
             .w(px(35.0))
             .h(px(35.0))
@@ -330,7 +387,12 @@ fn render_sidebar_row(
             .flex()
             .items_center()
             .justify_center()
-            .child(svg_icon(path, 20.0, theme::paper()))
+            .child(svg_icon_transformed(
+                path,
+                20.0,
+                theme::paper(),
+                Transformation::scale(size(icon_total_scale, icon_total_scale)),
+            ))
             .into_any_element(),
     };
 
@@ -344,9 +406,15 @@ fn render_sidebar_row(
         .rounded(radius)
         .overflow_hidden()
         .cursor_pointer()
-        .bg(normal_active_bg)
-        .when(!active, |el| el.hover(|s| s.bg(theme::sidebar_hover())))
-        .when(!reduced_motion, |el| el.active(|s| s.opacity(0.9)))
+        .on_hover(ModStudioApp::bind_hover(cx, row_key_hover))
+        .on_mouse_down(
+            MouseButton::Left,
+            ModStudioApp::bind_press_down(cx, row_key_down),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            ModStudioApp::bind_press_up(cx, row_key_up),
+        )
         .on_click(move |ev, window, cx| {
             let local = collector_click.borrow().local_click(&row_key, ev);
             (on_click)(ev, local, window, cx)
@@ -364,6 +432,13 @@ fn render_sidebar_row(
             .absolute()
             .inset_0(),
         )
+        .child(
+            div()
+                .absolute()
+                .inset(px(press_inset))
+                .rounded(radius)
+                .bg(surface_bg),
+        )
         .when_some(palette.filter(|_| active), |el, pal| {
             el.child(character_selection_overlay(
                 pal,
@@ -375,6 +450,7 @@ fn render_sidebar_row(
         .child(
             div()
                 .relative()
+                .top(px(press_shift_y))
                 .size_full()
                 .flex()
                 .items_center()
@@ -382,6 +458,8 @@ fn render_sidebar_row(
                 .child(icon_el)
                 .child(
                     div()
+                        .relative()
+                        .left(px(label_shift_x))
                         .flex_1()
                         .min_w_0()
                         .truncate()

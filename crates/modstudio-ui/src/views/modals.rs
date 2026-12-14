@@ -20,8 +20,8 @@ use modstudio_mods::BatchModAction;
 use crate::assets::svg_icon;
 
 use crate::motion::{
-    MOTION_DIALOG_IN, MOTION_EXIT, MOTION_NORMAL, MotionCurve, PresenceTransition,
-    ScalarTransition, clamp_opacity,
+    MOTION_DIALOG_IN, MOTION_DIALOG_OVERLAY, MOTION_EXIT, MOTION_NORMAL, MotionCurve,
+    PresenceTransition, ScalarTransition, clamp_opacity,
 };
 use crate::{ModStudioApp, theme};
 
@@ -71,6 +71,7 @@ pub enum ActiveModal {
 
 pub struct ModalState {
     presence: PresenceTransition<ActiveModal>,
+    overlay_presence: PresenceTransition<()>,
     switch_anim: ScalarTransition,
     pub text_input: Entity<InputState>,
 }
@@ -82,6 +83,12 @@ impl ModalState {
             presence: PresenceTransition::new(
                 MOTION_DIALOG_IN,
                 MotionCurve::MotionOut,
+                MOTION_EXIT,
+                MotionCurve::EaseIn,
+            ),
+            overlay_presence: PresenceTransition::new(
+                MOTION_DIALOG_OVERLAY,
+                MotionCurve::EaseOut,
                 MOTION_EXIT,
                 MotionCurve::EaseIn,
             ),
@@ -116,6 +123,7 @@ impl ModalState {
     pub fn open(&mut self, modal: ActiveModal, now: Instant, reduced_motion: bool) {
         self.sync_switch_initial(&modal);
         self.presence.open(modal, now, reduced_motion);
+        self.overlay_presence.open((), now, reduced_motion);
     }
 
     pub fn open_with_text(
@@ -132,10 +140,12 @@ impl ModalState {
             .update(cx, |state, cx| state.set_value(text, window, cx));
         self.sync_switch_initial(&modal);
         self.presence.open(modal, now, reduced_motion);
+        self.overlay_presence.open((), now, reduced_motion);
     }
 
     pub fn close(&mut self, now: Instant, reduced_motion: bool) {
         self.presence.close(now, reduced_motion);
+        self.overlay_presence.close(now, reduced_motion);
     }
 
     pub fn toggle_switch(&mut self, next_checked: bool, now: Instant, reduced_motion: bool) {
@@ -150,8 +160,9 @@ impl ModalState {
 
     pub fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
         let a = self.presence.advance(now, reduced_motion);
-        let b = self.switch_anim.advance(now, reduced_motion);
-        a || b
+        let b = self.overlay_presence.advance(now, reduced_motion);
+        let c = self.switch_anim.advance(now, reduced_motion);
+        a || b || c
     }
 
     fn sync_switch_initial(&mut self, modal: &ActiveModal) {
@@ -176,12 +187,24 @@ pub fn render_active_modal(
     let busy = app.busy_activity.is_some();
 
     let progress = clamp_opacity(frame.progress);
-    let overlay_bg = theme::rgb_with_alpha(0x11100e, 0.78 * progress);
+    let overlay_progress = app
+        .modal
+        .overlay_presence
+        .sample(now, reduced)
+        .map(|f| clamp_opacity(f.progress))
+        .unwrap_or(progress);
+    let overlay_bg = theme::rgb_with_alpha(0x11100e, 0.78 * overlay_progress);
     let panel_offset_y = if reduced || frame.exiting {
         0.0
     } else {
         (1.0 - progress) * 8.0
     };
+    let panel_width = if reduced || frame.exiting {
+        500.0
+    } else {
+        500.0 * (0.985 + 0.015 * progress)
+    };
+    let input_focus_t = app.interaction_sample("input-modal-text").hover_fast;
     let switch_t = app.modal.switch_anim.value(now, reduced).clamp(0.0, 1.0);
 
     let overlay_can_dismiss = interactive
@@ -245,6 +268,7 @@ pub fn render_active_modal(
             });
 
             let skip_btn = dialog_secondary_btn(
+                app,
                 "modal-import-skip",
                 if remaining.is_empty() {
                     "取消"
@@ -255,10 +279,12 @@ pub fn render_active_modal(
                 cx.listener(|this, _, window, cx| {
                     this.advance_import_queue(window, cx);
                 }),
+                cx,
             );
             let src = source.clone();
             let rem_clone = remaining.clone();
             let confirm_btn = dialog_primary_btn(
+                app,
                 "modal-import-confirm",
                 "确认导入",
                 false,
@@ -278,6 +304,7 @@ pub fn render_active_modal(
                         cx,
                     );
                 }),
+                cx,
             );
 
             dark_dialog_shell(
@@ -287,7 +314,7 @@ pub fn render_active_modal(
                     .flex()
                     .flex_col()
                     .gap(px(16.0))
-                    .child(dialog_input_box(&app.modal.text_input))
+                    .child(dialog_input_box(&app.modal.text_input, input_focus_t))
                     .when_some(switch_row, |col, row| col.child(row)),
                 div()
                     .flex()
@@ -304,15 +331,18 @@ pub fn render_active_modal(
                 source_dir.display()
             );
             let cancel_btn = dialog_secondary_btn(
+                app,
                 "modal-cancel",
                 "取消",
                 interactive,
                 cx.listener(|this, _, _, cx| {
                     this.close_modal(cx);
                 }),
+                cx,
             );
             let dir = source_dir.clone();
             let confirm_btn = dialog_primary_btn(
+                app,
                 "modal-pkg-confirm",
                 "开始打包并导入",
                 false,
@@ -325,11 +355,12 @@ pub fn render_active_modal(
                     this.close_modal(cx);
                     this.start_package_and_import(dir.clone(), name, cx);
                 }),
+                cx,
             );
             dark_dialog_shell(
                 "原生打包并导入模组".to_string(),
                 Some(desc),
-                dialog_input_box(&app.modal.text_input),
+                dialog_input_box(&app.modal.text_input, input_focus_t),
                 div()
                     .flex()
                     .items_center()
@@ -342,15 +373,18 @@ pub fn render_active_modal(
         ActiveModal::RenameMod { mod_name } => {
             let desc = format!("原名称：{mod_name}");
             let cancel_btn = dialog_secondary_btn(
+                app,
                 "modal-cancel",
                 "取消",
                 interactive,
                 cx.listener(|this, _, _, cx| {
                     this.close_modal(cx);
                 }),
+                cx,
             );
             let old_name = mod_name.clone();
             let confirm_btn = dialog_primary_btn(
+                app,
                 "modal-rename-mod-confirm",
                 "确定",
                 false,
@@ -363,11 +397,12 @@ pub fn render_active_modal(
                     this.close_modal(cx);
                     this.start_rename_mod(old_name.clone(), next, cx);
                 }),
+                cx,
             );
             dark_dialog_shell(
                 "重命名模组".to_string(),
                 Some(desc),
-                dialog_input_box(&app.modal.text_input),
+                dialog_input_box(&app.modal.text_input, input_focus_t),
                 div()
                     .flex()
                     .items_center()
@@ -383,16 +418,19 @@ pub fn render_active_modal(
         } => {
             let desc = format!("所属整合包：{mod_name}\n原名称：{child_name}");
             let cancel_btn = dialog_secondary_btn(
+                app,
                 "modal-cancel",
                 "取消",
                 interactive,
                 cx.listener(|this, _, _, cx| {
                     this.close_modal(cx);
                 }),
+                cx,
             );
             let m_name = mod_name.clone();
             let c_name = child_name.clone();
             let confirm_btn = dialog_primary_btn(
+                app,
                 "modal-rename-sub-confirm",
                 "确定",
                 false,
@@ -405,11 +443,12 @@ pub fn render_active_modal(
                     this.close_modal(cx);
                     this.start_rename_sub_mod(m_name.clone(), c_name.clone(), next, cx);
                 }),
+                cx,
             );
             dark_dialog_shell(
                 "重命名子模组".to_string(),
                 Some(desc),
-                dialog_input_box(&app.modal.text_input),
+                dialog_input_box(&app.modal.text_input, input_focus_t),
                 div()
                     .flex()
                     .items_center()
@@ -432,16 +471,19 @@ pub fn render_active_modal(
                 format!("文件：{rel_path}")
             };
             let cancel_btn = dialog_secondary_btn(
+                app,
                 "modal-cancel",
                 "取消",
                 interactive,
                 cx.listener(|this, _, _, cx| {
                     this.close_modal(cx);
                 }),
+                cx,
             );
             let m_name = mod_name.clone();
             let r_path = rel_path.clone();
             let confirm_btn = dialog_primary_btn(
+                app,
                 "modal-rename-file-confirm",
                 "确定",
                 false,
@@ -454,11 +496,12 @@ pub fn render_active_modal(
                     this.close_modal(cx);
                     this.start_rename_file(m_name.clone(), r_path.clone(), next, cx);
                 }),
+                cx,
             );
             dark_dialog_shell(
                 "重命名文件".to_string(),
                 Some(desc),
-                dialog_input_box(&app.modal.text_input),
+                dialog_input_box(&app.modal.text_input, input_focus_t),
                 div()
                     .flex()
                     .items_center()
@@ -472,15 +515,18 @@ pub fn render_active_modal(
             let desc =
                 format!("将永久删除“{mod_name}”的备份文件及已安装的模组文件。此操作无法撤销。");
             let cancel_btn = dialog_secondary_btn(
+                app,
                 "modal-cancel",
                 "取消",
                 interactive,
                 cx.listener(|this, _, _, cx| {
                     this.close_modal(cx);
                 }),
+                cx,
             );
             let target = mod_name.clone();
             let confirm_btn = dialog_primary_btn(
+                app,
                 "modal-delete-confirm",
                 "删除",
                 true,
@@ -489,6 +535,7 @@ pub fn render_active_modal(
                     this.close_modal(cx);
                     this.start_remove_mod(target.clone(), cx);
                 }),
+                cx,
             );
             dark_dialog_shell(
                 "删除模组".to_string(),
@@ -515,15 +562,18 @@ pub fn render_active_modal(
                 mod_names.len()
             );
             let cancel_btn = dialog_secondary_btn(
+                app,
                 "modal-cancel",
                 "取消",
                 interactive,
                 cx.listener(|this, _, _, cx| {
                     this.close_modal(cx);
                 }),
+                cx,
             );
             let targets = mod_names.clone();
             let confirm_btn = dialog_primary_btn(
+                app,
                 "modal-batch-delete-confirm",
                 "删除",
                 true,
@@ -532,6 +582,7 @@ pub fn render_active_modal(
                     this.close_modal(cx);
                     this.start_batch_action(BatchModAction::Remove, targets.clone(), cx);
                 }),
+                cx,
             );
             dark_dialog_shell(
                 "删除模组".to_string(),
@@ -582,16 +633,19 @@ pub fn render_active_modal(
                 }),
             );
             let cancel_btn = dialog_secondary_btn(
+                app,
                 "modal-cancel",
                 "取消",
                 interactive,
                 cx.listener(|this, _, _, cx| {
                     this.close_modal(cx);
                 }),
+                cx,
             );
             let f_name = file_name.clone();
             let dl_url = download_url.clone();
             let confirm_btn = dialog_primary_btn(
+                app,
                 "modal-community-dl-confirm",
                 "开始下载",
                 false,
@@ -612,6 +666,7 @@ pub fn render_active_modal(
                         cx,
                     );
                 }),
+                cx,
             );
             dark_dialog_shell(
                 format!("下载 {} 模组", source.label()),
@@ -620,7 +675,7 @@ pub fn render_active_modal(
                     .flex()
                     .flex_col()
                     .gap(px(16.0))
-                    .child(dialog_input_box(&app.modal.text_input))
+                    .child(dialog_input_box(&app.modal.text_input, input_focus_t))
                     .child(switch_row),
                 div()
                     .flex()
@@ -719,16 +774,19 @@ pub fn render_active_modal(
             let cancel_disabled = clearing;
             let confirm_disabled = clearing || selection.is_empty();
             let cancel_btn = dialog_secondary_btn(
+                app,
                 "modal-cancel",
                 "取消",
                 interactive && !cancel_disabled,
                 cx.listener(|this, _, _, cx| {
                     this.close_modal(cx);
                 }),
+                cx,
             )
             .when(cancel_disabled, |b| b.opacity(0.45));
 
             let confirm_btn = dialog_primary_btn(
+                app,
                 "modal-clear-cache-confirm",
                 if clearing {
                     "正在清理…"
@@ -740,6 +798,7 @@ pub fn render_active_modal(
                 cx.listener(|this, _, _, cx| {
                     this.start_clear_cache(cx);
                 }),
+                cx,
             )
             .when(confirm_disabled, |b| b.opacity(0.45));
 
@@ -779,6 +838,8 @@ pub fn render_active_modal(
             .child(
                 div()
                     .relative()
+                    .w(px(panel_width))
+                    .max_w_full()
                     .top(px(panel_offset_y))
                     .opacity(progress)
                     .when(overlay_can_dismiss, |el| {
@@ -800,8 +861,7 @@ fn dark_dialog_shell(
     busy: bool,
 ) -> gpui_kit::Div {
     div()
-        .w(px(500.0))
-        .max_w_full()
+        .w_full()
         .rounded(px(12.0))
         .overflow_hidden()
         .bg(theme::dark_panel())
@@ -869,7 +929,8 @@ fn dark_dialog_shell(
         )
 }
 
-fn dialog_input_box(state: &Entity<InputState>) -> impl IntoElement + use<> {
+fn dialog_input_box(state: &Entity<InputState>, focus_t: f32) -> impl IntoElement + use<> {
+    let border = theme::lerp_hsla(theme::dark_border(), theme::vermilion(), focus_t);
     div()
         .w_full()
         .h(px(38.0))
@@ -878,7 +939,7 @@ fn dialog_input_box(state: &Entity<InputState>) -> impl IntoElement + use<> {
         .bg(theme::cream())
         .text_color(theme::ink())
         .border_1()
-        .border_color(theme::dark_border())
+        .border_color(border)
         .flex()
         .items_center()
         .child(
@@ -892,7 +953,7 @@ fn dialog_input_box(state: &Entity<InputState>) -> impl IntoElement + use<> {
 fn dialog_switch_row<F>(
     id: &'static str,
     label: &'static str,
-    checked: bool,
+    _checked: bool,
     thumb_t: f32,
     interactive: bool,
     on_click: F,
@@ -901,6 +962,11 @@ where
     F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 {
     let thumb_left = 2.0 + thumb_t * 16.0;
+    let track_bg = theme::lerp_hsla(
+        theme::rgb_with_alpha(0xf3efe6, 0.22),
+        theme::vermilion(),
+        thumb_t,
+    );
     div()
         .pt(px(12.0))
         .border_t_1()
@@ -922,11 +988,7 @@ where
                 .h(px(20.0))
                 .rounded_full()
                 .relative()
-                .bg(if checked {
-                    theme::vermilion()
-                } else {
-                    theme::rgb_with_alpha(0xf3efe6, 0.22)
-                })
+                .bg(track_bg)
                 .when(interactive, |b| b.cursor_pointer().on_click(on_click))
                 .child(
                     div()
@@ -942,48 +1004,75 @@ where
 }
 
 fn dialog_secondary_btn<F>(
+    app: &ModStudioApp,
     id: &'static str,
     label: &'static str,
     interactive: bool,
     on_click: F,
+    cx: &mut Context<ModStudioApp>,
 ) -> gpui_kit::Stateful<gpui_kit::Div>
 where
     F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 {
+    let sample = app.interaction_sample(id);
+    let bg = theme::lerp_hsla(
+        theme::cream(),
+        theme::sand_pill(),
+        if interactive { sample.hover_fast } else { 0.0 },
+    );
+    let inset = if interactive {
+        sample.press_inset(app.reduced_motion)
+    } else {
+        0.0
+    };
     div()
         .id(id)
+        .relative()
         .h(px(36.0))
         .px(px(16.0))
-        .rounded(px(6.0))
-        .bg(theme::cream())
-        .border_1()
-        .border_color(theme::border_control())
         .when(interactive, |b| {
             b.cursor_pointer()
-                .hover(|s| s.bg(theme::sand_pill()))
-                .active(|s| s.opacity(0.9))
+                .on_hover(ModStudioApp::bind_hover(cx, id))
+                .on_mouse_down(MouseButton::Left, ModStudioApp::bind_press_down(cx, id))
+                .on_mouse_up(MouseButton::Left, ModStudioApp::bind_press_up(cx, id))
                 .on_click(on_click)
         })
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(14.0))
-        .font_semibold()
-        .text_color(theme::ink())
-        .child(label)
+        .child(
+            div()
+                .absolute()
+                .inset(px(inset))
+                .rounded(px(6.0))
+                .bg(bg)
+                .border_1()
+                .border_color(theme::border_control()),
+        )
+        .child(
+            div()
+                .relative()
+                .text_size(px(14.0))
+                .font_semibold()
+                .text_color(theme::ink())
+                .child(label),
+        )
 }
 
 fn dialog_primary_btn<F>(
+    app: &ModStudioApp,
     id: &'static str,
     label: &'static str,
     destructive: bool,
     interactive: bool,
     on_click: F,
+    cx: &mut Context<ModStudioApp>,
 ) -> gpui_kit::Stateful<gpui_kit::Div>
 where
     F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 {
-    let bg = if destructive {
+    let sample = app.interaction_sample(id);
+    let base_bg = if destructive {
         theme::destructive()
     } else {
         theme::vermilion()
@@ -993,25 +1082,46 @@ where
     } else {
         theme::vermilion_hover()
     };
+    let bg = theme::lerp_hsla(
+        base_bg,
+        hover_bg,
+        if interactive { sample.hover_fast } else { 0.0 },
+    );
+    let inset = if interactive {
+        sample.press_inset(app.reduced_motion)
+    } else {
+        0.0
+    };
     div()
         .id(id)
+        .relative()
         .h(px(36.0))
         .px(px(16.0))
-        .rounded(px(6.0))
-        .bg(bg)
-        .border_1()
-        .border_color(bg)
         .when(interactive, |b| {
             b.cursor_pointer()
-                .hover(|s| s.bg(hover_bg))
-                .active(|s| s.opacity(0.9))
+                .on_hover(ModStudioApp::bind_hover(cx, id))
+                .on_mouse_down(MouseButton::Left, ModStudioApp::bind_press_down(cx, id))
+                .on_mouse_up(MouseButton::Left, ModStudioApp::bind_press_up(cx, id))
                 .on_click(on_click)
         })
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(14.0))
-        .font_semibold()
-        .text_color(theme::cream())
-        .child(label)
+        .child(
+            div()
+                .absolute()
+                .inset(px(inset))
+                .rounded(px(6.0))
+                .bg(bg)
+                .border_1()
+                .border_color(base_bg),
+        )
+        .child(
+            div()
+                .relative()
+                .text_size(px(14.0))
+                .font_semibold()
+                .text_color(theme::cream())
+                .child(label),
+        )
 }
