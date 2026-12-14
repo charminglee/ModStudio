@@ -3,12 +3,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
-use serde::{Deserialize, Serialize};
-use smart_background_protocol::DEFAULT_PIPE_NAME;
-
 use crate::ini::{IniFile, parse_ini, serialize_ini, split_list, unquote, update_ini_text};
 use crate::paths::config_file_path;
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_GAME_DIRECTORY: &str = "E:/Neverness To Everness";
 pub const DEFAULT_BACKUPS_DIRECTORY: &str = "E:/NteMod/Backups";
@@ -73,7 +71,7 @@ pub const DEFAULT_CATEGORY_ORDER: &[&str] = &[
     "曳尔沐",
 ];
 
-/// 应用完整配置快照（与原 Electron 版 NteModManager.ini 字段兼容，并新增独立背景管道配置）。
+/// 应用完整配置快照（与原 Electron 版 NteModManager.ini 字段兼容）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppConfigData {
     pub config_path: PathBuf,
@@ -82,7 +80,6 @@ pub struct AppConfigData {
     pub backups_directory: String,
     pub game_launcher: String,
     pub bg_service_enabled: bool,
-    pub bg_service_pipe: String,
     pub workbench_aes_key: String,
     pub workbench_mapping: String,
     pub auto_use_last_packaging_path: bool,
@@ -105,7 +102,6 @@ pub struct AppConfigPatch {
     pub backups_directory: Option<String>,
     pub game_launcher: Option<String>,
     pub bg_service_enabled: Option<bool>,
-    pub bg_service_pipe: Option<String>,
     pub workbench_aes_key: Option<String>,
     pub workbench_mapping: Option<String>,
     pub auto_use_last_packaging_path: Option<bool>,
@@ -156,7 +152,6 @@ fn default_ini() -> IniFile {
         format!("{DEFAULT_GAME_DIRECTORY}/{GAME_LAUNCHER_FILENAME}"),
     );
     ini.set("BgService", "enabled", "1");
-    ini.set("BgService", "pipe_name", DEFAULT_PIPE_NAME);
     ini.set("Categories", "names", DEFAULT_MOD_CATEGORIES.join(","));
     ini.set(
         "Preferences",
@@ -214,8 +209,10 @@ pub fn save_config_file(original: &str, next_content: &str) -> Result<AppConfigD
     if current != original {
         bail!("配置文件在编辑期间已被外部修改，请重新加载后再保存。");
     }
-    let _ = parse_ini(next_content, true)?;
-    write_text_atomically(&path, next_content)?;
+    let mut next_ini = parse_ini(next_content, true)?;
+    next_ini.remove_key("BgService", "pipe_name");
+    let sanitized = update_ini_text(next_content, &next_ini);
+    write_text_atomically(&path, &sanitized)?;
     load_config()
 }
 
@@ -268,12 +265,6 @@ fn build_config_from_ini(ini: &IniFile, path: PathBuf) -> AppConfigData {
     let backups_directory =
         get_path_value(ini, "backups_directory", DEFAULT_BACKUPS_DIRECTORY, false);
 
-    let bg_pipe = ini
-        .get("BgService", "pipe_name")
-        .map(|v| unquote(v).trim().to_string())
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| DEFAULT_PIPE_NAME.to_string());
-
     let fps_forced = std::env::var("NTEMM_FPS").is_ok_and(|v| v.trim() == "1");
 
     AppConfigData {
@@ -283,7 +274,6 @@ fn build_config_from_ini(ini: &IniFile, path: PathBuf) -> AppConfigData {
         backups_directory,
         game_launcher,
         bg_service_enabled: get_bool(ini, "BgService", "enabled", true),
-        bg_service_pipe: bg_pipe,
         workbench_aes_key: ini
             .get("Workbench", "aes_key")
             .map(unquote)
@@ -382,18 +372,7 @@ pub fn update_config(patch: AppConfigPatch) -> Result<AppConfigData> {
     if let Some(enabled) = patch.bg_service_enabled {
         ini.set("BgService", "enabled", if enabled { "1" } else { "0" });
     }
-    if let Some(pipe) = patch.bg_service_pipe {
-        let trimmed = pipe.trim();
-        ini.set(
-            "BgService",
-            "pipe_name",
-            if trimmed.is_empty() {
-                DEFAULT_PIPE_NAME
-            } else {
-                trimmed
-            },
-        );
-    }
+    ini.remove_key("BgService", "pipe_name");
     if let Some(aes) = patch.workbench_aes_key {
         ini.set("Workbench", "aes_key", aes.trim());
     }

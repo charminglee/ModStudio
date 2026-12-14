@@ -47,7 +47,6 @@ pub struct SettingsViewState {
     pub section: SettingsSection,
     pub game_dir_input: Entity<InputState>,
     pub backups_dir_input: Entity<InputState>,
-    pub bg_pipe_input: Entity<InputState>,
     pub exempt_groups_input: Entity<InputState>,
     pub aes_key_input: Entity<InputState>,
     pub mapping_input: Entity<InputState>,
@@ -74,11 +73,6 @@ impl SettingsViewState {
         let backups_dir_input = cx.new(|cx| {
             let mut s = InputState::new(window, cx).placeholder("模组备份目录");
             s.set_value(config.backups_directory.clone(), window, cx);
-            s
-        });
-        let bg_pipe_input = cx.new(|cx| {
-            let mut s = InputState::new(window, cx).placeholder(r"\\.\pipe\smart-background");
-            s.set_value(config.bg_service_pipe.clone(), window, cx);
             s
         });
         let exempt_groups_input = cx.new(|cx| {
@@ -120,7 +114,6 @@ impl SettingsViewState {
             section: SettingsSection::General,
             game_dir_input,
             backups_dir_input,
-            bg_pipe_input,
             exempt_groups_input,
             aes_key_input,
             mapping_input,
@@ -145,9 +138,6 @@ impl SettingsViewState {
         });
         self.backups_dir_input.update(cx, |s, cx| {
             s.set_value(config.backups_directory.clone(), window, cx)
-        });
-        self.bg_pipe_input.update(cx, |s, cx| {
-            s.set_value(config.bg_service_pipe.clone(), window, cx)
         });
         self.exempt_groups_input.update(cx, |s, cx| {
             s.set_value(config.exclusive_install_exempt_groups.join(","), window, cx)
@@ -440,31 +430,6 @@ fn render_general_section(
         }),
     );
 
-    let save_pipe = secondary_text_button(
-        "set-save-pipe",
-        "连接",
-        cx.listener(|this, _, window, cx| {
-            let pipe = this
-                .settings
-                .bg_pipe_input
-                .read(cx)
-                .value()
-                .trim()
-                .to_string();
-            this.apply_config_patch(
-                AppConfigPatch {
-                    bg_service_pipe: Some(pipe),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            );
-            this.reconnect_background(cx);
-            this.settings.notice = Some("已更新背景服务管道名称并重新连接。".to_string());
-            cx.notify();
-        }),
-    );
-
     let clear_cache_btn = secondary_icon_button(
         "set-clear-cache",
         "icons/trash.svg",
@@ -566,17 +531,6 @@ fn render_general_section(
                 this.reconnect_background(cx);
                 cx.notify();
             }),
-        ))
-        .child(settings_field_row(
-            "背景服务命名管道",
-            "指向独立 CLI 服务 SmartBackground 监听的 Windows 命名管道。",
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .w_full()
-                .child(settings_input_wrap(&app.settings.bg_pipe_input))
-                .child(save_pipe),
         ))
         .child(settings_field_row(
             "背景遮罩不透明度",

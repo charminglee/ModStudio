@@ -330,14 +330,13 @@ impl ModStudioApp {
             return;
         }
 
-        let pipe = Some(self.config.bg_service_pipe.clone());
         let initial_viewport = ViewportSize {
             width: self.last_viewport.0.max(1),
             height: self.last_viewport.1.max(1),
         };
         let (handle, mut rx) = {
             let _guard = self.runtime.enter();
-            spawn_background_client(pipe, initial_viewport)
+            spawn_background_client(None, initial_viewport)
         };
         if self.debug_overlay_enabled {
             handle.set_debug_overlay(true);
