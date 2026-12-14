@@ -1,4 +1,4 @@
-//! ModStudio Phase 1 桌面主壳：无边框 6 键标题栏、策略 A 900ms 交叉淡化背景、三栏模组库、实时日志与分组设置。
+//! ModStudio 桌面主壳：无边框 6 键标题栏、策略 A 900ms 交叉淡化背景、模组库、双社区、工作台、日志与分组设置。
 
 extern crate gpui_kit as gpui;
 
@@ -10,7 +10,6 @@ pub mod theme;
 pub mod views;
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::component::button::{Button, ButtonVariants as _};
@@ -19,11 +18,10 @@ use gpui::component::{Sizable as _, StyledExt as _, TitleBar};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, AppContext as _, Context, ExternalPaths, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render, RenderImage, SharedString,
+    IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Task, TaskExt as _, Window, WindowBounds,
-    WindowControlArea, WindowOptions, div, img, px, size,
+    WindowControlArea, WindowOptions, div, px, size,
 };
-use image::{Frame, RgbaImage};
 use modstudio_core::background_client::{
     BackgroundClientEvent, BackgroundClientHandle, spawn_background_client,
 };
@@ -32,8 +30,6 @@ use modstudio_core::logger::AppLogger;
 use modstudio_core::window_state::{
     MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, SavedWindowState, load_window_state, save_window_state,
 };
-use modstudio_render::{SpineOffscreenRenderer, SpineVertex};
-use smallvec::smallvec;
 use smart_background_protocol::ViewportSize;
 use tracing::warn;
 
@@ -46,6 +42,7 @@ use crate::views::logs::{LogViewState, render_logs_view};
 use crate::views::mod_library::{ModLibraryState, render_mod_library_view, swap_category_order};
 use crate::views::modals::{ActiveModal, ModalState, render_active_modal};
 use crate::views::settings::{SettingsViewState, render_settings_view};
+use crate::views::workbench::{WorkbenchState, render_workbench_page};
 
 /// 供 Win32 单实例锁唤醒定位使用的主窗口标题。
 pub const WINDOW_TITLE: &str = "ModStudio - NTE 模组管理器";
@@ -59,19 +56,6 @@ pub enum AppPage {
     Settings,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WorkbenchSubTab {
-    ModelViewer,
-    Spine2d,
-}
-
-struct SpinePreviewState {
-    adapter_name: String,
-    last_render_ms: f64,
-    frame: Option<Arc<RenderImage>>,
-    error: Option<String>,
-}
-
 /// ModStudio 应用根视图。
 pub struct ModStudioApp {
     focus_handle: FocusHandle,
@@ -82,11 +66,11 @@ pub struct ModStudioApp {
     pub(crate) log_state: LogViewState,
     pub(crate) settings: Box<SettingsViewState>,
     pub(crate) community: Box<CommunityState>,
+    pub(crate) workbench: Box<WorkbenchState>,
     pub(crate) modal: ModalState,
     pub(crate) busy_activity: Option<BusyActivity>,
     pub(crate) action_banner: Option<ActionBanner>,
     active_page: AppPage,
-    workbench_tab: WorkbenchSubTab,
     chrome_hidden: bool,
     debug_overlay_enabled: bool,
     bg_connected: bool,
@@ -102,9 +86,8 @@ pub struct ModStudioApp {
     pub(crate) ayakamods_webview: Option<HostedWebView>,
     ayaka_download_tx: tokio::sync::mpsc::UnboundedSender<InterceptedDownload>,
     pending_ayaka_download: Option<InterceptedDownload>,
-    model_webview: Option<HostedWebView>,
+    pub(crate) model_webview: Option<HostedWebView>,
     pub(crate) webview_error: Option<String>,
-    spine_state: SpinePreviewState,
     fps_force_env: bool,
     frame_times: VecDeque<Instant>,
 }
@@ -134,8 +117,8 @@ impl ModStudioApp {
         let mod_lib = ModLibraryState::new(&config, window, cx);
         let log_state = LogViewState::new();
         let settings = SettingsViewState::new(&config, window, cx);
+        let workbench = WorkbenchState::new(window, cx);
         let modal = ModalState::new(window, cx);
-        let spine_state = render_initial_spine_preview();
         let fps_force_env = std::env::var("NTEMM_FPS")
             .ok()
             .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"));
@@ -190,11 +173,11 @@ impl ModStudioApp {
             log_state,
             settings: Box::new(settings),
             community: Box::new(CommunityState::default()),
+            workbench: Box::new(workbench),
             modal,
             busy_activity: None,
             action_banner: None,
             active_page: AppPage::Mods,
-            workbench_tab: WorkbenchSubTab::ModelViewer,
             chrome_hidden: false,
             debug_overlay_enabled: false,
             bg_connected: false,
@@ -212,7 +195,6 @@ impl ModStudioApp {
             pending_ayaka_download: None,
             model_webview: None,
             webview_error: None,
-            spine_state,
             fps_force_env,
             frame_times: VecDeque::with_capacity(128),
         };
@@ -406,7 +388,7 @@ impl ModStudioApp {
                 }
             }
         } else if self.active_page == AppPage::Workbench
-            && self.workbench_tab == WorkbenchSubTab::ModelViewer
+            && self.workbench.should_show_model_webview()
             && self.model_webview.is_none()
         {
             match HostedWebView::build_offline_model_viewer(window, cx) {
@@ -432,7 +414,7 @@ impl ModStudioApp {
         let show_model = !self.chrome_hidden
             && !modal_open
             && self.active_page == AppPage::Workbench
-            && self.workbench_tab == WorkbenchSubTab::ModelViewer;
+            && self.workbench.should_show_model_webview();
 
         if let Some(hosted) = &self.ayakamods_webview {
             hosted.sync_visibility(show_ayaka, cx);
@@ -446,6 +428,9 @@ impl ModStudioApp {
         self.active_page = page;
         if page == AppPage::Settings {
             self.settings.cache_sizes = modstudio_core::cache::measure_cache_sizes();
+        } else if page == AppPage::Workbench {
+            self.workbench.assets.snapshots =
+                modstudio_workbench::assets::list_snapshots(&self.config);
         } else if page == AppPage::Community
             && self.community.sub_tab == CommunitySubTab::GameBanana
             && !self.community.loaded_once
@@ -665,129 +650,6 @@ impl ModStudioApp {
                     )),
             )
     }
-
-    fn render_workbench_view(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let tab = self.workbench_tab;
-        let btn_3d = {
-            let b = Button::new("wb-tab-3d")
-                .xsmall()
-                .label("离线 3D 预览（WebView2）");
-            let b = if tab == WorkbenchSubTab::ModelViewer {
-                b.primary()
-            } else {
-                b.secondary()
-            };
-            b.on_click(cx.listener(|this, _, window, cx| {
-                this.workbench_tab = WorkbenchSubTab::ModelViewer;
-                this.ensure_active_webview(window, cx);
-                this.sync_webview_airspace(cx);
-                cx.notify();
-            }))
-        };
-        let btn_2d = {
-            let b = Button::new("wb-tab-2d")
-                .xsmall()
-                .label("Spine 2D 离屏画布（wgpu）");
-            let b = if tab == WorkbenchSubTab::Spine2d {
-                b.primary()
-            } else {
-                b.secondary()
-            };
-            b.on_click(cx.listener(|this, _, _, cx| {
-                this.workbench_tab = WorkbenchSubTab::Spine2d;
-                this.sync_webview_airspace(cx);
-                cx.notify();
-            }))
-        };
-
-        let body = match tab {
-            WorkbenchSubTab::ModelViewer => {
-                if let Some(hosted) = &self.model_webview {
-                    div()
-                        .size_full()
-                        .child(hosted.entity().clone())
-                        .into_any_element()
-                } else {
-                    div()
-                        .p_6()
-                        .text_xs()
-                        .text_color(theme::muted_ink())
-                        .child(
-                            self.webview_error
-                                .clone()
-                                .unwrap_or_else(|| "正在初始化离线 3D WebView2……".to_string()),
-                        )
-                        .into_any_element()
-                }
-            }
-            WorkbenchSubTab::Spine2d => {
-                let info_line = match &self.spine_state.error {
-                    Some(err) => format!("wgpu 离屏渲染初始化失败：{err}"),
-                    None => format!(
-                        "适配器：{} ｜ 最近单帧渲染＋BGRA 回读耗时：{:.2} 毫秒",
-                        self.spine_state.adapter_name, self.spine_state.last_render_ms
-                    ),
-                };
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .p_4()
-                    .size_full()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(div().text_xs().font_semibold().child(info_line))
-                            .child(
-                                Button::new("btn-rerender-spine")
-                                    .primary()
-                                    .xsmall()
-                                    .label("重绘离屏帧")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.spine_state = render_initial_spine_preview();
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .rounded(px(8.0))
-                            .bg(theme::surface_ink())
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .overflow_hidden()
-                            .when_some(self.spine_state.frame.clone(), |el, frame| {
-                                el.child(img(frame).w(px(640.0)).h(px(360.0)))
-                            }),
-                    )
-                    .into_any_element()
-            }
-        };
-
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .bg(theme::surface_paper())
-            .child(
-                div()
-                    .px_4()
-                    .py_2()
-                    .bg(theme::surface_cream())
-                    .border_b_1()
-                    .border_color(theme::rule())
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(btn_3d)
-                    .child(btn_2d),
-            )
-            .child(div().flex_1().min_h_0().size_full().child(body))
-    }
 }
 
 impl Focusable for ModStudioApp {
@@ -817,6 +679,12 @@ impl Render for ModStudioApp {
                 window,
                 cx,
             );
+        }
+        if let Some((name, bytes)) = self.workbench.assets.pending_glb.take() {
+            self.ensure_active_webview(window, cx);
+            if let Some(hosted) = &self.model_webview {
+                hosted.load_glb_bytes(&name, bytes, cx);
+            }
         }
         self.sync_window_metrics(window, cx);
         self.sync_webview_airspace(cx);
@@ -880,7 +748,7 @@ impl Render for ModStudioApp {
         let content_area = match self.active_page {
             AppPage::Mods => render_mod_library_view(self, cx).into_any_element(),
             AppPage::Community => render_community_page(self, cx).into_any_element(),
-            AppPage::Workbench => self.render_workbench_view(cx).into_any_element(),
+            AppPage::Workbench => render_workbench_page(self, cx).into_any_element(),
             AppPage::Logs => render_logs_view(self, cx).into_any_element(),
             AppPage::Settings => render_settings_view(self, cx).into_any_element(),
         };
@@ -1007,57 +875,6 @@ fn title_control_button(
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .on_click(on_click)
         .child(label)
-}
-
-fn render_initial_spine_preview() -> SpinePreviewState {
-    match SpineOffscreenRenderer::new() {
-        Ok(renderer) => {
-            let started = Instant::now();
-            let vertices = [
-                SpineVertex {
-                    pos: [0.0, 0.72],
-                    color: [0.808, 0.243, 0.208, 1.0],
-                },
-                SpineVertex {
-                    pos: [-0.68, -0.62],
-                    color: [0.953, 0.937, 0.902, 1.0],
-                },
-                SpineVertex {
-                    pos: [0.68, -0.62],
-                    color: [0.808, 0.243, 0.208, 1.0],
-                },
-            ];
-            match renderer.render_triangles(640, 360, &vertices) {
-                Ok(offscreen) => {
-                    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-                    let frame = RgbaImage::from_raw(
-                        offscreen.width,
-                        offscreen.height,
-                        offscreen.bgra_pixels,
-                    )
-                    .map(|buf| Arc::new(RenderImage::new(smallvec![Frame::new(buf)])));
-                    SpinePreviewState {
-                        adapter_name: renderer.adapter_name().to_string(),
-                        last_render_ms: elapsed_ms,
-                        frame,
-                        error: None,
-                    }
-                }
-                Err(error) => SpinePreviewState {
-                    adapter_name: renderer.adapter_name().to_string(),
-                    last_render_ms: 0.0,
-                    frame: None,
-                    error: Some(format!("{error:#}")),
-                },
-            }
-        }
-        Err(error) => SpinePreviewState {
-            adapter_name: "不可用".to_string(),
-            last_render_ms: 0.0,
-            frame: None,
-            error: Some(format!("{error:#}")),
-        },
-    }
 }
 
 /// 启动 ModStudio 桌面主窗口（自动恢复持久化尺寸与最大化态）。

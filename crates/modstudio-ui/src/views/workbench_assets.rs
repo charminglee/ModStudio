@@ -1,0 +1,1048 @@
+//! 工作台原生资源浏览器：CUE4Parse 百万级目录索引、快照差异对比、四合一预览（贴图／离线 3D／JSON／蓝图高亮）与批量导出。
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::StyledExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::{
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderImage, StatefulInteractiveElement as _, Styled as _, Window, div, img, px, rgb,
+};
+use image::{Frame, RgbaImage};
+use modstudio_core::cache::format_bytes;
+use modstudio_core::logger::AppLogger;
+use modstudio_workbench::assets::{
+    AssetDirectory, AssetEntry, AssetIndexCache, AssetMode, AssetPreviewFormat, AssetPreviewMode,
+    AssetQuery, export_assets, list_snapshots, preview_asset,
+};
+use modstudio_workbench::blueprint_lex::{
+    TokenKind, find_matching_lines, lex_blueprint_line, lex_json_line,
+};
+use smallvec::smallvec;
+
+use crate::{ModStudioApp, theme};
+
+const PAGE_LIMIT: usize = 200;
+
+pub enum RenderedAssetPreview {
+    Empty,
+    Texture {
+        name: String,
+        image: Arc<RenderImage>,
+    },
+    Model {
+        name: String,
+    },
+    Code {
+        name: String,
+        is_blueprint: bool,
+        lines: Vec<String>,
+    },
+}
+
+pub struct AssetBrowserState {
+    pub index_cache: Arc<Mutex<AssetIndexCache>>,
+    pub total_count: usize,
+    pub effective_count: usize,
+    pub snapshots: Vec<String>,
+    pub selected_snapshot_idx: usize,
+    pub mode: AssetMode,
+    pub only_ht_content: bool,
+    pub current_dir: String,
+    pub search_input: Entity<InputState>,
+    pub code_find_input: Entity<InputState>,
+    pub code_find_case_sensitive: bool,
+    pub code_find_cursor: usize,
+    pub directory_view: AssetDirectory,
+    pub visible_limit: usize,
+    pub selected_keys: HashSet<String>,
+    pub active_entry: Option<AssetEntry>,
+    pub preview_mode: AssetPreviewMode,
+    pub preview: RenderedAssetPreview,
+    pub pending_glb: Option<(String, Vec<u8>)>,
+    pub last_export_dir: Option<PathBuf>,
+    pub busy: bool,
+    pub status_notice: Option<String>,
+}
+
+impl AssetBrowserState {
+    pub fn new(window: &mut Window, cx: &mut Context<ModStudioApp>) -> Self {
+        let search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("按路径筛选游戏资源……"));
+        let code_find_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("在预览文本中查找……"));
+        Self {
+            index_cache: Arc::new(Mutex::new(AssetIndexCache::default())),
+            total_count: 0,
+            effective_count: 0,
+            snapshots: Vec::new(),
+            selected_snapshot_idx: 0,
+            mode: AssetMode::Effective,
+            only_ht_content: true,
+            current_dir: String::new(),
+            search_input,
+            code_find_input,
+            code_find_case_sensitive: false,
+            code_find_cursor: 0,
+            directory_view: AssetDirectory::default(),
+            visible_limit: PAGE_LIMIT,
+            selected_keys: HashSet::new(),
+            active_entry: None,
+            preview_mode: AssetPreviewMode::Auto,
+            preview: RenderedAssetPreview::Empty,
+            pending_glb: None,
+            last_export_dir: None,
+            busy: false,
+            status_notice: None,
+        }
+    }
+
+    pub fn is_showing_3d_model(&self) -> bool {
+        matches!(self.preview, RenderedAssetPreview::Model { .. })
+    }
+}
+
+impl ModStudioApp {
+    /// 后台调用 CUE4Parse 建立完整游戏资源索引。
+    pub(crate) fn wb_rebuild_asset_index(&mut self, cx: &mut Context<Self>) {
+        if self.workbench.assets.busy {
+            return;
+        }
+        self.workbench.assets.busy = true;
+        self.workbench.assets.status_notice =
+            Some("正在调用 CUE4Parse 建立游戏资源索引……".to_string());
+        cx.notify();
+
+        let cfg = self.config.clone();
+        let cache = Arc::clone(&self.workbench.assets.index_cache);
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let res = runtime
+                .spawn_blocking(move || {
+                    let mut guard = cache
+                        .lock()
+                        .map_err(|_| anyhow::anyhow!("资源索引缓存锁异常"))?;
+                    guard.rebuild(&cfg)
+                })
+                .await;
+
+            let _ = this.update(cx, |view, cx| {
+                view.workbench.assets.busy = false;
+                match res {
+                    Ok(Ok(summary)) => {
+                        view.workbench.assets.total_count = summary.total_count;
+                        view.workbench.assets.effective_count = summary.effective_count;
+                        view.workbench.assets.snapshots = summary.snapshots;
+                        view.workbench.assets.current_dir.clear();
+                        view.workbench.assets.visible_limit = PAGE_LIMIT;
+                        view.workbench.assets.status_notice = Some(format!(
+                            "索引已就绪：总计 {} 条，当前生效 {} 条，挂载容器 {} 个。",
+                            summary.total_count,
+                            summary.effective_count,
+                            summary.archives.len()
+                        ));
+                        view.wb_refresh_asset_query(cx);
+                    }
+                    Ok(Err(error)) => {
+                        view.workbench.assets.status_notice =
+                            Some(format!("建立索引失败：{error:#}"));
+                    }
+                    Err(error) => {
+                        view.workbench.assets.status_notice =
+                            Some(format!("索引任务异常：{error}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 保存当前生效索引为历史对比快照。
+    pub(crate) fn wb_save_snapshot(&mut self, cx: &mut Context<Self>) {
+        let cfg = self.config.clone();
+        let result = self
+            .workbench
+            .assets
+            .index_cache
+            .lock()
+            .map_err(|_| anyhow::anyhow!("缓存锁异常"))
+            .and_then(|guard| guard.save_snapshot(&cfg));
+        match result {
+            Ok(name) => {
+                self.workbench.assets.snapshots = list_snapshots(&self.config);
+                self.workbench.assets.selected_snapshot_idx = 0;
+                self.workbench.assets.status_notice = Some(format!("已保存快照：{name}"));
+            }
+            Err(error) => {
+                self.workbench.assets.status_notice = Some(format!("保存快照失败：{error:#}"));
+            }
+        }
+        cx.notify();
+    }
+
+    /// 按当前筛选条件刷新内存目录树视图（毫秒级本地查询）。
+    pub(crate) fn wb_refresh_asset_query(&mut self, cx: &mut Context<Self>) {
+        let snapshot = self
+            .workbench
+            .assets
+            .snapshots
+            .get(self.workbench.assets.selected_snapshot_idx)
+            .cloned()
+            .unwrap_or_default();
+        let search = self
+            .workbench
+            .assets
+            .search_input
+            .read(cx)
+            .value()
+            .to_string();
+        let query = AssetQuery {
+            mode: Some(self.workbench.assets.mode),
+            archives: Vec::new(),
+            snapshot,
+            search,
+            directory: self.workbench.assets.current_dir.clone(),
+            only_ht_content: self.workbench.assets.only_ht_content,
+        };
+        let cfg = self.config.clone();
+        let res = self
+            .workbench
+            .assets
+            .index_cache
+            .lock()
+            .map_err(|_| anyhow::anyhow!("索引锁异常"))
+            .and_then(|mut guard| guard.query(&cfg, &query));
+        match res {
+            Ok(dir) => {
+                self.workbench.assets.directory_view = dir;
+                self.workbench.assets.visible_limit = PAGE_LIMIT;
+            }
+            Err(error) => {
+                self.workbench.assets.status_notice = Some(format!("查询失败：{error:#}"));
+            }
+        }
+        cx.notify();
+    }
+
+    /// 预览选中的游戏资源（贴图／离线 3D GLB／JSON／蓝图伪代码）。
+    pub(crate) fn wb_preview_entry(
+        &mut self,
+        entry: AssetEntry,
+        mode: AssetPreviewMode,
+        cx: &mut Context<Self>,
+    ) {
+        if self.workbench.assets.busy {
+            return;
+        }
+        self.workbench.assets.active_entry = Some(entry.clone());
+        self.workbench.assets.preview_mode = mode;
+        self.workbench.assets.busy = true;
+        self.workbench.assets.status_notice = Some(format!("正在解析预览：{}……", entry.path));
+        cx.notify();
+
+        let cfg = self.config.clone();
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let res = runtime
+                .spawn_blocking(move || preview_asset(&cfg, &entry, mode))
+                .await;
+
+            let _ = this.update(cx, |view, cx| {
+                view.workbench.assets.busy = false;
+                match res {
+                    Ok(Ok(prev)) => {
+                        match prev.format {
+                            AssetPreviewFormat::Texture => {
+                                if let Some(img_rc) = decode_png_to_render_image(&prev.bytes) {
+                                    view.workbench.assets.preview = RenderedAssetPreview::Texture {
+                                        name: prev.name,
+                                        image: img_rc,
+                                    };
+                                    view.workbench.assets.status_notice = None;
+                                } else {
+                                    view.workbench.assets.status_notice =
+                                        Some("贴图字节解码失败。".to_string());
+                                }
+                            }
+                            AssetPreviewFormat::Model => {
+                                view.workbench.assets.pending_glb =
+                                    Some((prev.name.clone(), prev.bytes));
+                                view.workbench.assets.preview =
+                                    RenderedAssetPreview::Model { name: prev.name };
+                                view.workbench.assets.status_notice = None;
+                            }
+                            AssetPreviewFormat::Json | AssetPreviewFormat::Blueprint => {
+                                let text = String::from_utf8_lossy(&prev.bytes).into_owned();
+                                let lines: Vec<String> = text.lines().map(str::to_string).collect();
+                                view.workbench.assets.code_find_cursor = 0;
+                                view.workbench.assets.preview = RenderedAssetPreview::Code {
+                                    name: prev.name,
+                                    is_blueprint: prev.format == AssetPreviewFormat::Blueprint,
+                                    lines,
+                                };
+                                view.workbench.assets.status_notice = None;
+                            }
+                        }
+                        view.sync_webview_airspace(cx);
+                    }
+                    Ok(Err(error)) => {
+                        view.workbench.assets.status_notice = Some(format!("预览失败：{error:#}"));
+                    }
+                    Err(error) => {
+                        view.workbench.assets.status_notice =
+                            Some(format!("预览任务异常：{error}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 将多选或当前激活的资源批量导出至用户指定目录（自动记忆上次导出目录）。
+    pub(crate) fn wb_export_selected(&mut self, cx: &mut Context<Self>) {
+        if self.workbench.assets.busy {
+            return;
+        }
+        let mut targets: Vec<AssetEntry> = self
+            .workbench
+            .assets
+            .directory_view
+            .rows
+            .iter()
+            .filter(|r| self.workbench.assets.selected_keys.contains(&entry_key(r)))
+            .cloned()
+            .collect();
+        if targets.is_empty()
+            && let Some(active) = &self.workbench.assets.active_entry
+        {
+            targets.push(active.clone());
+        }
+        if targets.is_empty() {
+            self.workbench.assets.status_notice =
+                Some("请先勾选或选择一个资源再导出。".to_string());
+            cx.notify();
+            return;
+        }
+
+        let mut dlg = rfd::FileDialog::new().set_title("选择资源导出目录");
+        if let Some(prev) = &self.workbench.assets.last_export_dir
+            && prev.is_dir()
+        {
+            dlg = dlg.set_directory(prev);
+        }
+        let Some(dest_dir) = dlg.pick_folder() else {
+            return;
+        };
+        self.workbench.assets.last_export_dir = Some(dest_dir.clone());
+        self.workbench.assets.busy = true;
+        self.workbench.assets.status_notice = Some(format!(
+            "正在导出 {} 项资源到 {}……",
+            targets.len(),
+            dest_dir.display()
+        ));
+        cx.notify();
+
+        let cfg = self.config.clone();
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let res = runtime
+                .spawn_blocking(move || export_assets(&cfg, &targets, &dest_dir))
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.workbench.assets.busy = false;
+                match res {
+                    Ok(Ok(rep)) => {
+                        let msg = if rep.failures.is_empty() {
+                            format!(
+                                "导出完成：共 {} 项 → {}",
+                                rep.exported,
+                                rep.directory.display()
+                            )
+                        } else {
+                            format!(
+                                "导出完成 {} 项，失败 {} 项（详见日志）",
+                                rep.exported,
+                                rep.failures.len()
+                            )
+                        };
+                        view.workbench.assets.status_notice = Some(msg);
+                    }
+                    Ok(Err(error)) => {
+                        AppLogger::global().error(format!("资源导出失败：{error:#}"));
+                        view.workbench.assets.status_notice = Some(format!("导出失败：{error:#}"));
+                    }
+                    Err(error) => {
+                        view.workbench.assets.status_notice =
+                            Some(format!("导出任务异常：{error}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+fn entry_key(entry: &AssetEntry) -> String {
+    format!("{}::{}", entry.archive, entry.path)
+}
+
+fn decode_png_to_render_image(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+    let decoded = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (w, h) = (decoded.width(), decoded.height());
+    let mut bgra = decoded.into_raw();
+    for px_bytes in bgra.as_chunks_mut::<4>().0 {
+        px_bytes.swap(0, 2);
+    }
+    let buf = RgbaImage::from_raw(w, h, bgra)?;
+    Some(Arc::new(RenderImage::new(smallvec![Frame::new(buf)])))
+}
+
+pub fn render_assets_view(
+    app: &ModStudioApp,
+    cx: &mut Context<ModStudioApp>,
+) -> impl IntoElement + use<> {
+    let st = &app.workbench.assets;
+    let mode = st.mode;
+    let only_ht = st.only_ht_content;
+    let busy = st.busy;
+
+    let rebuild_btn = Button::new("wb-idx-rebuild")
+        .primary()
+        .xsmall()
+        .label(if busy {
+            "处理中……"
+        } else {
+            "建立／刷新索引"
+        })
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.wb_rebuild_asset_index(cx);
+        }));
+    let snap_btn = Button::new("wb-idx-snap")
+        .secondary()
+        .xsmall()
+        .label("保存快照")
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.wb_save_snapshot(cx);
+        }));
+    let export_btn = Button::new("wb-idx-export")
+        .secondary()
+        .xsmall()
+        .label(format!(
+            "导出资源{}",
+            if st.selected_keys.is_empty() {
+                String::new()
+            } else {
+                format!("（{}）", st.selected_keys.len())
+            }
+        ))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.wb_export_selected(cx);
+        }));
+
+    let mode_btn = |id: &'static str, target: AssetMode, cx: &mut Context<ModStudioApp>| {
+        let b = Button::new(id).xsmall().label(target.label());
+        let b = if mode == target {
+            b.primary()
+        } else {
+            b.secondary()
+        };
+        b.on_click(cx.listener(move |this, _, _, cx| {
+            this.workbench.assets.mode = target;
+            this.wb_refresh_asset_query(cx);
+        }))
+    };
+
+    let m_eff = mode_btn("wb-mode-eff", AssetMode::Effective, cx);
+    let m_all = mode_btn("wb-mode-all", AssetMode::All, cx);
+    let m_new = mode_btn("wb-mode-new", AssetMode::New, cx);
+    let m_mod = mode_btn("wb-mode-mod", AssetMode::Modified, cx);
+
+    let ht_toggle = {
+        let b = Button::new("wb-only-ht").xsmall().label(if only_ht {
+            "仅 HT/Content"
+        } else {
+            "全部路径"
+        });
+        let b = if only_ht { b.primary() } else { b.secondary() };
+        b.on_click(cx.listener(|this, _, _, cx| {
+            this.workbench.assets.only_ht_content = !this.workbench.assets.only_ht_content;
+            this.wb_refresh_asset_query(cx);
+        }))
+    };
+
+    let search_apply = Button::new("wb-search-go")
+        .secondary()
+        .xsmall()
+        .label("筛选")
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.wb_refresh_asset_query(cx);
+        }));
+
+    let snap_cycle = (!st.snapshots.is_empty()).then(|| {
+        let name = st
+            .snapshots
+            .get(st.selected_snapshot_idx)
+            .cloned()
+            .unwrap_or_default();
+        let count = st.snapshots.len();
+        Button::new("wb-snap-cycle")
+            .secondary()
+            .xsmall()
+            .label(format!("对比快照：{name}"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if count > 0 {
+                    this.workbench.assets.selected_snapshot_idx =
+                        (this.workbench.assets.selected_snapshot_idx + 1) % count;
+                    this.wb_refresh_asset_query(cx);
+                }
+            }))
+    });
+
+    // 左侧：目录与虚拟截断文件列表
+    let cur_dir = st.current_dir.clone();
+    let up_btn = (!cur_dir.is_empty()).then(|| {
+        let parent = cur_dir
+            .rsplit_once('/')
+            .map(|(p, _)| p.to_string())
+            .unwrap_or_default();
+        Button::new("wb-dir-up")
+            .secondary()
+            .xsmall()
+            .label("↑ 返回上级")
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.workbench.assets.current_dir = parent.clone();
+                this.wb_refresh_asset_query(cx);
+            }))
+    });
+
+    let mut tree_list = div()
+        .id("wb-asset-tree-scroll")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .p_2()
+        .flex()
+        .flex_col()
+        .gap_1();
+
+    if st.total_count == 0 {
+        tree_list = tree_list.child(div().p_4().text_xs().text_color(theme::muted_ink()).child(
+            "尚未建立索引。请先确认设置中的游戏目录与 AES 密钥，然后点击「建立／刷新索引」。",
+        ));
+    } else {
+        for (idx, folder) in st.directory_view.folders.iter().enumerate() {
+            let target_dir = folder.clone();
+            let display_name = folder.rsplit('/').next().unwrap_or(folder).to_string();
+            tree_list = tree_list.child(
+                div()
+                    .id(("wb-folder", idx))
+                    .px_2()
+                    .py_1()
+                    .rounded(px(5.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::peach()))
+                    .text_xs()
+                    .font_semibold()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.workbench.assets.current_dir = target_dir.clone();
+                        this.wb_refresh_asset_query(cx);
+                    }))
+                    .child(format!("▸ {display_name}")),
+            );
+        }
+
+        let visible_rows = st.directory_view.rows.len().min(st.visible_limit);
+        let active_key = st.active_entry.as_ref().map(entry_key);
+        for (idx, entry) in st.directory_view.rows.iter().take(visible_rows).enumerate() {
+            let key = entry_key(entry);
+            let is_active = active_key.as_deref() == Some(key.as_str());
+            let is_checked = st.selected_keys.contains(&key);
+            let file_name = entry
+                .path
+                .rsplit('/')
+                .next()
+                .unwrap_or(&entry.path)
+                .to_string();
+            let class_tag = entry.asset_class.clone().unwrap_or_default();
+            let entry_click = entry.clone();
+            let key_toggle = key.clone();
+
+            tree_list = tree_list.child(
+                div()
+                    .id(("wb-row", idx))
+                    .px_2()
+                    .py_1()
+                    .rounded(px(5.0))
+                    .cursor_pointer()
+                    .bg(if is_active {
+                        theme::peach()
+                    } else {
+                        gpui_kit::transparent_black()
+                    })
+                    .hover(|s| s.bg(theme::peach()))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .text_xs()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.wb_preview_entry(
+                            entry_click.clone(),
+                            this.workbench.assets.preview_mode,
+                            cx,
+                        );
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .min_w_0()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .id(("wb-chk", idx))
+                                    .w(px(16.0))
+                                    .h(px(16.0))
+                                    .rounded(px(3.0))
+                                    .border_1()
+                                    .border_color(if is_checked {
+                                        theme::vermilion()
+                                    } else {
+                                        theme::rule()
+                                    })
+                                    .bg(if is_checked {
+                                        theme::vermilion()
+                                    } else {
+                                        theme::paper()
+                                    })
+                                    .text_color(theme::paper())
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        if !this.workbench.assets.selected_keys.remove(&key_toggle)
+                                        {
+                                            this.workbench
+                                                .assets
+                                                .selected_keys
+                                                .insert(key_toggle.clone());
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(if is_checked { "✓" } else { "" }),
+                            )
+                            .child(div().truncate().child(file_name)),
+                    )
+                    .child(div().flex_shrink_0().text_color(theme::muted_ink()).child(
+                        if class_tag.is_empty() {
+                            format_bytes(entry.size)
+                        } else {
+                            format!("{class_tag} · {}", format_bytes(entry.size))
+                        },
+                    )),
+            );
+        }
+
+        if st.directory_view.rows.len() > visible_rows {
+            let remaining = st.directory_view.rows.len() - visible_rows;
+            tree_list = tree_list.child(
+                Button::new("wb-load-more-rows")
+                    .secondary()
+                    .xsmall()
+                    .label(format!("加载更多（剩余 {remaining} 项）"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.workbench.assets.visible_limit += PAGE_LIMIT;
+                        cx.notify();
+                    })),
+            );
+        }
+    }
+
+    let mut left_header = div()
+        .px_3()
+        .py_1()
+        .border_b_1()
+        .border_color(theme::rule())
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .text_xs()
+        .child(
+            div()
+                .truncate()
+                .text_color(theme::muted_ink())
+                .child(if cur_dir.is_empty() {
+                    format!("根目录（匹配 {} 项）", st.directory_view.total_matches)
+                } else {
+                    format!("{cur_dir}（匹配 {} 项）", st.directory_view.total_matches)
+                }),
+        );
+    if let Some(btn) = up_btn {
+        left_header = left_header.child(btn);
+    }
+
+    let left_col = div()
+        .w(px(420.0))
+        .h_full()
+        .flex_shrink_0()
+        .bg(theme::surface_cream())
+        .border_r_1()
+        .border_color(theme::rule())
+        .flex()
+        .flex_col()
+        .child(left_header)
+        .child(tree_list);
+
+    // 右侧：四合一预览面板
+    let right_col = render_preview_pane(app, cx);
+
+    let mut top_row_2 = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(div().w(px(240.0)).child(Input::new(&st.search_input)))
+        .child(search_apply)
+        .child(ht_toggle);
+    if let Some(snap_btn) = snap_cycle {
+        top_row_2 = top_row_2.child(snap_btn);
+    }
+
+    let mut root = div().flex().flex_col().size_full().child(
+        div()
+            .px_4()
+            .py_2()
+            .bg(theme::surface_cream())
+            .border_b_1()
+            .border_color(theme::rule())
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(rebuild_btn)
+                            .child(snap_btn)
+                            .child(export_btn),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(m_eff)
+                            .child(m_all)
+                            .child(m_new)
+                            .child(m_mod),
+                    ),
+            )
+            .child(top_row_2),
+    );
+
+    if let Some(notice) = st.status_notice.clone() {
+        root = root.child(
+            div()
+                .px_4()
+                .py_1()
+                .bg(theme::peach())
+                .border_b_1()
+                .border_color(theme::rule())
+                .text_xs()
+                .text_color(theme::ink())
+                .child(notice),
+        );
+    }
+
+    root.child(
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .child(left_col)
+            .child(right_col),
+    )
+}
+
+fn render_preview_pane(
+    app: &ModStudioApp,
+    cx: &mut Context<ModStudioApp>,
+) -> impl IntoElement + use<> {
+    let st = &app.workbench.assets;
+    let mode = st.preview_mode;
+    let active_entry = st.active_entry.clone();
+
+    let pmode_btn = |id: &'static str,
+                     label: &'static str,
+                     target: AssetPreviewMode,
+                     cx: &mut Context<ModStudioApp>| {
+        let entry_opt = active_entry.clone();
+        let b = Button::new(id).xsmall().label(label);
+        let b = if mode == target {
+            b.primary()
+        } else {
+            b.secondary()
+        };
+        b.on_click(cx.listener(move |this, _, _, cx| {
+            this.workbench.assets.preview_mode = target;
+            if let Some(entry) = &entry_opt {
+                this.wb_preview_entry(entry.clone(), target, cx);
+            } else {
+                cx.notify();
+            }
+        }))
+    };
+
+    let b_auto = pmode_btn("wb-pm-auto", "自动预览", AssetPreviewMode::Auto, cx);
+    let b_json = pmode_btn("wb-pm-json", "JSON", AssetPreviewMode::Json, cx);
+    let b_bp = pmode_btn("wb-pm-bp", "蓝图反编译", AssetPreviewMode::Blueprint, cx);
+
+    let title_text = active_entry
+        .as_ref()
+        .map(|e| e.path.clone())
+        .unwrap_or_else(|| "未选择资源".to_string());
+
+    let content = match &st.preview {
+        RenderedAssetPreview::Empty => div()
+            .p_6()
+            .text_xs()
+            .text_color(theme::muted_ink())
+            .child(
+                "单击左侧任意游戏资源即可预览贴图、离线 3D 模型、JSON 元数据或蓝图反编译伪代码。",
+            )
+            .into_any_element(),
+        RenderedAssetPreview::Texture { name, image } => div()
+            .size_full()
+            .p_4()
+            .bg(theme::surface_ink())
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme::ink_muted())
+                    .child(format!("贴图：{name}")),
+            )
+            .child(img(image.clone()).max_w(px(640.0)).max_h(px(520.0)))
+            .into_any_element(),
+        RenderedAssetPreview::Model { name } => {
+            if let Some(hosted) = &app.model_webview {
+                div()
+                    .size_full()
+                    .child(hosted.entity().clone())
+                    .into_any_element()
+            } else {
+                div()
+                    .p_6()
+                    .text_xs()
+                    .text_color(theme::muted_ink())
+                    .child(format!("正在初始化离线 3D 预览宿主以加载 {name}……"))
+                    .into_any_element()
+            }
+        }
+        RenderedAssetPreview::Code {
+            name,
+            is_blueprint,
+            lines,
+        } => {
+            let query = st.code_find_input.read(cx).value().to_string();
+            let case_sensitive = st.code_find_case_sensitive;
+            let matches = find_matching_lines(lines, &query, case_sensitive);
+            let match_count = matches.len();
+            let cur_match_line = matches
+                .get(st.code_find_cursor % match_count.max(1))
+                .copied();
+
+            let case_btn = {
+                let b = Button::new("wb-find-case").xsmall().label("区分大小写");
+                let b = if case_sensitive {
+                    b.primary()
+                } else {
+                    b.secondary()
+                };
+                b.on_click(cx.listener(|this, _, _, cx| {
+                    this.workbench.assets.code_find_case_sensitive =
+                        !this.workbench.assets.code_find_case_sensitive;
+                    this.workbench.assets.code_find_cursor = 0;
+                    cx.notify();
+                }))
+            };
+            let prev_hit = Button::new("wb-find-prev")
+                .secondary()
+                .xsmall()
+                .label("↑")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if match_count > 0 {
+                        this.workbench.assets.code_find_cursor =
+                            (this.workbench.assets.code_find_cursor + match_count - 1)
+                                % match_count;
+                        cx.notify();
+                    }
+                }));
+            let next_hit = Button::new("wb-find-next")
+                .secondary()
+                .xsmall()
+                .label("↓")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if match_count > 0 {
+                        this.workbench.assets.code_find_cursor =
+                            (this.workbench.assets.code_find_cursor + 1) % match_count;
+                        cx.notify();
+                    }
+                }));
+
+            // 窗口化渲染：大文本默认显示当前命中行附近或前 600 行，保持 60fps 流畅滚动。
+            let start_line = cur_match_line.map(|m| m.saturating_sub(20)).unwrap_or(0);
+            let end_line = (start_line + 600).min(lines.len());
+
+            let mut code_scroll = div()
+                .id("wb-code-preview-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .p_3()
+                .bg(theme::paper())
+                .flex()
+                .flex_col()
+                .gap(px(2.0));
+
+            for (offset, line) in lines[start_line..end_line].iter().enumerate() {
+                let line_no = start_line + offset;
+                let is_hit = cur_match_line == Some(line_no);
+                let tokens = if *is_blueprint {
+                    lex_blueprint_line(line)
+                } else {
+                    lex_json_line(line)
+                };
+                let mut line_row = div()
+                    .flex()
+                    .gap_2()
+                    .px_1()
+                    .rounded(px(3.0))
+                    .bg(if is_hit {
+                        theme::peach()
+                    } else {
+                        gpui_kit::transparent_black()
+                    })
+                    .text_xs()
+                    .child(
+                        div()
+                            .w(px(44.0))
+                            .flex_shrink_0()
+                            .text_color(theme::muted_ink())
+                            .child(format!("{:>4}", line_no + 1)),
+                    );
+
+                let mut spans = div().flex().flex_wrap().flex_1();
+                for tok in tokens {
+                    let color = match tok.kind {
+                        TokenKind::Keyword | TokenKind::BoolOrNull => rgb(0x9c362c),
+                        TokenKind::TypeName | TokenKind::Property => rgb(0x244e76),
+                        TokenKind::Function => rgb(0x6e417f),
+                        TokenKind::LabelOrOp | TokenKind::Number => rgb(0x79532e),
+                        TokenKind::String => rgb(0x316149),
+                        TokenKind::Comment => rgb(0x625b51),
+                        TokenKind::Plain => rgb(0x20201e),
+                    };
+                    spans = spans.child(div().text_color(color).child(tok.text));
+                }
+                line_row = line_row.child(spans);
+                code_scroll = code_scroll.child(line_row);
+            }
+
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .bg(theme::surface_cream())
+                        .border_b_1()
+                        .border_color(theme::rule())
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().w(px(200.0)).child(Input::new(&st.code_find_input)))
+                                .child(case_btn)
+                                .child(prev_hit)
+                                .child(next_hit)
+                                .child(div().text_xs().text_color(theme::muted_ink()).child(
+                                    if query.is_empty() {
+                                        format!("{name}（共 {} 行）", lines.len())
+                                    } else {
+                                        format!("匹配 {match_count} 行")
+                                    },
+                                )),
+                        ),
+                )
+                .child(code_scroll)
+                .into_any_element()
+        }
+    };
+
+    div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .px_3()
+                .py_1()
+                .bg(theme::surface_cream())
+                .border_b_1()
+                .border_color(theme::rule())
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .truncate()
+                        .flex_1()
+                        .child(title_text),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(b_auto)
+                        .child(b_json)
+                        .child(b_bp),
+                ),
+        )
+        .child(div().flex_1().min_h_0().size_full().child(content))
+}

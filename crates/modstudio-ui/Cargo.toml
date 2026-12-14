@@ -13,7 +13,9 @@ modstudio-community = { path = "../modstudio-community" }
 modstudio-core = { path = "../modstudio-core" }
 modstudio-mods = { path = "../modstudio-mods" }
 modstudio-render = { path = "../modstudio-render" }
+modstudio-workbench = { path = "../modstudio-workbench" }
 rfd = { workspace = true }
+serde_json = { workspace = true }
 smallvec = { workspace = true }
 smart-background-protocol = { workspace = true }
 tokio = { workspace = true }

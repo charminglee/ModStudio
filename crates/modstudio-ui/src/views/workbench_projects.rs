@@ -1,0 +1,556 @@
+//! 工作台 UE 5.6 模组项目视图：项目创建／打开、引擎与工程绑定、资产清单、Files 素材库回收站与异步烘焙校验。
+
+use std::path::PathBuf;
+
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::StyledExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::{
+    Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px,
+};
+use modstudio_workbench::projects::{
+    WorkbenchProject, add_project_assets, bind_engine, bind_uproject, build_project,
+    create_project, import_project_files, open_project, remove_project_asset, trash_project_file,
+};
+use tokio::sync::mpsc;
+
+use crate::{ModStudioApp, theme};
+
+#[derive(Default)]
+pub struct ProjectsViewState {
+    pub project: Option<WorkbenchProject>,
+    pub building: bool,
+    pub notice: Option<String>,
+}
+
+impl ModStudioApp {
+    pub(crate) fn wb_create_project(&mut self, cx: &mut Context<Self>) {
+        if let Some(dir) = rfd::FileDialog::new()
+            .set_title("为新模组项目选择空目录")
+            .pick_folder()
+        {
+            match create_project(&dir) {
+                Ok(proj) => {
+                    self.workbench.projects.project = Some(proj);
+                    self.workbench.projects.notice = Some("已新建模组项目。".to_string());
+                }
+                Err(error) => {
+                    self.workbench.projects.notice = Some(format!("新建项目失败：{error:#}"));
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn wb_open_project(&mut self, cx: &mut Context<Self>) {
+        if let Some(dir) = rfd::FileDialog::new()
+            .set_title("打开已有模组项目目录")
+            .pick_folder()
+        {
+            match open_project(&dir) {
+                Ok(proj) => {
+                    self.workbench.projects.project = Some(proj);
+                    self.workbench.projects.notice = Some("已打开模组项目。".to_string());
+                }
+                Err(error) => {
+                    self.workbench.projects.notice = Some(format!("打开项目失败：{error:#}"));
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn wb_bind_engine(&mut self, cx: &mut Context<Self>) {
+        let Some(mut proj) = self.workbench.projects.project.clone() else {
+            return;
+        };
+        if let Some(dir) = rfd::FileDialog::new()
+            .set_title("选择 UE 5.6 引擎安装目录")
+            .pick_folder()
+        {
+            match bind_engine(&mut proj, &dir) {
+                Ok(()) => {
+                    self.workbench.projects.project = Some(proj);
+                    self.workbench.projects.notice =
+                        Some("已成功绑定 UE 5.6 引擎目录。".to_string());
+                }
+                Err(error) => {
+                    self.workbench.projects.notice = Some(format!("绑定引擎失败：{error:#}"));
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn wb_bind_uproject(&mut self, cx: &mut Context<Self>) {
+        let Some(mut proj) = self.workbench.projects.project.clone() else {
+            return;
+        };
+        if let Some(file) = rfd::FileDialog::new()
+            .set_title("选择虚幻工程文件（.uproject）")
+            .add_filter("虚幻工程", &["uproject"])
+            .pick_file()
+        {
+            match bind_uproject(&mut proj, &file) {
+                Ok(()) => {
+                    self.workbench.projects.project = Some(proj);
+                    self.workbench.projects.notice = Some("已成功绑定虚幻工程。".to_string());
+                }
+                Err(error) => {
+                    self.workbench.projects.notice = Some(format!("绑定工程失败：{error:#}"));
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn wb_add_project_assets(&mut self, cx: &mut Context<Self>) {
+        let Some(mut proj) = self.workbench.projects.project.clone() else {
+            return;
+        };
+        let mut dlg = rfd::FileDialog::new()
+            .set_title("添加工程 Content 内要打包的资源")
+            .add_filter("虚幻资源", &["uasset", "umap"]);
+        if !proj.uproject.is_empty()
+            && let Some(parent) = PathBuf::from(&proj.uproject).parent()
+        {
+            let content = parent.join("Content");
+            if content.is_dir() {
+                dlg = dlg.set_directory(content);
+            }
+        }
+        if let Some(files) = dlg.pick_files() {
+            match add_project_assets(&mut proj, &files) {
+                Ok(()) => {
+                    self.workbench.projects.project = Some(proj);
+                    self.workbench.projects.notice = Some("已添加资源到打包清单。".to_string());
+                }
+                Err(error) => {
+                    self.workbench.projects.notice = Some(format!("添加资源失败：{error:#}"));
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn wb_import_project_files(&mut self, cx: &mut Context<Self>) {
+        let Some(mut proj) = self.workbench.projects.project.clone() else {
+            return;
+        };
+        if let Some(files) = rfd::FileDialog::new()
+            .set_title("选择要导入项目 Files 目录的素材")
+            .pick_files()
+        {
+            match import_project_files(&mut proj, &files) {
+                Ok(()) => {
+                    self.workbench.projects.project = Some(proj);
+                    self.workbench.projects.notice = Some("已导入素材到 Files 目录。".to_string());
+                }
+                Err(error) => {
+                    self.workbench.projects.notice = Some(format!("导入素材失败：{error:#}"));
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn wb_build_project(&mut self, cx: &mut Context<Self>) {
+        if self.workbench.projects.building {
+            return;
+        }
+        let Some(proj) = self.workbench.projects.project.clone() else {
+            return;
+        };
+        self.workbench.projects.building = true;
+        self.workbench.projects.notice = Some("正在启动 UE 5.6 烘焙与容器校验……".to_string());
+        cx.notify();
+
+        let (tx, mut rx) = mpsc::unbounded_channel::<Result<String, String>>();
+        let runtime = self.runtime.clone();
+        runtime.spawn_blocking(move || {
+            let res = build_project(&proj, |msg| {
+                let _ = tx.send(Ok(msg.to_string()));
+            });
+            match res {
+                Ok(out_dir) => {
+                    let _ = tx.send(Ok(format!("DONE:{}", out_dir.display())));
+                }
+                Err(error) => {
+                    let _ = tx.send(Err(format!("{error:#}")));
+                }
+            }
+        });
+
+        cx.spawn(async move |this, cx| {
+            while let Some(ev) = rx.recv().await {
+                let finished = this
+                    .update(cx, |view, cx| match ev {
+                        Ok(msg) => {
+                            if let Some(dir) = msg.strip_prefix("DONE:") {
+                                view.workbench.projects.building = false;
+                                view.workbench.projects.notice =
+                                    Some(format!("构建成功并已通过容器校验：{dir}"));
+                                cx.notify();
+                                true
+                            } else {
+                                view.workbench.projects.notice = Some(msg);
+                                cx.notify();
+                                false
+                            }
+                        }
+                        Err(err) => {
+                            view.workbench.projects.building = false;
+                            view.workbench.projects.notice = Some(format!("构建失败：{err}"));
+                            cx.notify();
+                            true
+                        }
+                    })
+                    .unwrap_or(true);
+                if finished {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+}
+
+pub fn render_projects_view(
+    app: &ModStudioApp,
+    cx: &mut Context<ModStudioApp>,
+) -> impl IntoElement + use<> {
+    let st = &app.workbench.projects;
+    let building = st.building;
+
+    let btn_new = Button::new("wb-proj-new")
+        .secondary()
+        .xsmall()
+        .label("新建项目")
+        .on_click(cx.listener(|this, _, _, cx| this.wb_create_project(cx)));
+    let btn_open = Button::new("wb-proj-open")
+        .secondary()
+        .xsmall()
+        .label("打开项目")
+        .on_click(cx.listener(|this, _, _, cx| this.wb_open_project(cx)));
+    let btn_engine = Button::new("wb-proj-engine")
+        .secondary()
+        .xsmall()
+        .label("绑定 UE 5.6")
+        .on_click(cx.listener(|this, _, _, cx| this.wb_bind_engine(cx)));
+    let btn_uproj = Button::new("wb-proj-uproj")
+        .secondary()
+        .xsmall()
+        .label("绑定 .uproject")
+        .on_click(cx.listener(|this, _, _, cx| this.wb_bind_uproject(cx)));
+    let btn_build = Button::new("wb-proj-build")
+        .primary()
+        .xsmall()
+        .label(if building {
+            "烘焙构建中……"
+        } else {
+            "烘焙并校验容器"
+        })
+        .on_click(cx.listener(|this, _, _, cx| this.wb_build_project(cx)));
+
+    let mut root = div().flex().flex_col().size_full().child(
+        div()
+            .px_4()
+            .py_2()
+            .bg(theme::surface_cream())
+            .border_b_1()
+            .border_color(theme::rule())
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(btn_new)
+                    .child(btn_open)
+                    .child(btn_engine)
+                    .child(btn_uproj),
+            )
+            .child(btn_build),
+    );
+
+    if let Some(notice) = st.notice.clone() {
+        root = root.child(
+            div()
+                .px_4()
+                .py_1()
+                .bg(theme::peach())
+                .border_b_1()
+                .border_color(theme::rule())
+                .text_xs()
+                .text_color(theme::ink())
+                .child(notice),
+        );
+    }
+
+    let Some(project) = &st.project else {
+        return root.child(
+            div()
+                .p_6()
+                .text_xs()
+                .text_color(theme::muted_ink())
+                .child("请点击「新建项目」或「打开项目」开始管理 UE 5.6 模组工程与自动化烘焙（首次打开旧版项目自动兼容读取本地引擎绑定）。"),
+        );
+    };
+
+    let open_proj_dir = project.directory.clone();
+    let open_builds_dir = project.directory.join("Builds");
+    let open_proj_btn = Button::new("wb-open-proj-dir")
+        .secondary()
+        .xsmall()
+        .label("打开项目目录")
+        .on_click(move |_, _, _| {
+            let _ = std::process::Command::new("explorer.exe")
+                .arg(&open_proj_dir)
+                .spawn();
+        });
+    let open_builds_btn = Button::new("wb-open-builds-dir")
+        .secondary()
+        .xsmall()
+        .label("打开 Builds")
+        .on_click(move |_, _, _| {
+            let _ = std::fs::create_dir_all(&open_builds_dir);
+            let _ = std::process::Command::new("explorer.exe")
+                .arg(&open_builds_dir)
+                .spawn();
+        });
+
+    let add_asset_btn = Button::new("wb-add-assets")
+        .primary()
+        .xsmall()
+        .label("添加资源")
+        .on_click(cx.listener(|this, _, _, cx| this.wb_add_project_assets(cx)));
+
+    let mut assets_list = div()
+        .id("wb-proj-assets-scroll")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap_1();
+    if project.assets.is_empty() {
+        assets_list = assets_list.child(
+            div()
+                .text_xs()
+                .text_color(theme::muted_ink())
+                .child("尚未添加待烘焙的 .uasset ／ .umap 资源。"),
+        );
+    } else {
+        for (idx, asset) in project.assets.iter().enumerate() {
+            let a_rem = asset.clone();
+            assets_list = assets_list.child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(4.0))
+                    .bg(theme::paper())
+                    .border_1()
+                    .border_color(theme::rule())
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .text_xs()
+                    .child(div().truncate().flex_1().child(asset.clone()))
+                    .child(
+                        Button::new(("wb-rem-asset", idx))
+                            .secondary()
+                            .xsmall()
+                            .label("移除")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(mut proj) = this.workbench.projects.project.clone()
+                                    && remove_project_asset(&mut proj, &a_rem).is_ok()
+                                {
+                                    this.workbench.projects.project = Some(proj);
+                                    cx.notify();
+                                }
+                            })),
+                    ),
+            );
+        }
+    }
+
+    let import_files_btn = Button::new("wb-import-files")
+        .primary()
+        .xsmall()
+        .label("导入素材")
+        .on_click(cx.listener(|this, _, _, cx| this.wb_import_project_files(cx)));
+
+    let mut files_list = div()
+        .id("wb-proj-files-scroll")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap_1();
+    if project.files.is_empty() {
+        files_list = files_list.child(
+            div()
+                .text_xs()
+                .text_color(theme::muted_ink())
+                .child("Files 素材目录为空。"),
+        );
+    } else {
+        for (idx, file) in project.files.iter().enumerate() {
+            let f_trash = file.clone();
+            files_list = files_list.child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(4.0))
+                    .bg(theme::paper())
+                    .border_1()
+                    .border_color(theme::rule())
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .text_xs()
+                    .child(div().truncate().flex_1().child(file.clone()))
+                    .child(
+                        Button::new(("wb-trash-file", idx))
+                            .secondary()
+                            .xsmall()
+                            .label("移入回收站")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(mut proj) = this.workbench.projects.project.clone() {
+                                    match trash_project_file(&mut proj, &f_trash) {
+                                        Ok(()) => {
+                                            this.workbench.projects.project = Some(proj);
+                                            this.workbench.projects.notice =
+                                                Some(format!("已将「{f_trash}」移入回收站。"));
+                                        }
+                                        Err(error) => {
+                                            this.workbench.projects.notice =
+                                                Some(format!("移入回收站失败：{error:#}"));
+                                        }
+                                    }
+                                    cx.notify();
+                                }
+                            })),
+                    ),
+            );
+        }
+    }
+
+    root.child(
+        div()
+            .flex_1()
+            .min_h_0()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .p_3()
+                    .rounded(px(8.0))
+                    .bg(theme::surface_cream())
+                    .border_1()
+                    .border_color(theme::rule())
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .text_xs()
+                            .child(format!("项目目录：{}", project.directory.display()))
+                            .child(format!(
+                                "UE 5.6 引擎：{}",
+                                if project.engine.is_empty() {
+                                    "未绑定"
+                                } else {
+                                    &project.engine
+                                }
+                            ))
+                            .child(format!(
+                                "虚幻工程：{}",
+                                if project.uproject.is_empty() {
+                                    "未绑定"
+                                } else {
+                                    &project.uproject
+                                }
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(open_proj_btn)
+                            .child(open_builds_btn),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .h_full()
+                            .p_3()
+                            .rounded(px(8.0))
+                            .bg(theme::surface_cream())
+                            .border_1()
+                            .border_color(theme::rule())
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(div().text_xs().font_semibold().child(format!(
+                                        "待烘焙打包资产（{} 项）",
+                                        project.assets.len()
+                                    )))
+                                    .child(add_asset_btn),
+                            )
+                            .child(assets_list),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .h_full()
+                            .p_3()
+                            .rounded(px(8.0))
+                            .bg(theme::surface_cream())
+                            .border_1()
+                            .border_color(theme::rule())
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(div().text_xs().font_semibold().child(format!(
+                                        "Files 素材库（{} 项）",
+                                        project.files.len()
+                                    )))
+                                    .child(import_files_btn),
+                            )
+                            .child(files_list),
+                    ),
+            ),
+    )
+}

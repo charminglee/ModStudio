@@ -6,3 +6,7 @@ pub mod mod_library;
 pub mod modals;
 pub mod rich_text;
 pub mod settings;
+pub mod workbench;
+pub mod workbench_assets;
+pub mod workbench_projects;
+pub mod workbench_spine;
