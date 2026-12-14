@@ -6,14 +6,20 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use gpui_kit::{App, AppContext as _, Entity, Window};
 use gpui_webview::WebView;
 use modstudio_core::logger::AppLogger;
+use modstudio_core::paths::modstudio_data_dir;
 use modstudio_workbench::tools::locate_model_viewer_assets_dir;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 use uuid::Uuid;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostQuitMessage};
+use wry::raw_window_handle::{
+    HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
+};
 
 const AYAKA_MODS_URL: &str = "https://ayakamods.com/games/neverness-to-everness.417/";
 
@@ -76,153 +82,277 @@ pub struct InterceptedDownload {
     pub suggested_file_name: String,
 }
 
+/// 独立持有的 Win32 父窗口句柄，用于在释放 GPUI `AppCell` 借用后再创建 WebView2 子窗口。
+#[derive(Clone, Copy)]
+struct ParentHwnd(Win32WindowHandle);
+
+impl ParentHwnd {
+    fn from_window(window: &Window) -> Result<Self> {
+        let handle = HasWindowHandle::window_handle(window)
+            .map_err(|err| anyhow!("获取主窗口 Win32 句柄失败：{err}"))?;
+        match handle.as_raw() {
+            RawWindowHandle::Win32(win32) => Ok(Self(win32)),
+            other => Err(anyhow!("不支持的窗口句柄类型：{other:?}")),
+        }
+    }
+
+    fn is_valid(self) -> bool {
+        let hwnd = HWND(self.0.hwnd.get() as _);
+        unsafe { IsWindow(Some(hwnd)).as_bool() }
+    }
+}
+
+impl HasWindowHandle for ParentHwnd {
+    fn window_handle(&self) -> std::result::Result<WindowHandle<'_>, HandleError> {
+        // SAFETY: `build_raw` 仅在 UI 线程且校验 `IsWindow` 有效后同步借用该句柄创建子窗口。
+        Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::Win32(self.0)) })
+    }
+}
+
+enum PendingKind {
+    AyakaMods {
+        download_tx: mpsc::UnboundedSender<InterceptedDownload>,
+    },
+    OfflineModelViewer,
+}
+
+/// 延迟到 GPUI `AppCell` 借用释放后执行的 WebView2 构建任务。
+///
+/// `wry` 创建 WebView2 环境和控制器时会通过 `webview2_com::wait_with_pump` 在主线程跑嵌套
+/// Win32 消息循环；若在持有 `AppCell` 可变借用期间直接调用，重入的窗口消息或前台任务会触发
+/// `RefCell` 双重借用 panic 并在 `extern "system"` 边界中止进程（`0xc0000409`）。
+pub struct PendingWebView {
+    parent: ParentHwnd,
+    kind: PendingKind,
+    downloads: Arc<Mutex<Vec<InterceptedDownload>>>,
+    glb_store: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    latest_model: Arc<Mutex<Option<(String, String)>>>,
+}
+
+/// 已完成原生 WebView2 初始化、待挂载到 GPUI `Window` 的中间产物。
+pub struct BuiltWebView {
+    raw: wry::WebView,
+    web_context: wry::WebContext,
+    downloads: Arc<Mutex<Vec<InterceptedDownload>>>,
+    glb_store: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    latest_model: Arc<Mutex<Option<(String, String)>>>,
+}
+
+impl PendingWebView {
+    /// 在 UI 线程且未持有 `AppCell`／`Window` 借用的上下文中执行原生 WebView2 创建。
+    pub fn build_raw(self) -> Result<BuiltWebView> {
+        if !self.parent.is_valid() {
+            return Err(anyhow!("宿主窗口已关闭，取消初始化 WebView2"));
+        }
+
+        let data_dir = webview2_data_dir();
+        if let Err(err) = fs::create_dir_all(&data_dir) {
+            warn!(
+                "创建 WebView2 数据目录失败（{}）：{err}",
+                data_dir.display()
+            );
+        }
+        let mut web_context = wry::WebContext::new(Some(data_dir));
+
+        let build_result = match self.kind {
+            PendingKind::AyakaMods { download_tx } => {
+                let downloads_for_hook = Arc::clone(&self.downloads);
+                wry::WebViewBuilder::new_with_web_context(&mut web_context)
+                    .with_visible(false)
+                    .with_url(AYAKA_MODS_URL)
+                    .with_navigation_handler(|url| {
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            let allowed = is_ayakamods_url(&url);
+                            if !allowed {
+                                warn!("已拦截 AyakaMods 外站导航并交由系统浏览器：{url}");
+                                if url.starts_with("https://") || url.starts_with("http://") {
+                                    let _ = std::process::Command::new("explorer.exe")
+                                        .arg(&url)
+                                        .spawn();
+                                }
+                            }
+                            allowed
+                        }))
+                        .unwrap_or_else(|_| {
+                            AppLogger::global()
+                                .error("AyakaMods 导航回调发生 panic，已取消本次导航");
+                            false
+                        })
+                    })
+                    .with_download_started_handler(move |url: String, target: &mut PathBuf| {
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            let name = target
+                                .file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_else(|| "mod.zip".to_string());
+                            let lower = name.to_ascii_lowercase();
+                            if lower.ends_with(".zip")
+                                || lower.ends_with(".rar")
+                                || lower.ends_with(".7z")
+                            {
+                                info!("已拦截 AyakaMods 压缩包下载：{name}（{url}）");
+                                AppLogger::global()
+                                    .info(format!("已拦截 AyakaMods 模组下载：{name}"));
+                                let record = InterceptedDownload {
+                                    url,
+                                    suggested_file_name: name,
+                                };
+                                if let Ok(mut list) = downloads_for_hook.lock() {
+                                    list.push(record.clone());
+                                }
+                                let _ = download_tx.send(record);
+                            } else {
+                                AppLogger::global().warning(format!(
+                                    "AyakaMods 下载已取消，文件格式不受支持：{name}"
+                                ));
+                            }
+                            false
+                        }))
+                        .unwrap_or_else(|_| {
+                            AppLogger::global()
+                                .error("AyakaMods 下载回调发生 panic，已取消本次下载");
+                            false
+                        })
+                    })
+                    .build_as_child(&self.parent)
+            }
+            PendingKind::OfflineModelViewer => {
+                let store_for_proto = Arc::clone(&self.glb_store);
+                let latest_for_proto = Arc::clone(&self.latest_model);
+                let assets_dir = locate_model_viewer_assets_dir();
+
+                wry::WebViewBuilder::new_with_web_context(&mut web_context)
+                    .with_visible(false)
+                    .with_custom_protocol("modstudio".to_string(), move |_id, request| {
+                        let path = request.uri().path();
+                        if path == "/" || path == "/index.html" {
+                            return build_response(
+                                "text/html; charset=utf-8",
+                                OFFLINE_MODEL_VIEWER_HTML.as_bytes().to_vec(),
+                            );
+                        }
+                        if path == "/latest.json" {
+                            let payload = latest_for_proto
+                                .lock()
+                                .ok()
+                                .and_then(|g| g.clone())
+                                .map(|(url, name)| serde_json::json!({ "url": url, "name": name }))
+                                .unwrap_or_else(|| serde_json::json!(null));
+                            let bytes =
+                                serde_json::to_vec(&payload).unwrap_or_else(|_| b"null".to_vec());
+                            return build_response("application/json; charset=utf-8", bytes);
+                        }
+                        if path == "/model-viewer.min.js"
+                            && let Some(dir) = &assets_dir
+                            && let Ok(bytes) = fs::read(dir.join("model-viewer.min.js"))
+                        {
+                            return build_response("application/javascript; charset=utf-8", bytes);
+                        }
+                        if path == "/light.hdr"
+                            && let Some(dir) = &assets_dir
+                            && let Ok(bytes) = fs::read(dir.join("workbench-model-light.hdr"))
+                        {
+                            return build_response("application/octet-stream", bytes);
+                        }
+                        if path == "/sky.jpg"
+                            && let Some(dir) = &assets_dir
+                            && let Ok(bytes) = fs::read(dir.join("workbench-model-sky.jpg"))
+                        {
+                            return build_response("image/jpeg", bytes);
+                        }
+                        if let Some(token) = path
+                            .strip_prefix("/preview/")
+                            .and_then(|rest| rest.strip_suffix(".glb"))
+                            && let Ok(store) = store_for_proto.lock()
+                            && let Some(glb) = store.get(token)
+                        {
+                            return build_response("model/gltf-binary", glb.clone());
+                        }
+                        wry::http::Response::builder()
+                            .status(404)
+                            .header("Content-Type", "text/plain; charset=utf-8")
+                            .body(Cow::Owned(b"Not Found".to_vec()))
+                            .expect("构造 404 响应失败")
+                    })
+                    .with_url("http://modstudio.localhost/index.html")
+                    .with_navigation_handler(|url| {
+                        url == "about:blank" || url.starts_with("http://modstudio.localhost/")
+                    })
+                    .build_as_child(&self.parent)
+            }
+        };
+
+        let raw = match build_result {
+            Ok(webview) => webview,
+            Err(err) => {
+                // `wait_with_pump` 在等待期间若收到 `WM_QUIT` 会消费该消息并返回 `TaskCanceled`，
+                // 需重新投递以保证外层 GPUI 消息循环能够正常退出。
+                if is_task_canceled_error(&err) {
+                    unsafe { PostQuitMessage(0) };
+                }
+                return Err(err).context("初始化 WebView2 失败");
+            }
+        };
+
+        Ok(BuiltWebView {
+            raw,
+            web_context,
+            downloads: self.downloads,
+            glb_store: self.glb_store,
+            latest_model: self.latest_model,
+        })
+    }
+}
+
+impl BuiltWebView {
+    /// 将已创建完成的原生 WebView2 挂载为 GPUI 实体（纯内存操作，不触发嵌套消息循环）。
+    pub fn attach(self, window: &mut Window, cx: &mut App) -> HostedWebView {
+        let webview = WebView::new(self.raw, window, cx);
+        let entity = cx.new(|_| webview);
+        HostedWebView {
+            entity,
+            _web_context: self.web_context,
+            downloads: self.downloads,
+            glb_store: self.glb_store,
+            latest_model: self.latest_model,
+        }
+    }
+}
+
 /// 托管 WebView2 实体及其防空域遮挡控制器与内存 GLB 缓冲区。
 pub struct HostedWebView {
     entity: Entity<WebView>,
+    _web_context: wry::WebContext,
     downloads: Arc<Mutex<Vec<InterceptedDownload>>>,
     glb_store: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     latest_model: Arc<Mutex<Option<(String, String)>>>,
 }
 
 impl HostedWebView {
-    /// 创建 AyakaMods 社区内嵌 WebView2，挂载域名白名单守卫与压缩包下载拦截通道。
-    pub fn build_ayakamods(
-        window: &mut Window,
-        cx: &mut App,
+    /// 准备 AyakaMods 社区内嵌 WebView2 的构建配置（提取句柄但不触发嵌套消息循环）。
+    pub fn prepare_ayakamods(
+        window: &Window,
         download_tx: mpsc::UnboundedSender<InterceptedDownload>,
-    ) -> Result<Self> {
-        let downloads: Arc<Mutex<Vec<InterceptedDownload>>> = Arc::new(Mutex::new(Vec::new()));
-        let downloads_for_hook = Arc::clone(&downloads);
-
-        let builder = wry::WebViewBuilder::new()
-            .with_url(AYAKA_MODS_URL)
-            .with_navigation_handler(|url| {
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let allowed = is_ayakamods_url(&url);
-                    if !allowed {
-                        warn!("已拦截 AyakaMods 外站导航并交由系统浏览器：{url}");
-                        if url.starts_with("https://") || url.starts_with("http://") {
-                            let _ = std::process::Command::new("explorer.exe").arg(&url).spawn();
-                        }
-                    }
-                    allowed
-                }))
-                .unwrap_or_else(|_| {
-                    AppLogger::global().error("AyakaMods 导航回调发生 panic，已取消本次导航");
-                    false
-                })
-            })
-            .with_download_started_handler(move |url: String, target: &mut PathBuf| {
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let name = target
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| "mod.zip".to_string());
-                    let lower = name.to_ascii_lowercase();
-                    if lower.ends_with(".zip") || lower.ends_with(".rar") || lower.ends_with(".7z")
-                    {
-                        info!("已拦截 AyakaMods 压缩包下载：{name}（{url}）");
-                        AppLogger::global().info(format!("已拦截 AyakaMods 模组下载：{name}"));
-                        let record = InterceptedDownload {
-                            url,
-                            suggested_file_name: name,
-                        };
-                        if let Ok(mut list) = downloads_for_hook.lock() {
-                            list.push(record.clone());
-                        }
-                        let _ = download_tx.send(record);
-                    } else {
-                        AppLogger::global()
-                            .warning(format!("AyakaMods 下载已取消，文件格式不受支持：{name}"));
-                    }
-                    false
-                }))
-                .unwrap_or_else(|_| {
-                    AppLogger::global().error("AyakaMods 下载回调发生 panic，已取消本次下载");
-                    false
-                })
-            });
-
-        let webview =
-            WebView::build(builder, window, cx).context("初始化 AyakaMods WebView2 失败")?;
-        let entity = cx.new(|_| webview);
-        Ok(Self {
-            entity,
-            downloads,
+    ) -> Result<PendingWebView> {
+        let parent = ParentHwnd::from_window(window)?;
+        Ok(PendingWebView {
+            parent,
+            kind: PendingKind::AyakaMods { download_tx },
+            downloads: Arc::new(Mutex::new(Vec::new())),
             glb_store: Arc::new(Mutex::new(HashMap::new())),
             latest_model: Arc::new(Mutex::new(None)),
         })
     }
 
-    /// 创建纯离线 3D 模型预览 WebView2（通过 `modstudio://` 零外网加载离线 `model-viewer` 与内存 GLB）。
-    pub fn build_offline_model_viewer(window: &mut Window, cx: &mut App) -> Result<Self> {
-        let glb_store: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::new()));
-        let latest_model: Arc<Mutex<Option<(String, String)>>> = Arc::new(Mutex::new(None));
-        let store_for_proto = Arc::clone(&glb_store);
-        let latest_for_proto = Arc::clone(&latest_model);
-        let assets_dir = locate_model_viewer_assets_dir();
-
-        let builder = wry::WebViewBuilder::new()
-            .with_custom_protocol("modstudio".to_string(), move |_id, request| {
-                let path = request.uri().path();
-                if path == "/" || path == "/index.html" {
-                    return build_response(
-                        "text/html; charset=utf-8",
-                        OFFLINE_MODEL_VIEWER_HTML.as_bytes().to_vec(),
-                    );
-                }
-                if path == "/latest.json" {
-                    let payload = latest_for_proto
-                        .lock()
-                        .ok()
-                        .and_then(|g| g.clone())
-                        .map(|(url, name)| serde_json::json!({ "url": url, "name": name }))
-                        .unwrap_or_else(|| serde_json::json!(null));
-                    let bytes = serde_json::to_vec(&payload).unwrap_or_else(|_| b"null".to_vec());
-                    return build_response("application/json; charset=utf-8", bytes);
-                }
-                if path == "/model-viewer.min.js"
-                    && let Some(dir) = &assets_dir
-                    && let Ok(bytes) = fs::read(dir.join("model-viewer.min.js"))
-                {
-                    return build_response("application/javascript; charset=utf-8", bytes);
-                }
-                if path == "/light.hdr"
-                    && let Some(dir) = &assets_dir
-                    && let Ok(bytes) = fs::read(dir.join("workbench-model-light.hdr"))
-                {
-                    return build_response("application/octet-stream", bytes);
-                }
-                if path == "/sky.jpg"
-                    && let Some(dir) = &assets_dir
-                    && let Ok(bytes) = fs::read(dir.join("workbench-model-sky.jpg"))
-                {
-                    return build_response("image/jpeg", bytes);
-                }
-                if let Some(token) = path
-                    .strip_prefix("/preview/")
-                    .and_then(|rest| rest.strip_suffix(".glb"))
-                    && let Ok(store) = store_for_proto.lock()
-                    && let Some(glb) = store.get(token)
-                {
-                    return build_response("model/gltf-binary", glb.clone());
-                }
-                wry::http::Response::builder()
-                    .status(404)
-                    .header("Content-Type", "text/plain; charset=utf-8")
-                    .body(Cow::Owned(b"Not Found".to_vec()))
-                    .expect("构造 404 响应失败")
-            })
-            .with_url("http://modstudio.localhost/index.html")
-            .with_navigation_handler(|url| url.starts_with("http://modstudio.localhost/"));
-
-        let webview = WebView::build(builder, window, cx).context("初始化离线 3D WebView2 失败")?;
-        let entity = cx.new(|_| webview);
-        Ok(Self {
-            entity,
+    /// 准备离线 3D 模型预览 WebView2 的构建配置（提取句柄但不触发嵌套消息循环）。
+    pub fn prepare_offline_model_viewer(window: &Window) -> Result<PendingWebView> {
+        let parent = ParentHwnd::from_window(window)?;
+        Ok(PendingWebView {
+            parent,
+            kind: PendingKind::OfflineModelViewer,
             downloads: Arc::new(Mutex::new(Vec::new())),
-            glb_store,
-            latest_model,
+            glb_store: Arc::new(Mutex::new(HashMap::new())),
+            latest_model: Arc::new(Mutex::new(None)),
         })
     }
 
@@ -278,6 +408,14 @@ impl HostedWebView {
     }
 }
 
+fn webview2_data_dir() -> PathBuf {
+    modstudio_data_dir().join("webview2")
+}
+
+fn is_task_canceled_error(err: &wry::Error) -> bool {
+    matches!(err, wry::Error::WebView2Error(inner) if inner.to_string() == "TaskCanceled")
+}
+
 fn build_response(content_type: &str, body: Vec<u8>) -> wry::http::Response<Cow<'static, [u8]>> {
     wry::http::Response::builder()
         .header("Content-Type", content_type)
@@ -287,9 +425,32 @@ fn build_response(content_type: &str, body: Vec<u8>) -> wry::http::Response<Cow<
 }
 
 fn is_ayakamods_url(url: &str) -> bool {
+    if url.eq_ignore_ascii_case("about:blank") {
+        return true;
+    }
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
     };
-    let host = rest.split('/').next().unwrap_or_default();
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.split(':').next().unwrap_or_default();
     host.eq_ignore_ascii_case("ayakamods.com") || host.eq_ignore_ascii_case("www.ayakamods.com")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ayakamods_url_filter_allows_site_and_blank_only() {
+        assert!(is_ayakamods_url(
+            "https://ayakamods.com/games/neverness-to-everness.417/"
+        ));
+        assert!(is_ayakamods_url("https://www.ayakamods.com/mods/123"));
+        assert!(is_ayakamods_url("https://ayakamods.com?page=2"));
+        assert!(is_ayakamods_url("https://ayakamods.com:443/login"));
+        assert!(is_ayakamods_url("about:blank"));
+        assert!(!is_ayakamods_url("https://evil-ayakamods.com/"));
+        assert!(!is_ayakamods_url("https://ayakamods.com.evil.example/"));
+        assert!(!is_ayakamods_url("http://ayakamods.com/"));
+    }
 }
