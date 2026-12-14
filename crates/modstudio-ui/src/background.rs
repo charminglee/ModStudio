@@ -10,6 +10,8 @@ use modstudio_core::background_client::DecodedBackgroundFrame;
 use smallvec::smallvec;
 use smart_background_protocol::BackgroundRect;
 
+use crate::motion::MotionCurve;
+
 /// 交叉淡化总时长（对齐原应用 900ms 节奏）。
 pub const CROSSFADE_DURATION: Duration = Duration::from_millis(900);
 
@@ -36,7 +38,12 @@ pub struct BackgroundLayerState {
 
 impl BackgroundLayerState {
     /// 写入新一帧；换代时触发 900ms 交叉淡化，同代更新仅替换裁剪框或线框。
-    pub fn apply_frame(&mut self, frame: DecodedBackgroundFrame) -> bool {
+    pub fn apply_frame(
+        &mut self,
+        frame: DecodedBackgroundFrame,
+        now: Instant,
+        reduced_motion: bool,
+    ) -> bool {
         let Some(slot) = decode_slot(frame) else {
             return false;
         };
@@ -47,11 +54,11 @@ impl BackgroundLayerState {
 
         if generation_changed {
             self.previous = self.current.take();
-            if prefers_reduced_motion() {
+            if reduced_motion {
                 self.previous = None;
                 self.fade_started = None;
             } else {
-                self.fade_started = Some(Instant::now());
+                self.fade_started = Some(now);
             }
         }
         self.current = Some(slot);
@@ -65,11 +72,11 @@ impl BackgroundLayerState {
     }
 
     /// 推进淡化进度；返回是否仍在过渡动画中。
-    pub fn tick_fade(&mut self) -> bool {
+    pub fn tick_fade(&mut self, now: Instant, reduced_motion: bool) -> bool {
         let Some(started) = self.fade_started else {
             return false;
         };
-        if started.elapsed() >= CROSSFADE_DURATION {
+        if reduced_motion || now.saturating_duration_since(started) >= CROSSFADE_DURATION {
             self.previous = None;
             self.fade_started = None;
             false
@@ -78,33 +85,41 @@ impl BackgroundLayerState {
         }
     }
 
-    /// 计算当前入场槽位的不透明度（ease-out 曲线，范围 0.0～1.0）。
-    pub fn incoming_opacity(&self) -> f32 {
+    /// 计算当前入场槽位的不透明度（对齐原版 `0.9s ease-in-out`，范围 0.0～1.0）。
+    pub fn incoming_opacity(&self, now: Instant, reduced_motion: bool) -> f32 {
         let Some(started) = self.fade_started else {
             return 1.0;
         };
-        let t =
-            (started.elapsed().as_secs_f32() / CROSSFADE_DURATION.as_secs_f32()).clamp(0.0, 1.0);
-        1.0 - (1.0 - t).powi(3)
+        if reduced_motion {
+            return 1.0;
+        }
+        let t = (now.saturating_duration_since(started).as_secs_f32()
+            / CROSSFADE_DURATION.as_secs_f32())
+        .clamp(0.0, 1.0);
+        MotionCurve::EaseInOut.sample(t)
     }
 
     pub fn current_path(&self) -> Option<&PathBuf> {
         self.current.as_ref().map(|slot| &slot.path)
     }
 
-    /// 按当前窗口逻辑尺寸渲染双槽背景层与调试线框。
-    pub fn render(&self, viewport_w: f32, viewport_h: f32) -> impl IntoElement + use<> {
+    /// 按当前窗口逻辑尺寸渲染双槽背景层与调试线框（仅克隆 `Arc<RenderImage>`，避免克隆路径与字符串）。
+    pub fn render(
+        &self,
+        viewport_w: f32,
+        viewport_h: f32,
+        now: Instant,
+        reduced_motion: bool,
+    ) -> impl IntoElement + use<> {
         let vw = viewport_w.max(1.0);
         let vh = viewport_h.max(1.0);
-        let prev = self.previous.clone();
-        let curr = self.current.clone();
-        let incoming_alpha = self.incoming_opacity();
+        let incoming_alpha = self.incoming_opacity(now, reduced_motion);
 
         let mut container = div().absolute().inset_0().overflow_hidden();
-        if let Some(slot) = prev {
+        if let Some(slot) = &self.previous {
             container = container.child(render_slot(slot, vw, vh, 1.0));
         }
-        if let Some(slot) = curr {
+        if let Some(slot) = &self.current {
             container = container.child(render_slot(slot, vw, vh, incoming_alpha));
         }
         container
@@ -112,7 +127,7 @@ impl BackgroundLayerState {
 }
 
 /// 与原版 `BackgroundLayer` 完全等价的等比铺满＋焦点对齐几何计算。
-fn render_slot(slot: BackgroundSlot, vw: f32, vh: f32, opacity: f32) -> impl IntoElement + use<> {
+fn render_slot(slot: &BackgroundSlot, vw: f32, vh: f32, opacity: f32) -> impl IntoElement + use<> {
     let iw = slot.width.max(1) as f32;
     let ih = slot.height.max(1) as f32;
     let ratio = iw / ih;
@@ -137,16 +152,16 @@ fn render_slot(slot: BackgroundSlot, vw: f32, vh: f32, opacity: f32) -> impl Int
         .overflow_hidden()
         .opacity(opacity)
         .child(
-            img(slot.image)
+            img(Arc::clone(&slot.image))
                 .absolute()
                 .left(px(left))
                 .top(px(top))
                 .w(px(draw_w))
                 .h(px(draw_h)),
         );
-    if let Some(overlay) = slot.debug_overlay {
+    if let Some(overlay) = &slot.debug_overlay {
         wrapper = wrapper.child(
-            img(overlay)
+            img(Arc::clone(overlay))
                 .absolute()
                 .left(px(left))
                 .top(px(top))

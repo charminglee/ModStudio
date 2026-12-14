@@ -1,5 +1,8 @@
 //! ModStudio 桌面主壳：1:1 复刻原版双层无边框顶栏（35px 品牌条＋6 键矢量按钮＋64px 六项主导航与城市天际线启动按钮）、
 //! 策略 A 900ms 交叉淡化背景、墨黑背景遮罩、右下角 Toast 与全套业务工作区。
+//!
+//! 渲染与动效调度完全采用按需 vsync 帧驱动（无动画时零重绘、零空转），并将城市天际线与加载旋转图标交由
+//! GPUI Scene 级 `TimedTransformation` 零布局开销推进。
 
 extern crate gpui_kit as gpui;
 
@@ -9,24 +12,29 @@ pub mod background;
 pub mod graphics;
 pub mod hosted_webview;
 pub mod mod_actions;
+pub mod motion;
 pub mod theme;
 pub mod views;
 
-use std::collections::VecDeque;
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
 use std::os::windows::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::component::StyledExt as _;
 use gpui::component::TitleBar;
+use gpui::component::input::InputEvent;
 use gpui::component::tooltip::Tooltip;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, AppContext as _, Context, ExternalPaths, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, TaskExt as _, Window, WindowBounds,
-    WindowControlArea, WindowOptions, div, img, px, size,
+    App, AppContext as _, Bounds, Context, DragMoveEvent, ExternalPaths, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    TaskExt as _, Window, WindowBounds, WindowControlArea, WindowOptions, WindowVisibility, canvas,
+    div, img, px, size,
 };
 use modstudio_core::background_client::{
     BackgroundClientEvent, BackgroundClientHandle, spawn_background_client,
@@ -41,12 +49,17 @@ use tracing::warn;
 
 use crate::assets::{BrandImages, ModStudioAssets, svg_icon};
 use crate::avatar_cache::AvatarCache;
-use crate::background::{BackgroundLayerState, prefers_reduced_motion};
+use crate::background::BackgroundLayerState;
 use crate::graphics::{
-    brand_barcode, brand_slash, launch_city_canvas, operation_progress_bar, toast_card_view,
+    brand_barcode, brand_slash, launch_city_svg, operation_progress_bar, toast_card_view,
 };
 use crate::hosted_webview::{HostedWebView, InterceptedDownload};
 use crate::mod_actions::{ActionBanner, BusyActivity};
+use crate::motion::{
+    MOTION_EXIT, MOTION_FAST, MOTION_NORMAL, MOTION_SLOW, MOTION_TOAST, MOTION_TOAST_ICON,
+    MotionCurve, NavHighlightState, OneShotTransition, PresenceTransition, ScalarTransition,
+    clamp_opacity,
+};
 use crate::views::community::{CommunityState, render_ayakamods_page, render_gamebanana_page};
 use crate::views::logs::{LogViewState, render_logs_view};
 use crate::views::mod_library::{
@@ -60,6 +73,9 @@ use crate::views::workbench::{WorkbenchState, WorkbenchSubTab, render_workbench_
 pub const WINDOW_TITLE: &str = "ModStudio - NTE 模组管理器";
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const AMBIENT_GLOW_INTERVAL: Duration = Duration::from_millis(66);
+const TOAST_AUTO_DISMISS: Duration = Duration::from_millis(4200);
+const FPS_PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
 
 /// 主导航 6 个平级视图（1:1 对齐原版 `AppView`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,9 +88,46 @@ pub enum AppPage {
     Settings,
 }
 
+impl AppPage {
+    const fn nav_key(self) -> &'static str {
+        match self {
+            Self::Mods => "nav-mods",
+            Self::Workbench => "nav-wb",
+            Self::GameBanana => "nav-gb",
+            Self::AyakaMods => "nav-ayaka",
+            Self::Logs => "nav-logs",
+            Self::Settings => "nav-set",
+        }
+    }
+}
+
+/// 顶栏主导航容器与各按钮布局几何采集表（供 240ms 高亮滑块精确对位）。
+#[derive(Default)]
+struct NavBoundsCollector {
+    container: Option<Bounds<Pixels>>,
+    items: HashMap<&'static str, Bounds<Pixels>>,
+}
+
+impl NavBoundsCollector {
+    fn relative_rect(&self, key: &'static str) -> Option<(f32, f32, f32, f32)> {
+        let base = self.container?;
+        let item = *self.items.get(key)?;
+        let x = f32::from(item.origin.x) - f32::from(base.origin.x);
+        let y = f32::from(item.origin.y) - f32::from(base.origin.y);
+        let w = f32::from(item.size.width);
+        let h = f32::from(item.size.height);
+        if w > 0.5 && h > 0.5 {
+            Some((x, y, w, h))
+        } else {
+            None
+        }
+    }
+}
+
 /// ModStudio 应用根视图。
 pub struct ModStudioApp {
     focus_handle: FocusHandle,
+    _subscriptions: Vec<Subscription>,
     pub(crate) runtime: tokio::runtime::Handle,
     pub(crate) config: AppConfigData,
     pub(crate) brand_images: BrandImages,
@@ -86,9 +139,10 @@ pub struct ModStudioApp {
     pub(crate) workbench: Box<WorkbenchState>,
     pub(crate) modal: ModalState,
     pub(crate) busy_activity: Option<BusyActivity>,
-    pub(crate) action_banner: Option<ActionBanner>,
     active_page: AppPage,
     chrome_hidden: bool,
+    window_visible: bool,
+    window_active: bool,
     debug_overlay_enabled: bool,
     bg_connected: bool,
     bg_image_count: usize,
@@ -98,19 +152,37 @@ pub struct ModStudioApp {
     bg_service_process: Option<Child>,
     bg_service_launched_exe: Option<String>,
     bg_layer: BackgroundLayerState,
-    fade_task: Option<Task<()>>,
     resize_debounce_task: Option<Task<()>>,
+    ambient_glow_task: Option<Task<()>>,
+    toast_dismiss_task: Option<Task<()>>,
     last_window_state: SavedWindowState,
     last_viewport: (u32, u32),
     pub(crate) ayakamods_webview: Option<HostedWebView>,
     ayaka_download_tx: tokio::sync::mpsc::UnboundedSender<InterceptedDownload>,
     pending_ayaka_download: Option<InterceptedDownload>,
     pub(crate) model_webview: Option<HostedWebView>,
+    webview_building: bool,
     pub(crate) webview_error: Option<String>,
+    last_webview_airspace: Option<(bool, bool)>,
     pub(crate) reduced_motion: bool,
+    pub(crate) frame_now: Instant,
     anim_started_at: Instant,
+    shell_enter: OneShotTransition,
+    shell_opacity: ScalarTransition,
+    mask_opacity_anim: ScalarTransition,
+    page_enter: OneShotTransition,
+    header_nav_bounds: Rc<RefCell<NavBoundsCollector>>,
+    header_nav_highlight: NavHighlightState,
+    header_mod_actions: PresenceTransition<()>,
+    progress_presence: PresenceTransition<BusyActivity>,
+    progress_percent_anim: ScalarTransition,
+    toast_presence: PresenceTransition<ActionBanner>,
+    toast_icon_enter: OneShotTransition,
+    drag_overlay: PresenceTransition<()>,
     fps_force_env: bool,
     frame_times: VecDeque<Instant>,
+    fps_last_publish: Instant,
+    fps_display: Option<usize>,
 }
 
 impl ModStudioApp {
@@ -121,6 +193,8 @@ impl ModStudioApp {
         initial_window_state: SavedWindowState,
     ) -> Self {
         window.set_window_title(WINDOW_TITLE);
+        gpui::base::apply_system_reduce_motion(cx);
+        let reduced_motion = cx.reduce_motion();
 
         let config = match load_config() {
             Ok(cfg) => {
@@ -133,6 +207,7 @@ impl ModStudioApp {
             }
         };
 
+        let now = Instant::now();
         let focus_handle = cx.focus_handle();
         let brand_images = BrandImages::load();
         let avatars = AvatarCache::new();
@@ -142,7 +217,6 @@ impl ModStudioApp {
         let community = CommunityState::new(window, cx);
         let mut workbench = WorkbenchState::new(window, cx);
         let modal = ModalState::new(window, cx);
-        let reduced_motion = prefers_reduced_motion();
         let fps_force_env = std::env::var("NTEMM_FPS")
             .ok()
             .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"));
@@ -161,8 +235,8 @@ impl ModStudioApp {
                         mod_lib.selected_category = first.clone();
                     }
                     if let Some(m) = mod_lib.mods.first() {
-                        mod_lib.selected_mod_name = Some(m.name.clone());
-                        mod_lib.detail_open = true;
+                        let name = m.name.clone();
+                        mod_lib.open_detail(name, now, true);
                     }
                 }
                 "workbench-assets" => {
@@ -184,6 +258,96 @@ impl ModStudioApp {
                 _ => {}
             }
         }
+
+        // 订阅窗口可见性与激活状态，确保最小化／隐藏时零刷新且恢复时同步系统减少动态效果设置。
+        let mut subscriptions = Vec::with_capacity(8);
+        subscriptions.push(
+            cx.observe_window_visibility(window, |this, visibility, _, cx| {
+                let visible = matches!(visibility, WindowVisibility::Visible);
+                if this.window_visible == visible {
+                    return;
+                }
+                this.window_visible = visible;
+                if !visible {
+                    this.ambient_glow_task = None;
+                    this.bg_suspended = true;
+                    if let Some(handle) = &this.bg_handle {
+                        handle.set_suspended(true);
+                    }
+                } else {
+                    gpui::base::apply_system_reduce_motion(cx);
+                    this.reduced_motion = cx.reduce_motion();
+                    if this.bg_suspended {
+                        this.bg_suspended = false;
+                        if let Some(handle) = &this.bg_handle {
+                            handle.set_suspended(false);
+                        }
+                    }
+                    cx.notify();
+                }
+            }),
+        );
+        subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
+            let active = window.is_window_active();
+            this.window_active = active;
+            if active {
+                gpui::base::apply_system_reduce_motion(cx);
+                this.reduced_motion = cx.reduce_motion();
+                if this.bg_suspended {
+                    this.bg_suspended = false;
+                    if let Some(handle) = &this.bg_handle {
+                        handle.set_suspended(false);
+                    }
+                }
+                cx.notify();
+            } else {
+                this.ambient_glow_task = None;
+            }
+        }));
+
+        // 订阅各页面实时搜索框内容变化，消除此前对 33ms 轮询的隐式依赖（光标闪烁不触发重绘）。
+        subscriptions.push(cx.subscribe(
+            &mod_lib.search_input,
+            |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.mod_lib.mark_filter_changed();
+                    cx.notify();
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe(
+            &log_state.search_input,
+            |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.log_state.invalidate_cache();
+                    cx.notify();
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe(
+            &community.search_input,
+            |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe(
+            &workbench.assets.search_input,
+            |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe(
+            &workbench.assets.code_find_input,
+            |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        ));
 
         // 订阅全局日志总线，实时刷新日志页面。
         let mut log_rx = AppLogger::global().subscribe();
@@ -208,31 +372,6 @@ impl ModStudioApp {
         })
         .detach();
 
-        // 轻量 UI 动效驱动器（城市天际线 40s 卷动、角色 6s 呼吸边框、点击波纹、抽屉滑入、扫光进度条）。
-        // 最小化或系统关闭动画时自动停推，确保最小化 CPU 趋近 0%。
-        if !reduced_motion {
-            cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(33))
-                        .await;
-                    let keep_alive = this
-                        .update(cx, |view, cx| {
-                            if view.bg_suspended || view.chrome_hidden {
-                                return;
-                            }
-                            let _ = view.mod_lib.has_running_motion();
-                            cx.notify();
-                        })
-                        .is_ok();
-                    if !keep_alive {
-                        break;
-                    }
-                }
-            })
-            .detach();
-        }
-
         let init_w = initial_window_state.width.round().max(1.0) as u32;
         let init_h = initial_window_state.height.round().max(1.0) as u32;
 
@@ -251,8 +390,20 @@ impl ModStudioApp {
         })
         .detach();
 
+        let initial_mask_opacity = (config.background_mask_opacity as f32 / 100.0).clamp(0.0, 1.0);
+        let mut header_mod_actions = PresenceTransition::new(
+            MOTION_FAST,
+            MotionCurve::EaseOut,
+            MOTION_FAST,
+            MotionCurve::EaseIn,
+        );
+        if initial_page == AppPage::Mods {
+            header_mod_actions.snap_present(());
+        }
+
         let mut app = Self {
             focus_handle,
+            _subscriptions: subscriptions,
             runtime,
             config,
             brand_images,
@@ -264,9 +415,10 @@ impl ModStudioApp {
             workbench: Box::new(workbench),
             modal,
             busy_activity: None,
-            action_banner: None,
             active_page: initial_page,
             chrome_hidden: false,
+            window_visible: true,
+            window_active: window.is_window_active(),
             debug_overlay_enabled: false,
             bg_connected: false,
             bg_image_count: 0,
@@ -276,19 +428,52 @@ impl ModStudioApp {
             bg_service_process: None,
             bg_service_launched_exe: None,
             bg_layer: BackgroundLayerState::default(),
-            fade_task: None,
             resize_debounce_task: None,
+            ambient_glow_task: None,
+            toast_dismiss_task: None,
             last_window_state: initial_window_state,
             last_viewport: (init_w, init_h),
             ayakamods_webview: None,
             ayaka_download_tx,
             pending_ayaka_download: None,
             model_webview: None,
+            webview_building: false,
             webview_error: None,
+            last_webview_airspace: None,
             reduced_motion,
-            anim_started_at: Instant::now(),
+            frame_now: now,
+            anim_started_at: now,
+            shell_enter: OneShotTransition::start(now, MOTION_SLOW, MotionCurve::EaseOut),
+            shell_opacity: ScalarTransition::new(1.0),
+            mask_opacity_anim: ScalarTransition::new(initial_mask_opacity),
+            page_enter: OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut),
+            header_nav_bounds: Rc::new(RefCell::new(NavBoundsCollector::default())),
+            header_nav_highlight: NavHighlightState::new(),
+            header_mod_actions,
+            progress_presence: PresenceTransition::new(
+                MOTION_NORMAL,
+                MotionCurve::MotionOut,
+                MOTION_EXIT,
+                MotionCurve::EaseIn,
+            ),
+            progress_percent_anim: ScalarTransition::new(0.0),
+            toast_presence: PresenceTransition::new(
+                MOTION_TOAST,
+                MotionCurve::MotionOut,
+                MOTION_NORMAL,
+                MotionCurve::EaseIn,
+            ),
+            toast_icon_enter: OneShotTransition::settled(),
+            drag_overlay: PresenceTransition::new(
+                MOTION_FAST,
+                MotionCurve::EaseOut,
+                MOTION_EXIT,
+                MotionCurve::EaseIn,
+            ),
             fps_force_env,
             frame_times: VecDeque::with_capacity(128),
+            fps_last_publish: now,
+            fps_display: None,
         };
 
         app.reconnect_background(cx);
@@ -296,15 +481,10 @@ impl ModStudioApp {
         {
             app.load_gamebanana_page(1, cx);
         }
-        app
-    }
-
-    /// 城市天际线 40 秒循环卷动相位 `[0.0, 1.0)`。
-    pub(crate) fn launch_city_phase(&self) -> f32 {
-        if self.reduced_motion {
-            return 0.0;
+        if initial_page == AppPage::AyakaMods {
+            app.ensure_active_webview(window, cx);
         }
-        (self.anim_started_at.elapsed().as_secs_f32() / 40.0).rem_euclid(1.0)
+        app
     }
 
     /// 角色 4 色边框 6 秒呼吸循环相位 `[0.0, 1.0)`。
@@ -312,7 +492,12 @@ impl ModStudioApp {
         if self.reduced_motion {
             return 0.0;
         }
-        (self.anim_started_at.elapsed().as_secs_f32() / 6.0).rem_euclid(1.0)
+        (self
+            .frame_now
+            .saturating_duration_since(self.anim_started_at)
+            .as_secs_f32()
+            / 6.0)
+            .rem_euclid(1.0)
     }
 
     /// 顶栏不定进度条 1.4 秒扫光相位 `[0.0, 1.0)`。
@@ -320,7 +505,172 @@ impl ModStudioApp {
         if self.reduced_motion {
             return 0.0;
         }
-        (self.anim_started_at.elapsed().as_secs_f32() / 1.4).rem_euclid(1.0)
+        (self
+            .frame_now
+            .saturating_duration_since(self.anim_started_at)
+            .as_secs_f32()
+            / 1.4)
+            .rem_euclid(1.0)
+    }
+
+    /// 主页面切入进度（`0.0..=1.0`，用于 360ms 内容区与侧栏入场动效）。
+    pub(crate) fn page_enter_progress(&self) -> f32 {
+        self.page_enter
+            .sample(self.frame_now, Duration::ZERO, self.reduced_motion)
+            .0
+    }
+
+    /// 显示右下角 Toast 通知（360ms 滑入＋280ms 图标弹入，4.2s 后自动柔和退场）。
+    pub(crate) fn show_toast(
+        &mut self,
+        success: bool,
+        message: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let now = Instant::now();
+        let banner = ActionBanner {
+            success,
+            message: message.into(),
+        };
+        self.toast_presence.reopen(banner, now, self.reduced_motion);
+        self.toast_icon_enter =
+            OneShotTransition::start(now, MOTION_TOAST_ICON, MotionCurve::MotionSettle);
+        self.toast_dismiss_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TOAST_AUTO_DISMISS).await;
+            let _ = this.update(cx, |view, cx| {
+                view.dismiss_toast(cx);
+            });
+        }));
+        cx.notify();
+    }
+
+    /// 柔和关闭当前 Toast 通知。
+    pub(crate) fn dismiss_toast(&mut self, cx: &mut Context<Self>) {
+        self.toast_dismiss_task = None;
+        self.toast_presence
+            .close(Instant::now(), self.reduced_motion);
+        cx.notify();
+    }
+
+    /// 更新顶栏后台操作进度条状态（带 240ms 入场／160ms 退场与确定进度平滑宽度）。
+    pub(crate) fn set_busy_activity(
+        &mut self,
+        activity: Option<BusyActivity>,
+        cx: &mut Context<Self>,
+    ) {
+        let now = Instant::now();
+        match activity {
+            Some(act) => {
+                if let Some(pct) = act.percent {
+                    let target = pct.min(100) as f32;
+                    if self
+                        .busy_activity
+                        .as_ref()
+                        .and_then(|b| b.percent)
+                        .is_none()
+                    {
+                        self.progress_percent_anim.snap(target);
+                    } else {
+                        self.progress_percent_anim.set_target(
+                            target,
+                            MOTION_FAST,
+                            MotionCurve::Linear,
+                            now,
+                            self.reduced_motion,
+                        );
+                    }
+                }
+                self.busy_activity = Some(act.clone());
+                self.progress_presence.open(act, now, self.reduced_motion);
+            }
+            None => {
+                self.busy_activity = None;
+                self.progress_presence.close(now, self.reduced_motion);
+            }
+        }
+        cx.notify();
+    }
+
+    /// 打开无需预设文本的模态对话框（触发 280ms 弹入动画）。
+    pub(crate) fn open_modal(&mut self, modal: ActiveModal, cx: &mut Context<Self>) {
+        self.modal.open(modal, Instant::now(), self.reduced_motion);
+        self.sync_webview_airspace(cx);
+        cx.notify();
+    }
+
+    /// 打开带预设输入文本的模态对话框（触发 280ms 弹入动画）。
+    pub(crate) fn open_modal_with_text(
+        &mut self,
+        modal: ActiveModal,
+        initial_text: impl Into<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.modal.open_with_text(
+            modal,
+            initial_text,
+            Instant::now(),
+            self.reduced_motion,
+            window,
+            cx,
+        );
+        self.sync_webview_airspace(cx);
+        cx.notify();
+    }
+
+    /// 关闭当前模态对话框（播放 160ms 退场动画并同步 WebView 遮罩）。
+    pub(crate) fn close_modal(&mut self, cx: &mut Context<Self>) {
+        self.modal.close(Instant::now(), self.reduced_motion);
+        self.sync_webview_airspace(cx);
+        cx.notify();
+    }
+
+    /// 切换 F9 界面显隐（240ms 外壳平滑淡入／淡出＋360ms 背景遮罩过渡）。
+    pub(crate) fn set_chrome_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        if self.chrome_hidden == hidden {
+            return;
+        }
+        let now = Instant::now();
+        self.chrome_hidden = hidden;
+        self.shell_opacity.set_target(
+            if hidden { 0.0 } else { 1.0 },
+            MOTION_NORMAL,
+            MotionCurve::Ease,
+            now,
+            self.reduced_motion,
+        );
+        let mask_target = if hidden {
+            0.0
+        } else {
+            (self.config.background_mask_opacity as f32 / 100.0).clamp(0.0, 1.0)
+        };
+        self.mask_opacity_anim.set_target(
+            mask_target,
+            MOTION_SLOW,
+            MotionCurve::Ease,
+            now,
+            self.reduced_motion,
+        );
+        self.sync_webview_airspace(cx);
+        cx.notify();
+    }
+
+    /// 平滑更新背景遮罩不透明度（对应原版 `.background-mask { transition: opacity 360ms ease }`）。
+    pub(crate) fn sync_mask_opacity_target(&mut self, now: Instant) {
+        let target = if self.chrome_hidden {
+            0.0
+        } else {
+            (self.config.background_mask_opacity as f32 / 100.0).clamp(0.0, 1.0)
+        };
+        if (self.mask_opacity_anim.target() - target).abs() > 1e-4 {
+            self.mask_opacity_anim.set_target(
+                target,
+                MOTION_SLOW,
+                MotionCurve::Ease,
+                now,
+                self.reduced_motion,
+            );
+        }
     }
 
     fn stop_managed_bg_service(&mut self) {
@@ -389,7 +739,6 @@ impl ModStudioApp {
         if exe.is_empty() {
             self.stop_managed_bg_service();
             self.bg_layer.clear();
-            self.fade_task = None;
             AppLogger::global().info("未配置 SmartBackground 服务路径，主界面使用暖白底色");
             cx.notify();
             return;
@@ -419,7 +768,7 @@ impl ModStudioApp {
                     if view.bg_epoch != epoch {
                         return;
                     }
-                    view.apply_background_event(event, cx);
+                    view.apply_background_event(event);
                     cx.notify();
                 });
                 if updated.is_err() {
@@ -430,7 +779,7 @@ impl ModStudioApp {
         .detach();
     }
 
-    fn apply_background_event(&mut self, event: BackgroundClientEvent, cx: &mut Context<Self>) {
+    fn apply_background_event(&mut self, event: BackgroundClientEvent) {
         match event {
             BackgroundClientEvent::Connected {
                 model_ready,
@@ -453,36 +802,14 @@ impl ModStudioApp {
             }
             BackgroundClientEvent::Cleared => {
                 self.bg_layer.clear();
-                self.fade_task = None;
             }
             BackgroundClientEvent::Frame(frame) => {
                 self.bg_connected = true;
-                let animating = self.bg_layer.apply_frame(frame);
-                if animating {
-                    self.start_fade_ticker(cx);
-                }
+                let _ = self
+                    .bg_layer
+                    .apply_frame(frame, Instant::now(), self.reduced_motion);
             }
         }
-    }
-
-    fn start_fade_ticker(&mut self, cx: &mut Context<Self>) {
-        self.fade_task = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(16))
-                    .await;
-                let still_running = this
-                    .update(cx, |view, cx| {
-                        let active = view.bg_layer.tick_fade();
-                        cx.notify();
-                        active
-                    })
-                    .unwrap_or(false);
-                if !still_running {
-                    break;
-                }
-            }
-        }));
     }
 
     pub(crate) fn apply_config_patch(
@@ -495,6 +822,7 @@ impl ModStudioApp {
             Ok(next) => {
                 self.config = next.clone();
                 self.settings.sync_from_config(&next, window, cx);
+                self.sync_mask_opacity_target(Instant::now());
             }
             Err(error) => {
                 let message = format!("更新配置失败：{error:#}");
@@ -509,13 +837,6 @@ impl ModStudioApp {
         let w = f32::from(vp.width).round().max(1.0) as u32;
         let h = f32::from(vp.height).round().max(1.0) as u32;
         let maximized = window.is_maximized();
-
-        if self.bg_suspended && window.is_window_active() {
-            self.bg_suspended = false;
-            if let Some(handle) = &self.bg_handle {
-                handle.set_suspended(false);
-            }
-        }
 
         let size_changed = (w, h) != self.last_viewport;
         let max_changed = maximized != self.last_window_state.maximized;
@@ -545,47 +866,108 @@ impl ModStudioApp {
     }
 
     pub(crate) fn ensure_active_webview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_page == AppPage::AyakaMods
+        if self.webview_building || self.webview_error.is_some() {
+            return;
+        }
+
+        let target = if self.active_page == AppPage::AyakaMods
             && self.ayakamods_webview.is_none()
             && std::env::var("MODSTUDIO_SMOKE_OFFLINE").is_err()
         {
-            match HostedWebView::build_ayakamods(window, cx, self.ayaka_download_tx.clone()) {
-                Ok(hosted) => {
-                    self.ayakamods_webview = Some(hosted);
-                    self.webview_error = None;
-                }
-                Err(error) => {
-                    warn!("创建 AyakaMods WebView2 失败：{error:#}");
-                    self.webview_error = Some(format!("{error:#}"));
-                }
-            }
+            Some(true)
         } else if self.active_page == AppPage::Workbench
             && self.workbench.should_show_model_webview()
             && self.model_webview.is_none()
         {
-            match HostedWebView::build_offline_model_viewer(window, cx) {
-                Ok(hosted) => {
-                    self.model_webview = Some(hosted);
-                    self.webview_error = None;
-                }
-                Err(error) => {
-                    warn!("创建离线 3D WebView2 失败：{error:#}");
-                    self.webview_error = Some(format!("{error:#}"));
-                }
+            Some(false)
+        } else {
+            None
+        };
+
+        let Some(is_ayaka) = target else {
+            return;
+        };
+
+        let label = if is_ayaka { "AyakaMods" } else { "离线 3D" };
+        let prepared = if is_ayaka {
+            HostedWebView::prepare_ayakamods(window, self.ayaka_download_tx.clone())
+        } else {
+            HostedWebView::prepare_offline_model_viewer(window)
+        };
+
+        let pending = match prepared {
+            Ok(pending) => pending,
+            Err(error) => {
+                warn!("准备 {label} WebView2 失败：{error:#}");
+                AppLogger::global().error(format!("准备 {label} WebView2 失败：{error:#}"));
+                self.webview_error = Some(format!("{error:#}"));
+                return;
             }
-        }
+        };
+
+        self.webview_building = true;
+        let weak_app = cx.weak_entity();
+        // 延迟到下一个前景任务轮次（此时 GPUI 不持有任何 `AppCell`／`Window` 借用）再执行
+        // `wry::WebViewBuilder::build_as_child`，避免 WebView2 同步消息泵重入 GPUI 触发双重借用崩溃。
+        window
+            .spawn(cx, async move |cx| {
+                let build_result = pending.build_raw();
+                let _ = cx.update(|window, cx| {
+                    let _ = weak_app.update(cx, |view, cx| {
+                        view.webview_building = false;
+                        match build_result {
+                            Ok(built) => {
+                                let hosted = built.attach(window, cx);
+                                if is_ayaka {
+                                    view.ayakamods_webview = Some(hosted);
+                                } else {
+                                    if let Some((name, bytes)) =
+                                        view.workbench.assets.pending_glb.take()
+                                    {
+                                        hosted.load_glb_bytes(&name, bytes, cx);
+                                    }
+                                    view.model_webview = Some(hosted);
+                                }
+                                view.webview_error = None;
+                                view.last_webview_airspace = None;
+                                view.sync_webview_airspace(cx);
+                                cx.notify();
+                                // 若初始化期间切换到另一个需要 WebView2 的页面，顺延初始化该页面。
+                                view.ensure_active_webview(window, cx);
+                            }
+                            Err(error) => {
+                                warn!("创建 {label} WebView2 失败：{error:#}");
+                                AppLogger::global()
+                                    .error(format!("创建 {label} WebView2 失败：{error:#}"));
+                                view.webview_error = Some(format!("{error:#}"));
+                                cx.notify();
+                            }
+                        }
+                    });
+                });
+            })
+            .detach();
     }
 
-    pub(crate) fn sync_webview_airspace(&self, cx: &mut Context<Self>) {
-        let modal_open = self.modal.active.is_some();
+    pub(crate) fn sync_webview_airspace(&mut self, cx: &mut Context<Self>) {
+        let modal_blocking = self.modal.is_mounted();
+        let drawer_blocking = self.community.is_drawer_mounted();
+        let drag_blocking = self.drag_overlay.is_mounted();
         let show_ayaka = !self.chrome_hidden
-            && !modal_open
-            && !self.community.drawer_open
+            && !modal_blocking
+            && !drawer_blocking
+            && !drag_blocking
             && self.active_page == AppPage::AyakaMods;
         let show_model = !self.chrome_hidden
-            && !modal_open
+            && !modal_blocking
+            && !drag_blocking
             && self.active_page == AppPage::Workbench
             && self.workbench.should_show_model_webview();
+
+        if self.last_webview_airspace == Some((show_ayaka, show_model)) {
+            return;
+        }
+        self.last_webview_airspace = Some((show_ayaka, show_model));
 
         if let Some(hosted) = &self.ayakamods_webview {
             hosted.sync_visibility(show_ayaka, cx);
@@ -596,14 +978,33 @@ impl ModStudioApp {
     }
 
     fn switch_page(&mut self, page: AppPage, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_page == page {
+            return;
+        }
+        let now = Instant::now();
         self.active_page = page;
+        self.page_enter = OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut);
+        if page == AppPage::Mods {
+            self.header_mod_actions.open((), now, self.reduced_motion);
+            self.mod_lib.trigger_entry_motion(now, self.reduced_motion);
+        } else {
+            self.header_mod_actions.close(now, self.reduced_motion);
+        }
         if page == AppPage::Settings {
             self.settings.cache_sizes = modstudio_core::cache::measure_cache_sizes();
+            self.settings.trigger_entry_motion(now, self.reduced_motion);
         } else if page == AppPage::Workbench {
             self.workbench.assets.snapshots =
                 modstudio_workbench::assets::list_snapshots(&self.config);
+            self.workbench
+                .trigger_entry_motion(now, self.reduced_motion);
         } else if page == AppPage::GameBanana && !self.community.loaded_once {
             self.load_gamebanana_page(1, cx);
+        }
+        if (page == AppPage::AyakaMods && self.ayakamods_webview.is_none())
+            || (page == AppPage::Workbench && self.model_webview.is_none())
+        {
+            self.webview_error = None;
         }
         self.ensure_active_webview(window, cx);
         self.sync_webview_airspace(cx);
@@ -625,11 +1026,10 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let now = Instant::now();
         match event.keystroke.key.as_str() {
             "f9" => {
-                self.chrome_hidden = !self.chrome_hidden;
-                self.sync_webview_airspace(cx);
-                cx.notify();
+                self.set_chrome_hidden(!self.chrome_hidden, cx);
             }
             "f10" => {
                 self.open_current_background_file();
@@ -644,22 +1044,19 @@ impl ModStudioApp {
                 }
                 cx.notify();
             }
-            "escape" if self.modal.active.is_some() => {
-                self.modal.close();
+            "escape" if self.modal.is_open() => {
+                self.close_modal(cx);
+            }
+            "escape" if self.mod_lib.is_detail_open() => {
+                self.mod_lib.close_detail(now, self.reduced_motion);
+                cx.notify();
+            }
+            "escape" if self.community.is_drawer_open() => {
+                self.community.close_drawer(now, self.reduced_motion);
                 self.sync_webview_airspace(cx);
                 cx.notify();
             }
-            "escape" if self.mod_lib.detail_open => {
-                self.mod_lib.detail_open = false;
-                self.mod_lib.detail_more_open = false;
-                cx.notify();
-            }
-            "escape" if self.community.drawer_open => {
-                self.community.drawer_open = false;
-                self.sync_webview_airspace(cx);
-                cx.notify();
-            }
-            "down" if self.modal.active.is_none() => {
+            "down" if !self.modal.is_open() => {
                 if let Some(handle) = &self.bg_handle {
                     handle.next_background();
                 }
@@ -668,27 +1065,114 @@ impl ModStudioApp {
         }
     }
 
-    fn record_fps(&mut self) -> Option<usize> {
-        if !self.config.fps_counter_enabled && !self.fps_force_env {
+    fn fps_counter_active(&self) -> bool {
+        self.config.fps_counter_enabled || self.fps_force_env
+    }
+
+    fn record_fps(&mut self, now: Instant) -> Option<usize> {
+        if !self.fps_counter_active() {
+            self.frame_times.clear();
+            self.fps_display = None;
             return None;
         }
-        let now = Instant::now();
         self.frame_times.push_back(now);
         while let Some(front) = self.frame_times.front() {
-            if now.duration_since(*front) > Duration::from_secs(1) {
+            if now.saturating_duration_since(*front) > Duration::from_secs(1) {
                 self.frame_times.pop_front();
             } else {
                 break;
             }
         }
-        Some(self.frame_times.len())
+        if self.fps_display.is_none()
+            || now.saturating_duration_since(self.fps_last_publish) >= FPS_PUBLISH_INTERVAL
+        {
+            self.fps_last_publish = now;
+            self.fps_display = Some(self.frame_times.len());
+        }
+        self.fps_display
+    }
+
+    /// 推进全部瞬态／交互过渡动画，返回是否需要下一帧 vsync 刷新（全部完成后自动返回 `false` 停止调度）。
+    fn advance_fast_motion(&mut self, now: Instant) -> bool {
+        let reduced = self.reduced_motion;
+        let mut active = false;
+        active |= self.bg_layer.tick_fade(now, reduced);
+        active |= self.shell_enter.advance(now, reduced);
+        active |= self.shell_opacity.advance(now, reduced);
+        active |= self.mask_opacity_anim.advance(now, reduced);
+        active |= self.page_enter.advance(now, reduced);
+        active |= self.header_nav_highlight.advance(now, reduced);
+        active |= self.header_mod_actions.advance(now, reduced);
+        active |= self.progress_presence.advance(now, reduced);
+        active |= self.progress_percent_anim.advance(now, reduced);
+        active |= self.toast_presence.advance(now, reduced);
+        active |= self.toast_icon_enter.advance(now, reduced);
+        active |= self.drag_overlay.advance(now, reduced);
+        active |= self.modal.advance_motion(now, reduced);
+        active |= self.mod_lib.advance_motion(now, reduced);
+        active |= self.community.advance_motion(now, reduced);
+        active |= self.settings.advance_motion(now, reduced);
+        active |= self.workbench.advance_motion(now, reduced);
+        active |= self.log_state.advance_motion(now, reduced);
+
+        // 不定进度条扫光仅在实际显示且非减少动态效果时推进。
+        if !reduced
+            && self.window_visible
+            && !self.chrome_hidden
+            && self
+                .progress_presence
+                .value()
+                .is_some_and(|act| act.percent.is_none())
+        {
+            active = true;
+        }
+        active
+    }
+
+    /// 是否需要低频驱动模组库当前选中角色的 6 秒呼吸边框。
+    fn needs_ambient_character_glow(&self) -> bool {
+        !self.reduced_motion
+            && self.window_visible
+            && self.window_active
+            && !self.chrome_hidden
+            && self.active_page == AppPage::Mods
+            && self.mod_lib.has_selected_character_palette()
+    }
+
+    /// 按需启停角色 6 秒呼吸边框的低频调度器；无可见角色边框、切页、失焦或有高速帧驱动时自动取消。
+    fn sync_ambient_glow_ticker(&mut self, has_fast_motion: bool, cx: &mut Context<Self>) {
+        if has_fast_motion || self.fps_counter_active() || !self.needs_ambient_character_glow() {
+            self.ambient_glow_task = None;
+            return;
+        }
+        if self.ambient_glow_task.is_some() {
+            return;
+        }
+        self.ambient_glow_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(AMBIENT_GLOW_INTERVAL).await;
+                let keep_going = this
+                    .update(cx, |view, cx| {
+                        if !view.needs_ambient_character_glow() {
+                            view.ambient_glow_task = None;
+                            return false;
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        }));
     }
 
     /// 1:1 复刻原版双层无边框顶栏（`app-header`）：
-    /// - 第 1 层 `brand-strip`（35px）：`NTEMM` 斜体字标 ＋ 朱红斜杠 ＋ `异环模组管理器` ＋ 80×20 条形码 ＋ 右侧 6 键矢量图标（每键 46×35，严格仅此 6 键挂 Tooltip）；
-    /// - 第 2 层 `global-toolbar`（64px）：6 个平级带图标主导航 ＋ 两根竖分隔线 ＋ 模组库专属导入/打包按钮 ＋ 带 40 秒城市天际线剪影的 `启动游戏` 按钮。
+    /// - 第 1 层 `brand-strip`（35px）：`NTEMM` 斜体字标 ＋ 朱红斜杠 ＋ `异环模组管理器` ＋ 80×20 条形码 ＋ 右侧 6 键矢量图标；
+    /// - 第 2 层 `global-toolbar`（64px）：6 个平级带图标主导航（含 240ms 朱红高亮滑块）＋ 模组库专属导入／打包按钮（140ms 收展淡入淡出）＋ 零重绘城市天际线 `启动游戏` 按钮。
     fn render_app_header(
-        &self,
+        &mut self,
         window: &Window,
         has_fps: bool,
         cx: &mut Context<Self>,
@@ -697,6 +1181,22 @@ impl ModStudioApp {
         let active_page = self.active_page;
         let busy = self.busy_activity.is_some();
         let has_game_path = !self.config.game_directory.trim().is_empty();
+        let now = self.frame_now;
+        let reduced = self.reduced_motion;
+
+        // 将测得的顶栏导航按钮几何同步到 240ms 滑块状态机。
+        let active_rect = self
+            .header_nav_bounds
+            .borrow()
+            .relative_rect(active_page.nav_key());
+        self.header_nav_highlight.sync_target(
+            Some(active_page.nav_key()),
+            active_rect,
+            now,
+            reduced,
+        );
+        let nav_highlight_rect = self.header_nav_highlight.sample(now, reduced);
+        let has_highlight_slider = nav_highlight_rect.is_some();
 
         // 顶层 35px 品牌条（全屏隐藏；右侧预留 276px 供顶层悬浮 6 键窗口控制栏占位）
         let brand_strip = (!is_fullscreen).then(|| {
@@ -740,12 +1240,15 @@ impl ModStudioApp {
                 .child(div().w(px(276.0)).h(px(35.0)).flex_shrink_0())
         });
 
+        let nav_bounds = Rc::clone(&self.header_nav_bounds);
         let nav_mods = render_toolbar_nav_svg(
             "nav-mods",
             "icons/package.svg",
             "模组库",
             AppPage::Mods,
             active_page,
+            has_highlight_slider,
+            Rc::clone(&nav_bounds),
             cx,
         );
         let nav_wb = render_toolbar_nav_svg(
@@ -754,6 +1257,8 @@ impl ModStudioApp {
             "工作台",
             AppPage::Workbench,
             active_page,
+            has_highlight_slider,
+            Rc::clone(&nav_bounds),
             cx,
         );
         let nav_gb = render_toolbar_nav_img(
@@ -762,6 +1267,8 @@ impl ModStudioApp {
             "GameBanana",
             AppPage::GameBanana,
             active_page,
+            has_highlight_slider,
+            Rc::clone(&nav_bounds),
             cx,
         );
         let nav_ayaka = render_toolbar_nav_img(
@@ -770,6 +1277,8 @@ impl ModStudioApp {
             "AyakaMods",
             AppPage::AyakaMods,
             active_page,
+            has_highlight_slider,
+            Rc::clone(&nav_bounds),
             cx,
         );
         let nav_logs = render_toolbar_nav_svg(
@@ -778,6 +1287,8 @@ impl ModStudioApp {
             "运行日志",
             AppPage::Logs,
             active_page,
+            has_highlight_slider,
+            Rc::clone(&nav_bounds),
             cx,
         );
         let nav_set = render_toolbar_nav_svg(
@@ -786,11 +1297,23 @@ impl ModStudioApp {
             "设置",
             AppPage::Settings,
             active_page,
+            has_highlight_slider,
+            Rc::clone(&nav_bounds),
             cx,
         );
 
-        let mod_actions_group = (active_page == AppPage::Mods).then(|| {
+        let mod_actions_group = self.header_mod_actions.sample(now, reduced).map(|frame| {
+            let alpha = clamp_opacity(frame.progress);
+            let interactive = !frame.exiting;
+            let shift_x = if reduced {
+                0.0
+            } else {
+                (1.0 - frame.progress) * 6.0
+            };
             div()
+                .relative()
+                .left(px(shift_x))
+                .opacity(alpha)
                 .flex()
                 .items_center()
                 .gap(px(10.0))
@@ -803,17 +1326,20 @@ impl ModStudioApp {
                         .bg(theme::vermilion())
                         .border_1()
                         .border_color(theme::border_control())
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme::vermilion_hover()))
+                        .when(interactive, |b| {
+                            b.cursor_pointer()
+                                .hover(|s| s.bg(theme::vermilion_hover()))
+                                .active(|s| s.opacity(0.9))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.pick_and_enqueue_archives(window, cx);
+                                }))
+                        })
                         .flex()
                         .items_center()
                         .gap(px(8.0))
                         .text_size(px(14.0))
                         .font_semibold()
                         .text_color(theme::cream())
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.pick_and_enqueue_archives(window, cx);
-                        }))
                         .child(svg_icon("icons/import.svg", 16.0, theme::cream()))
                         .child("导入"),
                 )
@@ -826,24 +1352,28 @@ impl ModStudioApp {
                         .bg(theme::cream())
                         .border_1()
                         .border_color(theme::border_control())
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme::sand_pill()))
+                        .when(interactive, |b| {
+                            b.cursor_pointer()
+                                .hover(|s| s.bg(theme::sand_pill()))
+                                .active(|s| s.opacity(0.9))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.pick_and_open_package_import(window, cx);
+                                }))
+                        })
                         .flex()
                         .items_center()
                         .gap(px(8.0))
                         .text_size(px(14.0))
                         .font_semibold()
                         .text_color(theme::ink())
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.pick_and_open_package_import(window, cx);
-                        }))
                         .child(svg_icon("icons/package.svg", 16.0, theme::ink()))
                         .child("打包"),
                 )
                 .child(toolbar_divider())
         });
 
-        let city_phase = self.launch_city_phase();
+        let animate_city =
+            self.window_visible && self.window_active && !self.chrome_hidden && !reduced;
         let launch_disabled = busy || !has_game_path;
         let launch_btn = div()
             .id("hdr-launch-game")
@@ -859,6 +1389,7 @@ impl ModStudioApp {
             .when(!launch_disabled, |b| {
                 b.cursor_pointer()
                     .hover(|s| s.bg(theme::sand_pill()))
+                    .active(|s| s.opacity(0.92))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.launch_game(window, cx);
                     }))
@@ -867,7 +1398,7 @@ impl ModStudioApp {
             .items_center()
             .justify_center()
             .gap(px(9.0))
-            .child(launch_city_canvas(city_phase))
+            .child(launch_city_svg(animate_city))
             .child(
                 div()
                     .relative()
@@ -883,6 +1414,7 @@ impl ModStudioApp {
             );
 
         // 第 2 层 64px 主工具栏
+        let container_collector = Rc::clone(&self.header_nav_bounds);
         let global_toolbar = div()
             .h(px(64.0))
             .w_full()
@@ -895,9 +1427,32 @@ impl ModStudioApp {
             .gap(px(12.0))
             .child(
                 div()
+                    .relative()
                     .flex()
                     .items_center()
                     .gap(px(6.0))
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds: Bounds<Pixels>, _, _, _| {
+                                container_collector.borrow_mut().container = Some(bounds);
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .when_some(nav_highlight_rect, |nav, (x, y, w, h)| {
+                        nav.child(
+                            div()
+                                .absolute()
+                                .left(px(x))
+                                .top(px(y))
+                                .w(px(w))
+                                .h(px(h))
+                                .rounded(px(6.0))
+                                .bg(theme::vermilion()),
+                        )
+                    })
                     .child(nav_mods)
                     .child(nav_wb)
                     .child(toolbar_divider())
@@ -936,6 +1491,10 @@ impl Focusable for ModStudioApp {
 
 impl Render for ModStudioApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = Instant::now();
+        self.frame_now = now;
+        self.reduced_motion = cx.reduce_motion();
+
         if let Some(dl) = self.pending_ayaka_download.take() {
             let stem = std::path::Path::new(&dl.suggested_file_name)
                 .file_stem()
@@ -943,7 +1502,7 @@ impl Render for ModStudioApp {
                 .unwrap_or_else(|| dl.suggested_file_name.clone());
             let clean_name = modstudio_mods::repository::sanitize_directory_name(&stem);
             let auto_install = self.config.gamebanana_install_after_download;
-            self.modal.open_with_text(
+            self.open_modal_with_text(
                 ActiveModal::CommunityDownload {
                     source: modstudio_community::DownloadSource::AyakaMods,
                     file_name: dl.suggested_file_name,
@@ -956,23 +1515,38 @@ impl Render for ModStudioApp {
                 cx,
             );
         }
-        if let Some((name, bytes)) = self.workbench.assets.pending_glb.take() {
-            self.ensure_active_webview(window, cx);
+        if self.workbench.assets.pending_glb.is_some() {
             if let Some(hosted) = &self.model_webview {
-                hosted.load_glb_bytes(&name, bytes, cx);
+                if let Some((name, bytes)) = self.workbench.assets.pending_glb.take() {
+                    hosted.load_glb_bytes(&name, bytes, cx);
+                }
+            } else {
+                self.ensure_active_webview(window, cx);
             }
         }
         self.sync_window_metrics(window, cx);
+        self.sync_mask_opacity_target(now);
+
+        // 推进本帧全部短期／交互过渡动画，并在动画完成时释放退场快照。
+        let mut need_fast_frame = self.advance_fast_motion(now);
         self.sync_webview_airspace(cx);
 
-        let fps = self.record_fps();
+        let fps = self.record_fps(now);
+
         let vp = window.viewport_size();
         let vw = f32::from(vp.width);
         let vh = f32::from(vp.height);
-        let bg_element = self.bg_layer.render(vw, vh);
-        let mask_opacity = (self.config.background_mask_opacity as f32 / 100.0).clamp(0.0, 1.0);
+        let bg_element = self.bg_layer.render(vw, vh, now, self.reduced_motion);
+        let mask_opacity = self.mask_opacity_anim.value(now, self.reduced_motion);
+        let shell_enter_alpha = self
+            .shell_enter
+            .sample(now, Duration::ZERO, self.reduced_motion)
+            .0;
+        let shell_vis_alpha = self.shell_opacity.value(now, self.reduced_motion);
+        let shell_opacity = clamp_opacity(shell_enter_alpha * shell_vis_alpha);
+        let show_shell = !self.chrome_hidden || shell_vis_alpha > 0.01;
 
-        let app_header = self.render_app_header(window, fps.is_some(), cx);
+        let app_header = show_shell.then(|| self.render_app_header(window, fps.is_some(), cx));
         let mod_detail_drawer = if !self.chrome_hidden && self.active_page == AppPage::Mods {
             render_mod_detail_overlay(self, cx)
         } else {
@@ -1003,9 +1577,7 @@ impl Render for ModStudioApp {
                     },
                     false,
                     cx.listener(|this, _, _, cx| {
-                        this.chrome_hidden = !this.chrome_hidden;
-                        this.sync_webview_airspace(cx);
-                        cx.notify();
+                        this.set_chrome_hidden(!this.chrome_hidden, cx);
                     }),
                 ))
                 .child(window_control_btn(
@@ -1033,6 +1605,7 @@ impl Render for ModStudioApp {
                     false,
                     cx.listener(|this, _, window, _| {
                         this.bg_suspended = true;
+                        this.ambient_glow_task = None;
                         if let Some(handle) = &this.bg_handle {
                             handle.set_suspended(true);
                         }
@@ -1066,43 +1639,129 @@ impl Render for ModStudioApp {
         let active_modal = render_active_modal(self, cx);
 
         let sweep = self.progress_sweep_phase();
-        let progress_overlay = self
-            .busy_activity
-            .clone()
-            .map(|act| operation_progress_bar(act.message, act.percent, sweep));
+        let smooth_pct = self
+            .progress_presence
+            .value()
+            .and_then(|act| act.percent)
+            .map(|_| self.progress_percent_anim.value(now, self.reduced_motion));
+        let progress_overlay =
+            self.progress_presence
+                .sample(now, self.reduced_motion)
+                .map(|frame| {
+                    operation_progress_bar(
+                        frame.value.message.clone(),
+                        frame.value.percent,
+                        smooth_pct,
+                        sweep,
+                        frame.progress,
+                        self.reduced_motion,
+                    )
+                });
 
-        let toast_overlay = self.action_banner.clone().map(|banner| {
-            let (icon_path, accent) = if banner.success {
-                ("icons/circle-check.svg", theme::vermilion())
-            } else {
-                ("icons/circle-x.svg", theme::vermilion())
-            };
-            div()
-                .id("toast-dismiss")
-                .absolute()
-                .right(px(20.0))
-                .bottom(px(20.0))
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.action_banner = None;
-                    cx.notify();
-                }))
-                .child(toast_card_view(
-                    banner.success,
-                    banner.message,
-                    icon_path,
-                    accent,
-                ))
-        });
+        let toast_icon_progress = self
+            .toast_icon_enter
+            .sample(now, Duration::ZERO, self.reduced_motion)
+            .0;
+        let toast_overlay = self
+            .toast_presence
+            .sample(now, self.reduced_motion)
+            .map(|frame| {
+                let banner = frame.value;
+                let (icon_path, accent) = if banner.success {
+                    ("icons/circle-check.svg", theme::vermilion())
+                } else {
+                    ("icons/circle-x.svg", theme::vermilion())
+                };
+                div()
+                    .id("toast-dismiss")
+                    .absolute()
+                    .right(px(20.0))
+                    .bottom(px(20.0))
+                    .when(!frame.exiting, |el| {
+                        el.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
+                            this.dismiss_toast(cx);
+                        }))
+                    })
+                    .child(toast_card_view(
+                        banner.success,
+                        banner.message.clone(),
+                        icon_path,
+                        accent,
+                        frame.progress,
+                        toast_icon_progress,
+                        self.reduced_motion,
+                    ))
+            });
 
-        let content_area = match self.active_page {
+        let drag_overlay = self
+            .drag_overlay
+            .sample(now, self.reduced_motion)
+            .map(|frame| {
+                let backdrop_alpha = clamp_opacity(frame.progress);
+                let card_offset = if self.reduced_motion {
+                    0.0
+                } else {
+                    (1.0 - frame.progress) * 10.0
+                };
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(theme::rgb_with_alpha(0x11100e, 0.72 * backdrop_alpha))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .relative()
+                            .top(px(card_offset))
+                            .opacity(backdrop_alpha)
+                            .px(px(40.0))
+                            .py(px(30.0))
+                            .rounded(px(12.0))
+                            .bg(theme::dark_panel())
+                            .border_2()
+                            .border_color(theme::vermilion())
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(svg_icon("icons/package.svg", 42.0, theme::vermilion()))
+                            .child(
+                                div()
+                                    .text_size(px(20.0))
+                                    .font_extrabold()
+                                    .text_color(theme::paper())
+                                    .child("松开以导入模组"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .text_color(theme::ink_muted())
+                                    .child("支持 ZIP、RAR、7Z 压缩包或模组文件夹"),
+                            ),
+                    )
+            });
+
+        let content_area = show_shell.then(|| match self.active_page {
             AppPage::Mods => render_mod_library_view(self, cx).into_any_element(),
             AppPage::Workbench => render_workbench_page(self, cx).into_any_element(),
             AppPage::GameBanana => render_gamebanana_page(self, cx).into_any_element(),
             AppPage::AyakaMods => render_ayakamods_page(self, cx).into_any_element(),
             AppPage::Logs => render_logs_view(self, cx).into_any_element(),
             AppPage::Settings => render_settings_view(self, cx).into_any_element(),
-        };
+        });
+
+        // 汇总本帧视图构建期间新启动的过渡（例如顶栏／侧栏滑块、同分类筛选 FLIP 补间）。
+        need_fast_frame |= self
+            .header_nav_highlight
+            .is_active(now, self.reduced_motion);
+        need_fast_frame |= self.mod_lib.has_pending_motion(now, self.reduced_motion);
+        need_fast_frame |= self.settings.has_pending_motion(now, self.reduced_motion);
+        need_fast_frame |= self.workbench.has_pending_motion(now, self.reduced_motion);
+        self.sync_ambient_glow_ticker(need_fast_frame, cx);
+        if self.window_visible && (need_fast_frame || self.fps_counter_active()) {
+            window.request_animation_frame();
+        }
 
         div()
             .relative()
@@ -1111,7 +1770,28 @@ impl Render for ModStudioApp {
             .text_color(theme::ink())
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))
+            .on_drag_move(
+                cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
+                    if this.busy_activity.is_none() && !this.drag_overlay.is_open() {
+                        this.drag_overlay
+                            .open((), Instant::now(), this.reduced_motion);
+                        this.sync_webview_airspace(cx);
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_file_drop_exit(cx.listener(|this, _, _, cx| {
+                if this.drag_overlay.is_open() {
+                    this.drag_overlay.close(Instant::now(), this.reduced_motion);
+                    this.sync_webview_airspace(cx);
+                    cx.notify();
+                }
+            }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                if this.drag_overlay.is_open() {
+                    this.drag_overlay.close(Instant::now(), this.reduced_motion);
+                    this.sync_webview_airspace(cx);
+                }
                 this.enqueue_imports(paths.paths().to_vec(), window, cx);
             }))
             // 底层：策略 A 双槽 900ms 交叉淡化背景图与可选 F12 调试线框。
@@ -1127,16 +1807,14 @@ impl Render for ModStudioApp {
                             MouseButton::Left,
                             cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
                                 if event.click_count >= 2 {
-                                    this.chrome_hidden = false;
-                                    this.sync_webview_airspace(cx);
-                                    cx.notify();
+                                    this.set_chrome_hidden(false, cx);
                                 }
                             }),
                         ),
                 )
             })
-            // 原版墨黑半透明背景遮罩（与页面 --surface-paper 叠加呈现标志性暖灰纸质感）。
-            .when(!self.chrome_hidden, |root| {
+            // 原版墨黑半透明背景遮罩（360ms 平滑过渡不透明度）。
+            .when(mask_opacity > 0.002, |root| {
                 root.child(
                     div()
                         .absolute()
@@ -1144,22 +1822,23 @@ impl Render for ModStudioApp {
                         .bg(theme::background_mask(mask_opacity)),
                 )
             })
-            // 顶层无边框应用框架与业务内容。
-            .when(!self.chrome_hidden, |root| {
+            // 顶层无边框应用框架与业务内容（支持启动淡入与 F9 240ms 平滑显隐）。
+            .when(show_shell, |root| {
                 root.child(
                     div()
                         .relative()
+                        .opacity(shell_opacity)
                         .flex()
                         .flex_col()
                         .size_full()
-                        .child(app_header)
+                        .when_some(app_header, |shell, hdr| shell.child(hdr))
                         .child(
                             div()
                                 .relative()
                                 .flex_1()
                                 .min_h_0()
                                 .w_full()
-                                .child(content_area)
+                                .when_some(content_area, |body, area| body.child(area))
                                 .when_some(progress_overlay, |body, bar| {
                                     body.child(
                                         div().absolute().top_0().left_0().right_0().child(bar),
@@ -1193,6 +1872,7 @@ impl Render for ModStudioApp {
                 root.child(controls)
             })
             .when_some(toast_overlay, |root, toast| root.child(toast))
+            .when_some(drag_overlay, |root, overlay| root.child(overlay))
             .when_some(active_modal, |root, modal_el| root.child(modal_el))
     }
 }
@@ -1207,22 +1887,26 @@ fn toolbar_divider() -> impl IntoElement + use<> {
 }
 
 /// 主工具栏带 Lucide SVG 图标的导航按钮（不挂悬浮提示）。
+#[allow(clippy::too_many_arguments)]
 fn render_toolbar_nav_svg(
     id: &'static str,
     icon_path: &'static str,
     label: &'static str,
     target: AppPage,
     active: AppPage,
+    has_highlight_slider: bool,
+    bounds_collector: Rc<RefCell<NavBoundsCollector>>,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
     let is_active = target == active;
     div()
         .id(id)
+        .relative()
         .h(px(40.0))
         .px(px(17.0))
         .rounded(px(6.0))
         .cursor_pointer()
-        .bg(if is_active {
+        .bg(if is_active && !has_highlight_slider {
             theme::vermilion()
         } else {
             gpui::transparent_black()
@@ -1234,6 +1918,7 @@ fn render_toolbar_nav_svg(
                 style.bg(theme::nav_hover())
             }
         })
+        .active(|s| s.opacity(0.9))
         .flex()
         .items_center()
         .justify_center()
@@ -1244,27 +1929,41 @@ fn render_toolbar_nav_svg(
         .on_click(cx.listener(move |this, _, window, cx| {
             this.switch_page(target, window, cx);
         }))
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds: Bounds<Pixels>, _, _, _| {
+                    bounds_collector.borrow_mut().items.insert(id, bounds);
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
         .child(svg_icon(icon_path, 19.0, theme::paper()))
         .child(label)
 }
 
 /// 主工具栏带社区彩色 PNG 图标的导航按钮（GameBanana / AyakaMods，不挂悬浮提示）。
+#[allow(clippy::too_many_arguments)]
 fn render_toolbar_nav_img(
     id: &'static str,
     image: Option<std::sync::Arc<gpui::RenderImage>>,
     label: &'static str,
     target: AppPage,
     active: AppPage,
+    has_highlight_slider: bool,
+    bounds_collector: Rc<RefCell<NavBoundsCollector>>,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
     let is_active = target == active;
     div()
         .id(id)
+        .relative()
         .h(px(40.0))
         .px(px(17.0))
         .rounded(px(6.0))
         .cursor_pointer()
-        .bg(if is_active {
+        .bg(if is_active && !has_highlight_slider {
             theme::vermilion()
         } else {
             gpui::transparent_black()
@@ -1276,6 +1975,7 @@ fn render_toolbar_nav_img(
                 style.bg(theme::nav_hover())
             }
         })
+        .active(|s| s.opacity(0.9))
         .flex()
         .items_center()
         .justify_center()
@@ -1286,6 +1986,16 @@ fn render_toolbar_nav_img(
         .on_click(cx.listener(move |this, _, window, cx| {
             this.switch_page(target, window, cx);
         }))
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds: Bounds<Pixels>, _, _, _| {
+                    bounds_collector.borrow_mut().items.insert(id, bounds);
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
         .when_some(image, |btn, ico| {
             btn.child(img(ico).w(px(19.0)).h(px(19.0)))
         })
@@ -1316,6 +2026,7 @@ fn window_control_btn(
                 style.bg(theme::window_control_hover())
             }
         })
+        .active(|s| s.opacity(0.85))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .on_click(on_click)
         .child(svg_icon(svg_path, 14.0, theme::paper()))
@@ -1335,6 +2046,7 @@ pub fn run_app(runtime: tokio::runtime::Handle) {
         .with_assets(ModStudioAssets)
         .run(move |cx| {
             gpui::init(cx);
+            gpui::base::apply_system_reduce_motion(cx);
             theme::apply_ntemm_theme(cx);
 
             let bounds = if saved_state.maximized {

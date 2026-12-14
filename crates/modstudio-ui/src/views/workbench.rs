@@ -1,9 +1,14 @@
-//! 工作台总控视图（严格对齐原版 `Workbench.tsx`：左侧墨黑 3 项侧栏 ＋ 右侧 28px 通栏标题与工具栏）。
+//! 工作台总控视图（严格对齐原版 `Workbench.tsx`：左侧墨黑 3 项侧栏＋240ms 高亮滑块＋右侧 28px 通栏标题与 360ms 内容入场）。
+
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::{Context, IntoElement, ParentElement as _, Styled as _, Window, div, px};
 
-use crate::views::sidebar::{SidebarEntry, SidebarIcon, render_sidebar};
+use crate::motion::{
+    MOTION_SLOW, MotionCurve, OneShotTransition, clamp_opacity, content_in_offset_y,
+};
+use crate::views::sidebar::{SidebarEntry, SidebarIcon, SidebarMotionState, render_sidebar};
 use crate::views::workbench_assets::{
     AssetBrowserState, render_assets_toolbar, render_assets_view,
 };
@@ -37,6 +42,8 @@ pub struct WorkbenchState {
     pub assets: AssetBrowserState,
     pub projects: ProjectsViewState,
     pub spine: SpineEditorState,
+    sidebar_motion: SidebarMotionState,
+    content_enter: OneShotTransition,
 }
 
 impl WorkbenchState {
@@ -46,7 +53,31 @@ impl WorkbenchState {
             assets: AssetBrowserState::new(window, cx),
             projects: ProjectsViewState::default(),
             spine: SpineEditorState::new(window, cx),
+            sidebar_motion: SidebarMotionState::new(),
+            content_enter: OneShotTransition::start(
+                Instant::now(),
+                MOTION_SLOW,
+                MotionCurve::MotionOut,
+            ),
         }
+    }
+
+    pub fn trigger_entry_motion(&mut self, now: Instant, reduced_motion: bool) {
+        self.content_enter = if reduced_motion {
+            OneShotTransition::settled()
+        } else {
+            OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut)
+        };
+    }
+
+    pub fn has_pending_motion(&self, now: Instant, reduced_motion: bool) -> bool {
+        self.sidebar_motion.is_active(now, reduced_motion)
+    }
+
+    pub fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
+        let a = self.sidebar_motion.advance(now, reduced_motion);
+        let b = self.content_enter.advance(now, reduced_motion);
+        a || b
     }
 
     /// 供主壳判断当前是否应显示底层离线 3D `model-viewer` WebView2。
@@ -60,6 +91,20 @@ pub fn render_workbench_page(
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
     let active = app.workbench.tab;
+    let now = app.frame_now;
+    let reduced = app.reduced_motion;
+    let sidebar_enter = app.page_enter_progress();
+    let content_p = app
+        .workbench
+        .content_enter
+        .sample(now, Duration::ZERO, reduced)
+        .0;
+    let content_alpha = clamp_opacity(content_p);
+    let content_offset_y = if reduced {
+        0.0
+    } else {
+        content_in_offset_y(content_p)
+    };
 
     // 顺序与图标 1:1 复刻原版 workbench.tsx：原生资源 → Spine 编辑器 → 模组项目
     let defs = [
@@ -85,20 +130,27 @@ pub fn render_workbench_page(
 
     let sidebar_items: Vec<SidebarEntry> = defs
         .into_iter()
-        .map(|(id, label, icon_path, target)| SidebarEntry {
-            id: id.into(),
-            label: label.into(),
-            icon: SidebarIcon::Svg(icon_path),
-            count: None,
-            active: active == target,
-            palette: None,
-            wave: None,
-            on_click: Box::new(cx.listener(move |this, _, window, cx| {
-                this.workbench.tab = target;
-                this.ensure_active_webview(window, cx);
-                this.sync_webview_airspace(cx);
-                cx.notify();
-            })),
+        .map(|(id, label, icon_path, target)| {
+            let on_select = cx.listener(move |this, _: &(), window, cx| {
+                if this.workbench.tab != target {
+                    this.workbench.tab = target;
+                    this.workbench
+                        .trigger_entry_motion(Instant::now(), this.reduced_motion);
+                    this.ensure_active_webview(window, cx);
+                    this.sync_webview_airspace(cx);
+                    cx.notify();
+                }
+            });
+            SidebarEntry {
+                id: id.into(),
+                label: label.into(),
+                icon: SidebarIcon::Svg(icon_path),
+                count: None,
+                active: active == target,
+                palette: None,
+                wave: None,
+                on_click: Box::new(move |_, _, window, cx| on_select(&(), window, cx)),
+            }
         })
         .collect();
 
@@ -108,6 +160,10 @@ pub fn render_workbench_page(
         Vec::new(),
         None,
         0.0,
+        sidebar_enter,
+        reduced,
+        now,
+        &mut app.workbench.sidebar_motion,
     );
 
     let heading_toolbar = match active {
@@ -132,6 +188,9 @@ pub fn render_workbench_page(
             .bg(theme::surface_paper())
             .child(
                 div()
+                    .relative()
+                    .top(px(content_offset_y))
+                    .opacity(content_alpha)
                     .flex_shrink_0()
                     .px(px(28.0))
                     .pt(px(25.0))
@@ -162,6 +221,9 @@ pub fn render_workbench_page(
             )
             .child(
                 div()
+                    .relative()
+                    .top(px(content_offset_y))
+                    .opacity(content_alpha)
                     .flex_1()
                     .min_h_0()
                     .size_full()

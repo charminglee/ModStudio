@@ -1,14 +1,22 @@
 //! 模组库主视图（1:1 复刻原版：墨黑角色侧栏＋4 色发光呼吸框＋大标题朱红条＋斜切黑底分组＋棕色圆角卡＋440px 暗墨滑出详情抽屉＋底部暗墨批量浮条）。
+//!
+//! 集成全套原版动效与高性能派生缓存：
+//! - 缓存分类归一化、排序、计数、筛选与分组结果，避免动画帧重复 O(N) 计算；
+//! - 主标题／侧栏 360ms 入场、列表前 6 组与前 6 行 300ms 错峰入场、同分类筛选／排序 260ms FLIP 位移补间；
+//! - 详情抽屉 180ms 滑入／150ms 滑出退场与可中断反向过渡、更多操作菜单 200ms／120ms 弹出退场；
+//! - 文件树 `MotionReveal` 240ms 高度展开收起＋箭头 90° 平滑旋转、底部批量操作栏 300ms 回弹入场／160ms 退场。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::f32::consts::FRAC_PI_2;
 use std::time::{Duration, Instant};
 
+use gpui_kit::base::motion::MotionReveal;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb,
+    StatefulInteractiveElement as _, Styled as _, Transformation, Window, div, px, radians, rgb,
 };
 use modstudio_core::cache::format_bytes;
 use modstudio_core::config::{AppConfigData, set_category_order, set_last_category};
@@ -20,14 +28,21 @@ use modstudio_mods::logic::{
 use modstudio_mods::scanner::scan_mod_library;
 use modstudio_mods::{BatchModAction, ModFileEntry, ModInfo};
 
-use crate::assets::svg_icon;
+use crate::assets::{svg_icon, svg_icon_transformed};
 use crate::graphics::{CharacterWave, trapezoid_group_heading};
+use crate::motion::{
+    MAX_STAGGER_DELAY, MOTION_BATCH_BAR_IN, MOTION_CHARACTER_WAVE, MOTION_DRAWER_IN,
+    MOTION_DRAWER_OUT, MOTION_EXIT, MOTION_NORMAL, MOTION_POPOVER_IN, MOTION_POPOVER_OUT,
+    MOTION_SLOW, MOTION_STAGGER_ITEM, ModListFlipTracker, MotionCurve, OneShotTransition,
+    PresenceTransition, ScalarTransition, clamp_opacity, content_in_offset_y, stagger_delay,
+};
 use crate::views::modals::ActiveModal;
-use crate::views::sidebar::{SidebarEntry, SidebarIcon, render_sidebar};
+use crate::views::sidebar::{SidebarEntry, SidebarIcon, SidebarMotionState, render_sidebar};
 use crate::{ModStudioApp, theme};
 
-const WAVE_DURATION: Duration = Duration::from_millis(620);
-const DRAWER_ENTER_DURATION: Duration = Duration::from_millis(180);
+const ESTIMATED_GROUP_HEADING_H: f32 = 39.0;
+const ESTIMATED_GROUP_GAP: f32 = 10.0;
+const ESTIMATED_ROW_H: f32 = 67.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusFilter {
@@ -45,20 +60,65 @@ pub struct ActiveWave {
     pub started_at: Instant,
 }
 
+#[derive(Debug, Clone)]
+struct CachedModRow {
+    name: String,
+    display_name: String,
+    installed: bool,
+    invalid: bool,
+    meta_line: String,
+    bundle_badge: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct CachedModGroup {
+    label: String,
+    rows: Vec<CachedModRow>,
+}
+
+#[derive(Debug, Default)]
+struct ModLibraryDerivedCache {
+    valid: bool,
+    data_epoch: u64,
+    categories_raw: Vec<String>,
+    category_order_raw: Vec<String>,
+    selected_category: String,
+    status_filter: Option<StatusFilter>,
+    search_lower: String,
+    normalized_categories: Vec<String>,
+    ordered_categories: Vec<String>,
+    category_counts: HashMap<String, usize>,
+    count_all: usize,
+    count_installed: usize,
+    count_not_installed: usize,
+    count_invalid: usize,
+    visible_names: Vec<String>,
+    grouped: Vec<CachedModGroup>,
+}
+
 pub struct ModLibraryState {
     pub selected_category: String,
     pub status_filter: StatusFilter,
     pub search_input: Entity<InputState>,
     pub selected_mod_name: Option<String>,
-    pub detail_open: bool,
-    pub detail_opened_at: Option<Instant>,
-    pub detail_more_open: bool,
     pub expanded_dirs: HashSet<String>,
     pub batch_mode: bool,
     pub selected_batch: HashSet<String>,
     pub mods: Vec<ModInfo>,
     pub backups_unavailable: bool,
     pub active_wave: Option<ActiveWave>,
+    data_epoch: u64,
+    cache: ModLibraryDerivedCache,
+    sidebar_motion: SidebarMotionState,
+    header_enter: OneShotTransition,
+    list_enter: OneShotTransition,
+    empty_enter: OneShotTransition,
+    flip_tracker: ModListFlipTracker,
+    batch_bar_presence: PresenceTransition<Vec<String>>,
+    detail_presence: PresenceTransition<ModInfo>,
+    detail_content_enter: OneShotTransition,
+    detail_more_presence: PresenceTransition<()>,
+    dir_reveal: HashMap<String, ScalarTransition>,
 }
 
 impl ModLibraryState {
@@ -67,6 +127,7 @@ impl ModLibraryState {
         window: &mut Window,
         cx: &mut Context<ModStudioApp>,
     ) -> Self {
+        let now = Instant::now();
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("搜索当前分类的模组"));
         let selected_category = if config.restore_last_category && !config.last_category.is_empty()
@@ -81,15 +142,44 @@ impl ModLibraryState {
             status_filter: StatusFilter::All,
             search_input,
             selected_mod_name: None,
-            detail_open: false,
-            detail_opened_at: None,
-            detail_more_open: false,
             expanded_dirs: HashSet::new(),
             batch_mode: false,
             selected_batch: HashSet::new(),
             mods: Vec::new(),
             backups_unavailable: false,
             active_wave: None,
+            data_epoch: 0,
+            cache: ModLibraryDerivedCache::default(),
+            sidebar_motion: SidebarMotionState::new(),
+            header_enter: OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut),
+            list_enter: OneShotTransition::start_staggered(
+                now,
+                MOTION_STAGGER_ITEM,
+                MotionCurve::MotionOut,
+                MAX_STAGGER_DELAY,
+            ),
+            empty_enter: OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut),
+            flip_tracker: ModListFlipTracker::default(),
+            batch_bar_presence: PresenceTransition::new(
+                MOTION_BATCH_BAR_IN,
+                MotionCurve::MotionSettle,
+                MOTION_EXIT,
+                MotionCurve::EaseIn,
+            ),
+            detail_presence: PresenceTransition::new(
+                MOTION_DRAWER_IN,
+                MotionCurve::DrawerIn,
+                MOTION_DRAWER_OUT,
+                MotionCurve::DrawerOut,
+            ),
+            detail_content_enter: OneShotTransition::settled(),
+            detail_more_presence: PresenceTransition::new(
+                MOTION_POPOVER_IN,
+                MotionCurve::MotionOut,
+                MOTION_POPOVER_OUT,
+                MotionCurve::EaseIn,
+            ),
+            dir_reveal: HashMap::new(),
         };
         state.rescan(config);
         state
@@ -98,6 +188,8 @@ impl ModLibraryState {
     pub fn rescan(&mut self, config: &AppConfigData) {
         let backups = std::path::Path::new(&config.backups_directory);
         let mods_dir = std::path::Path::new(&config.mods_directory);
+        self.data_epoch = self.data_epoch.wrapping_add(1);
+        self.cache.valid = false;
         match scan_mod_library(backups, mods_dir) {
             Some(list) => {
                 let count = list.len();
@@ -106,11 +198,22 @@ impl ModLibraryState {
                 let existing: HashSet<&str> = self.mods.iter().map(|m| m.name.as_str()).collect();
                 self.selected_batch
                     .retain(|name| existing.contains(name.as_str()));
-                if let Some(selected) = &self.selected_mod_name
-                    && !existing.contains(selected.as_str())
-                {
-                    self.selected_mod_name = None;
-                    self.detail_open = false;
+                if self.selected_batch.is_empty() {
+                    self.batch_mode = false;
+                    if self.batch_bar_presence.is_open() {
+                        self.batch_bar_presence.close(Instant::now(), false);
+                    }
+                }
+                if let Some(selected) = &self.selected_mod_name {
+                    if let Some(updated) = self.mods.iter().find(|m| m.name == *selected).cloned() {
+                        if let Some(slot) = self.detail_presence.active_mut() {
+                            *slot = updated;
+                        }
+                    } else {
+                        self.selected_mod_name = None;
+                        self.detail_presence.close(Instant::now(), false);
+                        self.detail_more_presence.close(Instant::now(), false);
+                    }
                 }
                 AppLogger::global().info(format!(
                     "模组库扫描完成：共 {} 个模组（目录：{}）",
@@ -120,9 +223,12 @@ impl ModLibraryState {
             None => {
                 self.mods.clear();
                 self.selected_batch.clear();
+                self.batch_mode = false;
+                self.batch_bar_presence.close(Instant::now(), false);
                 self.backups_unavailable = true;
                 self.selected_mod_name = None;
-                self.detail_open = false;
+                self.detail_presence.close(Instant::now(), false);
+                self.detail_more_presence.close(Instant::now(), false);
                 AppLogger::global().warning(format!(
                     "无法读取模组备份目录：{}",
                     config.backups_directory
@@ -131,24 +237,272 @@ impl ModLibraryState {
         }
     }
 
-    /// 供主壳查询当前角色波纹或抽屉滑入是否仍在动画中。
-    pub fn has_running_motion(&mut self) -> bool {
+    /// 触发页面／分类切入时的标题与列表错峰入场动画。
+    pub fn trigger_entry_motion(&mut self, now: Instant, reduced_motion: bool) {
+        if reduced_motion {
+            self.header_enter = OneShotTransition::settled();
+            self.list_enter = OneShotTransition::settled();
+            self.empty_enter = OneShotTransition::settled();
+            return;
+        }
+        self.header_enter = OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut);
+        self.list_enter = OneShotTransition::start_staggered(
+            now,
+            MOTION_STAGGER_ITEM,
+            MotionCurve::MotionOut,
+            MAX_STAGGER_DELAY,
+        );
+        self.empty_enter = OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut);
+    }
+
+    pub fn mark_filter_changed(&mut self) {
+        self.cache.valid = false;
+    }
+
+    pub fn is_detail_open(&self) -> bool {
+        self.detail_presence.is_open()
+    }
+
+    pub fn has_selected_character_palette(&self) -> bool {
+        theme::character_palette(&self.selected_category).is_some()
+    }
+
+    pub fn open_detail(&mut self, mod_name: String, now: Instant, reduced_motion: bool) {
+        let Some(item) = self.mods.iter().find(|m| m.name == mod_name).cloned() else {
+            return;
+        };
+        let switched_mod = self.selected_mod_name.as_deref() != Some(mod_name.as_str());
+        self.selected_mod_name = Some(mod_name);
+        self.detail_more_presence.close(now, reduced_motion);
+        if !self.detail_presence.is_open() || switched_mod {
+            self.detail_content_enter = if reduced_motion {
+                OneShotTransition::settled()
+            } else {
+                OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut)
+            };
+        }
+        self.detail_presence.open(item, now, reduced_motion);
+    }
+
+    pub fn close_detail(&mut self, now: Instant, reduced_motion: bool) {
+        self.detail_presence.close(now, reduced_motion);
+        self.detail_more_presence.close(now, reduced_motion);
+    }
+
+    pub fn toggle_detail_more(&mut self, now: Instant, reduced_motion: bool) {
+        if self.detail_more_presence.is_open() {
+            self.detail_more_presence.close(now, reduced_motion);
+        } else {
+            self.detail_more_presence.open((), now, reduced_motion);
+        }
+    }
+
+    pub fn close_detail_more(&mut self, now: Instant, reduced_motion: bool) {
+        self.detail_more_presence.close(now, reduced_motion);
+    }
+
+    pub fn sync_batch_presence(&mut self, now: Instant, reduced_motion: bool) {
+        self.batch_mode = !self.selected_batch.is_empty();
+        if self.selected_batch.is_empty() {
+            self.batch_bar_presence.close(now, reduced_motion);
+        } else {
+            let snapshot: Vec<String> = self.selected_batch.iter().cloned().collect();
+            self.batch_bar_presence.open(snapshot, now, reduced_motion);
+        }
+    }
+
+    pub fn clear_batch_selection(&mut self, reduced_motion: bool) {
+        self.selected_batch.clear();
+        self.sync_batch_presence(Instant::now(), reduced_motion);
+    }
+
+    pub fn toggle_dir_expanded(&mut self, key: String, now: Instant, reduced_motion: bool) {
+        let now_open = if self.expanded_dirs.remove(&key) {
+            false
+        } else {
+            self.expanded_dirs.insert(key.clone());
+            true
+        };
+        let target = if now_open { 1.0 } else { 0.0 };
+        let initial = if now_open { 0.0 } else { 1.0 };
+        let entry = self
+            .dir_reveal
+            .entry(key)
+            .or_insert_with(|| ScalarTransition::new(initial));
+        entry.set_target(
+            target,
+            MOTION_NORMAL,
+            MotionCurve::MotionOut,
+            now,
+            reduced_motion,
+        );
+    }
+
+    pub fn has_pending_motion(&self, now: Instant, reduced_motion: bool) -> bool {
+        self.flip_tracker.is_active(now, reduced_motion)
+            || self.sidebar_motion.is_active(now, reduced_motion)
+    }
+
+    /// 推进模组库全部短期／交互过渡动画，返回是否仍需要下一帧 vsync 刷新。
+    pub fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
         let mut active = false;
         if let Some(wave) = &self.active_wave {
-            if wave.started_at.elapsed() >= WAVE_DURATION {
+            if reduced_motion
+                || now.saturating_duration_since(wave.started_at) >= MOTION_CHARACTER_WAVE
+            {
                 self.active_wave = None;
             } else {
                 active = true;
             }
         }
-        if let Some(opened_at) = self.detail_opened_at {
-            if opened_at.elapsed() >= DRAWER_ENTER_DURATION {
-                self.detail_opened_at = None;
-            } else {
+        active |= self.sidebar_motion.advance(now, reduced_motion);
+        active |= self.header_enter.advance(now, reduced_motion);
+        active |= self.list_enter.advance(now, reduced_motion);
+        active |= self.empty_enter.advance(now, reduced_motion);
+        active |= self.flip_tracker.advance(now, reduced_motion);
+        active |= self.batch_bar_presence.advance(now, reduced_motion);
+        active |= self.detail_presence.advance(now, reduced_motion);
+        active |= self.detail_content_enter.advance(now, reduced_motion);
+        active |= self.detail_more_presence.advance(now, reduced_motion);
+
+        self.dir_reveal.retain(|key, anim| {
+            let running = anim.advance(now, reduced_motion);
+            if running {
                 active = true;
+                true
+            } else {
+                // 收起完成且不在展开集中的条目即可移除，保持 HashMap 精简
+                self.expanded_dirs.contains(key)
             }
-        }
+        });
         active
+    }
+
+    fn ensure_derived_cache(
+        &mut self,
+        config: &AppConfigData,
+        search_lower: &str,
+        now: Instant,
+        reduced_motion: bool,
+    ) {
+        let up_to_date = self.cache.valid
+            && self.cache.data_epoch == self.data_epoch
+            && self.cache.selected_category == self.selected_category
+            && self.cache.status_filter == Some(self.status_filter)
+            && self.cache.search_lower == search_lower
+            && self.cache.categories_raw == config.categories
+            && self.cache.category_order_raw == config.category_order;
+        if up_to_date {
+            return;
+        }
+
+        let normalized = normalize_categories(&config.categories);
+        let ordered = ordered_categories(&normalized, &config.category_order);
+        let counts = count_by_category(&self.mods, &normalized);
+
+        let category = self.selected_category.as_str();
+        let in_cat = filter_by_category(&self.mods, category, &normalized);
+        let searched: Vec<&ModInfo> = in_cat
+            .into_iter()
+            .filter(|m| search_lower.is_empty() || m.name.to_lowercase().contains(search_lower))
+            .collect();
+
+        let count_all = searched.len();
+        let count_installed = searched.iter().filter(|m| m.installed).count();
+        let count_not_installed = searched
+            .iter()
+            .filter(|m| !m.installed && !m.invalid)
+            .count();
+        let count_invalid = searched.iter().filter(|m| m.invalid).count();
+
+        let status_filter = self.status_filter;
+        let visible: Vec<&ModInfo> = searched
+            .into_iter()
+            .filter(|m| match status_filter {
+                StatusFilter::All => true,
+                StatusFilter::Installed => m.installed,
+                StatusFilter::NotInstalled => !m.installed && !m.invalid,
+                StatusFilter::Invalid => m.invalid,
+            })
+            .collect();
+
+        let visible_names: Vec<String> = visible.iter().map(|m| m.name.clone()).collect();
+        let groups = group_by_secondary_name(&visible, &normalized);
+        let show_heading = category != OTHER_CATEGORY;
+        let prefix = if category != ALL_CATEGORY {
+            Some(format!("{category}-"))
+        } else {
+            None
+        };
+
+        let mut cached_groups = Vec::with_capacity(groups.len());
+        let mut flip_positions = Vec::with_capacity(visible_names.len());
+        let mut cursor_y = 0.0_f32;
+
+        for group in groups {
+            let label = if group.secondary.is_empty() {
+                "其他模组".to_string()
+            } else {
+                group.secondary
+            };
+            if show_heading {
+                cursor_y += ESTIMATED_GROUP_HEADING_H;
+            }
+            let mut rows = Vec::with_capacity(group.mods.len());
+            for item in group.mods {
+                flip_positions.push((item.name.clone(), cursor_y));
+                cursor_y += ESTIMATED_ROW_H;
+
+                let display_name = prefix
+                    .as_deref()
+                    .and_then(|p| item.name.strip_prefix(p))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| item.name.clone());
+                let meta_line = format!(
+                    "{}  ·  {}",
+                    format_bytes(item.size_bytes),
+                    format_imported_at(&item.imported_at)
+                );
+                let bundle_badge = item
+                    .sub_mods
+                    .as_ref()
+                    .filter(|s| !s.is_empty())
+                    .map(|subs| format!("整合包  ·  {} 个子模组", subs.len()));
+
+                rows.push(CachedModRow {
+                    name: item.name.clone(),
+                    display_name,
+                    installed: item.installed,
+                    invalid: item.invalid,
+                    meta_line,
+                    bundle_badge,
+                });
+            }
+            cursor_y += ESTIMATED_GROUP_GAP;
+            cached_groups.push(CachedModGroup { label, rows });
+        }
+
+        self.flip_tracker
+            .sync_positions(category, flip_positions, now, reduced_motion);
+
+        self.cache = ModLibraryDerivedCache {
+            valid: true,
+            data_epoch: self.data_epoch,
+            categories_raw: config.categories.clone(),
+            category_order_raw: config.category_order.clone(),
+            selected_category: self.selected_category.clone(),
+            status_filter: Some(status_filter),
+            search_lower: search_lower.to_string(),
+            normalized_categories: normalized,
+            ordered_categories: ordered,
+            category_counts: counts,
+            count_all,
+            count_installed,
+            count_not_installed,
+            count_invalid,
+            visible_names,
+            grouped: cached_groups,
+        };
     }
 }
 
@@ -156,12 +510,20 @@ pub fn render_mod_library_view(
     app: &mut ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
-    let normalized = normalize_categories(&app.config.categories);
-    let ordered = ordered_categories(&normalized, &app.config.category_order);
-    let counts = count_by_category(&app.mod_lib.mods, &normalized);
+    let search_lower = app
+        .mod_lib
+        .search_input
+        .read(cx)
+        .value()
+        .trim()
+        .to_lowercase();
+    let now = app.frame_now;
+    let reduced = app.reduced_motion;
+    app.mod_lib
+        .ensure_derived_cache(&app.config, &search_lower, now, reduced);
 
-    let sidebar = render_character_sidebar(app, &ordered, &counts, cx);
-    let library = render_mod_list(app, &normalized, cx);
+    let sidebar = render_character_sidebar(app, cx);
+    let library = render_mod_list(app, &search_lower, cx);
 
     div()
         .relative()
@@ -172,27 +534,34 @@ pub fn render_mod_library_view(
         .child(library)
 }
 
-/// 顶层渲染右侧通顶 440px 暗墨详情抽屉（覆盖顶栏右半侧，窗口 6 键浮于其上，1:1 对齐原版 `step_6.png`）。
+/// 顶层渲染右侧通顶 440px 暗墨详情抽屉（支持 180ms 滑入／150ms 滑出退场与可中断反向过渡）。
 pub fn render_mod_detail_overlay(
     app: &ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> Option<impl IntoElement + use<>> {
-    if !app.mod_lib.detail_open {
+    if !app.mod_lib.detail_presence.is_mounted() {
         return None;
     }
-    let normalized = normalize_categories(&app.config.categories);
+    let normalized = if app.mod_lib.cache.valid {
+        app.mod_lib.cache.normalized_categories.clone()
+    } else {
+        normalize_categories(&app.config.categories)
+    };
     render_mod_detail_drawer(app, &normalized, cx)
 }
 
 fn render_character_sidebar(
     app: &mut ModStudioApp,
-    ordered: &[String],
-    counts: &std::collections::HashMap<String, usize>,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
+    let now = app.frame_now;
+    let reduced = app.reduced_motion;
+    let enter_progress = app.page_enter_progress();
     let selected = app.mod_lib.selected_category.clone();
     let color_phase = app.character_color_phase();
     let active_wave = app.mod_lib.active_wave.clone();
+    let ordered = app.mod_lib.cache.ordered_categories.clone();
+    let counts = app.mod_lib.cache.category_counts.clone();
 
     let mut items = Vec::with_capacity(ordered.len());
     for (idx, cat) in ordered.iter().enumerate() {
@@ -205,8 +574,9 @@ fn render_character_sidebar(
         };
         let wave = active_wave.as_ref().and_then(|w| {
             if w.category == *cat {
-                let p = (w.started_at.elapsed().as_secs_f32() / WAVE_DURATION.as_secs_f32())
-                    .clamp(0.0, 1.0);
+                let p = (now.saturating_duration_since(w.started_at).as_secs_f32()
+                    / MOTION_CHARACTER_WAVE.as_secs_f32())
+                .clamp(0.0, 1.0);
                 Some(CharacterWave {
                     local_x: w.local_x,
                     local_y: w.local_y,
@@ -219,6 +589,29 @@ fn render_character_sidebar(
 
         let target = cat.clone();
         let has_palette = palette.is_some();
+        let on_select = cx.listener(move |this, &(local_x, local_y): &(f32, f32), _, cx| {
+            let click_now = Instant::now();
+            let changed = this.mod_lib.selected_category != target;
+            this.mod_lib.selected_category = target.clone();
+            this.mod_lib.status_filter = StatusFilter::All;
+            this.mod_lib.close_detail(click_now, this.reduced_motion);
+            this.mod_lib.clear_batch_selection(this.reduced_motion);
+            this.mod_lib.mark_filter_changed();
+            if changed {
+                this.mod_lib
+                    .trigger_entry_motion(click_now, this.reduced_motion);
+            }
+            if has_palette && !this.reduced_motion {
+                this.mod_lib.active_wave = Some(ActiveWave {
+                    category: target.clone(),
+                    local_x,
+                    local_y,
+                    started_at: click_now,
+                });
+            }
+            let _ = set_last_category(&target);
+            cx.notify();
+        });
         items.push(SidebarEntry {
             id: format!("cat-char-{idx}").into(),
             label: cat.clone().into(),
@@ -227,29 +620,43 @@ fn render_character_sidebar(
             active: is_active,
             palette,
             wave,
-            on_click: Box::new(cx.listener(move |this, _, _, cx| {
-                this.mod_lib.selected_category = target.clone();
-                this.mod_lib.status_filter = StatusFilter::All;
-                this.mod_lib.detail_open = false;
-                this.mod_lib.detail_more_open = false;
-                this.mod_lib.selected_batch.clear();
-                this.mod_lib.batch_mode = false;
-                if has_palette && !this.reduced_motion {
-                    this.mod_lib.active_wave = Some(ActiveWave {
-                        category: target.clone(),
-                        local_x: 92.0,
-                        local_y: 24.0,
-                        started_at: Instant::now(),
-                    });
-                }
-                let _ = set_last_category(&target);
-                cx.notify();
-            })),
+            on_click: Box::new(move |_, local, window, cx| on_select(&local, window, cx)),
         });
     }
 
     let other_count = counts.get(OTHER_CATEGORY).copied().unwrap_or(0);
     let all_count = counts.get(ALL_CATEGORY).copied().unwrap_or(0);
+
+    let on_other = cx.listener(|this, _: &(), _, cx| {
+        let click_now = Instant::now();
+        let changed = this.mod_lib.selected_category != OTHER_CATEGORY;
+        this.mod_lib.selected_category = OTHER_CATEGORY.to_string();
+        this.mod_lib.status_filter = StatusFilter::All;
+        this.mod_lib.close_detail(click_now, this.reduced_motion);
+        this.mod_lib.clear_batch_selection(this.reduced_motion);
+        this.mod_lib.mark_filter_changed();
+        if changed {
+            this.mod_lib
+                .trigger_entry_motion(click_now, this.reduced_motion);
+        }
+        let _ = set_last_category(OTHER_CATEGORY);
+        cx.notify();
+    });
+    let on_all = cx.listener(|this, _: &(), _, cx| {
+        let click_now = Instant::now();
+        let changed = this.mod_lib.selected_category != ALL_CATEGORY;
+        this.mod_lib.selected_category = ALL_CATEGORY.to_string();
+        this.mod_lib.status_filter = StatusFilter::All;
+        this.mod_lib.close_detail(click_now, this.reduced_motion);
+        this.mod_lib.clear_batch_selection(this.reduced_motion);
+        this.mod_lib.mark_filter_changed();
+        if changed {
+            this.mod_lib
+                .trigger_entry_motion(click_now, this.reduced_motion);
+        }
+        let _ = set_last_category(ALL_CATEGORY);
+        cx.notify();
+    });
 
     let footer_items = vec![
         SidebarEntry {
@@ -260,15 +667,7 @@ fn render_character_sidebar(
             active: selected == OTHER_CATEGORY,
             palette: None,
             wave: None,
-            on_click: Box::new(cx.listener(|this, _, _, cx| {
-                this.mod_lib.selected_category = OTHER_CATEGORY.to_string();
-                this.mod_lib.status_filter = StatusFilter::All;
-                this.mod_lib.detail_open = false;
-                this.mod_lib.selected_batch.clear();
-                this.mod_lib.batch_mode = false;
-                let _ = set_last_category(OTHER_CATEGORY);
-                cx.notify();
-            })),
+            on_click: Box::new(move |_, _, window, cx| on_other(&(), window, cx)),
         },
         SidebarEntry {
             id: "cat-footer-all".into(),
@@ -278,15 +677,7 @@ fn render_character_sidebar(
             active: selected == ALL_CATEGORY,
             palette: None,
             wave: None,
-            on_click: Box::new(cx.listener(|this, _, _, cx| {
-                this.mod_lib.selected_category = ALL_CATEGORY.to_string();
-                this.mod_lib.status_filter = StatusFilter::All;
-                this.mod_lib.detail_open = false;
-                this.mod_lib.selected_batch.clear();
-                this.mod_lib.batch_mode = false;
-                let _ = set_last_category(ALL_CATEGORY);
-                cx.notify();
-            })),
+            on_click: Box::new(move |_, _, window, cx| on_all(&(), window, cx)),
         },
     ];
 
@@ -296,61 +687,53 @@ fn render_character_sidebar(
         footer_items,
         Some("暂无角色分类"),
         color_phase,
+        enter_progress,
+        reduced,
+        now,
+        &mut app.mod_lib.sidebar_motion,
     )
 }
 
 fn render_mod_list(
     app: &ModStudioApp,
-    categories: &[String],
+    search: &str,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
+    let now = app.frame_now;
+    let reduced = app.reduced_motion;
     let category = app.mod_lib.selected_category.clone();
     let heading_title = if category == ALL_CATEGORY {
         "全部模组".to_string()
     } else {
         category.clone()
     };
-    let search = app
-        .mod_lib
-        .search_input
-        .read(cx)
-        .value()
-        .trim()
-        .to_lowercase();
     let status_filter = app.mod_lib.status_filter;
     let selected_mod = app.mod_lib.selected_mod_name.clone();
-    let detail_open = app.mod_lib.detail_open;
+    let detail_open = app.mod_lib.is_detail_open();
     let busy = app.busy_activity.is_some();
-    let selected_batch = app.mod_lib.selected_batch.clone();
+    let selected_batch = &app.mod_lib.selected_batch;
     let selection_mode = !selected_batch.is_empty();
 
-    let in_cat = filter_by_category(&app.mod_lib.mods, &category, categories);
-    let searched: Vec<&ModInfo> = in_cat
-        .into_iter()
-        .filter(|m| search.is_empty() || m.name.to_lowercase().contains(&search))
-        .collect();
-
-    let count_all = searched.len();
-    let count_installed = searched.iter().filter(|m| m.installed).count();
-    let count_not_installed = searched
-        .iter()
-        .filter(|m| !m.installed && !m.invalid)
-        .count();
-    let count_invalid = searched.iter().filter(|m| m.invalid).count();
-
-    let visible: Vec<&ModInfo> = searched
-        .into_iter()
-        .filter(|m| match status_filter {
-            StatusFilter::All => true,
-            StatusFilter::Installed => m.installed,
-            StatusFilter::NotInstalled => !m.installed && !m.invalid,
-            StatusFilter::Invalid => m.invalid,
-        })
-        .collect();
-
-    let visible_names: Vec<String> = visible.iter().map(|m| m.name.clone()).collect();
+    let cache = &app.mod_lib.cache;
+    let count_all = cache.count_all;
+    let count_installed = cache.count_installed;
+    let count_not_installed = cache.count_not_installed;
+    let count_invalid = cache.count_invalid;
+    let visible_names = &cache.visible_names;
     let all_visible_selected =
         !visible_names.is_empty() && visible_names.iter().all(|n| selected_batch.contains(n));
+
+    let header_p = app
+        .mod_lib
+        .header_enter
+        .sample(now, Duration::ZERO, reduced)
+        .0;
+    let header_opacity = clamp_opacity(header_p);
+    let header_offset_y = if reduced {
+        0.0
+    } else {
+        content_in_offset_y(header_p)
+    };
 
     let install_all_btn = div()
         .id("mod-install-all")
@@ -362,6 +745,7 @@ fn render_mod_list(
         .border_color(theme::vermilion())
         .cursor_pointer()
         .hover(|s| s.bg(theme::vermilion_hover()))
+        .when(!reduced, |b| b.active(|s| s.opacity(0.9)))
         .flex()
         .items_center()
         .justify_center()
@@ -384,6 +768,7 @@ fn render_mod_list(
         .border_color(theme::border_control())
         .cursor_pointer()
         .hover(|s| s.bg(theme::sand_pill()))
+        .when(!reduced, |b| b.active(|s| s.opacity(0.9)))
         .flex()
         .items_center()
         .justify_center()
@@ -406,6 +791,7 @@ fn render_mod_list(
         .border_color(theme::border_control())
         .cursor_pointer()
         .hover(|s| s.bg(theme::sand_pill()))
+        .when(!reduced, |b| b.active(|s| s.opacity(0.9)))
         .flex()
         .items_center()
         .justify_center()
@@ -464,14 +850,19 @@ fn render_mod_list(
                 theme::sand_pill()
             })
             .text_color(if active { theme::cream() } else { theme::ink() })
+            .when(!reduced, |b| b.active(|s| s.opacity(0.9)))
             .flex()
             .items_center()
             .gap(px(8.0))
             .text_size(px(12.0))
             .font_bold()
             .on_click(cx.listener(move |this, _, _, cx| {
+                if this.mod_lib.status_filter == target {
+                    return;
+                }
                 this.mod_lib.status_filter = target;
-                this.mod_lib.selected_batch.clear();
+                this.mod_lib.clear_batch_selection(this.reduced_motion);
+                this.mod_lib.mark_filter_changed();
                 cx.notify();
             }))
             .child(label)
@@ -506,13 +897,21 @@ fn render_mod_list(
         .flex_col()
         .gap(px(10.0));
 
+    let empty_p = app
+        .mod_lib
+        .empty_enter
+        .sample(now, Duration::ZERO, reduced)
+        .0;
+
     if app.mod_lib.backups_unavailable {
         scroll = scroll.child(render_empty_library_state(
             "无法读取模组备份目录",
             "请前往「设置」检查并配置正确的模组备份目录。",
             None,
+            empty_p,
+            reduced,
         ));
-    } else if visible.is_empty() {
+    } else if cache.grouped.is_empty() {
         let filtered = !search.is_empty() || status_filter != StatusFilter::All;
         let action_btn = if filtered {
             div()
@@ -535,6 +934,7 @@ fn render_mod_list(
                         .search_input
                         .update(cx, |s, cx| s.set_value(String::new(), window, cx));
                     this.mod_lib.status_filter = StatusFilter::All;
+                    this.mod_lib.mark_filter_changed();
                     cx.notify();
                 }))
                 .child("清空筛选")
@@ -569,17 +969,16 @@ fn render_mod_list(
                 "导入压缩包，开始整理你的异环模组。"
             },
             Some(action_btn),
+            empty_p,
+            reduced,
         ));
     } else {
-        let groups = group_by_secondary_name(&visible, categories);
-        for (g_idx, group) in groups.into_iter().enumerate() {
-            let group_label = if group.secondary.is_empty() {
-                "其他模组".to_string()
-            } else {
-                group.secondary.clone()
-            };
-            let show_heading = category != OTHER_CATEGORY;
-            let row_count = group.mods.len();
+        let show_heading = category != OTHER_CATEGORY;
+        for (g_idx, group) in cache.grouped.iter().enumerate() {
+            let group_alpha = stagger_delay(g_idx)
+                .map(|delay| clamp_opacity(app.mod_lib.list_enter.sample(now, delay, reduced).0))
+                .unwrap_or(1.0);
+            let row_count = group.rows.len();
 
             let mut group_rows = div()
                 .w_full()
@@ -590,17 +989,22 @@ fn render_mod_list(
                 .flex()
                 .flex_col();
 
-            for (m_idx, item) in group.mods.into_iter().enumerate() {
+            for (m_idx, item) in group.rows.iter().enumerate() {
                 let is_last = m_idx + 1 == row_count;
                 let is_active = detail_open && selected_mod.as_deref() == Some(item.name.as_str());
                 let is_checked = selected_batch.contains(&item.name);
 
-                let display_name = if category != ALL_CATEGORY
-                    && let Some(stripped) = item.name.strip_prefix(&format!("{category}-"))
+                // 列表错峰入场与同分类 FLIP 位移补间（FLIP 优先，避免叠加跳动）
+                let (row_offset_y, row_alpha) = if let Some((flip_dy, flip_op)) =
+                    app.mod_lib.flip_tracker.sample(&item.name, now, reduced)
                 {
-                    stripped.to_string()
+                    (flip_dy, flip_op)
+                } else if let Some(delay) = stagger_delay(m_idx) {
+                    let p = app.mod_lib.list_enter.sample(now, delay, reduced).0;
+                    let dy = if reduced { 0.0 } else { content_in_offset_y(p) };
+                    (dy, clamp_opacity(p))
                 } else {
-                    item.name.clone()
+                    (0.0, 1.0)
                 };
 
                 let row_bg = if is_active || is_checked {
@@ -662,6 +1066,7 @@ fn render_mod_list(
                     .border_color(install_btn_border)
                     .cursor_pointer()
                     .hover(move |s| s.bg(install_btn_hover))
+                    .when(!reduced, |b| b.active(|s| s.opacity(0.88)))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -694,7 +1099,8 @@ fn render_mod_list(
                         if !this.mod_lib.selected_batch.remove(&name_for_check) {
                             this.mod_lib.selected_batch.insert(name_for_check.clone());
                         }
-                        this.mod_lib.batch_mode = !this.mod_lib.selected_batch.is_empty();
+                        this.mod_lib
+                            .sync_batch_presence(Instant::now(), this.reduced_motion);
                         cx.notify();
                     }))
                     .child(
@@ -723,17 +1129,11 @@ fn render_mod_list(
                             }),
                     );
 
-                let meta_size = format_bytes(item.size_bytes);
-                let meta_time = format_imported_at(&item.imported_at);
-                let bundle_badge = item
-                    .sub_mods
-                    .as_ref()
-                    .filter(|s| !s.is_empty())
-                    .map(|subs| format!("整合包  ·  {} 个子模组", subs.len()));
-
                 let mut row_el = div()
                     .id(("mod-row", g_idx * 10000 + m_idx))
                     .relative()
+                    .top(px(row_offset_y))
+                    .opacity(row_alpha)
                     .w_full()
                     .min_h(px(66.0))
                     .px(px(9.0))
@@ -746,18 +1146,19 @@ fn render_mod_list(
                     .gap(px(9.0))
                     .when(!is_last, |el| el.border_b_1().border_color(theme::rule()))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        let click_now = Instant::now();
                         if !this.mod_lib.selected_batch.is_empty() {
                             if !this.mod_lib.selected_batch.remove(&name_for_open) {
                                 this.mod_lib.selected_batch.insert(name_for_open.clone());
                             }
-                            this.mod_lib.batch_mode = !this.mod_lib.selected_batch.is_empty();
+                            this.mod_lib
+                                .sync_batch_presence(click_now, this.reduced_motion);
                         } else {
-                            this.mod_lib.selected_mod_name = Some(name_for_open.clone());
-                            this.mod_lib.detail_open = true;
-                            this.mod_lib.detail_more_open = false;
-                            if !this.reduced_motion {
-                                this.mod_lib.detail_opened_at = Some(Instant::now());
-                            }
+                            this.mod_lib.open_detail(
+                                name_for_open.clone(),
+                                click_now,
+                                this.reduced_motion,
+                            );
                         }
                         cx.notify();
                     }))
@@ -786,7 +1187,7 @@ fn render_mod_list(
                                     .font_bold()
                                     .text_color(theme::ink())
                                     .truncate()
-                                    .child(display_name),
+                                    .child(item.display_name.clone()),
                             )
                             .child(
                                 div()
@@ -795,7 +1196,7 @@ fn render_mod_list(
                                     .gap(px(8.0))
                                     .text_size(px(10.0))
                                     .text_color(theme::muted_ink())
-                                    .when_some(bundle_badge, |meta, badge| {
+                                    .when_some(item.bundle_badge.clone(), |meta, badge| {
                                         meta.child(
                                             div()
                                                 .font_extrabold()
@@ -803,7 +1204,7 @@ fn render_mod_list(
                                                 .child(badge),
                                         )
                                     })
-                                    .child(format!("{meta_size}  ·  {meta_time}")),
+                                    .child(item.meta_line.clone()),
                             ),
                     )
                     .child(
@@ -826,195 +1227,217 @@ fn render_mod_list(
                 group_rows = group_rows.child(row_el);
             }
 
-            let mut group_box = div().flex().flex_col();
+            let mut group_box = div().opacity(group_alpha).flex().flex_col();
             if show_heading {
-                group_box = group_box.child(trapezoid_group_heading(group_label));
+                group_box = group_box.child(trapezoid_group_heading(group.label.clone()));
             }
             group_box = group_box.child(group_rows);
             scroll = scroll.child(group_box);
         }
     }
 
-    // 底部居中悬浮暗墨批量操作胶囊（对齐 `.batch-surface`）
-    let batch_bar = selection_mode.then(|| {
-        let names: Vec<String> = selected_batch.iter().cloned().collect();
-        let count = names.len();
-        let visible_for_all = visible_names.clone();
+    // 底部居中悬浮暗墨批量操作胶囊（对齐 `.batch-surface`＋`MotionPresence` 300ms 回弹入场／160ms 淡出退场）
+    let batch_bar = app
+        .mod_lib
+        .batch_bar_presence
+        .sample(now, reduced)
+        .map(|frame| {
+            let names = frame.value.clone();
+            let count = names.len();
+            let interactive = !frame.exiting;
+            let bar_alpha = clamp_opacity(frame.progress);
+            let bar_offset_y = if reduced || frame.exiting {
+                0.0
+            } else {
+                content_in_offset_y(frame.progress)
+            };
+            let visible_for_all = visible_names.clone();
 
-        let make_batch_btn = |id: &'static str,
-                              icon: &'static str,
-                              label: &'static str,
-                              action: BatchModAction,
-                              cx: &mut Context<ModStudioApp>| {
-            let targets = names.clone();
-            div()
-                .id(id)
+            let make_batch_btn = |id: &'static str,
+                                  icon: &'static str,
+                                  label: &'static str,
+                                  action: BatchModAction,
+                                  cx: &mut Context<ModStudioApp>| {
+                let targets = names.clone();
+                div()
+                    .id(id)
+                    .h(px(30.0))
+                    .px(px(10.0))
+                    .rounded(px(6.0))
+                    .bg(theme::cream())
+                    .when(interactive, |b| {
+                        b.cursor_pointer()
+                            .hover(|s| s.bg(theme::sand_pill()))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.start_batch_action(action, targets.clone(), cx);
+                            }))
+                    })
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .text_size(px(11.0))
+                    .font_semibold()
+                    .text_color(theme::ink())
+                    .child(svg_icon(icon, 13.0, theme::ink()))
+                    .child(label)
+            };
+
+            let b_all = div()
+                .id("batch-select-all")
                 .h(px(30.0))
                 .px(px(10.0))
                 .rounded(px(6.0))
                 .bg(theme::cream())
-                .cursor_pointer()
-                .hover(|s| s.bg(theme::sand_pill()))
+                .when(interactive, |b| {
+                    b.cursor_pointer()
+                        .hover(|s| s.bg(theme::sand_pill()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if all_visible_selected {
+                                this.mod_lib.selected_batch.clear();
+                            } else {
+                                for n in &visible_for_all {
+                                    this.mod_lib.selected_batch.insert(n.clone());
+                                }
+                            }
+                            this.mod_lib
+                                .sync_batch_presence(Instant::now(), this.reduced_motion);
+                            cx.notify();
+                        }))
+                })
                 .flex()
                 .items_center()
                 .gap(px(5.0))
                 .text_size(px(11.0))
                 .font_semibold()
                 .text_color(theme::ink())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.start_batch_action(action, targets.clone(), cx);
-                }))
-                .child(svg_icon(icon, 13.0, theme::ink()))
-                .child(label)
-        };
+                .child(svg_icon("icons/list-checks.svg", 13.0, theme::ink()))
+                .child("全选");
 
-        let b_all = div()
-            .id("batch-select-all")
-            .h(px(30.0))
-            .px(px(10.0))
-            .rounded(px(6.0))
-            .bg(theme::cream())
-            .cursor_pointer()
-            .hover(|s| s.bg(theme::sand_pill()))
-            .flex()
-            .items_center()
-            .gap(px(5.0))
-            .text_size(px(11.0))
-            .font_semibold()
-            .text_color(theme::ink())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if all_visible_selected {
-                    this.mod_lib.selected_batch.clear();
-                } else {
-                    for n in &visible_for_all {
-                        this.mod_lib.selected_batch.insert(n.clone());
-                    }
-                }
-                cx.notify();
-            }))
-            .child(svg_icon("icons/list-checks.svg", 13.0, theme::ink()))
-            .child("全选");
+            let b_ins = make_batch_btn(
+                "batch-ins",
+                "icons/download.svg",
+                "安装",
+                BatchModAction::Install,
+                cx,
+            );
+            let b_un = make_batch_btn(
+                "batch-un",
+                "icons/package-open.svg",
+                "卸载",
+                BatchModAction::Uninstall,
+                cx,
+            );
+            let b_re = make_batch_btn(
+                "batch-re",
+                "icons/refresh-ccw.svg",
+                "重新安装",
+                BatchModAction::Reinstall,
+                cx,
+            );
+            let b_inv = make_batch_btn(
+                "batch-inv",
+                "icons/triangle-alert.svg",
+                "标记失效",
+                BatchModAction::MarkInvalid,
+                cx,
+            );
+            let b_uninv = make_batch_btn(
+                "batch-uninv",
+                "icons/check.svg",
+                "取消失效",
+                BatchModAction::UnmarkInvalid,
+                cx,
+            );
 
-        let b_ins = make_batch_btn(
-            "batch-ins",
-            "icons/download.svg",
-            "安装",
-            BatchModAction::Install,
-            cx,
-        );
-        let b_un = make_batch_btn(
-            "batch-un",
-            "icons/package-open.svg",
-            "卸载",
-            BatchModAction::Uninstall,
-            cx,
-        );
-        let b_re = make_batch_btn(
-            "batch-re",
-            "icons/refresh-ccw.svg",
-            "重新安装",
-            BatchModAction::Reinstall,
-            cx,
-        );
-        let b_inv = make_batch_btn(
-            "batch-inv",
-            "icons/triangle-alert.svg",
-            "标记失效",
-            BatchModAction::MarkInvalid,
-            cx,
-        );
-        let b_uninv = make_batch_btn(
-            "batch-uninv",
-            "icons/check.svg",
-            "取消失效",
-            BatchModAction::UnmarkInvalid,
-            cx,
-        );
+            let names_for_del = names.clone();
+            let b_del = div()
+                .id("batch-del")
+                .h(px(30.0))
+                .px(px(10.0))
+                .rounded(px(6.0))
+                .bg(theme::destructive())
+                .when(interactive, |b| {
+                    b.cursor_pointer()
+                        .hover(|s| s.bg(theme::vermilion_hover()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_modal(
+                                ActiveModal::ConfirmBatchDelete {
+                                    mod_names: names_for_del.clone(),
+                                },
+                                cx,
+                            );
+                        }))
+                })
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .text_size(px(11.0))
+                .font_semibold()
+                .text_color(theme::cream())
+                .child(svg_icon("icons/trash.svg", 13.0, theme::cream()))
+                .child("删除");
 
-        let names_for_del = names.clone();
-        let b_del = div()
-            .id("batch-del")
-            .h(px(30.0))
-            .px(px(10.0))
-            .rounded(px(6.0))
-            .bg(theme::destructive())
-            .cursor_pointer()
-            .hover(|s| s.bg(theme::vermilion_hover()))
-            .flex()
-            .items_center()
-            .gap(px(5.0))
-            .text_size(px(11.0))
-            .font_semibold()
-            .text_color(theme::cream())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.modal.active = Some(ActiveModal::ConfirmBatchDelete {
-                    mod_names: names_for_del.clone(),
-                });
-                this.sync_webview_airspace(cx);
-                cx.notify();
-            }))
-            .child(svg_icon("icons/trash.svg", 13.0, theme::cream()))
-            .child("删除");
+            let b_cancel = div()
+                .id("batch-cancel")
+                .h(px(30.0))
+                .px(px(10.0))
+                .rounded(px(6.0))
+                .bg(theme::cream())
+                .when(interactive, |b| {
+                    b.cursor_pointer()
+                        .hover(|s| s.bg(theme::sand_pill()))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.mod_lib.clear_batch_selection(this.reduced_motion);
+                            cx.notify();
+                        }))
+                })
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .text_size(px(11.0))
+                .font_semibold()
+                .text_color(theme::ink())
+                .child(svg_icon("icons/x.svg", 13.0, theme::ink()))
+                .child("取消");
 
-        let b_cancel = div()
-            .id("batch-cancel")
-            .h(px(30.0))
-            .px(px(10.0))
-            .rounded(px(6.0))
-            .bg(theme::cream())
-            .cursor_pointer()
-            .hover(|s| s.bg(theme::sand_pill()))
-            .flex()
-            .items_center()
-            .gap(px(5.0))
-            .text_size(px(11.0))
-            .font_semibold()
-            .text_color(theme::ink())
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.mod_lib.selected_batch.clear();
-                this.mod_lib.batch_mode = false;
-                cx.notify();
-            }))
-            .child(svg_icon("icons/x.svg", 13.0, theme::ink()))
-            .child("取消");
-
-        div()
-            .absolute()
-            .bottom(px(20.0))
-            .left_0()
-            .right_0()
-            .flex()
-            .justify_center()
-            .child(
-                div()
-                    .p(px(10.0))
-                    .rounded(px(12.0))
-                    .bg(theme::ink())
-                    .border_1()
-                    .border_color(rgb(0x8a8377))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .px(px(8.0))
-                            .text_size(px(12.0))
-                            .font_semibold()
-                            .text_color(theme::paper())
-                            .child(format!("已选 {count} 个")),
-                    )
-                    .child(div().w(px(1.0)).h(px(20.0)).bg(theme::dark_rule()))
-                    .child(b_all)
-                    .child(b_ins)
-                    .child(b_un)
-                    .child(b_re)
-                    .child(b_inv)
-                    .child(b_uninv)
-                    .child(b_del)
-                    .child(div().w(px(1.0)).h(px(20.0)).bg(theme::dark_rule()))
-                    .child(b_cancel),
-            )
-    });
+            div()
+                .absolute()
+                .bottom(px(20.0 - bar_offset_y))
+                .left_0()
+                .right_0()
+                .opacity(bar_alpha)
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .p(px(10.0))
+                        .rounded(px(12.0))
+                        .bg(theme::ink())
+                        .border_1()
+                        .border_color(rgb(0x8a8377))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .px(px(8.0))
+                                .text_size(px(12.0))
+                                .font_semibold()
+                                .text_color(theme::paper())
+                                .child(format!("已选 {count} 个")),
+                        )
+                        .child(div().w(px(1.0)).h(px(20.0)).bg(theme::dark_rule()))
+                        .child(b_all)
+                        .child(b_ins)
+                        .child(b_un)
+                        .child(b_re)
+                        .child(b_inv)
+                        .child(b_uninv)
+                        .child(b_del)
+                        .child(div().w(px(1.0)).h(px(20.0)).bg(theme::dark_rule()))
+                        .child(b_cancel),
+                )
+        });
 
     div()
         .relative()
@@ -1028,6 +1451,9 @@ fn render_mod_list(
         .bg(theme::surface_paper())
         .child(
             div()
+                .relative()
+                .top(px(header_offset_y))
+                .opacity(header_opacity)
                 .flex_shrink_0()
                 .pt(px(18.0))
                 .flex()
@@ -1095,8 +1521,19 @@ fn render_empty_library_state(
     title: &'static str,
     description: &'static str,
     action: Option<gpui_kit::Stateful<gpui_kit::Div>>,
+    enter_progress: f32,
+    reduced_motion: bool,
 ) -> impl IntoElement + use<> {
+    let opacity = clamp_opacity(enter_progress);
+    let offset_y = if reduced_motion {
+        0.0
+    } else {
+        content_in_offset_y(enter_progress)
+    };
     div()
+        .relative()
+        .top(px(offset_y))
+        .opacity(opacity)
         .w_full()
         .min_h(px(280.0))
         .p(px(24.0))
@@ -1122,30 +1559,37 @@ fn render_empty_library_state(
         .when_some(action, |col, btn| col.child(btn))
 }
 
-/// 1:1 复刻原版 `.app-drawer` 440px 暗墨右侧滑出详情抽屉（对齐参考截图 `step_6.png`）。
+/// 1:1 复刻原版 `.app-drawer` 440px 暗墨右侧滑出详情抽屉（支持 180ms 滑入／150ms 滑出退场＋内部 360ms 内容过渡＋文件树平滑展开旋转）。
 fn render_mod_detail_drawer(
     app: &ModStudioApp,
     categories: &[String],
     cx: &mut Context<ModStudioApp>,
 ) -> Option<impl IntoElement + use<>> {
-    let selected_name = app.mod_lib.selected_mod_name.as_deref()?;
-    let item = app
-        .mod_lib
-        .mods
-        .iter()
-        .find(|m| m.name == selected_name)?
-        .clone();
+    let now = app.frame_now;
+    let reduced = app.reduced_motion;
+    let frame = app.mod_lib.detail_presence.sample(now, reduced)?;
+    let item = frame.value.clone();
+    let interactive = !frame.exiting;
     let busy = app.busy_activity.is_some();
-    let more_open = app.mod_lib.detail_more_open;
 
-    // 180ms 滑入偏移
-    let slide_offset = if let Some(opened_at) = app.mod_lib.detail_opened_at {
-        let t = (opened_at.elapsed().as_secs_f32() / DRAWER_ENTER_DURATION.as_secs_f32())
-            .clamp(0.0, 1.0);
-        let eased = 1.0 - (1.0 - t).powi(3);
-        (1.0 - eased) * 160.0
-    } else {
+    let drawer_progress = clamp_opacity(frame.progress);
+    let slide_offset = if reduced {
         0.0
+    } else {
+        (1.0 - drawer_progress) * 440.0
+    };
+    let overlay_bg = theme::rgb_with_alpha(0x000000, 0.28 * drawer_progress);
+
+    let content_p = app
+        .mod_lib
+        .detail_content_enter
+        .sample(now, Duration::ZERO, reduced)
+        .0;
+    let content_alpha = clamp_opacity(content_p);
+    let content_offset_y = if reduced {
+        0.0
+    } else {
+        content_in_offset_y(content_p)
     };
 
     let (status_icon, status_text, status_color) = if item.invalid {
@@ -1165,23 +1609,23 @@ fn render_mod_detail_drawer(
         .w(px(28.0))
         .h(px(28.0))
         .rounded(px(6.0))
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::window_control_hover()))
+        .when(interactive, |b| {
+            b.cursor_pointer()
+                .hover(|s| s.bg(theme::window_control_hover()))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_modal_with_text(
+                        ActiveModal::RenameMod {
+                            mod_name: name_rename.clone(),
+                        },
+                        name_rename.clone(),
+                        window,
+                        cx,
+                    );
+                }))
+        })
         .flex()
         .items_center()
         .justify_center()
-        .on_click(cx.listener(move |this, _, window, cx| {
-            this.modal.open_with_text(
-                ActiveModal::RenameMod {
-                    mod_name: name_rename.clone(),
-                },
-                name_rename.clone(),
-                window,
-                cx,
-            );
-            this.sync_webview_airspace(cx);
-            cx.notify();
-        }))
         .child(svg_icon("icons/pencil.svg", 17.0, theme::ink_muted()));
 
     // 整合包子模组区
@@ -1219,18 +1663,21 @@ fn render_mod_detail_drawer(
                                 .id(("drawer-sub-toggle", idx))
                                 .flex_1()
                                 .min_w_0()
-                                .cursor_pointer()
+                                .when(interactive, |b| {
+                                    b.cursor_pointer().on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.start_toggle_sub_mod(
+                                                m_t.clone(),
+                                                c_t.clone(),
+                                                next_en,
+                                                cx,
+                                            );
+                                        },
+                                    ))
+                                })
                                 .flex()
                                 .items_center()
                                 .gap(px(8.0))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.start_toggle_sub_mod(
-                                        m_t.clone(),
-                                        c_t.clone(),
-                                        next_en,
-                                        cx,
-                                    );
-                                }))
                                 .child(svg_icon(
                                     if sub.enabled {
                                         "icons/check.svg"
@@ -1265,21 +1712,21 @@ fn render_mod_detail_drawer(
                                 .id(("drawer-sub-ren", idx))
                                 .p(px(3.0))
                                 .rounded(px(4.0))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(theme::window_control_hover()))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.modal.open_with_text(
-                                        ActiveModal::RenameSubMod {
-                                            mod_name: m_r.clone(),
-                                            child_name: c_r.clone(),
-                                        },
-                                        c_r.clone(),
-                                        window,
-                                        cx,
-                                    );
-                                    this.sync_webview_airspace(cx);
-                                    cx.notify();
-                                }))
+                                .when(interactive, |b| {
+                                    b.cursor_pointer()
+                                        .hover(|s| s.bg(theme::window_control_hover()))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.open_modal_with_text(
+                                                ActiveModal::RenameSubMod {
+                                                    mod_name: m_r.clone(),
+                                                    child_name: c_r.clone(),
+                                                },
+                                                c_r.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                })
                                 .child(svg_icon("icons/pencil.svg", 13.0, theme::ink_muted())),
                         ),
                 );
@@ -1292,8 +1739,11 @@ fn render_mod_detail_drawer(
                 .child(list)
         });
 
-    // 文件树面板
+    // 文件树面板（360ms 入场＋文件夹 240ms MotionReveal 展开收起与箭头 90° 旋转）
     let mut file_panel = div()
+        .relative()
+        .top(px(content_offset_y))
+        .opacity(content_alpha)
         .p(px(6.0))
         .rounded(px(8.0))
         .border_1()
@@ -1311,22 +1761,27 @@ fn render_mod_detail_drawer(
         );
     } else {
         let mut idx_counter = 0usize;
-        let mut rows_vec = Vec::new();
-        append_file_tree_rows(
-            &mut rows_vec,
+        let tree_rows = build_file_tree_elements(
             &item.name,
             &item.files,
             "",
             0,
             &app.mod_lib.expanded_dirs,
+            &app.mod_lib.dir_reveal,
+            now,
+            reduced,
+            interactive,
             &mut idx_counter,
             cx,
         );
-        file_panel = file_panel.children(rows_vec);
+        file_panel = file_panel.children(tree_rows);
     }
 
-    // 元数据面板
+    // 元数据面板（360ms 入场）
     let meta_panel = div()
+        .relative()
+        .top(px(content_offset_y))
+        .opacity(content_alpha)
         .p(px(12.0))
         .rounded(px(8.0))
         .border_1()
@@ -1343,7 +1798,7 @@ fn render_mod_detail_drawer(
         .child(drawer_meta_row("角色分类", mod_category.to_string()))
         .child(drawer_meta_row("源目录", item.source_path.clone()));
 
-    // 底部 2 列 6 按钮网格 + 底部 43px 主按钮（严格复刻 step_6.png）
+    // 底部 2 列 6 按钮网格 + 底部 43px 主按钮
     let n_repack = item.name.clone();
     let n_reins = item.name.clone();
     let n_add = item.name.clone();
@@ -1356,28 +1811,28 @@ fn render_mod_detail_drawer(
         "d-act-repack",
         "icons/package.svg",
         "重新打包",
-        busy,
+        busy || !interactive,
         cx.listener(move |this, _, _, cx| this.start_repackage_mod(n_repack.clone(), cx)),
     );
     let b_reins = drawer_white_btn(
         "d-act-reins",
         "icons/refresh-cw.svg",
         "重新安装",
-        busy || !installed,
+        busy || !installed || !interactive,
         cx.listener(move |this, _, _, cx| this.start_reinstall_mod(n_reins.clone(), cx)),
     );
     let b_add = drawer_white_btn(
         "d-act-add",
         "icons/folder-input.svg",
         "添加",
-        busy,
+        busy || !interactive,
         cx.listener(move |this, _, _, cx| this.start_add_from_archive(n_add.clone(), cx)),
     );
     let b_open_src = drawer_white_btn(
         "d-act-open-src",
         "icons/folder-open.svg",
         "打开源目录",
-        false,
+        !interactive,
         move |_, _, _| {
             let _ = std::process::Command::new("explorer.exe")
                 .arg(&src_open)
@@ -1388,7 +1843,7 @@ fn render_mod_detail_drawer(
         "d-act-open-ins",
         "icons/folder-open.svg",
         "打开安装目录",
-        !installed,
+        !installed || !interactive,
         move |_, _, _| {
             let _ = std::process::Command::new("explorer.exe")
                 .arg(&ins_open)
@@ -1399,73 +1854,98 @@ fn render_mod_detail_drawer(
         "d-act-more",
         "icons/ellipsis.svg",
         "更多操作",
-        false,
+        !interactive,
         cx.listener(|this, _, _, cx| {
-            this.mod_lib.detail_more_open = !this.mod_lib.detail_more_open;
+            this.mod_lib
+                .toggle_detail_more(Instant::now(), this.reduced_motion);
             cx.notify();
         }),
     );
 
-    let more_panel = more_open.then(|| {
-        let n_rep = item.name.clone();
-        let n_exp = item.name.clone();
-        let n_inv = item.name.clone();
-        let n_del = item.name.clone();
-        div()
-            .mb(px(8.0))
-            .p(px(8.0))
-            .rounded(px(8.0))
-            .bg(theme::dark_header())
-            .border_1()
-            .border_color(theme::dark_border())
-            .flex()
-            .flex_wrap()
-            .gap(px(6.0))
-            .child(drawer_small_action(
-                "d-more-replace",
-                "替换压缩包",
-                false,
-                cx.listener(move |this, _, _, cx| {
-                    this.mod_lib.detail_more_open = false;
-                    this.start_replace_from_archive(n_rep.clone(), cx);
-                }),
-            ))
-            .child(drawer_small_action(
-                "d-more-export",
-                "导出 ZIP",
-                false,
-                cx.listener(move |this, _, _, cx| {
-                    this.mod_lib.detail_more_open = false;
-                    this.start_export_zip(n_exp.clone(), cx);
-                }),
-            ))
-            .child(drawer_small_action(
-                "d-more-invalid",
-                if invalid {
-                    "取消失效标记"
-                } else {
-                    "标记失效"
-                },
-                false,
-                cx.listener(move |this, _, _, cx| {
-                    this.mod_lib.detail_more_open = false;
-                    this.start_toggle_invalid(n_inv.clone(), !invalid, cx);
-                }),
-            ))
-            .child(drawer_small_action(
-                "d-more-delete",
-                "删除模组",
-                true,
-                cx.listener(move |this, _, _, cx| {
-                    this.mod_lib.detail_more_open = false;
-                    this.modal.active = Some(ActiveModal::ConfirmDeleteMod {
-                        mod_name: n_del.clone(),
-                    });
-                    this.sync_webview_airspace(cx);
-                    cx.notify();
-                }),
-            ))
-    });
+    // 更多操作菜单（200ms 弹出／120ms 退场）
+    let more_panel = app
+        .mod_lib
+        .detail_more_presence
+        .sample(now, reduced)
+        .map(|more_frame| {
+            let more_alpha = clamp_opacity(more_frame.progress);
+            let more_offset_y = if reduced {
+                0.0
+            } else {
+                (1.0 - more_frame.progress) * 6.0
+            };
+            let more_interactive = interactive && !more_frame.exiting;
+            let n_rep = item.name.clone();
+            let n_exp = item.name.clone();
+            let n_inv = item.name.clone();
+            let n_del = item.name.clone();
+            div()
+                .relative()
+                .top(px(more_offset_y))
+                .opacity(more_alpha)
+                .mb(px(8.0))
+                .p(px(8.0))
+                .rounded(px(8.0))
+                .bg(theme::dark_header())
+                .border_1()
+                .border_color(theme::dark_border())
+                .flex()
+                .flex_wrap()
+                .gap(px(6.0))
+                .child(drawer_small_action(
+                    "d-more-replace",
+                    "替换压缩包",
+                    false,
+                    more_interactive,
+                    cx.listener(move |this, _, _, cx| {
+                        this.mod_lib
+                            .close_detail_more(Instant::now(), this.reduced_motion);
+                        this.start_replace_from_archive(n_rep.clone(), cx);
+                    }),
+                ))
+                .child(drawer_small_action(
+                    "d-more-export",
+                    "导出 ZIP",
+                    false,
+                    more_interactive,
+                    cx.listener(move |this, _, _, cx| {
+                        this.mod_lib
+                            .close_detail_more(Instant::now(), this.reduced_motion);
+                        this.start_export_zip(n_exp.clone(), cx);
+                    }),
+                ))
+                .child(drawer_small_action(
+                    "d-more-invalid",
+                    if invalid {
+                        "取消失效标记"
+                    } else {
+                        "标记失效"
+                    },
+                    false,
+                    more_interactive,
+                    cx.listener(move |this, _, _, cx| {
+                        this.mod_lib
+                            .close_detail_more(Instant::now(), this.reduced_motion);
+                        this.start_toggle_invalid(n_inv.clone(), !invalid, cx);
+                    }),
+                ))
+                .child(drawer_small_action(
+                    "d-more-delete",
+                    "删除模组",
+                    true,
+                    more_interactive,
+                    cx.listener(move |this, _, _, cx| {
+                        this.mod_lib
+                            .close_detail_more(Instant::now(), this.reduced_motion);
+                        this.open_modal(
+                            ActiveModal::ConfirmDeleteMod {
+                                mod_name: n_del.clone(),
+                            },
+                            cx,
+                        );
+                    }),
+                ))
+        });
 
     let n_primary = item.name.clone();
     let primary_btn = div()
@@ -1474,7 +1954,6 @@ fn render_mod_detail_drawer(
         .w_full()
         .h(px(43.0))
         .rounded(px(6.0))
-        .cursor_pointer()
         .bg(if installed {
             theme::cream()
         } else {
@@ -1486,12 +1965,25 @@ fn render_mod_detail_drawer(
         } else {
             theme::vermilion()
         })
-        .hover(move |s| {
-            if installed {
-                s.bg(theme::sand_pill())
-            } else {
-                s.bg(theme::vermilion_hover())
-            }
+        .when(interactive, |b| {
+            b.cursor_pointer()
+                .hover(move |s| {
+                    if installed {
+                        s.bg(theme::sand_pill())
+                    } else {
+                        s.bg(theme::vermilion_hover())
+                    }
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if busy {
+                        return;
+                    }
+                    if installed {
+                        this.start_uninstall_mod(n_primary.clone(), cx);
+                    } else {
+                        this.start_install_mod(n_primary.clone(), cx);
+                    }
+                }))
         })
         .flex()
         .items_center()
@@ -1504,16 +1996,6 @@ fn render_mod_detail_drawer(
         } else {
             theme::cream()
         })
-        .on_click(cx.listener(move |this, _, _, cx| {
-            if busy {
-                return;
-            }
-            if installed {
-                this.start_uninstall_mod(n_primary.clone(), cx);
-            } else {
-                this.start_install_mod(n_primary.clone(), cx);
-            }
-        }))
         .child(svg_icon(
             "icons/package-open.svg",
             17.0,
@@ -1529,19 +2011,22 @@ fn render_mod_detail_drawer(
         div()
             .absolute()
             .inset_0()
+            .overflow_hidden()
             .flex()
             .child(
-                // 左侧点击关闭抽屉的轻遮罩
+                // 左侧点击关闭抽屉的轻遮罩（随抽屉进退场同步淡入淡出）
                 div()
                     .id("drawer-backdrop")
                     .flex_1()
                     .h_full()
-                    .bg(theme::drawer_overlay())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.mod_lib.detail_open = false;
-                        this.mod_lib.detail_more_open = false;
-                        cx.notify();
-                    })),
+                    .bg(overlay_bg)
+                    .when(interactive, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| {
+                            this.mod_lib
+                                .close_detail(Instant::now(), this.reduced_motion);
+                            cx.notify();
+                        }))
+                    }),
             )
             .child(
                 div()
@@ -1727,6 +2212,7 @@ fn drawer_small_action<F>(
     id: &'static str,
     label: &'static str,
     destructive: bool,
+    interactive: bool,
     on_click: F,
 ) -> impl IntoElement + use<F>
 where
@@ -1748,34 +2234,40 @@ where
         .px(px(10.0))
         .rounded(px(6.0))
         .bg(bg)
-        .cursor_pointer()
-        .hover(move |s| {
-            if destructive {
-                s.bg(theme::vermilion_hover())
-            } else {
-                s.bg(theme::sand_pill())
-            }
+        .when(interactive, |b| {
+            b.cursor_pointer()
+                .hover(move |s| {
+                    if destructive {
+                        s.bg(theme::vermilion_hover())
+                    } else {
+                        s.bg(theme::sand_pill())
+                    }
+                })
+                .on_click(on_click)
         })
         .flex()
         .items_center()
         .text_size(px(12.0))
         .font_semibold()
         .text_color(fg)
-        .on_click(on_click)
         .child(label)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn append_file_tree_rows(
-    out: &mut Vec<gpui_kit::AnyElement>,
+fn build_file_tree_elements(
     mod_name: &str,
     entries: &[ModFileEntry],
     base_rel: &str,
     depth: usize,
     expanded: &HashSet<String>,
+    dir_reveal: &HashMap<String, ScalarTransition>,
+    now: Instant,
+    reduced_motion: bool,
+    interactive: bool,
     counter: &mut usize,
     cx: &mut Context<ModStudioApp>,
-) {
+) -> Vec<gpui_kit::AnyElement> {
+    let mut out = Vec::with_capacity(entries.len());
     for entry in entries {
         let rel = if base_rel.is_empty() {
             entry.name.clone()
@@ -1788,50 +2280,85 @@ fn append_file_tree_rows(
 
         if entry.directory {
             let is_open = expanded.contains(&key);
+            let reveal_progress = dir_reveal
+                .get(&key)
+                .map(|anim| anim.value(now, reduced_motion).clamp(0.0, 1.0))
+                .unwrap_or(if is_open { 1.0 } else { 0.0 });
             let k_click = key.clone();
-            let row = div()
+
+            let chevron = svg_icon_transformed(
+                "icons/chevron-right.svg",
+                13.0,
+                theme::ink_muted(),
+                Transformation::rotate(radians(FRAC_PI_2 * reveal_progress)),
+            );
+
+            let header = div()
                 .id(("ft-dir", idx))
                 .pl(px(8.0 + depth as f32 * 14.0))
                 .pr(px(8.0))
                 .py(px(5.0))
                 .rounded(px(4.0))
-                .cursor_pointer()
-                .hover(|s| s.bg(theme::rgb_with_alpha(0xffffff, 0.05)))
+                .when(interactive, |b| {
+                    b.cursor_pointer()
+                        .hover(|s| s.bg(theme::rgb_with_alpha(0xffffff, 0.05)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.mod_lib.toggle_dir_expanded(
+                                k_click.clone(),
+                                Instant::now(),
+                                this.reduced_motion,
+                            );
+                            cx.notify();
+                        }))
+                })
                 .flex()
                 .items_center()
                 .gap(px(6.0))
                 .text_size(px(13.0))
                 .text_color(theme::paper())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.mod_lib.expanded_dirs.remove(&k_click) {
-                        this.mod_lib.expanded_dirs.insert(k_click.clone());
-                    }
-                    cx.notify();
-                }))
-                .child(svg_icon(
-                    if is_open {
-                        "icons/chevron-down.svg"
-                    } else {
-                        "icons/chevron-right.svg"
-                    },
-                    13.0,
-                    theme::ink_muted(),
-                ))
+                .child(chevron)
                 .child(svg_icon("icons/folder.svg", 14.0, theme::ink_muted()))
                 .child(div().flex_1().truncate().child(entry.name.clone()));
-            out.push(row.into_any_element());
-            if is_open {
-                append_file_tree_rows(
-                    out,
-                    mod_name,
-                    &entry.children,
-                    &rel,
-                    depth + 1,
-                    expanded,
-                    counter,
-                    cx,
-                );
+
+            let mut node = div().w_full().flex().flex_col().child(header);
+            if reveal_progress > 0.005 {
+                let child_el = if entry.children.is_empty() {
+                    div()
+                        .pl(px(26.0 + (depth + 1) as f32 * 14.0))
+                        .py(px(4.0))
+                        .text_size(px(11.0))
+                        .text_color(theme::ink_muted())
+                        .child("空文件夹")
+                        .into_any_element()
+                } else {
+                    let sub_rows = build_file_tree_elements(
+                        mod_name,
+                        &entry.children,
+                        &rel,
+                        depth + 1,
+                        expanded,
+                        dir_reveal,
+                        now,
+                        reduced_motion,
+                        interactive && is_open,
+                        counter,
+                        cx,
+                    );
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .children(sub_rows)
+                        .into_any_element()
+                };
+                node = node.child(MotionReveal::new(
+                    ("ft-reveal", idx),
+                    reveal_progress,
+                    child_el,
+                ));
             }
+            out.push(node.into_any_element());
         } else {
             let lower = entry.name.to_ascii_lowercase();
             let is_pkg =
@@ -1870,27 +2397,28 @@ fn append_file_tree_rows(
                         .id(("ft-ren", idx))
                         .p(px(2.0))
                         .rounded(px(4.0))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme::window_control_hover()))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.modal.open_with_text(
-                                ActiveModal::RenameFile {
-                                    mod_name: m_ren.clone(),
-                                    rel_path: r_ren.clone(),
-                                    is_package_file: is_pkg,
-                                },
-                                f_name.clone(),
-                                window,
-                                cx,
-                            );
-                            this.sync_webview_airspace(cx);
-                            cx.notify();
-                        }))
+                        .when(interactive, |b| {
+                            b.cursor_pointer()
+                                .hover(|s| s.bg(theme::window_control_hover()))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_modal_with_text(
+                                        ActiveModal::RenameFile {
+                                            mod_name: m_ren.clone(),
+                                            rel_path: r_ren.clone(),
+                                            is_package_file: is_pkg,
+                                        },
+                                        f_name.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                }))
+                        })
                         .child(svg_icon("icons/pencil.svg", 12.0, theme::ink_muted())),
                 );
             out.push(row.into_any_element());
         }
     }
+    out
 }
 
 fn count_files(entries: &[ModFileEntry]) -> usize {

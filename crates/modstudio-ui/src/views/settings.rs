@@ -1,6 +1,8 @@
 //! 分组设置工作区（严格对齐原版 `SettingsView`：5 项墨黑侧栏 ＋ 950px 居中极简表单 ＋ 胶囊开关）。
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::input::{Editor, EditorState, Input, InputState};
@@ -21,7 +23,11 @@ use modstudio_core::config::{
 use modstudio_core::logger::AppLogger;
 
 use crate::assets::svg_icon;
-use crate::views::sidebar::{SidebarEntry, SidebarIcon, render_sidebar};
+use crate::motion::{
+    MAX_STAGGER_DELAY, MOTION_NORMAL, MOTION_SLOW, MOTION_STAGGER_ITEM, MotionCurve,
+    OneShotTransition, ScalarTransition, clamp_opacity, content_in_offset_y, stagger_delay,
+};
+use crate::views::sidebar::{SidebarEntry, SidebarIcon, SidebarMotionState, render_sidebar};
 use crate::{ModStudioApp, theme};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +66,10 @@ pub struct SettingsViewState {
     pub ini_original: String,
     pub cache_sizes: CacheSizes,
     pub notice: Option<String>,
+    sidebar_motion: SidebarMotionState,
+    heading_enter: OneShotTransition,
+    items_enter: OneShotTransition,
+    toggle_anims: HashMap<&'static str, ScalarTransition>,
 }
 
 impl SettingsViewState {
@@ -119,6 +129,37 @@ impl SettingsViewState {
             e
         });
 
+        let now = Instant::now();
+        let mut toggle_anims = HashMap::new();
+        toggle_anims.insert(
+            "set-toggle-pack",
+            ScalarTransition::new(if config.auto_use_last_packaging_path {
+                1.0
+            } else {
+                0.0
+            }),
+        );
+        toggle_anims.insert(
+            "set-toggle-restore",
+            ScalarTransition::new(if config.restore_last_category {
+                1.0
+            } else {
+                0.0
+            }),
+        );
+        toggle_anims.insert(
+            "set-toggle-gb-install",
+            ScalarTransition::new(if config.gamebanana_install_after_download {
+                1.0
+            } else {
+                0.0
+            }),
+        );
+        toggle_anims.insert(
+            "set-toggle-fps",
+            ScalarTransition::new(if config.fps_counter_enabled { 1.0 } else { 0.0 }),
+        );
+
         Self {
             section: SettingsSection::General,
             game_dir_input,
@@ -134,7 +175,80 @@ impl SettingsViewState {
             ini_original: ini_raw,
             cache_sizes: measure_cache_sizes(),
             notice: None,
+            sidebar_motion: SidebarMotionState::new(),
+            heading_enter: OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut),
+            items_enter: OneShotTransition::start_staggered(
+                now,
+                MOTION_STAGGER_ITEM,
+                MotionCurve::MotionOut,
+                MAX_STAGGER_DELAY,
+            ),
+            toggle_anims,
         }
+    }
+
+    pub fn trigger_entry_motion(&mut self, now: Instant, reduced_motion: bool) {
+        if reduced_motion {
+            self.heading_enter = OneShotTransition::settled();
+            self.items_enter = OneShotTransition::settled();
+            return;
+        }
+        self.heading_enter = OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut);
+        self.items_enter = OneShotTransition::start_staggered(
+            now,
+            MOTION_STAGGER_ITEM,
+            MotionCurve::MotionOut,
+            MAX_STAGGER_DELAY,
+        );
+    }
+
+    pub fn animate_toggle(
+        &mut self,
+        id: &'static str,
+        next_checked: bool,
+        now: Instant,
+        reduced_motion: bool,
+    ) {
+        let initial = if next_checked { 0.0 } else { 1.0 };
+        let entry = self
+            .toggle_anims
+            .entry(id)
+            .or_insert_with(|| ScalarTransition::new(initial));
+        entry.set_target(
+            if next_checked { 1.0 } else { 0.0 },
+            MOTION_NORMAL,
+            MotionCurve::MotionSettle,
+            now,
+            reduced_motion,
+        );
+    }
+
+    fn toggle_thumb_t(
+        &self,
+        id: &'static str,
+        checked: bool,
+        now: Instant,
+        reduced_motion: bool,
+    ) -> f32 {
+        self.toggle_anims
+            .get(id)
+            .map(|anim| anim.value(now, reduced_motion).clamp(0.0, 1.0))
+            .unwrap_or(if checked { 1.0 } else { 0.0 })
+    }
+
+    pub fn has_pending_motion(&self, now: Instant, reduced_motion: bool) -> bool {
+        self.sidebar_motion.is_active(now, reduced_motion)
+    }
+
+    pub fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
+        let mut active = false;
+        active |= self.sidebar_motion.advance(now, reduced_motion);
+        active |= self.heading_enter.advance(now, reduced_motion);
+        active |= self.items_enter.advance(now, reduced_motion);
+        for anim in self.toggle_anims.values_mut() {
+            active |= anim.advance(now, reduced_motion);
+        }
+        active
     }
 
     pub fn sync_from_config(
@@ -174,10 +288,24 @@ impl SettingsViewState {
 }
 
 pub fn render_settings_view(
-    app: &ModStudioApp,
+    app: &mut ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
     let active_section = app.settings.section;
+    let now = app.frame_now;
+    let reduced = app.reduced_motion;
+    let sidebar_enter = app.page_enter_progress();
+    let heading_p = app
+        .settings
+        .heading_enter
+        .sample(now, Duration::ZERO, reduced)
+        .0;
+    let heading_alpha = clamp_opacity(heading_p);
+    let heading_offset_y = if reduced {
+        0.0
+    } else {
+        content_in_offset_y(heading_p)
+    };
 
     let defs = [
         (
@@ -214,23 +342,31 @@ pub fn render_settings_view(
 
     let sidebar_items: Vec<SidebarEntry> = defs
         .into_iter()
-        .map(|(id, label, icon_path, target)| SidebarEntry {
-            id: id.into(),
-            label: label.into(),
-            icon: SidebarIcon::Svg(icon_path),
-            count: None,
-            active: active_section == target,
-            palette: None,
-            wave: None,
-            on_click: Box::new(cx.listener(move |this, _, window, cx| {
+        .map(|(id, label, icon_path, target)| {
+            let on_select = cx.listener(move |this, _: &(), window, cx| {
+                let switched = this.settings.section != target;
                 this.settings.section = target;
+                if switched {
+                    this.settings
+                        .trigger_entry_motion(Instant::now(), this.reduced_motion);
+                }
                 if target == SettingsSection::General {
                     this.settings.cache_sizes = measure_cache_sizes();
                 } else if target == SettingsSection::Advanced {
                     this.settings.reload_ini_text(window, cx);
                 }
                 cx.notify();
-            })),
+            });
+            SidebarEntry {
+                id: id.into(),
+                label: label.into(),
+                icon: SidebarIcon::Svg(icon_path),
+                count: None,
+                active: active_section == target,
+                palette: None,
+                wave: None,
+                on_click: Box::new(move |_, _, window, cx| on_select(&(), window, cx)),
+            }
         })
         .collect();
 
@@ -240,6 +376,10 @@ pub fn render_settings_view(
         Vec::new(),
         None,
         0.0,
+        sidebar_enter,
+        reduced,
+        now,
+        &mut app.settings.sidebar_motion,
     );
 
     let body = match active_section {
@@ -262,6 +402,9 @@ pub fn render_settings_view(
             .bg(theme::surface_paper())
             .child(
                 div()
+                    .relative()
+                    .top(px(heading_offset_y))
+                    .opacity(heading_alpha)
                     .flex_shrink_0()
                     .px(px(28.0))
                     .pt(px(25.0))
@@ -564,63 +707,81 @@ fn render_general_section(
         .flex()
         .flex_col()
         .gap(px(27.0))
-        .child(settings_field_row(
-            "游戏安装目录",
-            "选择包含 Client 目录的游戏根目录。",
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .w_full()
-                .child(settings_input_wrap(&app.settings.game_dir_input))
-                .child(browse_game)
-                .child(save_game),
+        .child(stagger_settings_item(
+            app,
+            0,
+            settings_field_row(
+                "游戏安装目录",
+                "选择包含 Client 目录的游戏根目录。",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .w_full()
+                    .child(settings_input_wrap(&app.settings.game_dir_input))
+                    .child(browse_game)
+                    .child(save_game),
+            ),
         ))
-        .child(settings_field_row(
-            "模组备份目录",
-            "导入的模组保存在此，安装时复制到游戏目录。",
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .w_full()
-                .child(settings_input_wrap(&app.settings.backups_dir_input))
-                .child(browse_backups)
-                .child(save_backups),
+        .child(stagger_settings_item(
+            app,
+            1,
+            settings_field_row(
+                "模组备份目录",
+                "导入的模组保存在此，安装时复制到游戏目录。",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .w_full()
+                    .child(settings_input_wrap(&app.settings.backups_dir_input))
+                    .child(browse_backups)
+                    .child(save_backups),
+            ),
         ))
-        .child(settings_field_row(
-            "SmartBackground 背景服务程序",
-            bg_help,
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .w_full()
-                .child(settings_input_wrap(&app.settings.bg_service_exe_input))
-                .child(browse_bg_exe)
-                .child(save_bg_exe),
+        .child(stagger_settings_item(
+            app,
+            2,
+            settings_field_row(
+                "SmartBackground 背景服务程序",
+                bg_help,
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .w_full()
+                    .child(settings_input_wrap(&app.settings.bg_service_exe_input))
+                    .child(browse_bg_exe)
+                    .child(save_bg_exe),
+            ),
         ))
-        .child(settings_field_row(
-            "背景遮罩不透明度",
-            "调节底层背景图之上的墨黑遮罩浓度以保证文字清晰可读。",
-            div()
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap(px(10.0))
-                .child(dec_opacity)
-                .child(
-                    div()
-                        .w(px(56.0))
-                        .text_center()
-                        .text_size(px(14.0))
-                        .font_semibold()
-                        .text_color(theme::ink())
-                        .child(format!("{opacity}%")),
-                )
-                .child(inc_opacity),
+        .child(stagger_settings_item(
+            app,
+            3,
+            settings_field_row(
+                "背景遮罩不透明度",
+                "调节底层背景图之上的墨黑遮罩浓度以保证文字清晰可读。",
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(10.0))
+                    .child(dec_opacity)
+                    .child(
+                        div()
+                            .w(px(56.0))
+                            .text_center()
+                            .text_size(px(14.0))
+                            .font_semibold()
+                            .text_color(theme::ink())
+                            .child(format!("{opacity}%")),
+                    )
+                    .child(inc_opacity),
+            ),
         ))
-        .child(
+        .child(stagger_settings_item(
+            app,
+            4,
             div()
                 .flex()
                 .items_center()
@@ -646,7 +807,7 @@ fn render_general_section(
                         ),
                 )
                 .child(clear_cache_btn),
-        )
+        ))
 }
 
 fn render_workbench_section(
@@ -706,27 +867,35 @@ fn render_workbench_section(
         .flex()
         .flex_col()
         .gap(px(27.0))
-        .child(settings_field_row(
-            "AES 密钥",
-            "用于读取游戏的加密容器。",
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .w_full()
-                .child(settings_input_wrap(&app.settings.aes_key_input))
-                .child(save_aes),
+        .child(stagger_settings_item(
+            app,
+            0,
+            settings_field_row(
+                "AES 密钥",
+                "用于读取游戏的加密容器。",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .w_full()
+                    .child(settings_input_wrap(&app.settings.aes_key_input))
+                    .child(save_aes),
+            ),
         ))
-        .child(settings_field_row(
-            "属性映射文件",
-            "用于解析游戏资源的属性，请选择与游戏版本匹配的 .usmap 文件。",
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .w_full()
-                .child(settings_input_wrap(&app.settings.mapping_input))
-                .child(browse_mapping),
+        .child(stagger_settings_item(
+            app,
+            1,
+            settings_field_row(
+                "属性映射文件",
+                "用于解析游戏资源的属性，请选择与游戏版本匹配的 .usmap 文件。",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .w_full()
+                    .child(settings_input_wrap(&app.settings.mapping_input))
+                    .child(browse_mapping),
+            ),
         ))
 }
 
@@ -761,71 +930,130 @@ fn render_preferences_section(
         }),
     );
 
+    let pack_t = app.settings.toggle_thumb_t(
+        "set-toggle-pack",
+        auto_pack,
+        app.frame_now,
+        app.reduced_motion,
+    );
+    let restore_t = app.settings.toggle_thumb_t(
+        "set-toggle-restore",
+        restore_cat,
+        app.frame_now,
+        app.reduced_motion,
+    );
+    let gb_t = app.settings.toggle_thumb_t(
+        "set-toggle-gb-install",
+        auto_install_gb,
+        app.frame_now,
+        app.reduced_motion,
+    );
+
     div()
         .flex()
         .flex_col()
         .gap(px(27.0))
-        .child(settings_toggle_row(
-            "set-toggle-pack",
-            "重新打包时使用上次的源文件夹",
-            "关闭后，每次重新打包都会选择源文件夹。",
-            auto_pack,
-            cx.listener(move |this, _, window, cx| {
-                this.apply_config_patch(
-                    AppConfigPatch {
-                        auto_use_last_packaging_path: Some(!auto_pack),
-                        ..Default::default()
-                    },
-                    window,
-                    cx,
-                );
-                cx.notify();
-            }),
+        .child(stagger_settings_item(
+            app,
+            0,
+            settings_toggle_row(
+                "set-toggle-pack",
+                "重新打包时使用上次的源文件夹",
+                "关闭后，每次重新打包都会选择源文件夹。",
+                auto_pack,
+                pack_t,
+                cx.listener(move |this, _, window, cx| {
+                    let next = !auto_pack;
+                    this.settings.animate_toggle(
+                        "set-toggle-pack",
+                        next,
+                        Instant::now(),
+                        this.reduced_motion,
+                    );
+                    this.apply_config_patch(
+                        AppConfigPatch {
+                            auto_use_last_packaging_path: Some(next),
+                            ..Default::default()
+                        },
+                        window,
+                        cx,
+                    );
+                    cx.notify();
+                }),
+            ),
         ))
-        .child(settings_toggle_row(
-            "set-toggle-restore",
-            "启动时恢复上次打开的分类",
-            "关闭后，启动时显示全部模组。",
-            restore_cat,
-            cx.listener(move |this, _, window, cx| {
-                this.apply_config_patch(
-                    AppConfigPatch {
-                        restore_last_category: Some(!restore_cat),
-                        ..Default::default()
-                    },
-                    window,
-                    cx,
-                );
-                cx.notify();
-            }),
+        .child(stagger_settings_item(
+            app,
+            1,
+            settings_toggle_row(
+                "set-toggle-restore",
+                "启动时恢复上次打开的分类",
+                "关闭后，启动时显示全部模组。",
+                restore_cat,
+                restore_t,
+                cx.listener(move |this, _, window, cx| {
+                    let next = !restore_cat;
+                    this.settings.animate_toggle(
+                        "set-toggle-restore",
+                        next,
+                        Instant::now(),
+                        this.reduced_motion,
+                    );
+                    this.apply_config_patch(
+                        AppConfigPatch {
+                            restore_last_category: Some(next),
+                            ..Default::default()
+                        },
+                        window,
+                        cx,
+                    );
+                    cx.notify();
+                }),
+            ),
         ))
-        .child(settings_toggle_row(
-            "set-toggle-gb-install",
-            "社区模组下载完成后自动安装",
-            "开启后，从 GameBanana 或 AyakaMods 下载的模组导入完毕将直接安装。",
-            auto_install_gb,
-            cx.listener(move |this, _, window, cx| {
-                this.apply_config_patch(
-                    AppConfigPatch {
-                        gamebanana_install_after_download: Some(!auto_install_gb),
-                        ..Default::default()
-                    },
-                    window,
-                    cx,
-                );
-                cx.notify();
-            }),
+        .child(stagger_settings_item(
+            app,
+            2,
+            settings_toggle_row(
+                "set-toggle-gb-install",
+                "社区模组下载完成后自动安装",
+                "开启后，从 GameBanana 或 AyakaMods 下载的模组导入完毕将直接安装。",
+                auto_install_gb,
+                gb_t,
+                cx.listener(move |this, _, window, cx| {
+                    let next = !auto_install_gb;
+                    this.settings.animate_toggle(
+                        "set-toggle-gb-install",
+                        next,
+                        Instant::now(),
+                        this.reduced_motion,
+                    );
+                    this.apply_config_patch(
+                        AppConfigPatch {
+                            gamebanana_install_after_download: Some(next),
+                            ..Default::default()
+                        },
+                        window,
+                        cx,
+                    );
+                    cx.notify();
+                }),
+            ),
         ))
-        .child(settings_field_row(
-            "独占安装豁免分组",
-            "逗号分隔的二级分组名，列表中的分组允许同时安装多个模组。",
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .w_full()
-                .child(settings_input_wrap(&app.settings.exempt_groups_input))
-                .child(save_exempt),
+        .child(stagger_settings_item(
+            app,
+            3,
+            settings_field_row(
+                "独占安装豁免分组",
+                "逗号分隔的二级分组名，列表中的分组允许同时安装多个模组。",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .w_full()
+                    .child(settings_input_wrap(&app.settings.exempt_groups_input))
+                    .child(save_exempt),
+            ),
         ))
 }
 
@@ -904,30 +1132,42 @@ fn render_translation_section(
         .flex()
         .flex_col()
         .gap(px(27.0))
-        .child(
+        .child(stagger_settings_item(
+            app,
+            0,
             div()
                 .text_size(px(12.0))
                 .text_color(theme::help_ink())
                 .child(status_text),
-        )
-        .child(settings_field_row(
-            "应用 ID",
-            "有道智云控制台创建的大模型翻译应用 ID。",
-            settings_input_wrap(&app.settings.youdao_id_input),
         ))
-        .child(settings_field_row(
-            "应用密钥",
-            "仅当前 Windows 用户可读的 DPAPI 加密密文存储。",
-            settings_input_wrap(&app.settings.youdao_secret_input),
+        .child(stagger_settings_item(
+            app,
+            1,
+            settings_field_row(
+                "应用 ID",
+                "有道智云控制台创建的大模型翻译应用 ID。",
+                settings_input_wrap(&app.settings.youdao_id_input),
+            ),
         ))
-        .child(
+        .child(stagger_settings_item(
+            app,
+            2,
+            settings_field_row(
+                "应用密钥",
+                "仅当前 Windows 用户可读的 DPAPI 加密密文存储。",
+                settings_input_wrap(&app.settings.youdao_secret_input),
+            ),
+        ))
+        .child(stagger_settings_item(
+            app,
+            3,
             div()
                 .flex()
                 .justify_end()
                 .gap(px(10.0))
                 .child(clear_btn)
                 .child(save_btn),
-        )
+        ))
 }
 
 fn render_advanced_section(
@@ -970,27 +1210,48 @@ fn render_advanced_section(
         }),
     );
 
+    let fps_t = app.settings.toggle_thumb_t(
+        "set-toggle-fps",
+        fps_enabled,
+        app.frame_now,
+        app.reduced_motion,
+    );
+
     div()
         .flex()
         .flex_col()
         .gap(px(27.0))
-        .child(settings_toggle_row(
-            "set-toggle-fps",
-            "显示帧率",
-            "仅用于性能诊断，开启后在窗口左上角显示实时帧率角标。",
-            fps_enabled,
-            cx.listener(move |this, _, window, cx| {
-                if let Ok(next) = update_config(AppConfigPatch {
-                    fps_counter_enabled: Some(!fps_enabled),
-                    ..Default::default()
-                }) {
-                    this.config = next;
-                }
-                let _ = window;
-                cx.notify();
-            }),
+        .child(stagger_settings_item(
+            app,
+            0,
+            settings_toggle_row(
+                "set-toggle-fps",
+                "显示帧率",
+                "仅用于性能诊断，开启后在窗口左上角显示实时帧率角标。",
+                fps_enabled,
+                fps_t,
+                cx.listener(move |this, _, window, cx| {
+                    let next = !fps_enabled;
+                    this.settings.animate_toggle(
+                        "set-toggle-fps",
+                        next,
+                        Instant::now(),
+                        this.reduced_motion,
+                    );
+                    if let Ok(cfg) = update_config(AppConfigPatch {
+                        fps_counter_enabled: Some(next),
+                        ..Default::default()
+                    }) {
+                        this.config = cfg;
+                    }
+                    let _ = window;
+                    cx.notify();
+                }),
+            ),
         ))
-        .child(
+        .child(stagger_settings_item(
+            app,
+            1,
             div()
                 .flex()
                 .flex_col()
@@ -1041,7 +1302,7 @@ fn render_advanced_section(
                         .p(px(8.0))
                         .child(Editor::new(&app.settings.ini_editor)),
                 ),
-        )
+        ))
 }
 
 /// 原版 `.settings-field` 两列对齐表单行。
@@ -1080,18 +1341,42 @@ fn settings_field_row(
         .child(div().flex_1().min_w(px(240.0)).child(control))
 }
 
-/// 原版 `.settings-toggle` 开关行（右侧为 36×20 圆胶囊开关）。
+/// 原版 `.settings-content > *` 300ms 错峰入场包装器（延迟 `0 / 24 / 48 / 72ms`）。
+fn stagger_settings_item(
+    app: &ModStudioApp,
+    index: usize,
+    child: impl IntoElement,
+) -> impl IntoElement {
+    let reduced = app.reduced_motion;
+    let delay = stagger_delay(index).unwrap_or(MAX_STAGGER_DELAY);
+    let p = app
+        .settings
+        .items_enter
+        .sample(app.frame_now, delay, reduced)
+        .0;
+    let offset_y = if reduced { 0.0 } else { content_in_offset_y(p) };
+    div()
+        .relative()
+        .top(px(offset_y))
+        .opacity(clamp_opacity(p))
+        .w_full()
+        .child(child)
+}
+
+/// 原版 `.settings-toggle` 开关行（右侧为 36×20 圆胶囊开关，带 240ms `--motion-settle` 滑块过渡）。
 fn settings_toggle_row<F>(
     id: &'static str,
     title: &'static str,
     help: &str,
     checked: bool,
+    thumb_t: f32,
     on_click: F,
 ) -> impl IntoElement + use<F>
 where
     F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 {
     let help = help.to_string();
+    let thumb_left = 2.0 + thumb_t * 16.0;
     div()
         .w_full()
         .flex()
@@ -1138,7 +1423,7 @@ where
                     div()
                         .absolute()
                         .top(px(2.0))
-                        .left(if checked { px(18.0) } else { px(2.0) })
+                        .left(px(thumb_left))
                         .w(px(16.0))
                         .h(px(16.0))
                         .rounded_full()

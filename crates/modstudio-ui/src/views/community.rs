@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::StyledExt as _;
@@ -18,7 +19,7 @@ use modstudio_community::gamebanana::{
     download_file_streaming, get_mod, get_mod_comments, get_mod_updates, list_mods,
 };
 use modstudio_community::image_cache::fetch_cached_image;
-use modstudio_community::rich_html::parse_safe_html;
+use modstudio_community::rich_html::{RichBlock, parse_safe_html};
 use modstudio_community::translation_cache::translate_section;
 use modstudio_community::{
     CommunityDownloadTask, DownloadSource, DownloadTaskStatus, GameBananaComment, GameBananaMod,
@@ -34,7 +35,11 @@ use smallvec::smallvec;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::assets::svg_icon;
+use crate::assets::{spinning_loader_icon, svg_icon};
+use crate::motion::{
+    MOTION_DRAWER_IN, MOTION_DRAWER_OUT, MOTION_EXIT, MOTION_SLOW, MotionCurve, PresenceTransition,
+    clamp_opacity, content_in_offset_y,
+};
 use crate::views::modals::ActiveModal;
 use crate::views::rich_text::{open_external_url, render_rich_blocks};
 use crate::{ModStudioApp, theme};
@@ -70,7 +75,10 @@ pub struct CommunityState {
     images: HashMap<String, Option<Arc<RenderImage>>>,
     loading_images: HashSet<String>,
     pub download_tasks: Vec<CommunityDownloadTask>,
-    pub drawer_open: bool,
+    drawer_presence: PresenceTransition<()>,
+    detail_presence: PresenceTransition<GameBananaMod>,
+    cached_desc_key: Option<(u64, bool, usize)>,
+    cached_desc_blocks: Vec<RichBlock>,
 }
 
 impl CommunityState {
@@ -100,8 +108,67 @@ impl CommunityState {
             images: HashMap::new(),
             loading_images: HashSet::new(),
             download_tasks: Vec::new(),
-            drawer_open: false,
+            drawer_presence: PresenceTransition::new(
+                MOTION_DRAWER_IN,
+                MotionCurve::DrawerIn,
+                MOTION_DRAWER_OUT,
+                MotionCurve::DrawerOut,
+            ),
+            detail_presence: PresenceTransition::new(
+                MOTION_SLOW,
+                MotionCurve::MotionOut,
+                MOTION_EXIT,
+                MotionCurve::EaseIn,
+            ),
+            cached_desc_key: None,
+            cached_desc_blocks: Vec::new(),
         }
+    }
+
+    pub fn is_drawer_open(&self) -> bool {
+        self.drawer_presence.is_open()
+    }
+
+    pub fn is_drawer_mounted(&self) -> bool {
+        self.drawer_presence.is_mounted()
+    }
+
+    pub fn open_drawer(&mut self, now: Instant, reduced_motion: bool) {
+        self.drawer_presence.open((), now, reduced_motion);
+    }
+
+    pub fn close_drawer(&mut self, now: Instant, reduced_motion: bool) {
+        self.drawer_presence.close(now, reduced_motion);
+    }
+
+    pub fn toggle_drawer(&mut self, now: Instant, reduced_motion: bool) {
+        if self.drawer_presence.is_open() {
+            self.drawer_presence.close(now, reduced_motion);
+        } else {
+            self.drawer_presence.open((), now, reduced_motion);
+        }
+    }
+
+    pub fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
+        let a = self.drawer_presence.advance(now, reduced_motion);
+        let b = self.detail_presence.advance(now, reduced_motion);
+        a || b
+    }
+
+    fn description_blocks(&mut self, detail: &GameBananaMod) -> Vec<RichBlock> {
+        let html = if self.show_translated {
+            self.translated_html
+                .as_deref()
+                .unwrap_or(&detail.description)
+        } else {
+            &detail.description
+        };
+        let key = (detail.id, self.show_translated, html.len());
+        if self.cached_desc_key != Some(key) {
+            self.cached_desc_blocks = parse_safe_html(html);
+            self.cached_desc_key = Some(key);
+        }
+        self.cached_desc_blocks.clone()
     }
     /// 按 URL 从内存缓存读取已解码图片；未命中时触发后台磁盘缓存与解码，就绪后自动重绘。
     pub fn request_image(
@@ -220,7 +287,13 @@ impl ModStudioApp {
                 view.community.loading_detail = false;
                 match result {
                     Ok(Ok(detail)) => {
+                        view.community.detail_presence.reopen(
+                            detail.clone(),
+                            Instant::now(),
+                            view.reduced_motion,
+                        );
                         view.community.selected_detail = Some(detail);
+                        view.community.cached_desc_key = None;
                         view.community.detail_error = None;
                     }
                     Ok(Err(error)) => {
@@ -373,7 +446,8 @@ impl ModStudioApp {
             message: "正在准备下载……".to_string(),
         };
         self.community.download_tasks.insert(0, task);
-        self.community.drawer_open = true;
+        self.community
+            .open_drawer(Instant::now(), self.reduced_motion);
         self.sync_webview_airspace(cx);
         cx.notify();
 
@@ -587,7 +661,8 @@ pub fn render_gamebanana_page(
         "gb-open-drawer",
         "icons/download.svg",
         cx.listener(|this, _, _, cx| {
-            this.community.drawer_open = !this.community.drawer_open;
+            this.community
+                .toggle_drawer(Instant::now(), this.reduced_motion);
             this.sync_webview_airspace(cx);
             cx.notify();
         }),
@@ -622,10 +697,14 @@ pub fn render_gamebanana_page(
         );
 
     let workspace = render_gamebanana_workspace(app, cx);
-    let drawer = app
-        .community
-        .drawer_open
-        .then(|| render_download_drawer(app, cx));
+    let drawer = render_download_drawer(app, cx);
+    let page_p = app.page_enter_progress();
+    let page_alpha = clamp_opacity(page_p);
+    let page_offset_y = if app.reduced_motion {
+        0.0
+    } else {
+        content_in_offset_y(page_p)
+    };
 
     div()
         .relative()
@@ -638,6 +717,9 @@ pub fn render_gamebanana_page(
         .bg(theme::surface_paper())
         .child(
             div()
+                .relative()
+                .top(px(page_offset_y))
+                .opacity(page_alpha)
                 .flex_shrink_0()
                 .pt(px(25.0))
                 .pb(px(20.0))
@@ -658,7 +740,16 @@ pub fn render_gamebanana_page(
                         .child(reload_btn),
                 ),
         )
-        .child(div().flex_1().min_h_0().pt(px(14.0)).child(workspace))
+        .child(
+            div()
+                .relative()
+                .top(px(page_offset_y))
+                .opacity(page_alpha)
+                .flex_1()
+                .min_h_0()
+                .pt(px(14.0))
+                .child(workspace),
+        )
         .when_some(drawer, |root, d| root.child(d))
 }
 
@@ -671,7 +762,8 @@ pub fn render_ayakamods_page(
         "ayaka-open-drawer",
         "icons/download.svg",
         cx.listener(|this, _, _, cx| {
-            this.community.drawer_open = !this.community.drawer_open;
+            this.community
+                .toggle_drawer(Instant::now(), this.reduced_motion);
             this.sync_webview_airspace(cx);
             cx.notify();
         }),
@@ -679,17 +771,25 @@ pub fn render_ayakamods_page(
     let reload_btn = community_icon_btn(
         "btn-reload-ayaka",
         "icons/refresh-cw.svg",
-        cx.listener(|this, _, _, cx| {
+        cx.listener(|this, _, window, cx| {
             if let Some(wv) = &this.ayakamods_webview {
                 wv.reload(cx);
+            } else {
+                this.webview_error = None;
+                this.ensure_active_webview(window, cx);
+                cx.notify();
             }
         }),
     );
 
-    let drawer = app
-        .community
-        .drawer_open
-        .then(|| render_download_drawer(app, cx));
+    let drawer = render_download_drawer(app, cx);
+    let page_p = app.page_enter_progress();
+    let page_alpha = clamp_opacity(page_p);
+    let page_offset_y = if app.reduced_motion {
+        0.0
+    } else {
+        content_in_offset_y(page_p)
+    };
 
     let body = if let Some(hosted) = &app.ayakamods_webview {
         div()
@@ -767,6 +867,9 @@ pub fn render_ayakamods_page(
         .bg(theme::surface_paper())
         .child(
             div()
+                .relative()
+                .top(px(page_offset_y))
+                .opacity(page_alpha)
                 .flex_shrink_0()
                 .pt(px(25.0))
                 .pb(px(20.0))
@@ -805,16 +908,23 @@ pub fn render_ayakamods_page(
                 ),
         )
         .child(
-            div().flex_1().min_h_0().pt(px(14.0)).child(
-                div()
-                    .size_full()
-                    .rounded(px(12.0))
-                    .overflow_hidden()
-                    .border_1()
-                    .border_color(rgb(0x857d70))
-                    .bg(rgb(0xf7f4ee))
-                    .child(body),
-            ),
+            div()
+                .relative()
+                .top(px(page_offset_y))
+                .opacity(page_alpha)
+                .flex_1()
+                .min_h_0()
+                .pt(px(14.0))
+                .child(
+                    div()
+                        .size_full()
+                        .rounded(px(12.0))
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(rgb(0x857d70))
+                        .bg(rgb(0xf7f4ee))
+                        .child(body),
+                ),
         )
         .when_some(drawer, |root, d| root.child(d))
 }
@@ -929,10 +1039,10 @@ fn render_gamebanana_list(
                 .gap(px(10.0))
                 .text_size(px(12.0))
                 .text_color(theme::muted_ink())
-                .child(svg_icon(
-                    "icons/loader-circle.svg",
+                .child(spinning_loader_icon(
                     34.0,
                     theme::muted_ink(),
+                    !app.reduced_motion,
                 ))
                 .child("正在读取 GameBanana 模组……"),
         );
@@ -979,8 +1089,15 @@ fn render_gamebanana_list(
                 .child("换一个关键词试试。"),
         );
     } else {
-        // 原版 4 列纵卡网格（有详情打开时自适应 2 列）
-        let cols = if selected_id.is_some() { 2 } else { 4 };
+        // 原版 4 列纵卡网格（有详情打开或退场期间保持 2 列，避免列数突变抖动）
+        let cols = if selected_id.is_some()
+            || app.community.loading_detail
+            || app.community.detail_presence.is_mounted()
+        {
+            2
+        } else {
+            4
+        };
         for (row_idx, chunk) in mods.chunks(cols).enumerate() {
             let mut row_el = div().w_full().flex().gap(px(14.0));
             for (col_idx, item) in chunk.iter().enumerate() {
@@ -1130,7 +1247,22 @@ fn render_gamebanana_detail(
         );
     }
 
-    let detail = app.community.selected_detail.clone()?;
+    let detail_frame = app
+        .community
+        .detail_presence
+        .sample(app.frame_now, app.reduced_motion);
+    let (detail, detail_alpha, detail_offset_y) = match detail_frame {
+        Some(frame) => {
+            let alpha = clamp_opacity(frame.progress);
+            let dy = if app.reduced_motion || frame.exiting {
+                0.0
+            } else {
+                content_in_offset_y(frame.progress)
+            };
+            (frame.value.clone(), alpha, dy)
+        }
+        None => (app.community.selected_detail.clone()?, 1.0, 0.0),
+    };
     let mod_id = detail.id;
     let detail_tab = app.community.detail_tab;
     let screenshot_idx = app
@@ -1156,6 +1288,9 @@ fn render_gamebanana_detail(
         .label("关闭")
         .on_click(cx.listener(|this, _, _, cx| {
             this.community.selected_detail = None;
+            this.community
+                .detail_presence
+                .close(Instant::now(), this.reduced_motion);
             cx.notify();
         }));
 
@@ -1337,15 +1472,7 @@ fn render_gamebanana_detail(
                 );
             }
 
-            let html_to_render = if show_trans {
-                app.community
-                    .translated_html
-                    .as_deref()
-                    .unwrap_or(&detail.description)
-            } else {
-                &detail.description
-            };
-            let blocks = parse_safe_html(html_to_render);
+            let blocks = app.community.description_blocks(&detail);
 
             let desc_box = div()
                 .p_3()
@@ -1396,7 +1523,7 @@ fn render_gamebanana_detail(
                     .label("下载并导入")
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let auto_install = this.config.gamebanana_install_after_download;
-                        this.modal.open_with_text(
+                        this.open_modal_with_text(
                             ActiveModal::CommunityDownload {
                                 source: DownloadSource::GameBanana,
                                 file_name: f_name.clone(),
@@ -1408,8 +1535,6 @@ fn render_gamebanana_detail(
                             window,
                             cx,
                         );
-                        this.sync_webview_airspace(cx);
-                        cx.notify();
                     }));
 
                 files_box = files_box.child(
@@ -1554,6 +1679,9 @@ fn render_gamebanana_detail(
 
     Some(
         div()
+            .relative()
+            .top(px(detail_offset_y))
+            .opacity(detail_alpha)
             .w(px(520.0))
             .h_full()
             .flex_shrink_0()
@@ -1647,7 +1775,19 @@ fn render_comment_card(
 fn render_download_drawer(
     app: &ModStudioApp,
     cx: &mut Context<ModStudioApp>,
-) -> impl IntoElement + use<> {
+) -> Option<impl IntoElement + use<>> {
+    let now = app.frame_now;
+    let reduced = app.reduced_motion;
+    let frame = app.community.drawer_presence.sample(now, reduced)?;
+    let interactive = !frame.exiting;
+    let progress = clamp_opacity(frame.progress);
+    let slide_offset = if reduced {
+        0.0
+    } else {
+        (1.0 - progress) * 440.0
+    };
+    let overlay_bg = theme::rgb_with_alpha(0x000000, 0.28 * progress);
+
     let tasks = app.community.download_tasks.clone();
     let clear_done = Button::new("drawer-clear-done")
         .secondary()
@@ -1667,7 +1807,8 @@ fn render_download_drawer(
         .xsmall()
         .label("收起")
         .on_click(cx.listener(|this, _, _, cx| {
-            this.community.drawer_open = false;
+            this.community
+                .close_drawer(Instant::now(), this.reduced_motion);
             this.sync_webview_airspace(cx);
             cx.notify();
         }));
@@ -1753,52 +1894,59 @@ fn render_download_drawer(
         }
     }
 
-    div()
-        .absolute()
-        .inset_0()
-        .flex()
-        .child(
-            div()
-                .id("dl-drawer-backdrop")
-                .flex_1()
-                .h_full()
-                .bg(theme::drawer_overlay())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.community.drawer_open = false;
-                    this.sync_webview_airspace(cx);
-                    cx.notify();
-                })),
-        )
-        .child(
-            div()
-                .w(px(440.0))
-                .h_full()
-                .flex_shrink_0()
-                .bg(theme::dark_panel())
-                .text_color(theme::paper())
-                .border_l(px(3.0))
-                .border_color(theme::dark_border())
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .px(px(28.0))
-                        .py(px(22.0))
-                        .bg(theme::dark_header())
-                        .border_b_1()
-                        .border_color(theme::dark_rule())
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_size(px(22.0))
-                                .font_extrabold()
-                                .text_color(theme::paper())
-                                .child("下载列表"),
-                        )
-                        .child(div().flex().gap_2().child(clear_done).child(close_drawer)),
-                )
-                .child(list),
-        )
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .overflow_hidden()
+            .flex()
+            .child(
+                div()
+                    .id("dl-drawer-backdrop")
+                    .flex_1()
+                    .h_full()
+                    .bg(overlay_bg)
+                    .when(interactive, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| {
+                            this.community
+                                .close_drawer(Instant::now(), this.reduced_motion);
+                            this.sync_webview_airspace(cx);
+                            cx.notify();
+                        }))
+                    }),
+            )
+            .child(
+                div()
+                    .w(px(440.0))
+                    .h_full()
+                    .mr(px(-slide_offset))
+                    .flex_shrink_0()
+                    .bg(theme::dark_panel())
+                    .text_color(theme::paper())
+                    .border_l(px(3.0))
+                    .border_color(theme::dark_border())
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .px(px(28.0))
+                            .py(px(22.0))
+                            .bg(theme::dark_header())
+                            .border_b_1()
+                            .border_color(theme::dark_rule())
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(22.0))
+                                    .font_extrabold()
+                                    .text_color(theme::paper())
+                                    .child("下载列表"),
+                            )
+                            .child(div().flex().gap_2().child(clear_done).child(close_drawer)),
+                    )
+                    .child(list),
+            ),
+    )
 }

@@ -1,7 +1,10 @@
 //! 统一暗暖墨模态弹层（严格对齐原版 `.dialog-panel`：`#272623` 主体、`#302d28` 头部、`#24231f` 页脚、`2px solid #82796c` 框）。
+//!
+//! 集成 280ms `--motion-out` 弹入、160ms `ease-in` 退场保留快照与 240ms 开关滑块过渡。
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::time::Instant;
 
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::input::{Input, InputState};
@@ -14,6 +17,10 @@ use modstudio_community::DownloadSource;
 use modstudio_core::cache::format_bytes;
 use modstudio_mods::BatchModAction;
 
+use crate::motion::{
+    MOTION_DIALOG_IN, MOTION_EXIT, MOTION_NORMAL, MotionCurve, PresenceTransition,
+    ScalarTransition, clamp_opacity,
+};
 use crate::{ModStudioApp, theme};
 
 /// 当前打开的模态对话框种类。
@@ -56,7 +63,8 @@ pub enum ActiveModal {
 }
 
 pub struct ModalState {
-    pub active: Option<ActiveModal>,
+    presence: PresenceTransition<ActiveModal>,
+    switch_anim: ScalarTransition,
     pub text_input: Entity<InputState>,
 }
 
@@ -64,26 +72,77 @@ impl ModalState {
     pub fn new(window: &mut Window, cx: &mut Context<ModStudioApp>) -> Self {
         let text_input = cx.new(|cx| InputState::new(window, cx).placeholder("请输入名称……"));
         Self {
-            active: None,
+            presence: PresenceTransition::new(
+                MOTION_DIALOG_IN,
+                MotionCurve::MotionOut,
+                MOTION_EXIT,
+                MotionCurve::EaseIn,
+            ),
+            switch_anim: ScalarTransition::new(0.0),
             text_input,
         }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.presence.is_open()
+    }
+
+    pub fn is_mounted(&self) -> bool {
+        self.presence.is_mounted()
+    }
+
+    pub fn active_mut(&mut self) -> Option<&mut ActiveModal> {
+        self.presence.active_mut()
+    }
+
+    pub fn open(&mut self, modal: ActiveModal, now: Instant, reduced_motion: bool) {
+        self.sync_switch_initial(&modal);
+        self.presence.open(modal, now, reduced_motion);
     }
 
     pub fn open_with_text(
         &mut self,
         modal: ActiveModal,
         initial_text: impl Into<String>,
+        now: Instant,
+        reduced_motion: bool,
         window: &mut Window,
         cx: &mut Context<ModStudioApp>,
     ) {
         let text = initial_text.into();
         self.text_input
             .update(cx, |state, cx| state.set_value(text, window, cx));
-        self.active = Some(modal);
+        self.sync_switch_initial(&modal);
+        self.presence.open(modal, now, reduced_motion);
     }
 
-    pub fn close(&mut self) {
-        self.active = None;
+    pub fn close(&mut self, now: Instant, reduced_motion: bool) {
+        self.presence.close(now, reduced_motion);
+    }
+
+    pub fn toggle_switch(&mut self, next_checked: bool, now: Instant, reduced_motion: bool) {
+        self.switch_anim.set_target(
+            if next_checked { 1.0 } else { 0.0 },
+            MOTION_NORMAL,
+            MotionCurve::MotionSettle,
+            now,
+            reduced_motion,
+        );
+    }
+
+    pub fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
+        let a = self.presence.advance(now, reduced_motion);
+        let b = self.switch_anim.advance(now, reduced_motion);
+        a || b
+    }
+
+    fn sync_switch_initial(&mut self, modal: &ActiveModal) {
+        let checked = match modal {
+            ActiveModal::ImportItem { keep_archive, .. } => !*keep_archive,
+            ActiveModal::CommunityDownload { auto_install, .. } => *auto_install,
+            _ => false,
+        };
+        self.switch_anim.snap(if checked { 1.0 } else { 0.0 });
     }
 }
 
@@ -91,8 +150,21 @@ pub fn render_active_modal(
     app: &ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> Option<impl IntoElement + use<>> {
-    let modal = app.modal.active.clone()?;
+    let now = app.frame_now;
+    let reduced = app.reduced_motion;
+    let frame = app.modal.presence.sample(now, reduced)?;
+    let modal = frame.value.clone();
+    let interactive = !frame.exiting;
     let busy = app.busy_activity.is_some();
+
+    let progress = clamp_opacity(frame.progress);
+    let overlay_bg = theme::rgb_with_alpha(0x11100e, 0.78 * progress);
+    let panel_offset_y = if reduced || frame.exiting {
+        0.0
+    } else {
+        (1.0 - progress) * 8.0
+    };
+    let switch_t = app.modal.switch_anim.value(now, reduced).clamp(0.0, 1.0);
 
     let panel = match modal {
         ActiveModal::ImportItem {
@@ -124,11 +196,21 @@ pub fn render_active_modal(
                     "modal-toggle-keep",
                     "导入后删除原压缩包",
                     !keep_archive,
+                    switch_t,
+                    interactive,
                     cx.listener(|this, _, _, cx| {
-                        if let Some(ActiveModal::ImportItem { keep_archive, .. }) =
-                            &mut this.modal.active
-                        {
-                            *keep_archive = !*keep_archive;
+                        let next_checked =
+                            if let Some(ActiveModal::ImportItem { keep_archive, .. }) =
+                                this.modal.active_mut()
+                            {
+                                *keep_archive = !*keep_archive;
+                                Some(!*keep_archive)
+                            } else {
+                                None
+                            };
+                        if let Some(checked) = next_checked {
+                            this.modal
+                                .toggle_switch(checked, Instant::now(), this.reduced_motion);
                             cx.notify();
                         }
                     }),
@@ -142,10 +224,9 @@ pub fn render_active_modal(
                 } else {
                     "跳过此项"
                 },
+                interactive,
                 cx.listener(|this, _, window, cx| {
                     this.advance_import_queue(window, cx);
-                    this.sync_webview_airspace(cx);
-                    cx.notify();
                 }),
             );
             let src = source.clone();
@@ -154,6 +235,7 @@ pub fn render_active_modal(
                 "modal-import-confirm",
                 "确认导入",
                 false,
+                interactive,
                 cx.listener(move |this, _, window, cx| {
                     let name = this.modal.text_input.read(cx).value().trim().to_string();
                     if name.is_empty() {
@@ -197,10 +279,9 @@ pub fn render_active_modal(
             let cancel_btn = dialog_secondary_btn(
                 "modal-cancel",
                 "取消",
+                interactive,
                 cx.listener(|this, _, _, cx| {
-                    this.modal.close();
-                    this.sync_webview_airspace(cx);
-                    cx.notify();
+                    this.close_modal(cx);
                 }),
             );
             let dir = source_dir.clone();
@@ -208,13 +289,13 @@ pub fn render_active_modal(
                 "modal-pkg-confirm",
                 "开始打包并导入",
                 false,
+                interactive,
                 cx.listener(move |this, _, _, cx| {
                     let name = this.modal.text_input.read(cx).value().trim().to_string();
                     if name.is_empty() {
                         return;
                     }
-                    this.modal.close();
-                    this.sync_webview_airspace(cx);
+                    this.close_modal(cx);
                     this.start_package_and_import(dir.clone(), name, cx);
                 }),
             );
@@ -236,10 +317,9 @@ pub fn render_active_modal(
             let cancel_btn = dialog_secondary_btn(
                 "modal-cancel",
                 "取消",
+                interactive,
                 cx.listener(|this, _, _, cx| {
-                    this.modal.close();
-                    this.sync_webview_airspace(cx);
-                    cx.notify();
+                    this.close_modal(cx);
                 }),
             );
             let old_name = mod_name.clone();
@@ -247,13 +327,13 @@ pub fn render_active_modal(
                 "modal-rename-mod-confirm",
                 "确定",
                 false,
+                interactive,
                 cx.listener(move |this, _, _, cx| {
                     let next = this.modal.text_input.read(cx).value().trim().to_string();
                     if next.is_empty() {
                         return;
                     }
-                    this.modal.close();
-                    this.sync_webview_airspace(cx);
+                    this.close_modal(cx);
                     this.start_rename_mod(old_name.clone(), next, cx);
                 }),
             );
@@ -278,10 +358,9 @@ pub fn render_active_modal(
             let cancel_btn = dialog_secondary_btn(
                 "modal-cancel",
                 "取消",
+                interactive,
                 cx.listener(|this, _, _, cx| {
-                    this.modal.close();
-                    this.sync_webview_airspace(cx);
-                    cx.notify();
+                    this.close_modal(cx);
                 }),
             );
             let m_name = mod_name.clone();
@@ -290,13 +369,13 @@ pub fn render_active_modal(
                 "modal-rename-sub-confirm",
                 "确定",
                 false,
+                interactive,
                 cx.listener(move |this, _, _, cx| {
                     let next = this.modal.text_input.read(cx).value().trim().to_string();
                     if next.is_empty() {
                         return;
                     }
-                    this.modal.close();
-                    this.sync_webview_airspace(cx);
+                    this.close_modal(cx);
                     this.start_rename_sub_mod(m_name.clone(), c_name.clone(), next, cx);
                 }),
             );
@@ -328,10 +407,9 @@ pub fn render_active_modal(
             let cancel_btn = dialog_secondary_btn(
                 "modal-cancel",
                 "取消",
+                interactive,
                 cx.listener(|this, _, _, cx| {
-                    this.modal.close();
-                    this.sync_webview_airspace(cx);
-                    cx.notify();
+                    this.close_modal(cx);
                 }),
             );
             let m_name = mod_name.clone();
@@ -340,13 +418,13 @@ pub fn render_active_modal(
                 "modal-rename-file-confirm",
                 "确定",
                 false,
+                interactive,
                 cx.listener(move |this, _, _, cx| {
                     let next = this.modal.text_input.read(cx).value().trim().to_string();
                     if next.is_empty() {
                         return;
                     }
-                    this.modal.close();
-                    this.sync_webview_airspace(cx);
+                    this.close_modal(cx);
                     this.start_rename_file(m_name.clone(), r_path.clone(), next, cx);
                 }),
             );
@@ -369,10 +447,9 @@ pub fn render_active_modal(
             let cancel_btn = dialog_secondary_btn(
                 "modal-cancel",
                 "取消",
+                interactive,
                 cx.listener(|this, _, _, cx| {
-                    this.modal.close();
-                    this.sync_webview_airspace(cx);
-                    cx.notify();
+                    this.close_modal(cx);
                 }),
             );
             let target = mod_name.clone();
@@ -380,9 +457,9 @@ pub fn render_active_modal(
                 "modal-delete-confirm",
                 "删除",
                 true,
+                interactive,
                 cx.listener(move |this, _, _, cx| {
-                    this.modal.close();
-                    this.sync_webview_airspace(cx);
+                    this.close_modal(cx);
                     this.start_remove_mod(target.clone(), cx);
                 }),
             );
@@ -413,10 +490,9 @@ pub fn render_active_modal(
             let cancel_btn = dialog_secondary_btn(
                 "modal-cancel",
                 "取消",
+                interactive,
                 cx.listener(|this, _, _, cx| {
-                    this.modal.close();
-                    this.sync_webview_airspace(cx);
-                    cx.notify();
+                    this.close_modal(cx);
                 }),
             );
             let targets = mod_names.clone();
@@ -424,9 +500,9 @@ pub fn render_active_modal(
                 "modal-batch-delete-confirm",
                 "删除",
                 true,
+                interactive,
                 cx.listener(move |this, _, _, cx| {
-                    this.modal.close();
-                    this.sync_webview_airspace(cx);
+                    this.close_modal(cx);
                     this.start_batch_action(BatchModAction::Remove, targets.clone(), cx);
                 }),
             );
@@ -458,12 +534,22 @@ pub fn render_active_modal(
                 "modal-community-auto-install",
                 "下载完成后安装",
                 auto_install,
+                switch_t,
+                interactive,
                 cx.listener(|this, _, _, cx| {
-                    if let Some(ActiveModal::CommunityDownload {
-                        auto_install: flag, ..
-                    }) = &mut this.modal.active
+                    let next = if let Some(ActiveModal::CommunityDownload {
+                        auto_install: flag,
+                        ..
+                    }) = this.modal.active_mut()
                     {
                         *flag = !*flag;
+                        Some(*flag)
+                    } else {
+                        None
+                    };
+                    if let Some(checked) = next {
+                        this.modal
+                            .toggle_switch(checked, Instant::now(), this.reduced_motion);
                         cx.notify();
                     }
                 }),
@@ -471,10 +557,9 @@ pub fn render_active_modal(
             let cancel_btn = dialog_secondary_btn(
                 "modal-cancel",
                 "取消",
+                interactive,
                 cx.listener(|this, _, _, cx| {
-                    this.modal.close();
-                    this.sync_webview_airspace(cx);
-                    cx.notify();
+                    this.close_modal(cx);
                 }),
             );
             let f_name = file_name.clone();
@@ -483,13 +568,13 @@ pub fn render_active_modal(
                 "modal-community-dl-confirm",
                 "开始下载",
                 false,
+                interactive,
                 cx.listener(move |this, _, _, cx| {
                     let mod_name = this.modal.text_input.read(cx).value().trim().to_string();
                     if mod_name.is_empty() {
                         return;
                     }
-                    this.modal.close();
-                    this.sync_webview_airspace(cx);
+                    this.close_modal(cx);
                     this.start_community_download(
                         source,
                         mod_name,
@@ -526,12 +611,18 @@ pub fn render_active_modal(
             .id("modal-overlay-root")
             .absolute()
             .inset_0()
-            .bg(theme::dialog_overlay())
+            .bg(overlay_bg)
             .flex()
             .items_center()
             .justify_center()
             .p(px(20.0))
-            .child(panel),
+            .child(
+                div()
+                    .relative()
+                    .top(px(panel_offset_y))
+                    .opacity(progress)
+                    .child(panel),
+            ),
     )
 }
 
@@ -637,11 +728,14 @@ fn dialog_switch_row<F>(
     id: &'static str,
     label: &'static str,
     checked: bool,
+    thumb_t: f32,
+    interactive: bool,
     on_click: F,
 ) -> impl IntoElement + use<F>
 where
     F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 {
+    let thumb_left = 2.0 + thumb_t * 16.0;
     div()
         .pt(px(12.0))
         .border_t_1()
@@ -662,19 +756,18 @@ where
                 .w(px(36.0))
                 .h(px(20.0))
                 .rounded_full()
-                .cursor_pointer()
                 .relative()
                 .bg(if checked {
                     theme::vermilion()
                 } else {
                     theme::rgb_with_alpha(0xf3efe6, 0.22)
                 })
-                .on_click(on_click)
+                .when(interactive, |b| b.cursor_pointer().on_click(on_click))
                 .child(
                     div()
                         .absolute()
                         .top(px(2.0))
-                        .left(if checked { px(18.0) } else { px(2.0) })
+                        .left(px(thumb_left))
                         .w(px(16.0))
                         .h(px(16.0))
                         .rounded_full()
@@ -686,6 +779,7 @@ where
 fn dialog_secondary_btn<F>(
     id: &'static str,
     label: &'static str,
+    interactive: bool,
     on_click: F,
 ) -> impl IntoElement + use<F>
 where
@@ -699,15 +793,18 @@ where
         .bg(theme::cream())
         .border_1()
         .border_color(theme::border_control())
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::sand_pill()))
+        .when(interactive, |b| {
+            b.cursor_pointer()
+                .hover(|s| s.bg(theme::sand_pill()))
+                .active(|s| s.opacity(0.9))
+                .on_click(on_click)
+        })
         .flex()
         .items_center()
         .justify_center()
         .text_size(px(14.0))
         .font_semibold()
         .text_color(theme::ink())
-        .on_click(on_click)
         .child(label)
 }
 
@@ -715,6 +812,7 @@ fn dialog_primary_btn<F>(
     id: &'static str,
     label: &'static str,
     destructive: bool,
+    interactive: bool,
     on_click: F,
 ) -> impl IntoElement + use<F>
 where
@@ -733,14 +831,17 @@ where
         .bg(bg)
         .border_1()
         .border_color(bg)
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::vermilion_hover()))
+        .when(interactive, |b| {
+            b.cursor_pointer()
+                .hover(|s| s.bg(theme::vermilion_hover()))
+                .active(|s| s.opacity(0.9))
+                .on_click(on_click)
+        })
         .flex()
         .items_center()
         .justify_center()
         .text_size(px(14.0))
         .font_semibold()
         .text_color(theme::cream())
-        .on_click(on_click)
         .child(label)
 }

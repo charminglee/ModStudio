@@ -50,11 +50,7 @@ impl ModStudioApp {
 
     fn guard_not_busy(&mut self, cx: &mut Context<Self>) -> bool {
         if self.busy_activity.is_some() {
-            self.action_banner = Some(ActionBanner {
-                success: false,
-                message: "当前已有模组操作正在执行，请等待完成后再试。".to_string(),
-            });
-            cx.notify();
+            self.show_toast(false, "当前已有模组操作正在执行，请等待完成后再试。", cx);
             return false;
         }
         true
@@ -65,11 +61,7 @@ impl ModStudioApp {
             let msg =
                 format!("检测到游戏进程「{proc_name}」正在运行，请先退出游戏再修改模组文件。");
             AppLogger::global().warning(msg.clone());
-            self.action_banner = Some(ActionBanner {
-                success: false,
-                message: msg,
-            });
-            cx.notify();
+            self.show_toast(false, msg, cx);
             return false;
         }
         true
@@ -84,11 +76,13 @@ impl ModStudioApp {
         F: FnOnce(&dyn Fn(&str, Option<u8>)) -> (OperationResult, Option<String>) + Send + 'static,
     {
         let initial = initial_message.into();
-        self.busy_activity = Some(BusyActivity {
-            message: initial,
-            percent: None,
-        });
-        cx.notify();
+        self.set_busy_activity(
+            Some(BusyActivity {
+                message: initial,
+                percent: None,
+            }),
+            cx,
+        );
 
         let (tx, mut rx) = mpsc::unbounded_channel::<TaskEvent>();
         let runtime = self.runtime.clone();
@@ -105,12 +99,11 @@ impl ModStudioApp {
                 let keep_going = this
                     .update(cx, |view, cx| match ev {
                         TaskEvent::Progress(message, percent) => {
-                            view.busy_activity = Some(BusyActivity { message, percent });
-                            cx.notify();
+                            view.set_busy_activity(Some(BusyActivity { message, percent }), cx);
                             true
                         }
                         TaskEvent::Done(result, next_selected) => {
-                            view.busy_activity = None;
+                            view.set_busy_activity(None, cx);
                             view.mod_lib.rescan(&view.config);
                             if let Some(sel) = next_selected
                                 && view.mod_lib.mods.iter().any(|m| m.name == sel)
@@ -118,10 +111,7 @@ impl ModStudioApp {
                                 view.mod_lib.selected_mod_name = Some(sel);
                             }
                             if !result.cancelled && !result.message.is_empty() {
-                                view.action_banner = Some(ActionBanner {
-                                    success: result.success,
-                                    message: result.message,
-                                });
+                                view.show_toast(result.success, result.message, cx);
                             }
                             cx.notify();
                             false
@@ -148,11 +138,7 @@ impl ModStudioApp {
             .filter(|p| p.is_dir() || (p.is_file() && is_supported_archive(p)))
             .collect();
         let Some(first) = queue.pop_front() else {
-            self.action_banner = Some(ActionBanner {
-                success: false,
-                message: "仅支持拖入 .zip、.rar、.7z 压缩包或模组文件夹。".to_string(),
-            });
-            cx.notify();
+            self.show_toast(false, "仅支持拖入 .zip、.rar、.7z 压缩包或模组文件夹。", cx);
             return;
         };
         self.open_import_modal_for(first, queue, window, cx);
@@ -178,7 +164,7 @@ impl ModStudioApp {
                 .unwrap_or_else(|| "Imported Mod".to_string())
         };
         let cleaned = sanitize_directory_name(&suggested);
-        self.modal.open_with_text(
+        self.open_modal_with_text(
             ActiveModal::ImportItem {
                 source,
                 is_folder,
@@ -189,12 +175,10 @@ impl ModStudioApp {
             window,
             cx,
         );
-        self.sync_webview_airspace(cx);
-        cx.notify();
     }
 
     pub(crate) fn advance_import_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let next = match &mut self.modal.active {
+        let next = match self.modal.active_mut() {
             Some(ActiveModal::ImportItem { remaining, .. }) => {
                 let first = remaining.pop_front();
                 first.map(|item| (item, remaining.clone()))
@@ -204,9 +188,7 @@ impl ModStudioApp {
         if let Some((item, rest)) = next {
             self.open_import_modal_for(item, rest, window, cx);
         } else {
-            self.modal.close();
-            self.sync_webview_airspace(cx);
-            cx.notify();
+            self.close_modal(cx);
         }
     }
 
@@ -234,8 +216,7 @@ impl ModStudioApp {
         if let Some(next_item) = remaining.pop_front() {
             self.open_import_modal_for(next_item, remaining, window, cx);
         } else {
-            self.modal.close();
-            self.sync_webview_airspace(cx);
+            self.close_modal(cx);
         }
 
         self.run_mod_task(
@@ -287,14 +268,12 @@ impl ModStudioApp {
                 .file_name()
                 .map(|n| sanitize_directory_name(&n.to_string_lossy()))
                 .unwrap_or_else(|| "新模组".to_string());
-            self.modal.open_with_text(
+            self.open_modal_with_text(
                 ActiveModal::PackageImport { source_dir: dir },
                 default_name,
                 window,
                 cx,
             );
-            self.sync_webview_airspace(cx);
-            cx.notify();
         }
     }
 
@@ -688,7 +667,7 @@ impl ModStudioApp {
             return;
         }
         let cfg = self.config.clone();
-        self.mod_lib.selected_batch.clear();
+        self.mod_lib.clear_batch_selection(self.reduced_motion);
         self.run_mod_task(
             format!("正在批量{}（{} 个模组）……", action.label(), names.len()),
             move |report| {
@@ -707,20 +686,13 @@ impl ModStudioApp {
         if !launcher.is_file() {
             let msg = format!("找不到游戏启动器：{}", launcher.display());
             AppLogger::global().warning(msg.clone());
-            self.action_banner = Some(ActionBanner {
-                success: false,
-                message: msg,
-            });
-            cx.notify();
+            self.show_toast(false, msg, cx);
             return;
         }
         match Command::new(&launcher).spawn() {
             Ok(_) => {
                 AppLogger::global().info(format!("已启动游戏启动器：{}", launcher.display()));
-                self.action_banner = Some(ActionBanner {
-                    success: true,
-                    message: "已启动游戏启动器，主窗口已自动最小化。".to_string(),
-                });
+                self.show_toast(true, "已启动游戏启动器，主窗口已自动最小化。", cx);
                 self.bg_suspended = true;
                 if let Some(handle) = &self.bg_handle {
                     handle.set_suspended(true);
@@ -730,10 +702,7 @@ impl ModStudioApp {
             Err(error) => {
                 let msg = format!("无法启动游戏启动器：{error}");
                 AppLogger::global().error(msg.clone());
-                self.action_banner = Some(ActionBanner {
-                    success: false,
-                    message: msg,
-                });
+                self.show_toast(false, msg, cx);
             }
         }
         cx.notify();

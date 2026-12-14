@@ -6,12 +6,17 @@
 //! - 模组分组斜切墨黑梯形标签
 //! - 角色侧边栏 6 秒 4 色呼吸发光边框、流光底纹与 620ms 点击波纹
 
+use std::time::Duration;
+
 use gpui_kit::component::StyledExt as _;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Bounds, Hsla, IntoElement, ParentElement as _, PathBuilder, Pixels, Styled as _, canvas, div,
-    fill, point, px, size,
+    Bounds, Hsla, IntoElement, ParentElement as _, PathBuilder, Pixels, Styled as _,
+    TimedTransformation, Transformation, canvas, div, fill, point, px, size, svg,
 };
 
+use crate::assets::{spinning_loader_icon, svg_icon_transformed};
+use crate::motion::clamp_opacity;
 use crate::theme;
 
 /// 角色点击扩散涟漪参数。
@@ -150,130 +155,55 @@ pub fn trapezoid_group_heading(label: String) -> impl IntoElement + use<> {
         )
 }
 
-/// 启动游戏按钮内部 40 秒横向无限卷动的原版城市天际线建筑群＋斜拉大桥剪影。
-///
-/// 坐标 1:1 取自原版 `app-header.tsx` 内联 `<svg viewBox="0 0 1440 100">`（单段周期 720 单位）。
-pub fn launch_city_canvas(scroll_phase: f32) -> impl IntoElement + use<> {
+/// 启动游戏按钮内部 40 秒横向无限卷动的原版城市天际线剪影（基于 GPUI Scene 级 `TimedTransformation`，
+/// 推进时不触发任何视图重绘或布局重算，并原生遵循 `App::reduce_motion`）。
+pub fn launch_city_svg(animate: bool) -> impl IntoElement + use<> {
     let color = theme::rgb_with_alpha(0x8b8376, 0.28);
-    let phase = scroll_phase.rem_euclid(1.0);
+    // 按钮高度 38px，viewBox 1440×100：整幅宽 547.2px，单周期 720 单位对应 273.6px。
+    let icon = svg()
+        .path("custom/launch-city.svg")
+        .w(px(547.2))
+        .h(px(38.0))
+        .flex_shrink_0()
+        .text_color(color);
+    let animated = if animate {
+        icon.with_timed_transformation(
+            TimedTransformation::new(Duration::from_secs(40))
+                .from(Transformation::translate(point(px(0.0), px(0.0))))
+                .to(Transformation::translate(point(px(-273.6), px(0.0)))),
+        )
+    } else {
+        icon
+    };
 
-    canvas(
-        |_, _, _| (),
-        move |bounds: Bounds<Pixels>, _, window, _| {
-            // 原版 preserveAspectRatio="xMinYMax meet"：按高度 100 缩放到按钮高度（约 38px）
-            let ox = f32::from(bounds.origin.x);
-            let oy = f32::from(bounds.origin.y);
-            let bh = f32::from(bounds.size.height).max(1.0);
-            let scale = bh / 100.0;
-            let period_px = 720.0 * scale;
-            let shift_x = -phase * period_px;
-
-            // 原版 720×100 城市建筑剪影矩形表 (x, y, w, h)
-            const BUILDINGS: &[(f32, f32, f32, f32)] = &[
-                (0.0, 95.0, 720.0, 5.0),
-                (6.0, 78.0, 24.0, 17.0),
-                (36.0, 64.0, 23.0, 31.0),
-                (64.0, 82.0, 18.0, 13.0),
-                (88.0, 46.0, 27.0, 49.0),
-                (95.0, 28.0, 13.0, 20.0),
-                (99.0, 12.0, 5.0, 20.0),
-                (123.0, 73.0, 24.0, 22.0),
-                (154.0, 57.0, 24.0, 38.0),
-                (161.0, 39.0, 10.0, 19.0),
-                (183.0, 80.0, 16.0, 15.0),
-                (206.0, 28.0, 8.0, 67.0),
-                (203.0, 44.0, 14.0, 4.0),
-                (207.0, 14.0, 6.0, 18.0),
-                (209.0, 2.0, 2.0, 14.0),
-                (227.0, 62.0, 29.0, 33.0),
-                (264.0, 74.0, 18.0, 21.0),
-                // 悬索大桥桥面与双主塔
-                (288.0, 75.0, 70.0, 4.0),
-                (300.0, 35.0, 4.0, 60.0),
-                (340.0, 35.0, 4.0, 60.0),
-                // 大桥右侧楼群
-                (365.0, 81.0, 25.0, 14.0),
-                (397.0, 60.0, 22.0, 35.0),
-                (403.0, 46.0, 10.0, 14.0),
-                (427.0, 72.0, 18.0, 23.0),
-                (453.0, 35.0, 30.0, 60.0),
-                (459.0, 26.0, 18.0, 9.0),
-                (467.0, 12.0, 3.0, 14.0),
-                (491.0, 77.0, 23.0, 18.0),
-                (522.0, 55.0, 26.0, 40.0),
-                (529.0, 43.0, 12.0, 12.0),
-                (556.0, 69.0, 20.0, 26.0),
-                (584.0, 47.0, 29.0, 48.0),
-                (590.0, 37.0, 17.0, 10.0),
-                (620.0, 78.0, 20.0, 17.0),
-                (650.0, 57.0, 24.0, 38.0),
-                (657.0, 41.0, 10.0, 16.0),
-                (683.0, 73.0, 25.0, 22.0),
-            ];
-
-            // 绘制两份连续周期实现无缝循环卷动
-            for tile in 0..2 {
-                let base_x = ox + shift_x + tile as f32 * period_px;
-                if base_x > ox + f32::from(bounds.size.width) + 2.0 {
-                    continue;
-                }
-                for &(rx, ry, rw, rh) in BUILDINGS {
-                    window.paint_quad(fill(
-                        Bounds::new(
-                            point(px(base_x + rx * scale), px(oy + ry * scale)),
-                            size(px((rw * scale).max(0.8)), px((rh * scale).max(0.8))),
-                        ),
-                        color,
-                    ));
-                }
-                // 悬索大桥主缆二次贝塞尔弧线与 6 根竖拉索
-                let mut stroke = PathBuilder::stroke(px((2.0 * scale).max(0.9)));
-                stroke.move_to(point(px(base_x + 288.0 * scale), px(oy + 75.0 * scale)));
-                stroke.curve_to(
-                    point(px(base_x + 302.0 * scale), px(oy + 37.0 * scale)),
-                    point(px(base_x + 296.0 * scale), px(oy + 66.0 * scale)),
-                );
-                stroke.curve_to(
-                    point(px(base_x + 342.0 * scale), px(oy + 37.0 * scale)),
-                    point(px(base_x + 322.0 * scale), px(oy + 83.0 * scale)),
-                );
-                stroke.curve_to(
-                    point(px(base_x + 358.0 * scale), px(oy + 75.0 * scale)),
-                    point(px(base_x + 348.0 * scale), px(oy + 66.0 * scale)),
-                );
-                for &(sx, sy, sh) in &[
-                    (294.0_f32, 65.0_f32, 10.0_f32),
-                    (310.0, 52.0, 23.0),
-                    (318.0, 59.0, 16.0),
-                    (326.0, 59.0, 16.0),
-                    (334.0, 52.0, 23.0),
-                    (352.0, 67.0, 8.0),
-                ] {
-                    stroke.move_to(point(px(base_x + sx * scale), px(oy + sy * scale)));
-                    stroke.line_to(point(px(base_x + sx * scale), px(oy + (sy + sh) * scale)));
-                }
-                if let Ok(path) = stroke.build() {
-                    window.paint_path(path, color);
-                }
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
+    div()
+        .absolute()
+        .inset_0()
+        .overflow_hidden()
+        .flex()
+        .items_end()
+        .child(animated)
 }
 
 /// 角色侧边栏选中行专属特效：
 /// 1. 1px 内缩、9px 圆角、2px 宽的 6 秒 4 色平滑呼吸发光边框；
-/// 2. 12% 不透明度主色调微光底纹（还原 `.character-edge-gpu`）；
-/// 3. 点击触发的 620ms 扩散消隐圆环波纹（还原 `.character-wave`）。
+/// 2. 12% 不透明度主色调微光底纹（还原 `.character-edge-gpu`，减少动态效果时隐藏）；
+/// 3. 点击触发的 620ms 扩散消隐圆环波纹（还原 `.character-wave`，减少动态效果时隐藏）。
 pub fn character_selection_overlay(
     palette: [u32; 4],
     color_phase: f32,
     wave: Option<CharacterWave>,
+    reduced_motion: bool,
 ) -> impl IntoElement + use<> {
-    let border_color = theme::sample_character_color(palette, color_phase, 1.0);
-    let glow_tint = theme::rgb_with_alpha(palette[0], 0.12);
+    let border_color =
+        theme::sample_character_color(palette, if reduced_motion { 0.0 } else { color_phase }, 1.0);
+    let glow_tint = if reduced_motion {
+        gpui_kit::transparent_black()
+    } else {
+        theme::rgb_with_alpha(palette[0], 0.12)
+    };
     let wave_hex = palette[0];
+    let effective_wave = if reduced_motion { None } else { wave };
 
     div()
         .absolute()
@@ -283,37 +213,36 @@ pub fn character_selection_overlay(
         .border_color(border_color)
         .bg(glow_tint)
         .overflow_hidden()
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds: Bounds<Pixels>, _, window, _| {
-                    let Some(w) = wave else {
-                        return;
-                    };
-                    let t = w.progress.clamp(0.0, 1.0);
-                    let eased = 1.0 - (1.0 - t).powi(3);
-                    let radius = 1.2 + eased * 240.0;
-                    let alpha = (1.0 - eased).clamp(0.0, 1.0);
-                    if alpha <= 0.01 {
-                        return;
-                    }
-                    let cx = f32::from(bounds.origin.x) + w.local_x;
-                    let cy = f32::from(bounds.origin.y) + w.local_y;
+        .when_some(effective_wave, |el, w| {
+            el.child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds: Bounds<Pixels>, _, window, _| {
+                        let t = w.progress.clamp(0.0, 1.0);
+                        let eased = 1.0 - (1.0 - t).powi(3);
+                        let radius = 1.2 + eased * 240.0;
+                        let alpha = (1.0 - eased).clamp(0.0, 1.0);
+                        if alpha <= 0.01 {
+                            return;
+                        }
+                        let cx = f32::from(bounds.origin.x) + w.local_x;
+                        let cy = f32::from(bounds.origin.y) + w.local_y;
 
-                    // 扩散外圈描边 + 柔光半透明填充圈
-                    let ring_color = theme::rgb_with_alpha(wave_hex, alpha * 0.9);
-                    let fill_color = theme::rgb_with_alpha(wave_hex, alpha * 0.22);
-                    if let Ok(path) = build_circle_path(cx, cy, radius, true) {
-                        window.paint_path(path, fill_color);
-                    }
-                    if let Ok(path) = build_circle_path(cx, cy, radius, false) {
-                        window.paint_path(path, ring_color);
-                    }
-                },
+                        // 扩散外圈描边 + 柔光半透明填充圈
+                        let ring_color = theme::rgb_with_alpha(wave_hex, alpha * 0.9);
+                        let fill_color = theme::rgb_with_alpha(wave_hex, alpha * 0.22);
+                        if let Ok(path) = build_circle_path(cx, cy, radius, true) {
+                            window.paint_path(path, fill_color);
+                        }
+                        if let Ok(path) = build_circle_path(cx, cy, radius, false) {
+                            window.paint_path(path, ring_color);
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
             )
-            .absolute()
-            .inset_0(),
-        )
+        })
 }
 
 fn build_circle_path(
@@ -340,19 +269,31 @@ fn build_circle_path(
     pb.build()
 }
 
-/// 顶栏底缘悬浮朱红操作进度条（对齐 `.operation-progress` ＋ 1.4s 扫光动画）。
+/// 顶栏底缘悬浮朱红操作进度条（对齐 `.operation-progress`：240ms 入场／160ms 退场、不定进度旋转图标＋1.4s 扫光）。
 pub fn operation_progress_bar(
     message: String,
     percent: Option<u8>,
+    smooth_percent: Option<f32>,
     sweep_phase: f32,
+    presence_progress: f32,
+    reduced_motion: bool,
 ) -> impl IntoElement + use<> {
     let vermilion = theme::vermilion();
     let cream = theme::cream();
     let ink = theme::ink();
     let track_bg = theme::rgb_with_alpha(0xfffcf6, 0.26);
+    let opacity = clamp_opacity(presence_progress);
+    let offset_y = if reduced_motion {
+        0.0
+    } else {
+        (1.0 - presence_progress) * 8.0
+    };
+    let is_indeterminate = percent.is_none();
 
     div()
         .relative()
+        .top(px(offset_y))
+        .opacity(opacity)
         .w_full()
         .px(px(20.0))
         .py(px(8.0))
@@ -364,6 +305,9 @@ pub fn operation_progress_bar(
         .items_center()
         .justify_between()
         .gap(px(10.0))
+        .when(is_indeterminate, |bar| {
+            bar.child(spinning_loader_icon(15.0, cream, !reduced_motion))
+        })
         .child(
             div()
                 .flex_1()
@@ -394,8 +338,12 @@ pub fn operation_progress_bar(
                             let oy = f32::from(bounds.origin.y);
                             let w = f32::from(bounds.size.width).max(1.0);
                             let h = f32::from(bounds.size.height);
-                            let (bar_x, bar_w) = if let Some(p) = percent {
+                            let (bar_x, bar_w) = if let Some(p) = smooth_percent {
+                                (ox, w * (p.clamp(0.0, 100.0) / 100.0))
+                            } else if let Some(p) = percent {
                                 (ox, w * (p.min(100) as f32 / 100.0))
+                            } else if reduced_motion {
+                                (ox, w * 0.28)
                             } else {
                                 let seg_w = w * 0.28;
                                 let t = sweep_phase.rem_euclid(1.0);
@@ -416,19 +364,41 @@ pub fn operation_progress_bar(
         )
 }
 
-/// 右下角原版 Toast 浮动通知卡片（`.toast-surface`：`w(360px)`、`#fffcf6` 底、`1px solid #20201e` 框、`8px` 圆角、左侧朱红状态图标）。
+/// 右下角原版 Toast 浮动通知卡片（`.toast-surface`：`360ms` 进出过渡＋图标 `280ms --motion-settle` 弹入缩放）。
 pub fn toast_card_view(
     success: bool,
     message: String,
     icon_path: &'static str,
     accent: Hsla,
+    presence_progress: f32,
+    icon_progress: f32,
+    reduced_motion: bool,
 ) -> impl IntoElement + use<> {
     let border = if success {
         theme::ink()
     } else {
         theme::vermilion()
     };
+    let opacity = clamp_opacity(presence_progress);
+    let offset_y = if reduced_motion {
+        0.0
+    } else {
+        (1.0 - presence_progress) * 14.0
+    };
+    let icon_scale = if reduced_motion {
+        1.0
+    } else {
+        (0.92 + 0.08 * icon_progress).max(0.85)
+    };
+    let icon_alpha = if reduced_motion {
+        1.0
+    } else {
+        clamp_opacity(icon_progress)
+    };
     div()
+        .relative()
+        .top(px(offset_y))
+        .opacity(opacity)
         .w(px(360.0))
         .p(px(16.0))
         .rounded(px(8.0))
@@ -439,7 +409,12 @@ pub fn toast_card_view(
         .flex()
         .items_center()
         .gap(px(12.0))
-        .child(crate::assets::svg_icon(icon_path, 20.0, accent))
+        .child(svg_icon_transformed(
+            icon_path,
+            20.0,
+            accent,
+            Transformation::scale(size(icon_scale, icon_scale)).with_alpha(icon_alpha),
+        ))
         .child(
             div()
                 .flex_1()

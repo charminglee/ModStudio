@@ -1,4 +1,6 @@
-//! 运行日志页面（严格对齐原版 `LogView` 布局、暗墨日志表与级别配色）。
+//! 运行日志页面（严格对齐原版 `LogView` 布局、暗墨日志表、级别配色、360ms 页面入场与筛选缓存）。
+
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::input::{Input, InputState};
@@ -9,6 +11,9 @@ use gpui_kit::{
 use modstudio_core::logger::{AppLogger, LogEntry, LogLevel};
 
 use crate::assets::svg_icon;
+use crate::motion::{
+    MOTION_NORMAL, MotionCurve, OneShotTransition, clamp_opacity, content_in_offset_y,
+};
 use crate::{ModStudioApp, theme};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +52,13 @@ pub struct LogViewState {
     pub follow: bool,
     pub search_input: Entity<InputState>,
     pub entries: Vec<LogEntry>,
+    data_epoch: u64,
+    cached_epoch: u64,
+    cached_filter: LogFilter,
+    cached_query: String,
+    cached_visible: Vec<LogEntry>,
+    cache_valid: bool,
+    empty_enter: OneShotTransition,
 }
 
 impl LogViewState {
@@ -57,6 +69,17 @@ impl LogViewState {
             follow: true,
             search_input,
             entries: AppLogger::global().snapshot(),
+            data_epoch: 1,
+            cached_epoch: 0,
+            cached_filter: LogFilter::All,
+            cached_query: String::new(),
+            cached_visible: Vec::new(),
+            cache_valid: false,
+            empty_enter: OneShotTransition::start(
+                Instant::now(),
+                MOTION_NORMAL,
+                MotionCurve::MotionOut,
+            ),
         }
     }
 
@@ -65,13 +88,66 @@ impl LogViewState {
             self.entries.remove(0);
         }
         self.entries.push(entry);
+        self.data_epoch = self.data_epoch.wrapping_add(1);
+        self.cache_valid = false;
+    }
+
+    pub fn invalidate_cache(&mut self) {
+        self.data_epoch = self.data_epoch.wrapping_add(1);
+        self.cache_valid = false;
+    }
+
+    pub fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
+        self.empty_enter.advance(now, reduced_motion)
+    }
+
+    fn ensure_visible_cache(&mut self, query: &str) {
+        if self.cache_valid
+            && self.cached_epoch == self.data_epoch
+            && self.cached_filter == self.filter
+            && self.cached_query == query
+        {
+            return;
+        }
+        let filter = self.filter;
+        self.cached_visible = self
+            .entries
+            .iter()
+            .filter(|entry| {
+                let level_ok = match filter {
+                    LogFilter::All => true,
+                    LogFilter::Debug => entry.level == LogLevel::Debug,
+                    LogFilter::Info => entry.level == LogLevel::Info,
+                    LogFilter::Warning => entry.level == LogLevel::Warning,
+                    LogFilter::Error => entry.level == LogLevel::Error,
+                };
+                level_ok && (query.is_empty() || entry.message.to_ascii_lowercase().contains(query))
+            })
+            .rev()
+            .take(500)
+            .cloned()
+            .collect();
+        self.cached_epoch = self.data_epoch;
+        self.cached_filter = filter;
+        self.cached_query = query.to_string();
+        self.cache_valid = true;
     }
 }
 
 pub fn render_logs_view(
-    app: &ModStudioApp,
+    app: &mut ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
+    let now = app.frame_now;
+    let reduced = app.reduced_motion;
+    let page_p = app.page_enter_progress();
+    let page_alpha = clamp_opacity(page_p);
+    let page_offset_y = if reduced {
+        0.0
+    } else {
+        content_in_offset_y(page_p)
+    };
+
     let filter = app.log_state.filter;
     let follow = app.log_state.follow;
     let query = app
@@ -81,25 +157,7 @@ pub fn render_logs_view(
         .value()
         .trim()
         .to_ascii_lowercase();
-
-    let visible_entries: Vec<LogEntry> = app
-        .log_state
-        .entries
-        .iter()
-        .filter(|entry| {
-            let level_ok = match filter {
-                LogFilter::All => true,
-                LogFilter::Debug => entry.level == LogLevel::Debug,
-                LogFilter::Info => entry.level == LogLevel::Info,
-                LogFilter::Warning => entry.level == LogLevel::Warning,
-                LogFilter::Error => entry.level == LogLevel::Error,
-            };
-            level_ok && (query.is_empty() || entry.message.to_ascii_lowercase().contains(&query))
-        })
-        .rev()
-        .take(500)
-        .cloned()
-        .collect();
+    app.log_state.ensure_visible_cache(&query);
 
     // 原版搜索栏：带放大镜图标，宽 320px，高 36px，米白圆角底
     let search_box = div()
@@ -131,6 +189,7 @@ pub fn render_logs_view(
         .border_color(theme::border_control())
         .cursor_pointer()
         .hover(|s| s.bg(theme::sand_pill()))
+        .active(|s| s.opacity(0.9))
         .flex()
         .items_center()
         .gap(px(8.0))
@@ -138,6 +197,7 @@ pub fn render_logs_view(
         .text_color(theme::ink())
         .on_click(cx.listener(|this, _, _, cx| {
             this.log_state.filter = this.log_state.filter.next();
+            this.log_state.invalidate_cache();
             cx.notify();
         }))
         .child(filter.label())
@@ -167,6 +227,7 @@ pub fn render_logs_view(
                 s.bg(theme::sand_pill())
             }
         })
+        .active(|s| s.opacity(0.9))
         .flex()
         .items_center()
         .justify_center()
@@ -189,11 +250,13 @@ pub fn render_logs_view(
         .border_color(theme::border_control())
         .cursor_pointer()
         .hover(|s| s.bg(theme::sand_pill()))
+        .active(|s| s.opacity(0.9))
         .flex()
         .items_center()
         .justify_center()
         .on_click(cx.listener(|this, _, _, cx| {
             this.log_state.entries = AppLogger::global().snapshot();
+            this.log_state.invalidate_cache();
             cx.notify();
         }))
         .child(svg_icon("icons/refresh-cw.svg", 16.0, theme::ink()));
@@ -221,7 +284,17 @@ pub fn render_logs_view(
         .flex()
         .flex_col();
 
-    if visible_entries.is_empty() {
+    if app.log_state.cached_visible.is_empty() {
+        let empty_p = app
+            .log_state
+            .empty_enter
+            .sample(now, Duration::ZERO, reduced)
+            .0;
+        let empty_offset = if reduced {
+            0.0
+        } else {
+            content_in_offset_y(empty_p)
+        };
         let empty_text = if !query.is_empty() || filter != LogFilter::All {
             "没有匹配的日志"
         } else {
@@ -229,6 +302,9 @@ pub fn render_logs_view(
         };
         rows = rows.child(
             div()
+                .relative()
+                .top(px(empty_offset))
+                .opacity(clamp_opacity(empty_p))
                 .w_full()
                 .py(px(50.0))
                 .flex()
@@ -239,7 +315,7 @@ pub fn render_logs_view(
                 .child(empty_text),
         );
     } else {
-        for entry in visible_entries {
+        for entry in &app.log_state.cached_visible {
             let level_color = match entry.level {
                 LogLevel::Debug => rgb(0xb3aa9c),
                 LogLevel::Info => rgb(0xf3efe6),
@@ -262,7 +338,7 @@ pub fn render_logs_view(
                             .px(px(14.0))
                             .py(px(8.0))
                             .text_color(theme::rule())
-                            .child(entry.timestamp),
+                            .child(entry.timestamp.clone()),
                     )
                     .child(
                         div()
@@ -280,7 +356,7 @@ pub fn render_logs_view(
                             .px(px(14.0))
                             .py(px(8.0))
                             .text_color(theme::paper())
-                            .child(entry.message),
+                            .child(entry.message.clone()),
                     ),
             );
         }
@@ -297,6 +373,9 @@ pub fn render_logs_view(
         .bg(theme::surface_paper())
         .child(
             div()
+                .relative()
+                .top(px(page_offset_y))
+                .opacity(page_alpha)
                 .pt(px(25.0))
                 .pb(px(20.0))
                 .border_b_1()
@@ -325,6 +404,9 @@ pub fn render_logs_view(
         )
         .child(
             div()
+                .relative()
+                .top(px(page_offset_y))
+                .opacity(page_alpha)
                 .flex_1()
                 .min_h_0()
                 .w_full()
