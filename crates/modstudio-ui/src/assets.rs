@@ -1,0 +1,91 @@
+//! 内嵌应用矢量图标源与品牌位图资源（组合 `gpui_kit::assets::AllAssets` 全套 Lucide 图标与原版窗口控制 SVG）。
+
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use gpui_kit::{
+    AssetSource, Hsla, IntoElement, RenderImage, Result, SharedString, Styled as _, px, svg,
+};
+use image::{Frame, RgbaImage};
+use smallvec::smallvec;
+
+const GAMEBANANA_ICON_PNG: &[u8] = include_bytes!("../../../assets/ui/gamebanana.png");
+const AYAKAMODS_ICON_PNG: &[u8] = include_bytes!("../../../assets/ui/ayakamods.png");
+const GAMEBANANA_WORDMARK_PNG: &[u8] = include_bytes!("../../../assets/ui/gamebanana-wordmark.png");
+
+/// 精确复刻原版 `window-controls.tsx` 的 16×16 矢量线框图标。
+const SVG_WIN_EYE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.3-4 6.5-4 6.5 4 6.5 4-2.3 4-6.5 4-6.5-4-6.5-4Z"/><circle cx="8" cy="8" r="2"/></svg>"#;
+const SVG_WIN_EYE_OFF: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 2.5 11 11M6.8 6.8a1.7 1.7 0 0 0 2.4 2.4"/><path d="M4.3 4.5A7.7 7.7 0 0 1 8 3.5c4 0 6.5 4.5 6.5 4.5a12 12 0 0 1-2 2.4"/><path d="M2 6a12 12 0 0 0-.5 2s2.5 4.5 6.5 4.5c.6 0 1.2-.1 1.8-.3"/></svg>"#;
+const SVG_WIN_IMAGE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2.5h12v11H2z"/><circle cx="5.5" cy="6" r="1.2"/><path d="m2.5 11 3.2-3 2.1 2 2.3-2.2 3.4 3.2"/></svg>"#;
+const SVG_WIN_FULLSCREEN: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2H2v4m8-4h4v4m0 4v4h-4m-4 0H2v-4"/></svg>"#;
+const SVG_WIN_MINIMIZE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5h10"/></svg>"#;
+const SVG_WIN_MAXIMIZE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h10v10H3z"/></svg>"#;
+const SVG_WIN_RESTORE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5v-3h8v8h-3"/><path d="M2.5 5.5h8v8h-8z"/></svg>"#;
+const SVG_WIN_CLOSE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>"#;
+
+/// 合并原版标题栏自定义 SVG 与 `gpui_kit::assets::AllAssets` 全量 Lucide 图标集。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ModStudioAssets;
+
+impl AssetSource for ModStudioAssets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        let custom: Option<&'static [u8]> = match path {
+            "custom/win-eye.svg" => Some(SVG_WIN_EYE),
+            "custom/win-eye-off.svg" => Some(SVG_WIN_EYE_OFF),
+            "custom/win-image.svg" => Some(SVG_WIN_IMAGE),
+            "custom/win-fullscreen.svg" => Some(SVG_WIN_FULLSCREEN),
+            "custom/win-minimize.svg" => Some(SVG_WIN_MINIMIZE),
+            "custom/win-maximize.svg" => Some(SVG_WIN_MAXIMIZE),
+            "custom/win-restore.svg" => Some(SVG_WIN_RESTORE),
+            "custom/win-close.svg" => Some(SVG_WIN_CLOSE),
+            _ => None,
+        };
+        if let Some(bytes) = custom {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
+        gpui_kit::assets::AllAssets.load(path)
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        gpui_kit::assets::AllAssets.list(path)
+    }
+}
+
+/// 预解码并常驻内存的原版社区品牌图标与字标。
+#[derive(Clone)]
+pub struct BrandImages {
+    pub gamebanana_icon: Option<Arc<RenderImage>>,
+    pub ayakamods_icon: Option<Arc<RenderImage>>,
+    pub gamebanana_wordmark: Option<Arc<RenderImage>>,
+}
+
+impl BrandImages {
+    pub fn load() -> Self {
+        Self {
+            gamebanana_icon: decode_png_to_render_image(GAMEBANANA_ICON_PNG),
+            ayakamods_icon: decode_png_to_render_image(AYAKAMODS_ICON_PNG),
+            gamebanana_wordmark: decode_png_to_render_image(GAMEBANANA_WORDMARK_PNG),
+        }
+    }
+}
+
+fn decode_png_to_render_image(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+    let decoded = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (w, h) = (decoded.width(), decoded.height());
+    let mut bgra = decoded.into_raw();
+    for px_bytes in bgra.as_chunks_mut::<4>().0 {
+        px_bytes.swap(0, 2);
+    }
+    let buf = RgbaImage::from_raw(w, h, bgra)?;
+    Some(Arc::new(RenderImage::new(smallvec![Frame::new(buf)])))
+}
+
+/// 渲染指定路径、尺寸与颜色的 SVG 矢量图标。
+pub fn svg_icon(path: &'static str, size_px: f32, color: Hsla) -> impl IntoElement + use<> {
+    svg()
+        .path(path)
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_shrink_0()
+        .text_color(color)
+}
