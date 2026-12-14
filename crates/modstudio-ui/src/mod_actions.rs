@@ -243,13 +243,21 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) {
             return;
         }
-        if let Some(files) = rfd::FileDialog::new()
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_parent(window)
             .set_title("选择要导入的模组压缩包")
-            .add_filter("模组压缩包", &["zip", "rar", "7z"])
-            .pick_files()
-        {
-            self.enqueue_imports(files, window, cx);
-        }
+            .add_filter("模组压缩包", &["zip", "rar", "7z"]);
+        self.run_file_dialog(
+            window,
+            cx,
+            dialog.pick_files(),
+            |this, handles, window, cx| {
+                let files: Vec<PathBuf> = handles.into_iter().map(PathBuf::from).collect();
+                if !files.is_empty() && this.guard_not_busy(cx) {
+                    this.enqueue_imports(files, window, cx);
+                }
+            },
+        );
     }
 
     pub(crate) fn pick_and_open_package_import(
@@ -260,21 +268,30 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) {
             return;
         }
-        if let Some(dir) = rfd::FileDialog::new()
-            .set_title("选择待封包的模组源文件夹")
-            .pick_folder()
-        {
-            let default_name = dir
-                .file_name()
-                .map(|n| sanitize_directory_name(&n.to_string_lossy()))
-                .unwrap_or_else(|| "新模组".to_string());
-            self.open_modal_with_text(
-                ActiveModal::PackageImport { source_dir: dir },
-                default_name,
-                window,
-                cx,
-            );
-        }
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_parent(window)
+            .set_title("选择待封包的模组源文件夹");
+        self.run_file_dialog(
+            window,
+            cx,
+            dialog.pick_folder(),
+            |this, handle, window, cx| {
+                if !this.guard_not_busy(cx) {
+                    return;
+                }
+                let dir = PathBuf::from(handle);
+                let default_name = dir
+                    .file_name()
+                    .map(|n| sanitize_directory_name(&n.to_string_lossy()))
+                    .unwrap_or_else(|| "新模组".to_string());
+                this.open_modal_with_text(
+                    ActiveModal::PackageImport { source_dir: dir },
+                    default_name,
+                    window,
+                    cx,
+                );
+            },
+        );
     }
 
     pub(crate) fn start_package_and_import(
@@ -522,111 +539,183 @@ impl ModStudioApp {
         );
     }
 
-    pub(crate) fn start_repackage_mod(&mut self, mod_name: String, cx: &mut Context<Self>) {
+    pub(crate) fn start_repackage_mod(
+        &mut self,
+        mod_name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
             return;
         }
         let Some(item) = self.find_mod_clone(&mod_name) else {
             return;
         };
-        let source_dir = if let Some(reused) =
-            resolve_reusable_packaging_source(&self.config, &mod_name)
-        {
-            reused
-        } else {
-            let last = last_packaging_path(Path::new(&self.config.backups_directory), &mod_name);
-            let mut dialog =
-                rfd::FileDialog::new().set_title(format!("重新打包「{mod_name}」：选择源文件夹"));
-            if !last.is_empty() && Path::new(&last).is_dir() {
-                dialog = dialog.set_directory(&last);
-            }
-            let Some(picked) = dialog.pick_folder() else {
-                return;
-            };
-            picked
-        };
+        if let Some(source_dir) = resolve_reusable_packaging_source(&self.config, &mod_name) {
+            let cfg = self.config.clone();
+            self.run_mod_task(
+                format!("正在重新打包 {mod_name}……"),
+                move |report| {
+                    let res = repackage_mod(&cfg, &item, &source_dir, |msg, pct| {
+                        report(msg, Some(pct));
+                    });
+                    (res, None)
+                },
+                cx,
+            );
+            return;
+        }
 
-        let cfg = self.config.clone();
-        self.run_mod_task(
-            format!("正在重新打包 {mod_name}……"),
-            move |report| {
-                let res = repackage_mod(&cfg, &item, &source_dir, |msg, pct| {
-                    report(msg, Some(pct));
-                });
-                (res, None)
+        let last = last_packaging_path(Path::new(&self.config.backups_directory), &mod_name);
+        let mut dialog = rfd::AsyncFileDialog::new()
+            .set_parent(window)
+            .set_title(format!("重新打包「{mod_name}」：选择源文件夹"));
+        if !last.is_empty() && Path::new(&last).is_dir() {
+            dialog = dialog.set_directory(&last);
+        }
+        self.run_file_dialog(
+            window,
+            cx,
+            dialog.pick_folder(),
+            move |this, handle, _, cx| {
+                if !this.guard_not_busy(cx) || !this.guard_game_not_running(cx) {
+                    return;
+                }
+                let Some(item) = this.find_mod_clone(&mod_name) else {
+                    return;
+                };
+                let source_dir = PathBuf::from(handle);
+                let cfg = this.config.clone();
+                this.run_mod_task(
+                    format!("正在重新打包 {mod_name}……"),
+                    move |report| {
+                        let res = repackage_mod(&cfg, &item, &source_dir, |msg, pct| {
+                            report(msg, Some(pct));
+                        });
+                        (res, None)
+                    },
+                    cx,
+                );
             },
-            cx,
         );
     }
 
-    pub(crate) fn start_add_from_archive(&mut self, mod_name: String, cx: &mut Context<Self>) {
+    pub(crate) fn start_add_from_archive(
+        &mut self,
+        mod_name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
             return;
         }
-        let Some(item) = self.find_mod_clone(&mod_name) else {
+        if self.find_mod_clone(&mod_name).is_none() {
             return;
-        };
-        let Some(archive) = rfd::FileDialog::new()
+        }
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_parent(window)
             .set_title(format!("向「{mod_name}」添加文件：选择压缩包"))
-            .add_filter("模组压缩包", &["zip", "rar", "7z"])
-            .pick_file()
-        else {
-            return;
-        };
-        let paths = RepoPaths::from_config(&self.config);
-        self.run_mod_task(
-            format!("正在向 {mod_name} 合并文件……"),
-            move |_| (add_from_archive(&paths, &item, &archive, false), None),
+            .add_filter("模组压缩包", &["zip", "rar", "7z"]);
+        self.run_file_dialog(
+            window,
             cx,
+            dialog.pick_file(),
+            move |this, handle, _, cx| {
+                if !this.guard_not_busy(cx) || !this.guard_game_not_running(cx) {
+                    return;
+                }
+                let Some(item) = this.find_mod_clone(&mod_name) else {
+                    return;
+                };
+                let archive = PathBuf::from(handle);
+                let paths = RepoPaths::from_config(&this.config);
+                this.run_mod_task(
+                    format!("正在向 {mod_name} 合并文件……"),
+                    move |_| (add_from_archive(&paths, &item, &archive, false), None),
+                    cx,
+                );
+            },
         );
     }
 
-    pub(crate) fn start_replace_from_archive(&mut self, mod_name: String, cx: &mut Context<Self>) {
+    pub(crate) fn start_replace_from_archive(
+        &mut self,
+        mod_name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
             return;
         }
-        let Some(item) = self.find_mod_clone(&mod_name) else {
+        if self.find_mod_clone(&mod_name).is_none() {
             return;
-        };
-        let Some(archive) = rfd::FileDialog::new()
+        }
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_parent(window)
             .set_title(format!("更新「{mod_name}」源文件：选择新版本压缩包"))
-            .add_filter("模组压缩包", &["zip", "rar", "7z"])
-            .pick_file()
-        else {
-            return;
-        };
-        let paths = RepoPaths::from_config(&self.config);
-        self.run_mod_task(
-            format!("正在更新 {mod_name} 源文件……"),
-            move |_| (replace_from_archive(&paths, &item, &archive, false), None),
+            .add_filter("模组压缩包", &["zip", "rar", "7z"]);
+        self.run_file_dialog(
+            window,
             cx,
+            dialog.pick_file(),
+            move |this, handle, _, cx| {
+                if !this.guard_not_busy(cx) || !this.guard_game_not_running(cx) {
+                    return;
+                }
+                let Some(item) = this.find_mod_clone(&mod_name) else {
+                    return;
+                };
+                let archive = PathBuf::from(handle);
+                let paths = RepoPaths::from_config(&this.config);
+                this.run_mod_task(
+                    format!("正在更新 {mod_name} 源文件……"),
+                    move |_| (replace_from_archive(&paths, &item, &archive, false), None),
+                    cx,
+                );
+            },
         );
     }
 
-    pub(crate) fn start_export_zip(&mut self, mod_name: String, cx: &mut Context<Self>) {
+    pub(crate) fn start_export_zip(
+        &mut self,
+        mod_name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.guard_not_busy(cx) {
             return;
         }
-        let Some(item) = self.find_mod_clone(&mod_name) else {
+        if self.find_mod_clone(&mod_name).is_none() {
             return;
-        };
-        let Some(dest) = rfd::FileDialog::new()
+        }
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_parent(window)
             .set_title(format!("导出「{mod_name}」为 ZIP"))
             .set_file_name(format!("{mod_name}.zip"))
-            .add_filter("ZIP 压缩包", &["zip"])
-            .save_file()
-        else {
-            return;
-        };
-        self.run_mod_task(
-            format!("正在将 {mod_name} 压缩导出为 ZIP……"),
-            move |report| {
-                let res = export_archive(&item, &dest, |pct| {
-                    report(&format!("正在导出 {mod_name}（{pct}%）……"), Some(pct));
-                });
-                (res, None)
-            },
+            .add_filter("ZIP 压缩包", &["zip"]);
+        self.run_file_dialog(
+            window,
             cx,
+            dialog.save_file(),
+            move |this, handle, _, cx| {
+                if !this.guard_not_busy(cx) {
+                    return;
+                }
+                let Some(item) = this.find_mod_clone(&mod_name) else {
+                    return;
+                };
+                let dest = PathBuf::from(handle);
+                this.run_mod_task(
+                    format!("正在将 {mod_name} 压缩导出为 ZIP……"),
+                    move |report| {
+                        let res = export_archive(&item, &dest, |pct| {
+                            report(&format!("正在导出 {mod_name}（{pct}%）……"), Some(pct));
+                        });
+                        (res, None)
+                    },
+                    cx,
+                );
+            },
         );
     }
 
@@ -687,24 +776,45 @@ impl ModStudioApp {
             let msg = format!("找不到游戏启动器：{}", launcher.display());
             AppLogger::global().warning(msg.clone());
             self.show_toast(false, msg, cx);
+            cx.notify();
             return;
         }
-        match Command::new(&launcher).spawn() {
-            Ok(_) => {
-                AppLogger::global().info(format!("已启动游戏启动器：{}", launcher.display()));
-                self.show_toast(true, "已启动游戏启动器，主窗口已自动最小化。", cx);
-                self.bg_suspended = true;
-                if let Some(handle) = &self.bg_handle {
-                    handle.set_suspended(true);
-                }
-                window.minimize_window();
-            }
-            Err(error) => {
-                let msg = format!("无法启动游戏启动器：{error}");
-                AppLogger::global().error(msg.clone());
-                self.show_toast(false, msg, cx);
-            }
-        }
-        cx.notify();
+        let runtime = self.runtime.clone();
+        let weak_app = cx.weak_entity();
+        let display_path = launcher.display().to_string();
+        window
+            .spawn(cx, async move |cx| {
+                let result = runtime
+                    .spawn_blocking(move || Command::new(&launcher).spawn())
+                    .await;
+                let _ = cx.update(|window, cx| {
+                    let _ = weak_app.update(cx, |this, cx| {
+                        match result {
+                            Ok(Ok(_)) => {
+                                AppLogger::global()
+                                    .info(format!("已启动游戏启动器：{display_path}"));
+                                this.show_toast(true, "已启动游戏启动器，主窗口已自动最小化。", cx);
+                                this.bg_suspended = true;
+                                if let Some(handle) = &this.bg_handle {
+                                    handle.set_suspended(true);
+                                }
+                                window.minimize_window();
+                            }
+                            Ok(Err(error)) => {
+                                let msg = format!("无法启动游戏启动器：{error}");
+                                AppLogger::global().error(msg.clone());
+                                this.show_toast(false, msg, cx);
+                            }
+                            Err(error) => {
+                                let msg = format!("启动游戏启动器任务异常：{error}");
+                                AppLogger::global().error(msg.clone());
+                                this.show_toast(false, msg, cx);
+                            }
+                        }
+                        cx.notify();
+                    });
+                });
+            })
+            .detach();
     }
 }

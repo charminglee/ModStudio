@@ -1812,7 +1812,9 @@ fn render_mod_detail_drawer(
         "icons/package.svg",
         "重新打包",
         busy || !interactive,
-        cx.listener(move |this, _, _, cx| this.start_repackage_mod(n_repack.clone(), cx)),
+        cx.listener(move |this, _, window, cx| {
+            this.start_repackage_mod(n_repack.clone(), window, cx)
+        }),
     );
     let b_reins = drawer_white_btn(
         "d-act-reins",
@@ -1826,7 +1828,9 @@ fn render_mod_detail_drawer(
         "icons/folder-input.svg",
         "添加",
         busy || !interactive,
-        cx.listener(move |this, _, _, cx| this.start_add_from_archive(n_add.clone(), cx)),
+        cx.listener(move |this, _, window, cx| {
+            this.start_add_from_archive(n_add.clone(), window, cx)
+        }),
     );
     let b_open_src = drawer_white_btn(
         "d-act-open-src",
@@ -1834,9 +1838,7 @@ fn render_mod_detail_drawer(
         "打开源目录",
         !interactive,
         move |_, _, _| {
-            let _ = std::process::Command::new("explorer.exe")
-                .arg(&src_open)
-                .spawn();
+            crate::spawn_explorer_detached(src_open.clone());
         },
     );
     let b_open_ins = drawer_white_btn(
@@ -1845,9 +1847,7 @@ fn render_mod_detail_drawer(
         "打开安装目录",
         !installed || !interactive,
         move |_, _, _| {
-            let _ = std::process::Command::new("explorer.exe")
-                .arg(&ins_open)
-                .spawn();
+            crate::spawn_explorer_detached(ins_open.clone());
         },
     );
     let b_more = drawer_white_btn(
@@ -1897,10 +1897,10 @@ fn render_mod_detail_drawer(
                     "替换压缩包",
                     false,
                     more_interactive,
-                    cx.listener(move |this, _, _, cx| {
+                    cx.listener(move |this, _, window, cx| {
                         this.mod_lib
                             .close_detail_more(Instant::now(), this.reduced_motion);
-                        this.start_replace_from_archive(n_rep.clone(), cx);
+                        this.start_replace_from_archive(n_rep.clone(), window, cx);
                     }),
                 ))
                 .child(drawer_small_action(
@@ -1908,10 +1908,10 @@ fn render_mod_detail_drawer(
                     "导出 ZIP",
                     false,
                     more_interactive,
-                    cx.listener(move |this, _, _, cx| {
+                    cx.listener(move |this, _, window, cx| {
                         this.mod_lib
                             .close_detail_more(Instant::now(), this.reduced_motion);
-                        this.start_export_zip(n_exp.clone(), cx);
+                        this.start_export_zip(n_exp.clone(), window, cx);
                     }),
                 ))
                 .child(drawer_small_action(

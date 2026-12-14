@@ -166,9 +166,7 @@ impl PendingWebView {
                             if !allowed {
                                 warn!("已拦截 AyakaMods 外站导航并交由系统浏览器：{url}");
                                 if url.starts_with("https://") || url.starts_with("http://") {
-                                    let _ = std::process::Command::new("explorer.exe")
-                                        .arg(&url)
-                                        .spawn();
+                                    crate::spawn_explorer_detached(url.clone());
                                 }
                             }
                             allowed

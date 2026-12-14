@@ -289,6 +289,6 @@ fn render_inlines(
 
 pub fn open_external_url(url: &str) {
     if url.starts_with("https://") || url.starts_with("http://") {
-        let _ = std::process::Command::new("explorer.exe").arg(url).spawn();
+        crate::spawn_explorer_detached(url);
     }
 }

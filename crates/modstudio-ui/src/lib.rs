@@ -151,6 +151,7 @@ pub struct ModStudioApp {
     pub(crate) bg_handle: Option<BackgroundClientHandle>,
     bg_service_process: Option<Child>,
     bg_service_launched_exe: Option<String>,
+    bg_service_launch_gen: u64,
     bg_layer: BackgroundLayerState,
     resize_debounce_task: Option<Task<()>>,
     ambient_glow_task: Option<Task<()>>,
@@ -162,6 +163,7 @@ pub struct ModStudioApp {
     pending_ayaka_download: Option<InterceptedDownload>,
     pub(crate) model_webview: Option<HostedWebView>,
     webview_building: bool,
+    file_dialog_open: bool,
     pub(crate) webview_error: Option<String>,
     last_webview_airspace: Option<(bool, bool)>,
     pub(crate) reduced_motion: bool,
@@ -427,6 +429,7 @@ impl ModStudioApp {
             bg_handle: None,
             bg_service_process: None,
             bg_service_launched_exe: None,
+            bg_service_launch_gen: 0,
             bg_layer: BackgroundLayerState::default(),
             resize_debounce_task: None,
             ambient_glow_task: None,
@@ -438,6 +441,7 @@ impl ModStudioApp {
             pending_ayaka_download: None,
             model_webview: None,
             webview_building: false,
+            file_dialog_open: false,
             webview_error: None,
             last_webview_airspace: None,
             reduced_motion,
@@ -674,24 +678,32 @@ impl ModStudioApp {
     }
 
     fn stop_managed_bg_service(&mut self) {
+        self.bg_service_launch_gen = self.bg_service_launch_gen.wrapping_add(1);
         if let Some(mut child) = self.bg_service_process.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+            let _ = std::thread::Builder::new()
+                .name("modstudio-bg-stop".to_string())
+                .spawn(move || {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                });
         }
         self.bg_service_launched_exe = None;
     }
 
-    fn ensure_bg_service_started(&mut self, exe: &str) {
-        if self.bg_service_launched_exe.as_deref() != Some(exe) {
-            self.stop_managed_bg_service();
-        } else if let Some(child) = self.bg_service_process.as_mut() {
-            match child.try_wait() {
-                Ok(None) => return,
-                Ok(Some(_)) | Err(_) => {
-                    self.bg_service_process = None;
-                    self.bg_service_launched_exe = None;
-                }
+    fn ensure_bg_service_started(&mut self, exe: &str, cx: &mut Context<Self>) {
+        if self.bg_service_launched_exe.as_deref() == Some(exe) {
+            match self.bg_service_process.as_mut() {
+                Some(child) => match child.try_wait() {
+                    Ok(None) => return,
+                    Ok(Some(_)) | Err(_) => {
+                        self.bg_service_process = None;
+                        self.bg_service_launched_exe = None;
+                    }
+                },
+                None => return,
             }
+        } else {
+            self.stop_managed_bg_service();
         }
 
         let exe_path = Path::new(exe);
@@ -701,6 +713,10 @@ impl ModStudioApp {
             ));
             return;
         }
+
+        self.bg_service_launch_gen = self.bg_service_launch_gen.wrapping_add(1);
+        let launch_gen = self.bg_service_launch_gen;
+        self.bg_service_launched_exe = Some(exe.to_string());
 
         let mut cmd = Command::new(exe_path);
         cmd.arg("--parent-pid")
@@ -713,18 +729,51 @@ impl ModStudioApp {
             cmd.current_dir(parent);
         }
 
-        match cmd.spawn() {
-            Ok(child) => {
-                AppLogger::global().info(format!("已自动启动 SmartBackground 背景服务：{exe}"));
-                self.bg_service_process = Some(child);
-                self.bg_service_launched_exe = Some(exe.to_string());
+        let exe_owned = exe.to_string();
+        let runtime = self.runtime.clone();
+        // 将 `CreateProcessW` 移至后台阻塞池，避免在 `AppCell` 借用期内被系统钩子或消息泵重入。
+        cx.spawn(async move |this, cx| {
+            let result = runtime.spawn_blocking(move || cmd.spawn()).await;
+            let mut spawned_child = match result {
+                Ok(Ok(child)) => Some(child),
+                Ok(Err(error)) => {
+                    AppLogger::global().warning(format!(
+                        "自动启动 SmartBackground 背景服务失败（{exe_owned}）：{error}"
+                    ));
+                    None
+                }
+                Err(error) => {
+                    AppLogger::global().warning(format!(
+                        "自动启动 SmartBackground 背景服务任务异常（{exe_owned}）：{error}"
+                    ));
+                    None
+                }
+            };
+
+            let updated = this.update(cx, |view, _| {
+                if view.bg_service_launch_gen != launch_gen {
+                    return;
+                }
+                if let Some(child) = spawned_child.take() {
+                    AppLogger::global()
+                        .info(format!("已自动启动 SmartBackground 背景服务：{exe_owned}"));
+                    view.bg_service_process = Some(child);
+                } else {
+                    view.bg_service_launched_exe = None;
+                }
+            });
+            if (updated.is_err() || spawned_child.is_some())
+                && let Some(mut stale) = spawned_child
+            {
+                let _ = std::thread::Builder::new()
+                    .name("modstudio-bg-stop".to_string())
+                    .spawn(move || {
+                        let _ = stale.kill();
+                        let _ = stale.wait();
+                    });
             }
-            Err(error) => {
-                AppLogger::global().warning(format!(
-                    "自动启动 SmartBackground 背景服务失败（{exe}）：{error}"
-                ));
-            }
-        }
+        })
+        .detach();
     }
 
     /// 按当前配置启动或停止 SmartBackground 背景服务，并重新连接命名管道客户端。
@@ -744,7 +793,7 @@ impl ModStudioApp {
             return;
         }
 
-        self.ensure_bg_service_started(&exe);
+        self.ensure_bg_service_started(&exe, cx);
 
         let initial_viewport = ViewportSize {
             width: self.last_viewport.0.max(1),
@@ -1011,13 +1060,43 @@ impl ModStudioApp {
         cx.notify();
     }
 
+    /// 在独立 STA 线程中异步弹出系统文件／目录选择器，避免 Win32 模态消息循环重入 GPUI `AppCell`。
+    pub(crate) fn run_file_dialog<T, Fut, F>(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        dialog_future: Fut,
+        on_picked: F,
+    ) where
+        T: 'static,
+        Fut: std::future::Future<Output = Option<T>> + 'static,
+        F: FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    {
+        if self.file_dialog_open {
+            return;
+        }
+        self.file_dialog_open = true;
+        let weak_app = cx.weak_entity();
+        window
+            .spawn(cx, async move |cx| {
+                let picked = dialog_future.await;
+                let _ = cx.update(|window, cx| {
+                    let _ = weak_app.update(cx, |view, cx| {
+                        view.file_dialog_open = false;
+                        if let Some(value) = picked {
+                            on_picked(view, value, window, cx);
+                        }
+                    });
+                });
+            })
+            .detach();
+    }
+
     fn open_current_background_file(&self) {
         let Some(path) = self.bg_layer.current_path() else {
             return;
         };
-        let _ = std::process::Command::new("explorer.exe")
-            .arg(format!("/select,{}", path.display()))
-            .spawn();
+        spawn_explorer_detached(format!("/select,{}", path.display()));
     }
 
     fn handle_key_down(
@@ -2076,5 +2155,15 @@ pub fn run_app(runtime: tokio::runtime::Handle) {
                 })
                 .detach();
             }
+        });
+}
+
+/// 在独立后台线程启动 `explorer.exe`，避免 `CreateProcessW` 在 GPUI `AppCell` 借用期或 WebView 回调内阻塞／重入消息循环。
+pub(crate) fn spawn_explorer_detached(arg: impl Into<std::ffi::OsString>) {
+    let arg = arg.into();
+    let _ = std::thread::Builder::new()
+        .name("modstudio-explorer".to_string())
+        .spawn(move || {
+            let _ = Command::new("explorer.exe").arg(arg).spawn();
         });
 }
