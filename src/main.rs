@@ -1,5 +1,7 @@
 //! ModStudio 主程序入口：Win32 单实例锁唤醒、日志初始化与桌面窗口运行。
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
 
