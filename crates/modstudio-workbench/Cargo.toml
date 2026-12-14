@@ -6,3 +6,10 @@ license.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
+modstudio-core = { path = "../modstudio-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+uuid = { workspace = true }
+windows = { workspace = true }

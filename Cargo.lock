@@ -4936,7 +4936,9 @@ dependencies = [
  "modstudio-core",
  "modstudio-mods",
  "modstudio-render",
+ "modstudio-workbench",
  "rfd",
+ "serde_json",
  "smallvec",
  "smart-background-protocol",
  "tokio",
@@ -4951,6 +4953,13 @@ name = "modstudio-workbench"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "modstudio-core",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "uuid",
+ "windows 0.62.2",
 ]
 
 [[package]]
