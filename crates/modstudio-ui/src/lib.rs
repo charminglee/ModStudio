@@ -70,7 +70,7 @@ use crate::views::settings::{SettingsViewState, render_settings_view};
 use crate::views::workbench::{WorkbenchState, WorkbenchSubTab, render_workbench_page};
 
 /// 供 Win32 单实例锁唤醒定位使用的主窗口标题。
-pub const WINDOW_TITLE: &str = "ModStudio - NTE 模组管理器";
+pub const WINDOW_TITLE: &str = "Mod Studio";
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const AMBIENT_GLOW_INTERVAL: Duration = Duration::from_millis(66);
@@ -1169,7 +1169,7 @@ impl ModStudioApp {
     }
 
     /// 1:1 复刻原版双层无边框顶栏（`app-header`）：
-    /// - 第 1 层 `brand-strip`（35px）：`NTEMM` 斜体字标 ＋ 朱红斜杠 ＋ `异环模组管理器` ＋ 80×20 条形码 ＋ 右侧 6 键矢量图标；
+    /// - 第 1 层 `brand-strip`（35px）：`Mod Studio` 字标 ＋ 朱红斜杠 ＋ 80×20 条形码 ＋ 右侧 6 键矢量图标；
     /// - 第 2 层 `global-toolbar`（64px）：6 个平级带图标主导航（含 240ms 朱红高亮滑块）＋ 模组库专属导入／打包按钮（140ms 收展淡入淡出）＋ 零重绘城市天际线 `启动游戏` 按钮。
     fn render_app_header(
         &mut self,
@@ -1218,22 +1218,14 @@ impl ModStudioApp {
                         .window_control_area(WindowControlArea::Drag)
                         .child(
                             div()
-                                .text_size(px(27.0))
-                                .line_height(px(27.0))
+                                .mr(px(4.0))
+                                .text_size(px(18.0))
+                                .line_height(px(18.0))
                                 .font_black()
-                                .italic()
                                 .text_color(theme::paper())
-                                .child("NTEMM"),
+                                .child("Mod Studio"),
                         )
                         .child(brand_slash())
-                        .child(
-                            div()
-                                .ml(px(6.0))
-                                .text_size(px(14.0))
-                                .font_extrabold()
-                                .text_color(theme::paper())
-                                .child("异环模组管理器"),
-                        )
                         .child(brand_barcode())
                         .child(div().flex_1().h_full()),
                 )
