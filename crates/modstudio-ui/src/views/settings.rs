@@ -12,9 +12,7 @@ use gpui_kit::{
 };
 use modstudio_community::YoudaoCredentialsStatus;
 use modstudio_community::youdao::{clear_credentials, get_credentials_status, save_credentials};
-use modstudio_core::cache::{
-    CacheKind, CacheSizes, clear_cache, format_bytes, measure_cache_sizes,
-};
+use modstudio_core::cache::{CacheKind, CacheSizes, format_bytes};
 use modstudio_core::config::{
     AppConfigData, AppConfigPatch, BACKGROUND_MASK_OPACITY_MAX, BACKGROUND_MASK_OPACITY_MIN,
     read_config_file, save_config_file,
@@ -50,6 +48,31 @@ impl SettingsSection {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheSizesState {
+    Loading,
+    Loaded(CacheSizes),
+    Error,
+}
+
+impl CacheSizesState {
+    pub fn format_total(self) -> String {
+        match self {
+            Self::Loading => "读取中…".to_string(),
+            Self::Loaded(sizes) => format_bytes(sizes.total()),
+            Self::Error => "无法读取".to_string(),
+        }
+    }
+
+    pub fn format_kind(self, kind: CacheKind) -> String {
+        match self {
+            Self::Loading => "读取中…".to_string(),
+            Self::Loaded(sizes) => format_bytes(sizes.get(kind)),
+            Self::Error => "无法读取".to_string(),
+        }
+    }
+}
+
 pub struct SettingsViewState {
     pub section: SettingsSection,
     pub game_dir_input: Entity<InputState>,
@@ -63,7 +86,8 @@ pub struct SettingsViewState {
     pub youdao_status: YoudaoCredentialsStatus,
     pub ini_editor: Entity<EditorState>,
     pub ini_original: String,
-    pub cache_sizes: CacheSizes,
+    pub cache_sizes: CacheSizesState,
+    cache_sizes_request_id: u64,
     _subscriptions: Vec<Subscription>,
     sidebar_motion: SidebarMotionState,
     heading_enter: OneShotTransition,
@@ -263,7 +287,8 @@ impl SettingsViewState {
             youdao_status,
             ini_editor,
             ini_original: ini_raw,
-            cache_sizes: measure_cache_sizes(),
+            cache_sizes: CacheSizesState::Loading,
+            cache_sizes_request_id: 0,
             _subscriptions: subscriptions,
             sidebar_motion: SidebarMotionState::new(),
             heading_enter: OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut),
@@ -380,6 +405,22 @@ impl SettingsViewState {
                     .update(cx, |e, cx| e.set_value(raw, window, cx));
             }
         }
+    }
+
+    pub fn begin_cache_sizes_refresh(&mut self) -> u64 {
+        self.cache_sizes_request_id = self.cache_sizes_request_id.wrapping_add(1);
+        self.cache_sizes = CacheSizesState::Loading;
+        self.cache_sizes_request_id
+    }
+
+    pub fn finish_cache_sizes_refresh(&mut self, request_id: u64, sizes: Option<CacheSizes>) {
+        if self.cache_sizes_request_id != request_id {
+            return;
+        }
+        self.cache_sizes = match sizes {
+            Some(sizes) => CacheSizesState::Loaded(sizes),
+            None => CacheSizesState::Error,
+        };
     }
 }
 
@@ -726,7 +767,7 @@ pub fn render_settings_view(
                         .trigger_entry_motion(Instant::now(), this.reduced_motion);
                 }
                 if target == SettingsSection::General {
-                    this.settings.cache_sizes = measure_cache_sizes();
+                    this.refresh_cache_sizes(cx);
                 } else if target == SettingsSection::Advanced {
                     this.settings.reload_ini_text(window, cx);
                 }
@@ -820,11 +861,7 @@ fn render_general_section(
     app: &ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
-    let total_cache = format_bytes(
-        app.settings.cache_sizes.runtime_bytes
-            + app.settings.cache_sizes.translation_bytes
-            + app.settings.cache_sizes.image_bytes,
-    );
+    let total_cache = app.settings.cache_sizes.format_total();
     let bg_configured = !app.config.bg_service_exe.trim().is_empty();
     let opacity = app.config.background_mask_opacity;
     let bg_help = if !bg_configured {
@@ -928,16 +965,7 @@ fn render_general_section(
         "icons/trash.svg",
         "清除缓存",
         cx.listener(|this, _, _, cx| {
-            match clear_cache(&[CacheKind::Image, CacheKind::Translation, CacheKind::Runtime]) {
-                Ok(sizes) => {
-                    this.settings.cache_sizes = sizes;
-                    AppLogger::global().info("已清理应用缓存");
-                }
-                Err(error) => {
-                    AppLogger::global().error(format!("清理缓存失败：{error:#}"));
-                }
-            }
-            cx.notify();
+            this.open_clear_cache_modal(cx);
         }),
     );
 

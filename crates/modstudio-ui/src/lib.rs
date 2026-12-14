@@ -39,6 +39,7 @@ use gpui::{
 use modstudio_core::background_client::{
     BackgroundClientEvent, BackgroundClientHandle, spawn_background_client,
 };
+use modstudio_core::cache::{CacheKind, clear_cache, measure_cache_sizes};
 use modstudio_core::config::{AppConfigData, AppConfigPatch, load_config, update_config};
 use modstudio_core::logger::AppLogger;
 use modstudio_core::window_state::{
@@ -66,7 +67,7 @@ use crate::views::mod_library::{
     ModLibraryState, render_mod_detail_overlay, render_mod_library_view,
 };
 use crate::views::modals::{ActiveModal, ModalState, render_active_modal};
-use crate::views::settings::{SettingsViewState, render_settings_view};
+use crate::views::settings::{SettingsSection, SettingsViewState, render_settings_view};
 use crate::views::workbench::{WorkbenchState, WorkbenchSubTab, render_workbench_page};
 
 /// 供 Win32 单实例锁唤醒定位使用的主窗口标题。
@@ -499,6 +500,9 @@ impl ModStudioApp {
         if initial_page == AppPage::AyakaMods {
             app.ensure_active_webview(window, cx);
         }
+        if initial_page == AppPage::Settings {
+            app.refresh_cache_sizes(cx);
+        }
         app
     }
 
@@ -635,9 +639,110 @@ impl ModStudioApp {
 
     /// 关闭当前模态对话框（播放 160ms 退场动画并同步 WebView 遮罩）。
     pub(crate) fn close_modal(&mut self, cx: &mut Context<Self>) {
+        if self.modal.is_closing_locked() {
+            return;
+        }
+        let was_clear_cache = self.modal.is_clear_cache_open();
         self.modal.close(Instant::now(), self.reduced_motion);
         self.sync_webview_airspace(cx);
+        if was_clear_cache
+            && self.active_page == AppPage::Settings
+            && self.settings.section == SettingsSection::General
+        {
+            self.refresh_cache_sizes(cx);
+        }
         cx.notify();
+    }
+
+    /// 异步刷新设置页展示的三类应用缓存占用体积。
+    pub(crate) fn refresh_cache_sizes(&mut self, cx: &mut Context<Self>) {
+        if self.modal.is_closing_locked() {
+            return;
+        }
+        let request_id = self.settings.begin_cache_sizes_refresh();
+        cx.notify();
+
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let measured = runtime
+                .spawn_blocking(measure_cache_sizes)
+                .await
+                .ok()
+                .and_then(Result::ok);
+            let _ = this.update(cx, |view, cx| {
+                view.settings
+                    .finish_cache_sizes_refresh(request_id, measured);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 打开清除缓存选择对话框（默认仅勾选图片缓存，并刷新各分项大小）。
+    pub(crate) fn open_clear_cache_modal(&mut self, cx: &mut Context<Self>) {
+        self.open_modal(
+            ActiveModal::ClearCache {
+                selection: vec![CacheKind::Image],
+                clearing: false,
+            },
+            cx,
+        );
+        self.refresh_cache_sizes(cx);
+    }
+
+    /// 异步清理用户在清除缓存对话框中勾选的项目，完成后按原版语义关闭弹窗、弹出通知并刷新体积。
+    pub(crate) fn start_clear_cache(&mut self, cx: &mut Context<Self>) {
+        let selected = match self.modal.active_mut() {
+            Some(ActiveModal::ClearCache {
+                selection,
+                clearing,
+            }) => {
+                if selection.is_empty() || *clearing {
+                    return;
+                }
+                *clearing = true;
+                selection.clone()
+            }
+            _ => return,
+        };
+        cx.notify();
+
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let res = runtime.spawn_blocking(move || clear_cache(&selected)).await;
+            let _ = this.update(cx, |view, cx| {
+                if let Some(ActiveModal::ClearCache { clearing, .. }) = view.modal.active_mut() {
+                    *clearing = false;
+                }
+                match res {
+                    Ok(Ok(report)) => {
+                        if report.cleared.contains(&CacheKind::Image) {
+                            view.community.clear_image_cache();
+                        }
+                        if report.cleared.contains(&CacheKind::Translation) {
+                            view.community.clear_translation_cache();
+                        }
+                        if let Some(err_msg) = report.error_message() {
+                            view.show_toast(false, format!("清除应用缓存失败：{err_msg}"), cx);
+                            view.refresh_cache_sizes(cx);
+                        } else {
+                            view.close_modal(cx);
+                            view.show_toast(true, "已清理选中的缓存项目", cx);
+                        }
+                    }
+                    Ok(Err(error)) => {
+                        view.show_toast(false, format!("清除应用缓存失败：{error:#}"), cx);
+                        view.refresh_cache_sizes(cx);
+                    }
+                    Err(error) => {
+                        view.show_toast(false, format!("清除应用缓存失败：{error}"), cx);
+                        view.refresh_cache_sizes(cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// 切换 F9 界面显隐（240ms 外壳平滑淡入／淡出＋360ms 背景遮罩过渡）。
@@ -1052,7 +1157,9 @@ impl ModStudioApp {
             self.header_mod_actions.close(now, self.reduced_motion);
         }
         if page == AppPage::Settings {
-            self.settings.cache_sizes = modstudio_core::cache::measure_cache_sizes();
+            if self.settings.section == SettingsSection::General {
+                self.refresh_cache_sizes(cx);
+            }
             self.settings.trigger_entry_motion(now, self.reduced_motion);
         } else if page == AppPage::Workbench {
             self.workbench.assets.snapshots =
@@ -1964,9 +2071,9 @@ impl Render for ModStudioApp {
             .when_some(window_controls_overlay, |root, controls| {
                 root.child(controls)
             })
-            .when_some(toast_overlay, |root, toast| root.child(toast))
             .when_some(drag_overlay, |root, overlay| root.child(overlay))
             .when_some(active_modal, |root, modal_el| root.child(modal_el))
+            .when_some(toast_overlay, |root, toast| root.child(toast))
     }
 }
 

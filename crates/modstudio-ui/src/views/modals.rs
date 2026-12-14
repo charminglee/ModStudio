@@ -10,12 +10,14 @@ use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use modstudio_community::DownloadSource;
-use modstudio_core::cache::format_bytes;
+use modstudio_core::cache::{CacheKind, format_bytes};
 use modstudio_mods::BatchModAction;
+
+use crate::assets::svg_icon;
 
 use crate::motion::{
     MOTION_DIALOG_IN, MOTION_EXIT, MOTION_NORMAL, MotionCurve, PresenceTransition,
@@ -60,6 +62,11 @@ pub enum ActiveModal {
         size_bytes: Option<u64>,
         auto_install: bool,
     },
+    /// 清除应用缓存选择与确认（严格对齐原版 `SettingsView` 清除缓存对话框）。
+    ClearCache {
+        selection: Vec<CacheKind>,
+        clearing: bool,
+    },
 }
 
 pub struct ModalState {
@@ -93,6 +100,17 @@ impl ModalState {
 
     pub fn active_mut(&mut self) -> Option<&mut ActiveModal> {
         self.presence.active_mut()
+    }
+
+    pub fn is_closing_locked(&self) -> bool {
+        matches!(
+            self.presence.value(),
+            Some(ActiveModal::ClearCache { clearing: true, .. })
+        )
+    }
+
+    pub fn is_clear_cache_open(&self) -> bool {
+        matches!(self.presence.value(), Some(ActiveModal::ClearCache { .. }))
     }
 
     pub fn open(&mut self, modal: ActiveModal, now: Instant, reduced_motion: bool) {
@@ -165,6 +183,15 @@ pub fn render_active_modal(
         (1.0 - progress) * 8.0
     };
     let switch_t = app.modal.switch_anim.value(now, reduced).clamp(0.0, 1.0);
+
+    let overlay_can_dismiss = interactive
+        && matches!(
+            modal,
+            ActiveModal::ClearCache {
+                clearing: false,
+                ..
+            }
+        );
 
     let panel = match modal {
         ActiveModal::ImportItem {
@@ -604,6 +631,131 @@ pub fn render_active_modal(
                 busy,
             )
         }
+        ActiveModal::ClearCache {
+            selection,
+            clearing,
+        } => {
+            let mut list = div().flex().flex_col();
+            for (idx, kind) in CacheKind::ALL.into_iter().enumerate() {
+                let checked = selection.contains(&kind);
+                let row_interactive = interactive && !clearing;
+                let size_text = app.settings.cache_sizes.format_kind(kind);
+
+                let checkbox = div()
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .flex_shrink_0()
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(if checked {
+                        theme::vermilion()
+                    } else {
+                        theme::dark_border()
+                    })
+                    .bg(if checked {
+                        theme::vermilion()
+                    } else {
+                        theme::rgb_with_alpha(0xf3efe6, 0.06)
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(checked, |c| {
+                        c.child(svg_icon("icons/check.svg", 12.0, theme::cream()))
+                    });
+
+                let row = div()
+                    .id(("modal-cache-item", idx))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .when(idx > 0, |r| {
+                        r.pt(px(12.0)).border_t_1().border_color(theme::dark_rule())
+                    })
+                    .when(idx + 1 < CacheKind::ALL.len(), |r| r.pb(px(12.0)))
+                    .when(clearing, |r| r.opacity(0.6))
+                    .when(row_interactive, |r| {
+                        r.cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(ActiveModal::ClearCache {
+                                    selection,
+                                    clearing,
+                                }) = this.modal.active_mut()
+                                {
+                                    if *clearing {
+                                        return;
+                                    }
+                                    if let Some(pos) =
+                                        selection.iter().position(|&item| item == kind)
+                                    {
+                                        selection.remove(pos);
+                                    } else {
+                                        selection.push(kind);
+                                    }
+                                    cx.notify();
+                                }
+                            }))
+                    })
+                    .child(checkbox)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(14.0))
+                            .font_medium()
+                            .text_color(theme::paper())
+                            .child(kind.label()),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(14.0))
+                            .text_color(theme::ink_muted())
+                            .child(size_text),
+                    );
+                list = list.child(row);
+            }
+
+            let cancel_disabled = clearing;
+            let confirm_disabled = clearing || selection.is_empty();
+            let cancel_btn = dialog_secondary_btn(
+                "modal-cancel",
+                "取消",
+                interactive && !cancel_disabled,
+                cx.listener(|this, _, _, cx| {
+                    this.close_modal(cx);
+                }),
+            )
+            .when(cancel_disabled, |b| b.opacity(0.45));
+
+            let confirm_btn = dialog_primary_btn(
+                "modal-clear-cache-confirm",
+                if clearing {
+                    "正在清理…"
+                } else {
+                    "清理所选项目"
+                },
+                true,
+                interactive && !confirm_disabled,
+                cx.listener(|this, _, _, cx| {
+                    this.start_clear_cache(cx);
+                }),
+            )
+            .when(confirm_disabled, |b| b.opacity(0.45));
+
+            dark_dialog_shell(
+                "清除缓存".to_string(),
+                Some("勾选需要清理的项目。".to_string()),
+                list,
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(cancel_btn)
+                    .child(confirm_btn),
+                false,
+            )
+        }
     };
 
     Some(
@@ -616,11 +768,24 @@ pub fn render_active_modal(
             .items_center()
             .justify_center()
             .p(px(20.0))
+            .when(overlay_can_dismiss, |overlay| {
+                overlay.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.close_modal(cx);
+                    }),
+                )
+            })
             .child(
                 div()
                     .relative()
                     .top(px(panel_offset_y))
                     .opacity(progress)
+                    .when(overlay_can_dismiss, |el| {
+                        el.on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                    })
                     .child(panel),
             ),
     )
@@ -781,7 +946,7 @@ fn dialog_secondary_btn<F>(
     label: &'static str,
     interactive: bool,
     on_click: F,
-) -> impl IntoElement + use<F>
+) -> gpui_kit::Stateful<gpui_kit::Div>
 where
     F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 {
@@ -814,7 +979,7 @@ fn dialog_primary_btn<F>(
     destructive: bool,
     interactive: bool,
     on_click: F,
-) -> impl IntoElement + use<F>
+) -> gpui_kit::Stateful<gpui_kit::Div>
 where
     F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 {
@@ -822,6 +987,11 @@ where
         theme::destructive()
     } else {
         theme::vermilion()
+    };
+    let hover_bg = if destructive {
+        theme::rgb_with_alpha(0xb93028, 0.9)
+    } else {
+        theme::vermilion_hover()
     };
     div()
         .id(id)
@@ -833,7 +1003,7 @@ where
         .border_color(bg)
         .when(interactive, |b| {
             b.cursor_pointer()
-                .hover(|s| s.bg(theme::vermilion_hover()))
+                .hover(|s| s.bg(hover_bg))
                 .active(|s| s.opacity(0.9))
                 .on_click(on_click)
         })

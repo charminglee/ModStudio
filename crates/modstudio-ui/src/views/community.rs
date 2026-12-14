@@ -155,6 +155,16 @@ impl CommunityState {
         a || b
     }
 
+    pub fn clear_image_cache(&mut self) {
+        self.images.clear();
+    }
+
+    pub fn clear_translation_cache(&mut self) {
+        self.translated_html = None;
+        self.show_translated = false;
+        self.cached_desc_key = None;
+    }
+
     fn description_blocks(&mut self, detail: &GameBananaMod) -> Vec<RichBlock> {
         let html = if self.show_translated {
             self.translated_html
