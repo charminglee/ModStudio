@@ -5,5 +5,11 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+anyhow = { workspace = true }
+encoding_rs = { workspace = true }
+modstudio-core = { path = "../modstudio-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+tempfile = { workspace = true }
+uuid = { workspace = true }
+windows = { workspace = true }

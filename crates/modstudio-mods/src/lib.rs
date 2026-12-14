@@ -1,6 +1,11 @@
-//! 模组仓库与分类分组引擎（Phase 1 提供完整只读扫描与分类／分组／整合包识别）。
+//! 模组仓库、事务引擎、压缩归档、原生打包器与分类分组逻辑。
 
+pub mod archive;
 pub mod logic;
+pub mod manifest;
+pub mod operations;
+pub mod packager;
+pub mod repository;
 pub mod scanner;
 
 use serde::{Deserialize, Serialize};
@@ -30,4 +35,62 @@ pub struct ModInfo {
     pub installed: bool,
     pub invalid: bool,
     pub sub_mods: Option<Vec<SubModInfo>>,
+}
+
+/// 所有模组写操作的统一返回结构。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperationResult {
+    pub success: bool,
+    pub message: String,
+    pub cancelled: bool,
+}
+
+impl OperationResult {
+    pub fn ok(message: impl Into<String>) -> Self {
+        Self {
+            success: true,
+            message: message.into(),
+            cancelled: false,
+        }
+    }
+
+    pub fn err(message: impl Into<String>) -> Self {
+        Self {
+            success: false,
+            message: message.into(),
+            cancelled: false,
+        }
+    }
+
+    pub fn cancelled() -> Self {
+        Self {
+            success: false,
+            message: String::new(),
+            cancelled: true,
+        }
+    }
+}
+
+/// 支持批量执行的模组操作类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatchModAction {
+    Install,
+    Uninstall,
+    Reinstall,
+    Remove,
+    MarkInvalid,
+    UnmarkInvalid,
+}
+
+impl BatchModAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Install => "安装",
+            Self::Uninstall => "卸载",
+            Self::Reinstall => "重新安装",
+            Self::Remove => "删除",
+            Self::MarkInvalid => "标记失效",
+            Self::UnmarkInvalid => "取消失效标记",
+        }
+    }
 }

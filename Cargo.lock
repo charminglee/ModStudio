@@ -4764,8 +4764,14 @@ dependencies = [
 name = "modstudio-mods"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "encoding_rs",
+ "modstudio-core",
  "serde",
  "serde_json",
+ "tempfile",
+ "uuid",
+ "windows 0.62.2",
 ]
 
 [[package]]

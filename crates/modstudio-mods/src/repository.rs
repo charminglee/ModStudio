@@ -1,0 +1,1602 @@
+//! 模组原子仓库操作：安装／卸载／删除／重命名／整合包子模组／三件套联动改名／导入导出与回滚保障。
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use modstudio_core::logger::AppLogger;
+use uuid::Uuid;
+
+use crate::archive::{
+    create_zip_archive, extract_archive, find_7zip_executable, is_supported_archive,
+};
+use crate::logic::bundle_children;
+use crate::manifest::{load_manifest, record_action, remove_entry, rename_entry, save_manifest};
+use crate::scanner::scan_directory_entries;
+use crate::{ModFileEntry, ModInfo, OperationResult};
+
+const IGNORED_COPY_EXTENSIONS: &[&str] = &["zip", "txt", "png", "jpg", "md", "json"];
+const PACKAGE_EXTENSIONS: [&str; 3] = ["pak", "ucas", "utoc"];
+const PACKAGED_MOD_FILES: [&str; 3] = ["Mod_P.pak", "Mod_P.ucas", "Mod_P.utoc"];
+
+/// 仓库操作目录上下文（从 `AppConfigData` 派生，便于单测独立注入隔离目录）。
+#[derive(Debug, Clone)]
+pub struct RepoPaths {
+    pub backups_dir: PathBuf,
+    pub mods_dir: PathBuf,
+}
+
+impl RepoPaths {
+    pub fn from_config(config: &modstudio_core::config::AppConfigData) -> Self {
+        Self {
+            backups_dir: PathBuf::from(&config.backups_directory),
+            mods_dir: PathBuf::from(&config.mods_directory),
+        }
+    }
+}
+
+fn finalize(operation: &str, result: OperationResult) -> OperationResult {
+    if result.success {
+        if !result.message.is_empty() {
+            AppLogger::global().info(result.message.clone());
+        }
+    } else if !result.cancelled {
+        AppLogger::global().error(format!("{operation}失败：{}", result.message));
+    }
+    result
+}
+
+fn extension_of(name: &str) -> String {
+    match name.rfind('.') {
+        Some(idx) if idx > 0 => name[idx + 1..].to_ascii_lowercase(),
+        _ => String::new(),
+    }
+}
+
+fn stem_of(name: &str) -> &str {
+    match name.rfind('.') {
+        Some(idx) if idx > 0 => &name[..idx],
+        _ => name,
+    }
+}
+
+fn is_ignored_copy_ext(name: &str) -> bool {
+    let ext = extension_of(name);
+    IGNORED_COPY_EXTENSIONS.contains(&ext.as_str())
+}
+
+fn is_package_ext(ext: &str) -> bool {
+    PACKAGE_EXTENSIONS.contains(&ext)
+}
+
+/// 清理目录名称中的非法 Windows 字符与尾部句点。
+pub fn sanitize_directory_name(name: &str) -> String {
+    let replaced: String = name
+        .chars()
+        .map(|ch| {
+            if matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                '_'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    let trimmed = replaced.trim().trim_end_matches('.');
+    if trimmed.is_empty() {
+        "Imported Mod".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn sanitize_file_name(name: &str) -> String {
+    let replaced: String = name
+        .chars()
+        .map(|ch| {
+            if matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                '_'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    replaced.trim_end_matches('.').to_string()
+}
+
+fn unique_directory_name(backups_dir: &Path, preferred: &str) -> String {
+    let mut candidate = preferred.to_string();
+    let mut copy_num = 2u32;
+    while backups_dir.join(&candidate).exists() {
+        candidate = format!("{preferred} ({copy_num})");
+        copy_num += 1;
+    }
+    candidate
+}
+
+fn ensure_writable_dir(dir: &Path, display_name: &str) -> OperationResult {
+    if let Err(error) = fs::create_dir_all(dir) {
+        return OperationResult::err(format!(
+            "无法创建{display_name}：{}：{error}",
+            dir.display()
+        ));
+    }
+    let probe = dir.join(format!(".nte-write-test-{}", Uuid::new_v4()));
+    if let Err(error) = fs::create_dir(&probe) {
+        return OperationResult::err(format!(
+            "无法写入{display_name}：{}（{error}）。请检查目录权限或在设置中更换路径。",
+            dir.display()
+        ));
+    }
+    let _ = fs::remove_dir_all(&probe);
+    OperationResult::ok("")
+}
+
+/// 检查备份目录可写并确保游戏 Paks 下的 `~mods` 安装目录就绪。
+pub fn initialize(paths: &RepoPaths) -> OperationResult {
+    let backup_ok = ensure_writable_dir(&paths.backups_dir, "模组备份目录");
+    if !backup_ok.success {
+        return backup_ok;
+    }
+    let Some(paks_dir) = paths.mods_dir.parent() else {
+        return OperationResult::err(format!("模组安装路径无效：{}", paths.mods_dir.display()));
+    };
+    if !paks_dir.exists() {
+        return OperationResult::err(format!("找不到游戏 Paks 目录：{}", paks_dir.display()));
+    }
+    if !paths.mods_dir.exists()
+        && let Err(error) = fs::create_dir_all(&paths.mods_dir)
+    {
+        return OperationResult::err(format!(
+            "无法创建模组安装目录：{}：{error}",
+            paths.mods_dir.display()
+        ));
+    }
+    OperationResult::ok("")
+}
+
+/// 带瞬时占用重试的目录移动（应对 Windows 索引器／杀软短时锁）。
+fn move_directory_with_retry(source: &Path, target: &Path) -> OperationResult {
+    let mut last_err = None;
+    for attempt in 0..3 {
+        match fs::rename(source, target) {
+            Ok(()) => return OperationResult::ok(""),
+            Err(error) => {
+                let kind = error.kind();
+                last_err = Some(error);
+                if matches!(
+                    kind,
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy
+                ) && attempt < 2
+                {
+                    std::thread::sleep(Duration::from_millis(200));
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+    let msg = last_err
+        .map(|e| e.to_string())
+        .unwrap_or_else(|| "未知错误".to_string());
+    OperationResult::err(format!("移动文件夹失败：{msg}"))
+}
+
+/// 兼容 Windows 大小写不敏感的两步安全改名（失败自动原地回滚）。
+fn move_directory_case_safe(source: &Path, target: &Path) -> OperationResult {
+    if source == target {
+        return OperationResult::ok("");
+    }
+    let same_ci = source
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&target.to_string_lossy());
+    if !same_ci {
+        return move_directory_with_retry(source, target);
+    }
+
+    let Some(parent) = source.parent() else {
+        return OperationResult::err("无法解析目录父路径。");
+    };
+    let tmp = parent.join(format!(".case-rename-{}", Uuid::new_v4()));
+    let first = move_directory_with_retry(source, &tmp);
+    if !first.success {
+        return first;
+    }
+    let second = move_directory_with_retry(&tmp, target);
+    if second.success {
+        return OperationResult::ok("");
+    }
+    let rollback = move_directory_with_retry(&tmp, source);
+    if rollback.success {
+        OperationResult::err(format!("{}，已回滚目录名称", second.message))
+    } else {
+        OperationResult::err(format!(
+            "{}，回滚失败：{}",
+            second.message, rollback.message
+        ))
+    }
+}
+
+fn remove_dir_with_retry(path: &Path) -> OperationResult {
+    if !path.is_dir() {
+        return OperationResult::err(format!("目标不是可删除的模组目录：{}", path.display()));
+    }
+    let mut last_err = None;
+    for attempt in 0..3 {
+        match fs::remove_dir_all(path) {
+            Ok(()) => return OperationResult::ok(""),
+            Err(error) => {
+                last_err = Some(error);
+                if attempt < 2 {
+                    std::thread::sleep(Duration::from_millis(180));
+                }
+            }
+        }
+    }
+    OperationResult::err(format!(
+        "无法删除目录 {}：{}（请确认游戏未运行且文件未被占用）",
+        path.display(),
+        last_err
+            .map(|e| e.to_string())
+            .unwrap_or_else(|| "未知错误".to_string())
+    ))
+}
+
+fn copy_directory_filtered<F>(
+    source: &Path,
+    target: &Path,
+    disabled_top_dirs: &HashSet<String>,
+    on_file_copied: &mut F,
+) -> OperationResult
+where
+    F: FnMut(),
+{
+    if !source.is_dir() {
+        return OperationResult::err(format!("模组源文件夹不存在：{}", source.display()));
+    }
+    if let Err(error) = fs::create_dir_all(target) {
+        return OperationResult::err(format!(
+            "无法创建模组安装目录：{}：{error}",
+            target.display()
+        ));
+    }
+
+    fn walk<F: FnMut()>(
+        cur_src: &Path,
+        cur_dst: &Path,
+        is_root: bool,
+        disabled_top_dirs: &HashSet<String>,
+        on_file_copied: &mut F,
+    ) -> OperationResult {
+        let entries = match fs::read_dir(cur_src) {
+            Ok(rd) => rd,
+            Err(error) => {
+                return OperationResult::err(format!(
+                    "无法读取目录：{}：{error}",
+                    cur_src.display()
+                ));
+            }
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let src_path = entry.path();
+            let dst_path = cur_dst.join(&name);
+            if src_path.is_dir() {
+                if is_root && disabled_top_dirs.contains(&name) {
+                    continue;
+                }
+                if let Err(error) = fs::create_dir_all(&dst_path) {
+                    return OperationResult::err(format!(
+                        "无法创建目录：{}：{error}",
+                        dst_path.display()
+                    ));
+                }
+                let nested = walk(
+                    &src_path,
+                    &dst_path,
+                    false,
+                    disabled_top_dirs,
+                    on_file_copied,
+                );
+                if !nested.success {
+                    return nested;
+                }
+            } else {
+                if is_ignored_copy_ext(&name) {
+                    continue;
+                }
+                if let Err(error) = fs::copy(&src_path, &dst_path) {
+                    return OperationResult::err(format!("无法复制文件：{}：{error}", name));
+                }
+                on_file_copied();
+            }
+        }
+        OperationResult::ok("")
+    }
+
+    let result = walk(source, target, true, disabled_top_dirs, on_file_copied);
+    if !result.success {
+        let _ = fs::remove_dir_all(target);
+    }
+    result
+}
+
+fn copy_dir_raw(source: &Path, target: &Path) -> OperationResult {
+    if !source.is_dir() {
+        return OperationResult::err(format!("源文件夹不存在：{}", source.display()));
+    }
+    if let Err(error) = fs::create_dir_all(target) {
+        return OperationResult::err(format!("无法创建目录：{}：{error}", target.display()));
+    }
+    let entries = match fs::read_dir(source) {
+        Ok(rd) => rd,
+        Err(error) => {
+            return OperationResult::err(format!("无法读取目录：{}：{error}", source.display()));
+        }
+    };
+    for entry in entries.flatten() {
+        let src_path = entry.path();
+        let dst_path = target.join(entry.file_name());
+        if src_path.is_dir() {
+            let res = copy_dir_raw(&src_path, &dst_path);
+            if !res.success {
+                return res;
+            }
+        } else if let Err(error) = fs::copy(&src_path, &dst_path) {
+            return OperationResult::err(format!("无法复制文件：{}：{error}", src_path.display()));
+        }
+    }
+    OperationResult::ok("")
+}
+
+fn merge_directory(source: &Path, target: &Path) -> OperationResult {
+    if !source.is_dir() {
+        return OperationResult::err(format!("解压后的模组文件夹不存在：{}", source.display()));
+    }
+    if let Err(error) = fs::create_dir_all(target) {
+        return OperationResult::err(format!(
+            "无法创建模组源文件夹：{}：{error}",
+            target.display()
+        ));
+    }
+    let entries = match fs::read_dir(source) {
+        Ok(rd) => rd,
+        Err(error) => {
+            return OperationResult::err(format!("无法读取目录：{}：{error}", source.display()));
+        }
+    };
+    for entry in entries.flatten() {
+        let src_path = entry.path();
+        let dst_path = target.join(entry.file_name());
+        if src_path.is_dir() {
+            if dst_path.exists() && !dst_path.is_dir() {
+                return OperationResult::err(format!(
+                    "无法创建目录：目标已是文件 {}",
+                    dst_path.display()
+                ));
+            }
+            let res = merge_directory(&src_path, &dst_path);
+            if !res.success {
+                return res;
+            }
+        } else {
+            if dst_path.is_dir() {
+                return OperationResult::err(format!("无法覆盖目录：{}", dst_path.display()));
+            }
+            if dst_path.exists() {
+                let _ = fs::remove_file(&dst_path);
+            }
+            if let Err(error) = fs::copy(&src_path, &dst_path) {
+                return OperationResult::err(format!(
+                    "无法复制文件：{}：{error}",
+                    src_path.display()
+                ));
+            }
+        }
+    }
+    OperationResult::ok("")
+}
+
+fn count_copyable_files(entries: &[ModFileEntry]) -> usize {
+    entries
+        .iter()
+        .map(|entry| {
+            if entry.directory {
+                count_copyable_files(&entry.children)
+            } else if is_ignored_copy_ext(&entry.name) {
+                0
+            } else {
+                1
+            }
+        })
+        .sum()
+}
+
+fn copy_selected_mod<F>(
+    paths: &RepoPaths,
+    mod_info: &ModInfo,
+    install_path: &Path,
+    mut on_progress: F,
+) -> OperationResult
+where
+    F: FnMut(u8),
+{
+    let source = Path::new(&mod_info.source_path);
+    let (entries, _) = scan_directory_entries(source);
+    let manifest = load_manifest(&paths.backups_dir);
+    let disabled_list = manifest
+        .mods
+        .get(&mod_info.name)
+        .map(|m| m.disabled_sub_mods.as_slice())
+        .unwrap_or(&[]);
+    let children = bundle_children(&entries, disabled_list);
+    let disabled_set: HashSet<String> = children
+        .into_iter()
+        .filter(|child| !child.enabled)
+        .map(|child| child.name)
+        .collect();
+
+    let visible_entries: Vec<&ModFileEntry> = entries
+        .iter()
+        .filter(|e| !e.directory || !disabled_set.contains(&e.name))
+        .collect();
+    let total: usize = visible_entries
+        .iter()
+        .map(|e| {
+            if e.directory {
+                count_copyable_files(&e.children)
+            } else if is_ignored_copy_ext(&e.name) {
+                0
+            } else {
+                1
+            }
+        })
+        .sum();
+
+    if total == 0 {
+        return copy_directory_filtered(source, install_path, &disabled_set, &mut || {});
+    }
+
+    let mut copied = 0usize;
+    let mut last_pct = 0u8;
+    on_progress(0);
+    copy_directory_filtered(source, install_path, &disabled_set, &mut || {
+        copied += 1;
+        let next = ((copied * 100) / total).min(99) as u8;
+        if next != last_pct {
+            last_pct = next;
+            on_progress(next);
+        }
+    })
+}
+
+/// 安装单个模组（支持整合包禁用子模组过滤与进度回调）。
+pub fn install<F>(paths: &RepoPaths, mod_info: &ModInfo, mut on_progress: F) -> OperationResult
+where
+    F: FnMut(u8),
+{
+    let res = (|| {
+        let source = Path::new(&mod_info.source_path);
+        if !source.is_dir() {
+            return OperationResult::err(format!("模组源文件夹不存在：{}", mod_info.name));
+        }
+        let init = initialize(paths);
+        if !init.success {
+            return init;
+        }
+        let install_path = paths.mods_dir.join(&mod_info.name);
+        if install_path.exists() {
+            if install_path.is_dir() {
+                return OperationResult::ok("模组已经安装。");
+            }
+            return OperationResult::err(format!(
+                "安装目录中存在同名文件，已停止以保护该文件：{}",
+                mod_info.name
+            ));
+        }
+        let copied = copy_selected_mod(paths, mod_info, &install_path, &mut on_progress);
+        if !copied.success {
+            return copied;
+        }
+        let rec = record_action(&paths.backups_dir, &mod_info.name, "installed");
+        if !rec.success {
+            return OperationResult::err(format!(
+                "模组文件已复制，但状态记录失败：{}",
+                rec.message
+            ));
+        }
+        on_progress(100);
+        OperationResult::ok(format!("已安装 {}", mod_info.name))
+    })();
+    finalize("安装模组", res)
+}
+
+/// 卸载单个模组（安全删除 `~mods/<name>` 并记录状态清单）。
+pub fn uninstall(paths: &RepoPaths, mod_info: &ModInfo) -> OperationResult {
+    let res = (|| {
+        let install_path = paths.mods_dir.join(&mod_info.name);
+        if !install_path.exists() {
+            return OperationResult::ok("模组未安装。");
+        }
+        let deleted = remove_dir_with_retry(&install_path);
+        if !deleted.success {
+            return deleted;
+        }
+        let rec = record_action(&paths.backups_dir, &mod_info.name, "uninstalled");
+        if !rec.success {
+            return OperationResult::err(format!(
+                "已安装的模组文件已删除，但状态记录失败：{}",
+                rec.message
+            ));
+        }
+        OperationResult::ok(format!("已卸载 {}", mod_info.name))
+    })();
+    finalize("卸载模组", res)
+}
+
+/// 永久删除模组（已安装时先卸载，再删备份目录并移除清单条目）。
+pub fn remove_mod(paths: &RepoPaths, mod_info: &ModInfo) -> OperationResult {
+    let res = (|| {
+        let install_path = paths.mods_dir.join(&mod_info.name);
+        if install_path.exists() {
+            let deleted_inst = remove_dir_with_retry(&install_path);
+            if !deleted_inst.success {
+                return deleted_inst;
+            }
+        }
+        let source = Path::new(&mod_info.source_path);
+        if source.is_dir() {
+            let deleted_src = remove_dir_with_retry(source);
+            if !deleted_src.success {
+                return OperationResult::err(format!(
+                    "无法删除模组备份文件夹 {}：{}",
+                    mod_info.name, deleted_src.message
+                ));
+            }
+        }
+        let removed_entry = remove_entry(&paths.backups_dir, &mod_info.name);
+        if !removed_entry.success {
+            return OperationResult::err(format!(
+                "模组文件已删除，但无法更新状态清单：{}",
+                removed_entry.message
+            ));
+        }
+        OperationResult::ok(format!("已删除 {}", mod_info.name))
+    })();
+    finalize("删除模组", res)
+}
+
+/// 设置或取消模组失效标记。
+pub fn set_invalid(paths: &RepoPaths, mod_info: &ModInfo, invalid: bool) -> OperationResult {
+    let res = (|| {
+        let mut manifest = load_manifest(&paths.backups_dir);
+        let entry = manifest.mods.entry(mod_info.name.clone()).or_default();
+        entry.invalid = invalid;
+        manifest.version = 1;
+        let saved = save_manifest(&paths.backups_dir, &manifest);
+        if !saved.success {
+            return saved;
+        }
+        OperationResult::ok(if invalid {
+            format!("已将 {} 标记为失效", mod_info.name)
+        } else {
+            format!("已取消 {} 的失效标记", mod_info.name)
+        })
+    })();
+    finalize("设置失效标记", res)
+}
+
+/// 重命名模组（同步更新备份目录、已安装目录与状态清单，任一步失败自动完整回滚）。
+pub fn rename_mod(paths: &RepoPaths, mod_info: &ModInfo, new_name: &str) -> OperationResult {
+    let res = (|| {
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() {
+            return OperationResult::err("模组名称不能为空。");
+        }
+        let sanitized = sanitize_directory_name(trimmed);
+        if sanitized != trimmed || trimmed == "." || trimmed == ".." {
+            return OperationResult::err("模组名称包含无效字符，无法重命名。");
+        }
+        if sanitized == mod_info.name {
+            return OperationResult::ok("模组名称未变更。");
+        }
+        let old_source = Path::new(&mod_info.source_path);
+        if !old_source.is_dir() {
+            return OperationResult::err(format!("模组源文件夹不存在：{}", mod_info.name));
+        }
+
+        let new_source = paths.backups_dir.join(&sanitized);
+        let case_only = old_source
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&new_source.to_string_lossy());
+        if new_source.exists() && !case_only {
+            return OperationResult::err(format!("已存在同名模组文件夹：{sanitized}"));
+        }
+        if !case_only
+            && load_manifest(&paths.backups_dir)
+                .mods
+                .contains_key(&sanitized)
+        {
+            return OperationResult::err(format!("状态清单中已存在同名模组：{sanitized}"));
+        }
+
+        let old_install = paths.mods_dir.join(&mod_info.name);
+        let new_install = paths.mods_dir.join(&sanitized);
+        let install_case_only = old_install
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&new_install.to_string_lossy());
+        let should_move_install = mod_info.installed && old_install.is_dir();
+        if should_move_install && new_install.exists() && !install_case_only {
+            return OperationResult::err(format!("安装目录中已存在同名项目：{sanitized}"));
+        }
+
+        let moved_src = move_directory_case_safe(old_source, &new_source);
+        if !moved_src.success {
+            return OperationResult::err(format!("重命名模组失败：{}", moved_src.message));
+        }
+
+        if should_move_install {
+            let moved_inst = move_directory_case_safe(&old_install, &new_install);
+            if !moved_inst.success {
+                let _ = move_directory_case_safe(&new_source, old_source);
+                return OperationResult::err(format!(
+                    "重命名模组失败：无法更新已安装文件：{}",
+                    moved_inst.message
+                ));
+            }
+        }
+
+        let manifest_res = rename_entry(&paths.backups_dir, &mod_info.name, &sanitized);
+        if !manifest_res.success {
+            if should_move_install {
+                let _ = move_directory_case_safe(&new_install, &old_install);
+            }
+            let _ = move_directory_case_safe(&new_source, old_source);
+            return OperationResult::err(format!("重命名模组失败：{}", manifest_res.message));
+        }
+
+        OperationResult::ok(format!("已将 {} 重命名为 {sanitized}", mod_info.name))
+    })();
+    finalize("重命名模组", res)
+}
+
+/// 切换整合包第一层子模组启用状态（已安装时带旧文件备份与清单写入失败回滚）。
+pub fn set_sub_mod_enabled(
+    paths: &RepoPaths,
+    mod_info: &ModInfo,
+    child_name: &str,
+    enabled: bool,
+) -> OperationResult {
+    let res = (|| {
+        let valid_child = mod_info
+            .sub_mods
+            .as_ref()
+            .is_some_and(|subs| subs.iter().any(|c| c.name == child_name));
+        if !valid_child {
+            return OperationResult::err("找不到第一层子模组。");
+        }
+
+        let mut manifest = load_manifest(&paths.backups_dir);
+        let entry = manifest.mods.entry(mod_info.name.clone()).or_default();
+        let mut disabled: HashSet<String> = entry.disabled_sub_mods.iter().cloned().collect();
+        if enabled {
+            disabled.remove(child_name);
+        } else {
+            disabled.insert(child_name.to_string());
+        }
+        let mut disabled_vec: Vec<String> = disabled.into_iter().collect();
+        disabled_vec.sort();
+        entry.disabled_sub_mods = disabled_vec;
+
+        let target_path = paths.mods_dir.join(&mod_info.name).join(child_name);
+        let backup_copy_path = paths
+            .backups_dir
+            .join(format!(".submod-old-{}", Uuid::new_v4()));
+        let mut backed_up_prev = false;
+        let mut copied_new = false;
+
+        let restore_prev = |backup: &Path, target: &Path| -> OperationResult {
+            let restored = copy_directory_filtered(backup, target, &HashSet::new(), &mut || {});
+            if restored.success {
+                let _ = fs::remove_dir_all(backup);
+            }
+            restored
+        };
+
+        if mod_info.installed {
+            AppLogger::global().info(format!(
+                "正在{}子模组：{}／{child_name}",
+                if enabled { "启用" } else { "停用" },
+                mod_info.name
+            ));
+            if target_path.exists() {
+                if !target_path.is_dir() {
+                    return OperationResult::err("子模组安装位置被同名文件占用。");
+                }
+                let backed = copy_directory_filtered(
+                    &target_path,
+                    &backup_copy_path,
+                    &HashSet::new(),
+                    &mut || {},
+                );
+                if !backed.success {
+                    return backed;
+                }
+                backed_up_prev = true;
+                let removed = remove_dir_with_retry(&target_path);
+                if !removed.success {
+                    AppLogger::global().warning(format!(
+                        "子模组切换已取消，回滚副本保留在：{}",
+                        backup_copy_path.display()
+                    ));
+                    return removed;
+                }
+            }
+            if enabled {
+                let src_child = Path::new(&mod_info.source_path).join(child_name);
+                let copied =
+                    copy_directory_filtered(&src_child, &target_path, &HashSet::new(), &mut || {});
+                if !copied.success {
+                    if backed_up_prev {
+                        let rb = restore_prev(&backup_copy_path, &target_path);
+                        if !rb.success {
+                            return OperationResult::err(format!(
+                                "{}。回滚失败：{}",
+                                copied.message, rb.message
+                            ));
+                        }
+                    }
+                    return copied;
+                }
+                copied_new = true;
+            }
+        }
+
+        let saved = save_manifest(&paths.backups_dir, &manifest);
+        if !saved.success {
+            if copied_new {
+                let _ = remove_dir_with_retry(&target_path);
+            }
+            if backed_up_prev {
+                let rb = restore_prev(&backup_copy_path, &target_path);
+                if !rb.success {
+                    return OperationResult::err(format!(
+                        "{}。回滚失败：{}",
+                        saved.message, rb.message
+                    ));
+                }
+            }
+            return saved;
+        }
+
+        if backed_up_prev {
+            let _ = fs::remove_dir_all(&backup_copy_path);
+        }
+
+        OperationResult::ok(format!(
+            "已{}子模组：{child_name}{}",
+            if enabled { "启用" } else { "停用" },
+            if mod_info.installed {
+                ""
+            } else {
+                "，安装整合包后生效"
+            }
+        ))
+    })();
+    finalize("切换子模组", res)
+}
+
+/// 重命名整合包第一层子模组（含大小写敏感处理与源／安装／清单三方回滚）。
+pub fn rename_sub_mod(
+    paths: &RepoPaths,
+    mod_info: &ModInfo,
+    child_name: &str,
+    new_name: &str,
+) -> OperationResult {
+    let res = (|| {
+        let valid_child = mod_info
+            .sub_mods
+            .as_ref()
+            .is_some_and(|subs| subs.iter().any(|c| c.name == child_name));
+        if !valid_child {
+            return OperationResult::err("找不到第一层子模组。");
+        }
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() {
+            return OperationResult::err("子模组名称不能为空。");
+        }
+        let sanitized = sanitize_directory_name(trimmed);
+        if sanitized != trimmed || trimmed == "." || trimmed == ".." {
+            return OperationResult::err("子模组名称包含无效字符，无法重命名。");
+        }
+        if sanitized == child_name {
+            return OperationResult::ok("子模组名称未变更。");
+        }
+
+        let old_src = Path::new(&mod_info.source_path).join(child_name);
+        let new_src = Path::new(&mod_info.source_path).join(&sanitized);
+        if !old_src.is_dir() {
+            return OperationResult::err(format!("子模组源文件夹不存在：{child_name}"));
+        }
+        let src_case_only = old_src
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&new_src.to_string_lossy());
+        if new_src.exists() && !src_case_only {
+            return OperationResult::err(format!("模组源文件夹中已存在同名项目：{sanitized}"));
+        }
+
+        let old_inst = paths.mods_dir.join(&mod_info.name).join(child_name);
+        let new_inst = paths.mods_dir.join(&mod_info.name).join(&sanitized);
+        let inst_case_only = old_inst
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&new_inst.to_string_lossy());
+        let move_inst = mod_info.installed && old_inst.exists();
+        if move_inst && !old_inst.is_dir() {
+            return OperationResult::err("子模组安装位置被同名文件占用。");
+        }
+        if mod_info.installed && new_inst.exists() && !inst_case_only {
+            return OperationResult::err(format!("安装目录中已存在同名项目：{sanitized}"));
+        }
+
+        let moved_src = move_directory_case_safe(&old_src, &new_src);
+        if !moved_src.success {
+            return OperationResult::err(format!("重命名子模组失败：{}", moved_src.message));
+        }
+
+        let mut moved_inst = false;
+        if move_inst {
+            let inst_res = move_directory_case_safe(&old_inst, &new_inst);
+            if !inst_res.success {
+                let _ = move_directory_case_safe(&new_src, &old_src);
+                return OperationResult::err(format!(
+                    "重命名子模组失败：无法更新已安装文件：{}",
+                    inst_res.message
+                ));
+            }
+            moved_inst = true;
+        }
+
+        let mut manifest = load_manifest(&paths.backups_dir);
+        if let Some(meta) = manifest.mods.get_mut(&mod_info.name)
+            && meta.disabled_sub_mods.iter().any(|n| n == child_name)
+        {
+            let mut updated: Vec<String> = meta
+                .disabled_sub_mods
+                .iter()
+                .map(|n| {
+                    if n == child_name {
+                        sanitized.clone()
+                    } else {
+                        n.clone()
+                    }
+                })
+                .collect();
+            updated.sort();
+            updated.dedup();
+            meta.disabled_sub_mods = updated;
+            let saved = save_manifest(&paths.backups_dir, &manifest);
+            if !saved.success {
+                if moved_inst {
+                    let _ = move_directory_case_safe(&new_inst, &old_inst);
+                }
+                let _ = move_directory_case_safe(&new_src, &old_src);
+                return OperationResult::err(format!("重命名子模组失败：{}", saved.message));
+            }
+        }
+
+        OperationResult::ok(format!("已将子模组 {child_name} 重命名为 {sanitized}"))
+    })();
+    finalize("重命名子模组", res)
+}
+
+/// 重命名模组内文件：防路径遍历、`.pak`/`.ucas`/`.utoc` 强制 `_P` 结尾并三件套原子联动改名与失败回滚。
+pub fn rename_mod_file(
+    paths: &RepoPaths,
+    mod_info: &ModInfo,
+    relative_file_path: &str,
+    new_file_name: &str,
+) -> OperationResult {
+    let res = (|| {
+        let clean_rel = relative_file_path.replace('\\', "/");
+        if clean_rel.trim().is_empty()
+            || clean_rel.as_bytes().get(1) == Some(&b':')
+            || clean_rel.starts_with('/')
+            || clean_rel.split('/').any(|seg| seg == "..")
+        {
+            return OperationResult::err("无法重命名无效的模组文件路径。");
+        }
+
+        let source_root = Path::new(&mod_info.source_path);
+        let old_file_path = source_root.join(&clean_rel);
+        if !old_file_path.is_file() {
+            return OperationResult::err(format!("模组文件不存在：{relative_file_path}"));
+        }
+
+        let old_file_name = old_file_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        let mut target_name = new_file_name.trim().to_string();
+        if target_name.is_empty() {
+            return OperationResult::err("文件名不能为空。");
+        }
+        if target_name.contains('/') || target_name.contains('\\') {
+            return OperationResult::err("文件名不能包含路径。");
+        }
+        let sanitized = sanitize_file_name(&target_name);
+        if sanitized != target_name || target_name == "." || target_name == ".." {
+            return OperationResult::err("文件名包含无效字符，无法重命名。");
+        }
+
+        let old_ext = extension_of(old_file_name);
+        let is_pkg = is_package_ext(&old_ext);
+        let entered_ext = extension_of(&target_name);
+        if entered_ext.is_empty() && !old_ext.is_empty() {
+            let orig_suffix = old_file_name
+                .rsplit_once('.')
+                .map(|(_, s)| s)
+                .unwrap_or(&old_ext);
+            target_name = format!("{target_name}.{orig_suffix}");
+        } else if is_pkg && !is_package_ext(&entered_ext) {
+            return OperationResult::err("pak、ucas 和 utoc 文件只能保留这三种后缀。");
+        }
+
+        let target_stem = stem_of(&target_name).to_string();
+        if is_pkg && !target_stem.ends_with("_P") {
+            return OperationResult::err("文件名后缀名前必须以「_P」结尾，已取消重命名。");
+        }
+        if target_name == old_file_name {
+            return OperationResult::ok("文件名未变更。");
+        }
+
+        let rel_dir = clean_rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        let join_rel = |file_name: String| -> String {
+            if rel_dir.is_empty() {
+                file_name
+            } else {
+                format!("{rel_dir}/{file_name}")
+            }
+        };
+
+        let mut rel_renames: Vec<(String, String)> = Vec::new();
+        if is_pkg {
+            let old_stem = stem_of(old_file_name);
+            for ext in PACKAGE_EXTENSIONS {
+                let from = join_rel(format!("{old_stem}.{ext}"));
+                if !source_root.join(&from).is_file() {
+                    return OperationResult::err(
+                        "文件组不完整，必须同时存在同名的 .pak、.ucas 和 .utoc 文件。",
+                    );
+                }
+                rel_renames.push((from, join_rel(format!("{target_stem}.{ext}"))));
+            }
+        } else {
+            rel_renames.push((clean_rel.clone(), join_rel(target_name.clone())));
+        }
+
+        let mut ops: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut collect_ops = |root: &Path, desc: &str, allow_missing: bool| -> OperationResult {
+            for (from, to) in &rel_renames {
+                let old_p = root.join(from);
+                let new_p = root.join(to);
+                if !old_p.is_file() {
+                    if allow_missing {
+                        continue;
+                    }
+                    return OperationResult::err(format!("{desc}中缺少文件：{from}"));
+                }
+                let same_ci = old_p
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&new_p.to_string_lossy());
+                if new_p.exists() && !same_ci {
+                    return OperationResult::err(format!("{desc}中已存在同名文件：{to}"));
+                }
+                ops.push((old_p, new_p));
+            }
+            OperationResult::ok("")
+        };
+
+        let src_check = collect_ops(source_root, "模组源文件夹", false);
+        if !src_check.success {
+            return src_check;
+        }
+        if mod_info.installed {
+            let top_seg = clean_rel.split('/').next().unwrap_or("");
+            let is_disabled_child = mod_info
+                .sub_mods
+                .as_ref()
+                .is_some_and(|subs| subs.iter().any(|c| !c.enabled && c.name == top_seg));
+            if !is_disabled_child {
+                let inst_root = paths.mods_dir.join(&mod_info.name);
+                let inst_check = collect_ops(&inst_root, "已安装模组文件夹", !is_pkg);
+                if !inst_check.success {
+                    return inst_check;
+                }
+            }
+        }
+
+        let mut completed: Vec<(PathBuf, PathBuf)> = Vec::new();
+        for (old_p, new_p) in ops {
+            if let Err(error) = fs::rename(&old_p, &new_p) {
+                let mut all_rolled_back = true;
+                for (done_old, done_new) in completed.into_iter().rev() {
+                    if fs::rename(&done_new, &done_old).is_err() {
+                        all_rolled_back = false;
+                    }
+                }
+                return OperationResult::err(format!(
+                    "重命名模组文件失败（{error}）。{}",
+                    if all_rolled_back {
+                        "已回滚已完成的文件操作。"
+                    } else {
+                        "部分文件无法回滚，请检查源文件夹和安装文件夹。"
+                    }
+                ));
+            }
+            completed.push((old_p, new_p));
+        }
+
+        let new_display = if is_pkg {
+            format!("{target_stem}.{old_ext}")
+        } else {
+            target_name
+        };
+        OperationResult::ok(format!("已将 {old_file_name} 重命名为 {new_display}"))
+    })();
+    finalize("重命名模组文件", res)
+}
+
+struct StagingExtract {
+    staging_path: PathBuf,
+    extracted_root: PathBuf,
+}
+
+fn extract_to_staging(
+    paths: &RepoPaths,
+    archive_path: &Path,
+    prefix: &str,
+) -> Result<StagingExtract, OperationResult> {
+    if !archive_path.is_file() {
+        return Err(OperationResult::err(format!(
+            "找不到压缩包：{}",
+            archive_path.display()
+        )));
+    }
+    if !is_supported_archive(archive_path) {
+        return Err(OperationResult::err(format!(
+            "只支持 .zip、.rar 和 .7z 压缩包：{}",
+            archive_path.display()
+        )));
+    }
+    let Some(seven_zip) = find_7zip_executable() else {
+        return Err(OperationResult::err(
+            "未找到 7-Zip。请安装 7-Zip，或设置环境变量 NTE_7ZIP_PATH 指向 7z.exe。",
+        ));
+    };
+
+    let staging_path = paths
+        .backups_dir
+        .join(format!(".{prefix}-{}", Uuid::new_v4()));
+    if let Err(error) = fs::create_dir_all(&staging_path) {
+        return Err(OperationResult::err(format!(
+            "无法创建临时解压目录：{}：{error}",
+            staging_path.display()
+        )));
+    }
+
+    if let Err(error) = extract_archive(&seven_zip, archive_path, &staging_path) {
+        let _ = fs::remove_dir_all(&staging_path);
+        return Err(OperationResult::err(format!("{error:#}")));
+    }
+
+    let entries: Vec<PathBuf> = fs::read_dir(&staging_path)
+        .ok()
+        .map(|rd| rd.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    if entries.is_empty() {
+        let _ = fs::remove_dir_all(&staging_path);
+        return Err(OperationResult::err("压缩包中没有可导入的文件。"));
+    }
+
+    let extracted_root = if entries.len() == 1 && entries[0].is_dir() {
+        entries[0].clone()
+    } else {
+        staging_path.clone()
+    };
+
+    Ok(StagingExtract {
+        staging_path,
+        extracted_root,
+    })
+}
+
+/// 从压缩包导入新模组（支持自定义名称与保留／删除原压缩包）。
+pub fn import_archive(
+    paths: &RepoPaths,
+    archive_path: &Path,
+    preferred_name: Option<&str>,
+    keep_archive: bool,
+) -> OperationResult {
+    let res = (|| {
+        let init = initialize(paths);
+        if !init.success {
+            return init;
+        }
+        let staging = match extract_to_staging(paths, archive_path, "import") {
+            Ok(s) => s,
+            Err(err) => return err,
+        };
+
+        let raw_name = preferred_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                archive_path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "Imported Mod".to_string())
+            });
+        let mod_name =
+            unique_directory_name(&paths.backups_dir, &sanitize_directory_name(&raw_name));
+        let target_path = paths.backups_dir.join(&mod_name);
+
+        let moved = move_directory_with_retry(&staging.extracted_root, &target_path);
+        if staging.extracted_root != staging.staging_path {
+            let _ = fs::remove_dir_all(&staging.staging_path);
+        }
+        if !moved.success {
+            let _ = fs::remove_dir_all(&staging.staging_path);
+            return moved;
+        }
+
+        let rec = record_action(&paths.backups_dir, &mod_name, "imported");
+        if !rec.success {
+            return OperationResult::err(format!("模组已导入，但状态记录失败：{}", rec.message));
+        }
+
+        if !keep_archive && let Err(error) = fs::remove_file(archive_path) {
+            return OperationResult::err(format!(
+                "模组已导入，但无法删除原压缩包：{}（{error}）",
+                archive_path.display()
+            ));
+        }
+        OperationResult::ok(format!("已导入 {mod_name}"))
+    })();
+    finalize("导入压缩包", res)
+}
+
+/// 从本地文件夹直接导入模组（拖拽文件夹场景）。
+pub fn import_folder(
+    paths: &RepoPaths,
+    folder_path: &Path,
+    preferred_name: Option<&str>,
+) -> OperationResult {
+    let res = (|| {
+        if !folder_path.is_dir() {
+            return OperationResult::err(format!(
+                "找不到待导入的文件夹：{}",
+                folder_path.display()
+            ));
+        }
+        let init = initialize(paths);
+        if !init.success {
+            return init;
+        }
+        let raw_name = preferred_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                folder_path
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "Imported Mod".to_string())
+            });
+        let mod_name =
+            unique_directory_name(&paths.backups_dir, &sanitize_directory_name(&raw_name));
+        let target_path = paths.backups_dir.join(&mod_name);
+
+        let copied = copy_dir_raw(folder_path, &target_path);
+        if !copied.success {
+            let _ = fs::remove_dir_all(&target_path);
+            return copied;
+        }
+        let rec = record_action(&paths.backups_dir, &mod_name, "imported");
+        if !rec.success {
+            return OperationResult::err(format!("模组已导入，但状态记录失败：{}", rec.message));
+        }
+        OperationResult::ok(format!("已导入 {mod_name}"))
+    })();
+    finalize("导入文件夹", res)
+}
+
+/// 从压缩包向现有模组增量合并文件（若已安装则同步重铺）。
+pub fn add_from_archive(
+    paths: &RepoPaths,
+    mod_info: &ModInfo,
+    archive_path: &Path,
+    keep_archive: bool,
+) -> OperationResult {
+    let res = (|| {
+        let source = Path::new(&mod_info.source_path);
+        if !source.is_dir() {
+            return OperationResult::err(format!("模组源文件夹不存在：{}", mod_info.source_path));
+        }
+        let init = initialize(paths);
+        if !init.success {
+            return init;
+        }
+        let staging = match extract_to_staging(paths, archive_path, "add") {
+            Ok(s) => s,
+            Err(err) => return err,
+        };
+        let merged = merge_directory(&staging.extracted_root, source);
+        let _ = fs::remove_dir_all(&staging.staging_path);
+        if !merged.success {
+            return merged;
+        }
+
+        if mod_info.installed {
+            let install_path = paths.mods_dir.join(&mod_info.name);
+            if install_path.exists() {
+                let del = remove_dir_with_retry(&install_path);
+                if !del.success {
+                    return del;
+                }
+            }
+            let copied = copy_selected_mod(paths, mod_info, &install_path, |_| {});
+            if !copied.success {
+                return copied;
+            }
+        }
+        if !keep_archive {
+            let _ = fs::remove_file(archive_path);
+        }
+        OperationResult::ok(format!("已向 {} 添加文件", mod_info.name))
+    })();
+    finalize("向模组添加文件", res)
+}
+
+/// 从压缩包整体替换现有模组源文件（旧目录移走备份、失败原地回滚、已安装同步重铺）。
+pub fn replace_from_archive(
+    paths: &RepoPaths,
+    mod_info: &ModInfo,
+    archive_path: &Path,
+    keep_archive: bool,
+) -> OperationResult {
+    let res = (|| {
+        let source = Path::new(&mod_info.source_path);
+        if !source.is_dir() {
+            return OperationResult::err(format!("模组源文件夹不存在：{}", mod_info.source_path));
+        }
+        let init = initialize(paths);
+        if !init.success {
+            return init;
+        }
+        let staging = match extract_to_staging(paths, archive_path, "replace") {
+            Ok(s) => s,
+            Err(err) => return err,
+        };
+
+        let previous_path = paths
+            .backups_dir
+            .join(format!(".replace-old-{}", Uuid::new_v4()));
+        let stash_old = move_directory_with_retry(source, &previous_path);
+        if !stash_old.success {
+            let _ = fs::remove_dir_all(&staging.staging_path);
+            return OperationResult::err(format!("无法移走原模组源文件夹：{}", stash_old.message));
+        }
+
+        let moved_new = move_directory_with_retry(&staging.extracted_root, source);
+        if staging.extracted_root != staging.staging_path {
+            let _ = fs::remove_dir_all(&staging.staging_path);
+        }
+        if !moved_new.success {
+            let rb = move_directory_with_retry(&previous_path, source);
+            if rb.success {
+                return moved_new;
+            }
+            return OperationResult::err(format!(
+                "替换失败且旧文件夹回滚失败，原内容保留在：{}",
+                previous_path.display()
+            ));
+        }
+        let _ = fs::remove_dir_all(&previous_path);
+
+        if mod_info.installed {
+            let install_path = paths.mods_dir.join(&mod_info.name);
+            if install_path.exists() {
+                let del = remove_dir_with_retry(&install_path);
+                if !del.success {
+                    return del;
+                }
+            }
+            let copied = copy_selected_mod(paths, mod_info, &install_path, |_| {});
+            if !copied.success {
+                return copied;
+            }
+        }
+        if !keep_archive {
+            let _ = fs::remove_file(archive_path);
+        }
+        OperationResult::ok(format!("已更新 {} 的源文件", mod_info.name))
+    })();
+    finalize("更新模组源文件", res)
+}
+
+/// 将模组备份目录导出为 ZIP 压缩包（支持百分比进度回调）。
+pub fn export_archive<F>(mod_info: &ModInfo, dest_zip: &Path, on_progress: F) -> OperationResult
+where
+    F: FnMut(u8),
+{
+    let res = (|| {
+        let Some(seven_zip) = find_7zip_executable() else {
+            return OperationResult::err(
+                "未找到 7-Zip。请安装 7-Zip，或设置环境变量 NTE_7ZIP_PATH 指向 7z.exe。",
+            );
+        };
+        match create_zip_archive(
+            &seven_zip,
+            Path::new(&mod_info.source_path),
+            dest_zip,
+            on_progress,
+        ) {
+            Ok(()) => {
+                OperationResult::ok(format!("已导出 {}：{}", mod_info.name, dest_zip.display()))
+            }
+            Err(error) => OperationResult::err(format!("{error:#}")),
+        }
+    })();
+    finalize("导出模组", res)
+}
+
+/// 导入原生打包器产出的三件套为新模组。
+pub fn import_packaged_mod(
+    paths: &RepoPaths,
+    mod_name: &str,
+    package_dir: &Path,
+) -> OperationResult {
+    let res = (|| {
+        let trimmed = mod_name.trim();
+        if trimmed.is_empty() {
+            return OperationResult::err("模组名称不能为空。");
+        }
+        let sanitized = sanitize_directory_name(trimmed);
+        if sanitized != trimmed {
+            return OperationResult::err("模组名称包含无效字符。");
+        }
+        let init = initialize(paths);
+        if !init.success {
+            return init;
+        }
+        let target_path = paths.backups_dir.join(&sanitized);
+        if target_path.exists() {
+            return OperationResult::err(format!("已存在同名模组文件夹：{sanitized}"));
+        }
+        for file_name in PACKAGED_MOD_FILES {
+            if !package_dir.join(file_name).is_file() {
+                return OperationResult::err(format!(
+                    "找不到打包产物：{}",
+                    package_dir.join(file_name).display()
+                ));
+            }
+        }
+        if let Err(error) = fs::create_dir_all(&target_path) {
+            return OperationResult::err(format!("无法创建目标模组目录：{error}"));
+        }
+        for file_name in PACKAGED_MOD_FILES {
+            if let Err(error) = fs::copy(package_dir.join(file_name), target_path.join(file_name)) {
+                let _ = fs::remove_dir_all(&target_path);
+                return OperationResult::err(format!("无法复制打包产物 {file_name}：{error}"));
+            }
+        }
+        let rec = record_action(&paths.backups_dir, &sanitized, "imported");
+        if !rec.success {
+            let _ = fs::remove_dir_all(&target_path);
+            return OperationResult::err(format!(
+                "模组文件已复制，但状态记录失败：{}",
+                rec.message
+            ));
+        }
+        OperationResult::ok(format!("已打包并导入 {sanitized}"))
+    })();
+    finalize("导入打包模组", res)
+}
+
+/// 使用新打包的三件套原子替换现有模组源目录中的 `.pak`/`.ucas`/`.utoc`。
+pub fn replace_packaged_mod(mod_info: &ModInfo, package_dir: &Path) -> OperationResult {
+    let res = (|| {
+        let source = Path::new(&mod_info.source_path);
+        if !source.is_dir() {
+            return OperationResult::err(format!("模组源文件夹不存在：{}", mod_info.source_path));
+        }
+        let entries: Vec<String> = match fs::read_dir(source) {
+            Ok(rd) => rd
+                .flatten()
+                .filter(|e| e.path().is_file())
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .collect(),
+            Err(error) => {
+                return OperationResult::err(format!("无法读取模组源文件夹：{error}"));
+            }
+        };
+
+        let mut targets = Vec::with_capacity(3);
+        for ext in PACKAGE_EXTENSIONS {
+            let matches: Vec<&String> = entries.iter().filter(|n| extension_of(n) == ext).collect();
+            if matches.is_empty() {
+                return OperationResult::err(format!("模组源文件夹中找不到对应的 .{ext} 文件。"));
+            }
+            if matches.len() > 1 {
+                return OperationResult::err(format!(
+                    "模组源文件夹中存在多个 .{ext} 文件，无法确定替换目标。"
+                ));
+            }
+            targets.push(matches[0].clone());
+        }
+
+        for (idx, pkg_file) in PACKAGED_MOD_FILES.iter().enumerate() {
+            let src = package_dir.join(pkg_file);
+            if !src.is_file() {
+                return OperationResult::err(format!("找不到打包产物：{}", src.display()));
+            }
+            let dst = source.join(&targets[idx]);
+            let tmp = source.join(format!("{}.repack.tmp", targets[idx]));
+            let _ = fs::remove_file(&tmp);
+            if let Err(error) = fs::copy(&src, &tmp) {
+                let _ = fs::remove_file(&tmp);
+                return OperationResult::err(format!("无法写入临时替换文件 {pkg_file}：{error}"));
+            }
+            if dst.exists() {
+                let _ = fs::remove_file(&dst);
+            }
+            if let Err(error) = fs::rename(&tmp, &dst) {
+                let _ = fs::remove_file(&tmp);
+                return OperationResult::err(format!("无法替换源文件 {pkg_file}：{error}"));
+            }
+        }
+        OperationResult::ok(format!("已重新打包并替换 {} 的源文件", mod_info.name))
+    })();
+    finalize("替换打包模组源文件", res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scanner::scan_mod_library;
+
+    fn setup_repo() -> (tempfile::TempDir, RepoPaths) {
+        let tmp = tempfile::tempdir().unwrap();
+        let backups = tmp.path().join("Backups");
+        let mods = tmp.path().join("Paks").join("~mods");
+        fs::create_dir_all(&backups).unwrap();
+        fs::create_dir_all(&mods).unwrap();
+        (
+            tmp,
+            RepoPaths {
+                backups_dir: backups,
+                mods_dir: mods,
+            },
+        )
+    }
+
+    fn write_triplet(dir: &Path, stem: &str, content: &str) {
+        fs::create_dir_all(dir).unwrap();
+        for ext in PACKAGE_EXTENSIONS {
+            fs::write(dir.join(format!("{stem}.{ext}")), content).unwrap();
+        }
+    }
+
+    #[test]
+    fn install_ignores_docs_and_respects_disabled_submods() {
+        let (_tmp, paths) = setup_repo();
+        let mod_dir = paths.backups_dir.join("黑羽-整合包");
+        write_triplet(&mod_dir.join("款式A"), "A_P", "data-a");
+        write_triplet(&mod_dir.join("款式B"), "B_P", "data-b");
+        fs::write(mod_dir.join("readme.txt"), "ignore-me").unwrap();
+
+        let mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
+        assert_eq!(mods.len(), 1);
+        assert!(mods[0].sub_mods.as_ref().is_some_and(|s| s.len() == 2));
+
+        // 停用款式 B 再安装
+        assert!(set_sub_mod_enabled(&paths, &mods[0], "款式B", false).success);
+        let mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
+        let mut last_pct = 0;
+        let res = install(&paths, &mods[0], |pct| last_pct = pct);
+        assert!(res.success, "{}", res.message);
+        assert_eq!(last_pct, 100);
+        assert!(
+            paths
+                .mods_dir
+                .join("黑羽-整合包")
+                .join("款式A")
+                .join("A_P.pak")
+                .is_file()
+        );
+        assert!(!paths.mods_dir.join("黑羽-整合包").join("款式B").exists());
+        assert!(
+            !paths
+                .mods_dir
+                .join("黑羽-整合包")
+                .join("readme.txt")
+                .exists()
+        );
+
+        // 运行中启用款式 B
+        let mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
+        assert!(set_sub_mod_enabled(&paths, &mods[0], "款式B", true).success);
+        assert!(
+            paths
+                .mods_dir
+                .join("黑羽-整合包")
+                .join("款式B")
+                .join("B_P.pak")
+                .is_file()
+        );
+
+        // 卸载后目录被清除
+        let mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
+        assert!(uninstall(&paths, &mods[0]).success);
+        assert!(!paths.mods_dir.join("黑羽-整合包").exists());
+    }
+
+    #[test]
+    fn triplet_rename_updates_source_and_installed_and_rejects_missing_suffix() {
+        let (_tmp, paths) = setup_repo();
+        let mod_dir = paths.backups_dir.join("灵可-默认");
+        write_triplet(&mod_dir, "OldMod_P", "pkg");
+
+        let mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
+        assert!(install(&paths, &mods[0], |_| {}).success);
+        let mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
+
+        // 缺少 _P 必须拒绝
+        let rejected = rename_mod_file(&paths, &mods[0], "OldMod_P.pak", "BadName.pak");
+        assert!(!rejected.success);
+
+        // 路径遍历必须拒绝
+        let traversal = rename_mod_file(&paths, &mods[0], "../escape.pak", "Good_P.pak");
+        assert!(!traversal.success);
+
+        // 合法 _P 联动三件套重命名
+        let ok = rename_mod_file(&paths, &mods[0], "OldMod_P.pak", "NewMod_P");
+        assert!(ok.success, "{}", ok.message);
+        for ext in PACKAGE_EXTENSIONS {
+            assert!(mod_dir.join(format!("NewMod_P.{ext}")).is_file());
+            assert!(
+                paths
+                    .mods_dir
+                    .join("灵可-默认")
+                    .join(format!("NewMod_P.{ext}"))
+                    .is_file()
+            );
+        }
+    }
+
+    #[test]
+    fn rename_mod_and_remove_mod_sync_manifest_and_installed() {
+        let (_tmp, paths) = setup_repo();
+        write_triplet(&paths.backups_dir.join("薄荷-旧名"), "M_P", "x");
+        let mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
+        assert!(install(&paths, &mods[0], |_| {}).success);
+
+        let mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
+        let renamed = rename_mod(&paths, &mods[0], "薄荷-新名");
+        assert!(renamed.success, "{}", renamed.message);
+        assert!(paths.backups_dir.join("薄荷-新名").is_dir());
+        assert!(paths.mods_dir.join("薄荷-新名").is_dir());
+        assert!(
+            load_manifest(&paths.backups_dir)
+                .mods
+                .contains_key("薄荷-新名")
+        );
+
+        let mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
+        assert!(remove_mod(&paths, &mods[0]).success);
+        assert!(!paths.backups_dir.join("薄荷-新名").exists());
+        assert!(!paths.mods_dir.join("薄荷-新名").exists());
+        assert!(load_manifest(&paths.backups_dir).mods.is_empty());
+    }
+}
