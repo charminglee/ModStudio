@@ -29,7 +29,7 @@ use modstudio_mods::logic::{
     group_by_secondary_name, normalize_categories, ordered_categories,
 };
 use modstudio_mods::scanner::scan_mod_library;
-use modstudio_mods::{BatchModAction, ModFileEntry, ModInfo};
+use modstudio_mods::{BatchModAction, Installation, ModFileEntry, ModInfo};
 
 use crate::assets::{spinning_icon, svg_icon, svg_icon_transformed};
 use crate::graphics::{
@@ -2361,6 +2361,14 @@ fn render_mod_detail_drawer(
         .flex()
         .flex_col()
         .gap(px(10.0))
+        .when_some(item.installation, |panel, method| {
+            let label = match method {
+                Installation::HardLink => "硬链接",
+                Installation::Copy => "复制安装",
+                Installation::NeedsRepair => "需要修复，请检查源文件后重新安装",
+            };
+            panel.child(drawer_meta_row("安装方式", label.to_string()))
+        })
         .child(drawer_meta_row("文件大小", format_bytes(item.size_bytes)))
         .child(drawer_meta_row("文件数量", format!("{file_count} 个")))
         .child(drawer_meta_row(
@@ -2394,7 +2402,11 @@ fn render_mod_detail_drawer(
     let b_reins = drawer_white_btn(
         "d-act-reins",
         "icons/refresh-cw.svg",
-        "重新安装",
+        if item.installation == Some(Installation::NeedsRepair) {
+            "修复安装"
+        } else {
+            "重新安装"
+        },
         busy || !installed || !interactive,
         app.interaction_sample("d-act-reins"),
         reduced,
