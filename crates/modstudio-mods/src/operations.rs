@@ -84,7 +84,7 @@ where
         if let Err(error) = repository::InstallPlan::from_entries(&mod_info.files, &disabled) {
             return OperationResult::err(error.to_string());
         }
-        let all_mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap_or_default();
+        let all_mods = try_operation!(scan_mod_library(&paths.backups_dir, &paths.mods_dir));
         for installed in all_mods {
             if !installed.installed || installed.name == mod_info.name {
                 continue;
@@ -127,7 +127,7 @@ where
 {
     let paths = RepoPaths::from_config(config);
     let normalized = normalize_categories(&config.categories);
-    let all_mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap_or_default();
+    let all_mods = try_operation!(scan_mod_library(&paths.backups_dir, &paths.mods_dir));
     let pending: Vec<ModInfo> = all_mods
         .into_iter()
         .filter(|m| {
@@ -193,11 +193,11 @@ where
 {
     let paths = RepoPaths::from_config(config);
     let label = action.label();
-    let by_name: HashMap<String, ModInfo> = scan_mod_library(&paths.backups_dir, &paths.mods_dir)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|m| (m.name.clone(), m))
-        .collect();
+    let by_name: HashMap<String, ModInfo> =
+        try_operation!(scan_mod_library(&paths.backups_dir, &paths.mods_dir))
+            .into_iter()
+            .map(|m| (m.name.clone(), m))
+            .collect();
 
     let total = names.len().max(1);
     let mut changed = 0usize;

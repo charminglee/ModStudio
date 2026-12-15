@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use modstudio_core::logger::AppLogger;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::OperationResult;
@@ -96,27 +96,41 @@ pub fn format_system_time_iso8601(time: SystemTime) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
-/// 读取状态清单；不存在或损坏时返回空清单并记录告警。
-pub fn load_manifest(backups_dir: &Path) -> Manifest {
+pub fn load_manifest(backups_dir: &Path) -> Result<Manifest> {
     let path = backups_dir.join(MANIFEST_FILE_NAME);
-    match fs::read_to_string(&path) {
-        Ok(raw) => match serde_json::from_str::<Manifest>(&raw) {
-            Ok(mut manifest) => {
-                if manifest.version == 0 {
-                    manifest.version = 1;
-                }
-                manifest
-            }
-            Err(_) => {
-                AppLogger::global().warning(format!(
-                    "状态清单损坏，已按空清单处理（安装状态将重新识别）：{}",
-                    path.display()
-                ));
-                Manifest::default()
-            }
-        },
-        Err(_) => Manifest::default(),
+    let raw = match fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Manifest::default());
+        }
+        Err(error) => {
+            return Err(error).with_context(|| format!("无法读取状态清单：{}", path.display()));
+        }
+    };
+    let mut manifest: Manifest =
+        serde_json::from_str(&raw).with_context(|| format!("状态清单损坏：{}", path.display()))?;
+    if manifest.version == 0 {
+        manifest.version = 1;
     }
+    Ok(manifest)
+}
+
+#[test]
+fn only_a_missing_manifest_is_initialized() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let path = dir.join(MANIFEST_FILE_NAME);
+    assert!(record_action(dir, "M", "imported").success);
+    fs::write(&path, r#"{"mods":{"M":{"invalid":true}}}"#).unwrap();
+    assert!(load_manifest(dir).unwrap().mods["M"].invalid);
+    for broken in ["{broken", ""] {
+        fs::write(&path, broken).unwrap();
+        assert!(!record_action(dir, "N", "imported").success);
+        assert_eq!(fs::read_to_string(&path).unwrap(), broken);
+    }
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(load_manifest(dir).is_err());
 }
 
 /// 以临时文件加原子重命名方式保存状态清单，失败时自动清理临时文件。
@@ -129,8 +143,9 @@ pub fn save_manifest(backups_dir: &Path, manifest: &Manifest) -> OperationResult
         Ok(text) => text,
         Err(error) => return OperationResult::err(format!("序列化状态清单失败：{error}")),
     };
-    let tmp = backups_dir.join(format!("{MANIFEST_FILE_NAME}.{}.tmp", std::process::id()));
+    let tmp = backups_dir.join(format!("{MANIFEST_FILE_NAME}.{}.tmp", uuid::Uuid::new_v4()));
     if let Err(error) = fs::write(&tmp, body.as_bytes()) {
+        let _ = fs::remove_file(&tmp);
         return OperationResult::err(format!("写入临时状态清单失败：{error}"));
     }
     if let Err(error) = fs::rename(&tmp, &path) {
@@ -163,7 +178,7 @@ impl ManifestMod {
 }
 
 pub fn record_action(backups_dir: &Path, mod_name: &str, action: &str) -> OperationResult {
-    let mut manifest = load_manifest(backups_dir);
+    let mut manifest = try_operation!(load_manifest(backups_dir));
     let entry = manifest.mods.entry(mod_name.to_string()).or_default();
     entry.record(action);
     manifest.version = 1;
@@ -171,13 +186,13 @@ pub fn record_action(backups_dir: &Path, mod_name: &str, action: &str) -> Operat
 }
 
 pub fn remove_entry(backups_dir: &Path, mod_name: &str) -> OperationResult {
-    let mut manifest = load_manifest(backups_dir);
+    let mut manifest = try_operation!(load_manifest(backups_dir));
     manifest.mods.remove(mod_name);
     save_manifest(backups_dir, &manifest)
 }
 
 pub fn rename_entry(backups_dir: &Path, old_name: &str, new_name: &str) -> OperationResult {
-    let mut manifest = load_manifest(backups_dir);
+    let mut manifest = try_operation!(load_manifest(backups_dir));
     if manifest.mods.contains_key(new_name) {
         return OperationResult::err(format!("状态清单中已存在同名模组：{new_name}"));
     }
@@ -192,10 +207,9 @@ pub fn last_packaging_path(backups_dir: &Path, mod_name: &str) -> String {
         return String::new();
     }
     load_manifest(backups_dir)
-        .mods
-        .get(mod_name)
-        .and_then(|m| m.last_packaging_path.as_deref())
-        .unwrap_or("")
+        .ok()
+        .and_then(|m| m.mods.get(mod_name)?.last_packaging_path.clone())
+        .unwrap_or_default()
         .replace('\\', "/")
         .trim()
         .to_string()
@@ -205,7 +219,7 @@ pub fn set_last_packaging_path(backups_dir: &Path, mod_name: &str, path: &str) -
     if mod_name.trim().is_empty() {
         return OperationResult::err("无法保存空的模组名称。");
     }
-    let mut manifest = load_manifest(backups_dir);
+    let mut manifest = try_operation!(load_manifest(backups_dir));
     let entry = manifest.mods.entry(mod_name.to_string()).or_default();
     let cleaned = path.replace('\\', "/").trim().to_string();
     entry.last_packaging_path = if cleaned.is_empty() {

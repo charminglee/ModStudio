@@ -135,6 +135,7 @@ fn ensure_writable_dir(dir: &Path, display_name: &str) -> OperationResult {
 
 /// 检查备份目录可写并确保游戏 Paks 下的 `~mods` 安装目录就绪。
 pub fn initialize(paths: &RepoPaths) -> OperationResult {
+    try_operation!(load_manifest(&paths.backups_dir));
     let backup_ok = ensure_writable_dir(&paths.backups_dir, "模组备份目录");
     if !backup_ok.success {
         return backup_ok;
@@ -510,7 +511,7 @@ pub fn install(paths: &RepoPaths, item: &ModInfo, on_progress: impl FnMut(u8)) -
     let res = match deploy(
         paths,
         item,
-        load_manifest(&paths.backups_dir),
+        try_operation!(load_manifest(&paths.backups_dir)),
         true,
         on_progress,
     ) {
@@ -522,6 +523,7 @@ pub fn install(paths: &RepoPaths, item: &ModInfo, on_progress: impl FnMut(u8)) -
 
 /// 卸载单个模组（安全删除 `~mods/<name>` 并记录状态清单）。
 pub fn uninstall(paths: &RepoPaths, mod_info: &ModInfo) -> OperationResult {
+    try_operation!(load_manifest(&paths.backups_dir));
     let res = (|| {
         let install_path = paths.mods_dir.join(&mod_info.name);
         if !install_path.exists() {
@@ -548,6 +550,7 @@ pub fn uninstall(paths: &RepoPaths, mod_info: &ModInfo) -> OperationResult {
 
 /// 永久删除模组（已安装时先卸载，再删备份目录并移除清单条目）。
 pub fn remove_mod(paths: &RepoPaths, mod_info: &ModInfo) -> OperationResult {
+    try_operation!(load_manifest(&paths.backups_dir));
     let res = (|| {
         let install_path = paths.mods_dir.join(&mod_info.name);
         if install_path.exists() {
@@ -581,7 +584,7 @@ pub fn remove_mod(paths: &RepoPaths, mod_info: &ModInfo) -> OperationResult {
 /// 设置或取消模组失效标记。
 pub fn set_invalid(paths: &RepoPaths, mod_info: &ModInfo, invalid: bool) -> OperationResult {
     let res = (|| {
-        let mut manifest = load_manifest(&paths.backups_dir);
+        let mut manifest = try_operation!(load_manifest(&paths.backups_dir));
         let entry = manifest.mods.entry(mod_info.name.clone()).or_default();
         entry.invalid = invalid;
         manifest.version = 1;
@@ -625,7 +628,7 @@ pub fn rename_mod(paths: &RepoPaths, mod_info: &ModInfo, new_name: &str) -> Oper
             return OperationResult::err(format!("已存在同名模组文件夹：{sanitized}"));
         }
         if !case_only
-            && load_manifest(&paths.backups_dir)
+            && try_operation!(load_manifest(&paths.backups_dir))
                 .mods
                 .contains_key(&sanitized)
         {
@@ -688,7 +691,7 @@ pub fn set_sub_mod_enabled(
             return OperationResult::err("找不到第一层子模组。");
         }
 
-        let mut manifest = load_manifest(&paths.backups_dir);
+        let mut manifest = try_operation!(load_manifest(&paths.backups_dir));
         let entry = manifest.mods.entry(mod_info.name.clone()).or_default();
         let mut disabled: HashSet<String> = entry.disabled_sub_mods.iter().cloned().collect();
         if enabled {
@@ -776,6 +779,7 @@ pub fn rename_sub_mod(
             return OperationResult::err(format!("安装目录中已存在同名项目：{sanitized}"));
         }
 
+        let mut manifest = try_operation!(load_manifest(&paths.backups_dir));
         let moved_src = move_directory_case_safe(&old_src, &new_src);
         if !moved_src.success {
             return OperationResult::err(format!("重命名子模组失败：{}", moved_src.message));
@@ -794,7 +798,6 @@ pub fn rename_sub_mod(
             moved_inst = true;
         }
 
-        let mut manifest = load_manifest(&paths.backups_dir);
         if let Some(meta) = manifest.mods.get_mut(&mod_info.name)
             && meta.disabled_sub_mods.iter().any(|n| n == child_name)
         {
@@ -834,6 +837,7 @@ pub fn rename_mod_file(
     relative_file_path: &str,
     new_file_name: &str,
 ) -> OperationResult {
+    try_operation!(load_manifest(&paths.backups_dir));
     let res = (|| {
         let clean_rel = relative_file_path.replace('\\', "/");
         if clean_rel.trim().is_empty()
@@ -1446,9 +1450,10 @@ mod tests {
         fs::remove_file(src.join("A_P.pak")).unwrap();
         fs::write(src.join("A_P.pak"), "new").unwrap();
         let manifest = paths.backups_dir.join(crate::logic::MANIFEST_FILE_NAME);
+        let item = scan();
         fs::remove_file(&manifest).unwrap();
         fs::create_dir(&manifest).unwrap();
-        assert!(!install(&paths, &scan(), |_| {}).success);
+        assert!(!install(&paths, &item, |_| {}).success);
         assert_eq!(fs::read(dst.join("A_P.pak")).unwrap(), b"old");
         assert_eq!(fs::read_dir(&paths.mods_dir).unwrap().count(), 1);
     }
@@ -1586,6 +1591,7 @@ mod tests {
         assert!(paths.mods_dir.join("薄荷-新名").is_dir());
         assert!(
             load_manifest(&paths.backups_dir)
+                .unwrap()
                 .mods
                 .contains_key("薄荷-新名")
         );
@@ -1594,6 +1600,6 @@ mod tests {
         assert!(remove_mod(&paths, &mods[0]).success);
         assert!(!paths.backups_dir.join("薄荷-新名").exists());
         assert!(!paths.mods_dir.join("薄荷-新名").exists());
-        assert!(load_manifest(&paths.backups_dir).mods.is_empty());
+        assert!(load_manifest(&paths.backups_dir).unwrap().mods.is_empty());
     }
 }

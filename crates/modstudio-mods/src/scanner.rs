@@ -1,5 +1,6 @@
 //! 只读模组仓库扫描与 .nte-mod-manager.json 状态清单解析。
 
+use anyhow::{Context, Result};
 use std::fs;
 use std::path::Path;
 
@@ -60,18 +61,20 @@ pub(crate) fn read_directory_entries(dir: &Path) -> std::io::Result<(Vec<ModFile
     Ok((result, total_size))
 }
 
-/// 扫描备份目录与安装目录，生成模组清单（已安装排在前，稳定排序）；备份目录不可读时返回 `None`。
-pub fn scan_mod_library(backups_dir: &Path, mods_dir: &Path) -> Option<Vec<ModInfo>> {
-    let entries = fs::read_dir(backups_dir).ok()?;
-    let manifest = load_manifest(backups_dir);
+/// 扫描备份目录与安装目录，生成模组清单（已安装排在前，稳定排序）。
+pub fn scan_mod_library(backups_dir: &Path, mods_dir: &Path) -> Result<Vec<ModInfo>> {
+    let entries = fs::read_dir(backups_dir)
+        .with_context(|| format!("无法读取模组备份目录：{}", backups_dir.display()))?;
+    let manifest = load_manifest(backups_dir)?;
 
     let mut names = Vec::new();
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = entry?;
         let name = entry.file_name().to_string_lossy().to_string();
         if name.starts_with('.') {
             continue;
         }
-        if entry.path().is_dir() {
+        if entry.file_type()?.is_dir() {
             names.push(name);
         }
     }
@@ -80,18 +83,18 @@ pub fn scan_mod_library(backups_dir: &Path, mods_dir: &Path) -> Option<Vec<ModIn
     let mut mods = Vec::with_capacity(names.len());
     for name in names {
         let source_path = backups_dir.join(&name);
-        let scanned = read_directory_entries(&source_path);
-        let unreadable = scanned.is_err();
-        let (files, size_bytes) = scanned.unwrap_or_default();
+        let (files, size_bytes) = read_directory_entries(&source_path)
+            .with_context(|| format!("无法完整读取模组：{}", source_path.display()))?;
         let meta = manifest.mods.get(&name);
         let disabled = meta.map(|m| m.disabled_sub_mods.as_slice()).unwrap_or(&[]);
         let subs = bundle_children(&files, disabled);
         let install_path = mods_dir.join(&name);
-        let installed = install_path.is_dir();
+        let installed = match fs::metadata(&install_path) {
+            Ok(meta) => meta.is_dir(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e.into()),
+        };
         let installation = installed.then(|| {
-            if unreadable {
-                return Installation::NeedsRepair;
-            }
             let Ok(plan) = InstallPlan::from_entries(&files, disabled) else {
                 return Installation::NeedsRepair;
             };
@@ -150,5 +153,5 @@ pub fn scan_mod_library(backups_dir: &Path, mods_dir: &Path) -> Option<Vec<ModIn
 
     // 与旧版保持一致：已安装模组优先展示（稳定排序）。
     mods.sort_by_key(|m| !m.installed);
-    Some(mods)
+    Ok(mods)
 }

@@ -233,7 +233,7 @@ impl ModLibraryState {
         self.data_epoch = self.data_epoch.wrapping_add(1);
         self.cache.valid = false;
         match scan_mod_library(backups, mods_dir) {
-            Some(list) => {
+            Ok(list) => {
                 let count = list.len();
                 self.mods = list;
                 self.status_tracker.sync_mods(
@@ -272,7 +272,7 @@ impl ModLibraryState {
                     count, config.backups_directory
                 ));
             }
-            None => {
+            Err(error) => {
                 self.mods.clear();
                 self.selected_batch.clear();
                 self.batch_mode = false;
@@ -282,7 +282,7 @@ impl ModLibraryState {
                 self.detail_presence.close(Instant::now(), false);
                 self.detail_more_presence.close(Instant::now(), false);
                 AppLogger::global().warning(format!(
-                    "无法读取模组备份目录：{}",
+                    "模组库扫描失败：{}，{error:#}",
                     config.backups_directory
                 ));
             }

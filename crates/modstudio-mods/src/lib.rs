@@ -1,5 +1,14 @@
 //! 模组仓库、事务引擎、压缩归档、原生打包器与分类分组逻辑。
 
+macro_rules! try_operation {
+    ($result:expr) => {
+        match $result {
+            Ok(value) => value,
+            Err(error) => return crate::OperationResult::err(format!("{error:#}")),
+        }
+    };
+}
+
 pub mod archive;
 pub mod logic;
 pub mod manifest;

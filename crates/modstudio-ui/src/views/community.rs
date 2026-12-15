@@ -555,8 +555,12 @@ impl ModStudioApp {
                 let cfg_install = config.clone();
                 let install_res = tokio::task::spawn_blocking(move || {
                     let paths = RepoPaths::from_config(&cfg_install);
-                    let mods =
-                        scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap_or_default();
+                    let mods = match scan_mod_library(&paths.backups_dir, &paths.mods_dir) {
+                        Ok(list) => list,
+                        Err(error) => {
+                            return modstudio_mods::OperationResult::err(format!("{error:#}"));
+                        }
+                    };
                     let Some(target) = mods.into_iter().find(|m| m.name == installed_name) else {
                         return modstudio_mods::OperationResult::err("找不到刚导入的模组。");
                     };
