@@ -2195,7 +2195,7 @@ fn render_mod_group(
         &app.mod_lib.list_viewport,
     )));
 
-    let mut group_box = div().opacity(group_alpha).flex().flex_col();
+    let mut group_box = div().w_full().opacity(group_alpha).flex().flex_col();
     if show_heading {
         group_box = group_box.child(trapezoid_group_heading(group.label.clone()));
     }

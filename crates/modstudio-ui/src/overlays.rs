@@ -224,7 +224,7 @@ mod tests {
     use crate::views::modals::ActiveModal;
     use gpui::{
         AppContext as _, Entity, Modifiers, MouseButton, Render, ScrollDelta, ScrollEvent,
-        VisualTestContext, point, px,
+        VisualTestContext, point, px, size,
     };
     use modstudio_core::window_state::SavedWindowState;
 
@@ -307,6 +307,37 @@ mod tests {
     fn startup_defers_spine_renderer(cx: &mut gpui::TestAppContext) {
         let (window, cx) = TestWindow::open(cx);
         cx.update(|_, c| assert!(window.app.read(c).workbench.spine.renderer.is_none()));
+    }
+
+    #[gpui::test]
+    fn toolbar_fits_after_display_scale_and_width_changes(cx: &mut gpui::TestAppContext) {
+        let (window, cx) = TestWindow::open(cx);
+        for (width, scale, expected_wrap) in [
+            (1440., 1., Some(false)),
+            (1152., 1.25, None),
+            (940., 1.5, Some(true)),
+            (1440., 1., Some(false)),
+        ] {
+            cx.simulate_scale_factor_change(scale);
+            cx.simulate_resize(size(px(width), px(800.)));
+            cx.run_until_parked();
+            let settings =
+                cx.update(|_, c| window.app.read(c).header_nav_bounds.borrow().items["nav-set"]);
+            let import = cx.debug_bounds("hdr-import-mod").unwrap();
+            for id in ["hdr-import-mod", "hdr-package-mod", "hdr-launch-game"] {
+                let bounds = cx.debug_bounds(id).unwrap();
+                assert!(
+                    bounds.right() <= px(width - 15.),
+                    "{id} at {width}: {bounds:?}"
+                );
+                assert_eq!(bounds.top(), import.top());
+            }
+            let wrapped = import.top() >= settings.bottom();
+            assert!(wrapped || import.left() >= settings.right());
+            if let Some(expected_wrap) = expected_wrap {
+                assert_eq!(wrapped, expected_wrap, "{width}: {settings:?}, {import:?}");
+            }
+        }
     }
 
     fn simulate_pointer_input(cx: &mut VisualTestContext) {
@@ -451,7 +482,10 @@ mod tests {
     fn virtual_list_scrolls_and_filters(cx: &mut gpui::TestAppContext) {
         let (window, cx) = TestWindow::open(cx);
         populate_library(&window, cx);
+        cx.simulate_resize(size(px(1152.), px(800.)));
+        cx.run_until_parked();
         let row = cx.debug_bounds("mod-row-角色-组000-A").unwrap();
+        assert!(row.right() >= px(1152. - 22.), "{row:?}");
         assert!(cx.debug_bounds("mod-row-角色-组099-A").is_none());
         cx.simulate_event(ScrollEvent {
             position: row.center(),

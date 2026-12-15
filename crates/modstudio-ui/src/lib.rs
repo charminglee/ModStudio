@@ -1560,7 +1560,7 @@ impl ModStudioApp {
 
     /// 1:1 复刻原版双层无边框顶栏（`app-header`）：
     /// - 第 1 层 `brand-strip`（35px）：`Mod Studio` 字标 ＋ 朱红斜杠 ＋ 80×20 条形码 ＋ 右侧 6 键矢量图标；
-    /// - 第 2 层 `global-toolbar`（64px）：6 个平级带图标主导航（含 240ms 朱红高亮滑块）＋ 模组库专属导入／打包按钮（140ms 收展淡入淡出）＋ 零重绘城市天际线 `启动游戏` 按钮。
+    /// - 第 2 层 `global-toolbar`：主导航和操作区按可用宽度排布，单行时高 64px。
     fn render_app_header(
         &mut self,
         window: &Window,
@@ -1738,6 +1738,7 @@ impl ModStudioApp {
                         .child(
                             div()
                                 .id("hdr-import-mod")
+                                .debug_selector(|| "hdr-import-mod".into())
                                 .relative()
                                 .h(px(38.0))
                                 .w(px(88.0))
@@ -1783,6 +1784,7 @@ impl ModStudioApp {
                         .child(
                             div()
                                 .id("hdr-package-mod")
+                                .debug_selector(|| "hdr-package-mod".into())
                                 .relative()
                                 .h(px(38.0))
                                 .w(px(88.0))
@@ -1854,6 +1856,7 @@ impl ModStudioApp {
         };
         let launch_btn = div()
             .id("hdr-launch-game")
+            .debug_selector(|| "hdr-launch-game".into())
             .relative()
             .h(px(38.0))
             .w(px(122.0))
@@ -1904,22 +1907,24 @@ impl ModStudioApp {
                     ),
             );
 
-        // 第 2 层 64px 主工具栏
         let container_collector = Rc::clone(&self.header_nav_bounds);
         let global_toolbar = div()
-            .h(px(64.0))
             .w_full()
             .px(px(16.0))
+            .pt(px(11.0))
+            .pb(px(12.0))
             .border_b_1()
             .border_color(theme::paper())
             .flex()
+            .flex_wrap()
             .items_center()
-            .justify_between()
-            .gap(px(12.0))
+            .gap_x(px(12.0))
+            .gap_y(px(8.0))
             .child(
                 div()
                     .relative()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
                     .child(
@@ -1956,6 +1961,8 @@ impl ModStudioApp {
             .child(
                 div()
                     .flex()
+                    .flex_shrink_0()
+                    .ml_auto()
                     .items_center()
                     .gap(px(12.0))
                     .when_some(mod_actions_group, |r, g| r.child(g))
