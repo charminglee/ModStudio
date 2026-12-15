@@ -163,6 +163,7 @@ if exist "%RELEASE_DIR%\LICENSES" echo   LICENSES\
 echo.
 if "%EXIT_CODE%"=="0" (
     echo Release 构建完成。
+    start "" /d "%RELEASE_DIR%" "%RELEASE_DIR%\modstudio.exe"
 ) else (
     echo Release 构建失败，退出码：%EXIT_CODE%
     if /i not "%~1"=="--no-pause" pause
