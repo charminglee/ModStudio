@@ -1299,6 +1299,8 @@ impl ModStudioApp {
         if page == AppPage::Settings {
             if self.settings.section == SettingsSection::General {
                 self.refresh_cache_sizes(cx);
+            } else if self.settings.section == SettingsSection::Advanced {
+                self.settings.refresh_ini_text(window, cx);
             }
             self.settings.trigger_entry_motion(now, self.reduced_motion);
         } else if page == AppPage::Workbench {

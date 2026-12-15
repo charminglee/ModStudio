@@ -6,18 +6,24 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState};
+use gpui_kit::component::input::{
+    Editor, EditorState, GutterStyle, Input, InputEvent, InputState, TextDecoration,
+    TextDecorationCollection,
+};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Disableable as _, IconName, StyledExt as _};
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    px,
+    AppContext as _, Context, Entity, FontStyle, FontWeight, HighlightStyle,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, UnderlineStyle, Window, div,
+    px, relative, rgb,
 };
 use modstudio_community::YoudaoCredentialsStatus;
 use modstudio_community::youdao::{clear_credentials, get_credentials_status, save_credentials};
 use modstudio_core::cache::{CacheKind, CacheSizes, format_bytes};
-use modstudio_core::config::{AppConfigData, AppConfigPatch, read_config_file, save_config_file};
+use modstudio_core::config::{
+    AppConfigData, AppConfigPatch, ConfigFileConflict, read_config_file, save_config_file,
+};
 use modstudio_core::logger::AppLogger;
 use modstudio_mods::logic::{normalize_categories, secondary_name_for_mod};
 
@@ -28,6 +34,8 @@ use crate::motion::{
 };
 use crate::views::sidebar::{SidebarEntry, SidebarIcon, SidebarMotionState, render_sidebar};
 use crate::{ModStudioApp, theme};
+
+const INI_AUTOSAVE_DELAY: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsSection {
@@ -85,8 +93,12 @@ pub struct SettingsViewState {
     pub youdao_id_input: Entity<InputState>,
     pub youdao_secret_input: Entity<InputState>,
     pub youdao_status: YoudaoCredentialsStatus,
-    pub ini_editor: Entity<EditorState>,
-    pub ini_original: String,
+    ini_editor: Entity<EditorState>,
+    ini_highlighting: TextDecorationCollection,
+    ini_original: Option<String>,
+    ini_error: Option<String>,
+    ini_conflict: bool,
+    ini_save_task: Option<Task<()>>,
     pub cache_sizes: CacheSizesState,
     cache_sizes_request_id: u64,
     _subscriptions: Vec<Subscription>,
@@ -140,12 +152,22 @@ impl SettingsViewState {
                 .placeholder("有道应用密钥（更新应用 ID 时留空可沿用已保存密钥）")
         });
 
-        let ini_raw = read_config_file().unwrap_or_default();
-        let ini_for_editor = ini_raw.clone();
+        let (ini_original, ini_error) = match read_config_file() {
+            Ok(raw) => (Some(raw), None),
+            Err(error) => (None, Some(format!("{error:#}"))),
+        };
+        let ini_text = ini_original
+            .as_deref()
+            .map(normalize_ini_text)
+            .unwrap_or_default();
         let ini_editor = cx.new(|cx| {
-            let mut e = EditorState::new(window, cx);
-            e.set_value(ini_for_editor, window, cx);
-            e
+            let mut editor = EditorState::new(window, cx).soft_wrap(false);
+            editor.set_value(ini_text, window, cx);
+            editor
+        });
+
+        let ini_highlighting = ini_editor.update(cx, |editor, cx| {
+            editor.create_decorations_collection(ini_decorations(editor.value().as_ref()), cx)
         });
 
         let now = Instant::now();
@@ -334,22 +356,26 @@ impl SettingsViewState {
                     _ => {}
                 },
             ),
-            cx.subscribe_in(
-                &ini_editor,
-                window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(
-                        event,
-                        InputEvent::Blur
-                            | InputEvent::PressEnter {
-                                secondary: true,
-                                ..
-                            }
-                    ) {
-                        this.commit_ini_file(window, cx);
+            cx.subscribe_in(&ini_editor, window, |this, editor, event, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let decorations = ini_decorations(editor.read(cx).value().as_ref());
+                    this.settings.ini_highlighting.set(decorations, cx);
+                    if !this.settings.ini_conflict {
+                        this.settings.ini_error = None;
+                        this.settings.ini_save_task = this.settings.ini_dirty(cx).then(|| {
+                            cx.spawn_in(window, async move |view, cx| {
+                                cx.background_executor().timer(INI_AUTOSAVE_DELAY).await;
+                                let _ = cx.update(|window, cx| {
+                                    let _ = view.update(cx, |this, cx| {
+                                        this.commit_ini_file(window, cx);
+                                    });
+                                });
+                            })
+                        });
                     }
-                },
-            ),
+                    cx.notify();
+                }
+            }),
         ];
 
         Self {
@@ -363,7 +389,11 @@ impl SettingsViewState {
             youdao_secret_input,
             youdao_status,
             ini_editor,
-            ini_original: ini_raw,
+            ini_highlighting,
+            ini_original,
+            ini_error,
+            ini_conflict: false,
+            ini_save_task: None,
             cache_sizes: CacheSizesState::Loading,
             cache_sizes_request_id: 0,
             _subscriptions: subscriptions,
@@ -464,17 +494,37 @@ impl SettingsViewState {
         );
         set_input_if_changed(&self.aes_key_input, &config.workbench_aes_key, window, cx);
         set_input_if_changed(&self.mapping_input, &config.workbench_mapping, window, cx);
-        self.reload_ini_text(window, cx);
+        self.refresh_ini_text(window, cx);
     }
 
-    pub fn reload_ini_text(&mut self, window: &mut Window, cx: &mut Context<ModStudioApp>) {
-        if let Ok(raw) = read_config_file() {
-            let changed = self.ini_editor.read(cx).value().as_ref() != raw.as_str();
-            self.ini_original = raw.clone();
-            if changed {
-                self.ini_editor
-                    .update(cx, |e, cx| e.set_value(raw, window, cx));
+    fn ini_dirty(&self, cx: &gpui_kit::App) -> bool {
+        self.ini_original.as_deref().is_some_and(|original| {
+            self.ini_editor.read(cx).value().as_ref() != normalize_ini_text(original)
+        })
+    }
+
+    pub(crate) fn refresh_ini_text(&mut self, window: &mut Window, cx: &mut Context<ModStudioApp>) {
+        if !self.ini_dirty(cx) {
+            self.reload_ini_text(window, cx);
+        }
+    }
+
+    fn reload_ini_text(&mut self, window: &mut Window, cx: &mut Context<ModStudioApp>) {
+        match read_config_file() {
+            Ok(raw) => {
+                let text = normalize_ini_text(&raw);
+                self.ini_original = Some(raw);
+                self.ini_error = None;
+                self.ini_conflict = false;
+                self.ini_save_task = None;
+                if self.ini_editor.read(cx).value().as_ref() != text {
+                    let decorations = ini_decorations(&text);
+                    self.ini_editor
+                        .update(cx, |editor, cx| editor.set_value(text, window, cx));
+                    self.ini_highlighting.set(decorations, cx);
+                }
             }
+            Err(error) => self.ini_error = Some(format!("{error:#}")),
         }
     }
 
@@ -539,11 +589,9 @@ impl ModStudioApp {
                 self.commit_workbench_mapping(window, cx);
             }
             SettingsSection::Preferences => {}
+            SettingsSection::Advanced => self.commit_ini_file(window, cx),
             SettingsSection::Translation => {
                 self.commit_youdao_credentials(window, cx);
-            }
-            SettingsSection::Advanced => {
-                self.commit_ini_file(window, cx);
             }
         }
     }
@@ -746,17 +794,24 @@ impl ModStudioApp {
     }
 
     fn commit_ini_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let content = self.settings.ini_editor.read(cx).value().to_string();
-        if content == self.settings.ini_original {
+        self.settings.ini_save_task = None;
+        if self.settings.ini_conflict
+            || self.settings.ini_editor.read(cx).is_composing()
+            || !self.settings.ini_dirty(cx)
+        {
             return;
         }
-        let original = self.settings.ini_original.clone();
+        let Some(original) = self.settings.ini_original.as_deref() else {
+            return;
+        };
+        let content = self.settings.ini_editor.read(cx).value().to_string();
         let prev_game_dir = self.config.game_directory.clone();
         let prev_backups_dir = self.config.backups_directory.clone();
         let prev_bg_exe = self.config.bg_service_exe.clone();
 
-        match save_config_file(&original, &content) {
+        match save_config_file(original, &content) {
             Ok(next) => {
+                self.settings.ini_original = Some(content);
                 self.config = next.clone();
                 self.settings.sync_from_config(&next, window, cx);
                 self.sync_mask_opacity_target(Instant::now());
@@ -768,13 +823,16 @@ impl ModStudioApp {
                 if next.bg_service_exe != prev_bg_exe {
                     self.reconnect_background(cx);
                 }
-                AppLogger::global().info("已自动保存原始 INI 配置文件");
-                cx.notify();
+                AppLogger::global().info("已保存 INI 配置文件");
             }
             Err(error) => {
-                AppLogger::global().error(format!("保存 INI 失败：{error:#}"));
+                let message = format!("保存 INI 失败：{error:#}");
+                self.settings.ini_conflict = error.is::<ConfigFileConflict>();
+                self.settings.ini_error = Some(message.clone());
+                AppLogger::global().error(message);
             }
         }
+        cx.notify();
     }
 }
 
@@ -849,7 +907,7 @@ pub fn render_settings_view(
                 if target == SettingsSection::General {
                     this.refresh_cache_sizes(cx);
                 } else if target == SettingsSection::Advanced {
-                    this.settings.reload_ini_text(window, cx);
+                    this.settings.refresh_ini_text(window, cx);
                 }
                 cx.notify();
             });
@@ -887,7 +945,7 @@ pub fn render_settings_view(
             render_preferences_section(app, window, cx).into_any_element()
         }
         SettingsSection::Translation => render_translation_section(app, cx).into_any_element(),
-        SettingsSection::Advanced => render_advanced_section(app, cx).into_any_element(),
+        SettingsSection::Advanced => render_advanced_section(app, window, cx).into_any_element(),
     };
 
     div().flex().size_full().min_h_0().child(sidebar).child(
@@ -1524,21 +1582,27 @@ fn render_translation_section(
 
 fn render_advanced_section(
     app: &ModStudioApp,
+    window: &Window,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
     let fps_enabled = app.config.fps_counter_enabled;
     let config_path = app.config.config_path.display().to_string();
 
-    let reload_ini = secondary_text_button(
-        app,
-        "set-ini-reload",
-        "重新读取",
-        cx.listener(|this, _, window, cx| {
+    let loaded = app.settings.ini_original.is_some();
+    let dirty = app.settings.ini_dirty(cx);
+    let conflict = app.settings.ini_conflict;
+    let editor_height = (f32::from(window.viewport_size().height) * 0.48).clamp(220.0, 460.0);
+    let reload_ini = Button::new("set-ini-reload")
+        .secondary()
+        .label(if conflict && dirty {
+            "放弃修改并重新加载"
+        } else {
+            "重新加载"
+        })
+        .on_click(cx.listener(|this, _, window, cx| {
             this.settings.reload_ini_text(window, cx);
             cx.notify();
-        }),
-        cx,
-    );
+        }));
 
     let fps_t = app.settings.toggle_thumb_t(
         "set-toggle-fps",
@@ -1562,7 +1626,7 @@ fn render_advanced_section(
                 fps_t,
                 cx.listener(move |this, _, window, cx| {
                     this.commit_ini_file(window, cx);
-                    let next = !fps_enabled;
+                    let next = !this.config.fps_counter_enabled;
                     this.settings.animate_toggle(
                         "set-toggle-fps",
                         next,
@@ -1585,10 +1649,20 @@ fn render_advanced_section(
             app,
             1,
             div()
+                .id("set-ini-panel")
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
                 .pb(px(24.0))
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    let key = &event.keystroke;
+                    if key.key.eq_ignore_ascii_case("s")
+                        && (key.modifiers.control || key.modifiers.platform)
+                    {
+                        cx.stop_propagation();
+                        this.commit_ini_file(window, cx);
+                    }
+                }))
                 .child(
                     div()
                         .flex()
@@ -1605,7 +1679,7 @@ fn render_advanced_section(
                                         .text_size(px(15.0))
                                         .font_bold()
                                         .text_color(theme::ink())
-                                        .child("配置文件（NteModManager.ini）"),
+                                        .child("配置文件"),
                                 )
                                 .child(
                                     div()
@@ -1614,20 +1688,113 @@ fn render_advanced_section(
                                         .child(config_path),
                                 ),
                         )
-                        .child(reload_ini),
+                        .children(dirty.then(|| {
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(theme::help_ink())
+                                .child("未保存")
+                        })),
                 )
-                .child(
+                .children(loaded.then(|| {
                     div()
-                        .h(px(340.0))
                         .rounded(px(8.0))
                         .overflow_hidden()
                         .bg(theme::cream())
                         .border_1()
                         .border_color(theme::rule())
-                        .p(px(8.0))
-                        .child(Editor::new(&app.settings.ini_editor)),
+                        // GPUI clips child elements to a rectangle. Keep the gutter inside the curved border.
+                        .p(px(4.0))
+                        .child(
+                            Editor::new(&app.settings.ini_editor)
+                                .h(px(editor_height))
+                                .w_full()
+                                .appearance(false)
+                                .text_size(px(13.0))
+                                .line_height(relative(1.65))
+                                .gutter_style(
+                                    GutterStyle::default()
+                                        .with_line_number_color(rgb(0x625b51).into()),
+                                )
+                                .aria_label("NteModManager.ini 配置文件"),
+                        )
+                }))
+                .children(app.settings.ini_error.iter().map(|error| {
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(theme::vermilion())
+                        .child(error.clone())
+                }))
+                .children(
+                    (conflict || !loaded).then(|| div().flex().justify_end().child(reload_ini)),
                 ),
         ))
+}
+
+fn normalize_ini_text(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+fn ini_decorations(text: &str) -> Vec<TextDecoration> {
+    let mut offset = 0;
+    let mut decorations = Vec::new();
+    for raw in text.split_inclusive('\n') {
+        let line = raw.trim();
+        let start = offset + raw.len() - raw.trim_start().len();
+        offset += raw.len();
+        if line.is_empty() {
+            continue;
+        }
+        let end = start + line.len();
+        let style = if line.starts_with([';', '#']) {
+            HighlightStyle {
+                color: Some(rgb(0x625b51).into()),
+                font_style: Some(FontStyle::Italic),
+                ..Default::default()
+            }
+        } else if line.starts_with('[')
+            && line.ends_with(']')
+            && !line[1..line.len() - 1].trim().is_empty()
+        {
+            HighlightStyle {
+                color: Some(rgb(0x9c362c).into()),
+                font_weight: Some(FontWeight::BOLD),
+                ..Default::default()
+            }
+        } else if let Some((key, _)) = line.split_once('=')
+            && !key.trim_end().is_empty()
+        {
+            let separator = start + key.len();
+            decorations.push(TextDecoration::new(
+                start..separator,
+                HighlightStyle {
+                    color: Some(rgb(0x244e76).into()),
+                    ..Default::default()
+                },
+            ));
+            if separator + 1 < end {
+                decorations.push(TextDecoration::new(
+                    separator + 1..end,
+                    HighlightStyle {
+                        color: Some(rgb(0x316149).into()),
+                        ..Default::default()
+                    },
+                ));
+            }
+            continue;
+        } else {
+            HighlightStyle {
+                color: Some(theme::vermilion()),
+                underline: Some(UnderlineStyle {
+                    thickness: px(1.0),
+                    wavy: true,
+                    color: Some(theme::vermilion()),
+                }),
+                ..Default::default()
+            }
+        };
+        decorations.push(TextDecoration::new(start..end, style));
+    }
+    decorations
 }
 
 /// 原版 `.settings-field` 两列对齐表单行。

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::ini::{IniFile, parse_ini, serialize_ini, split_list, unquote, update_ini_text};
 use crate::paths::config_file_path;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_GAME_DIRECTORY: &str = "E:/Neverness To Everness";
@@ -202,12 +202,23 @@ pub fn read_config_file() -> Result<String> {
     fs::read_to_string(&path).with_context(|| format!("读取配置文件失败：{}", path.display()))
 }
 
+#[derive(Debug)]
+pub struct ConfigFileConflict;
+
+impl std::fmt::Display for ConfigFileConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("磁盘上的配置文件已更改。请复制要保留的修改，再重新加载。")
+    }
+}
+
+impl std::error::Error for ConfigFileConflict {}
+
 /// 原子保存用户手动编辑的原始 INI 内容（带并发修改检测与严格语法校验）。
 pub fn save_config_file(original: &str, next_content: &str) -> Result<AppConfigData> {
     let path = config_file_path();
     let current = read_config_file()?;
     if current != original {
-        bail!("配置文件在编辑期间已被外部修改，请重新加载后再保存。");
+        return Err(ConfigFileConflict.into());
     }
     let mut next_ini = parse_ini(next_content, true)?;
     next_ini.remove_key("BgService", "enabled");
