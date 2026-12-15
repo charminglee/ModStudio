@@ -345,8 +345,8 @@ fn build_config_from_ini(ini: &IniFile, path: PathBuf) -> AppConfigData {
 /// 加载并解析完整配置快照。
 pub fn load_config() -> Result<AppConfigData> {
     let path = config_file_path();
-    let raw = read_config_file().unwrap_or_default();
-    let ini = parse_ini(&raw, false).unwrap_or_default();
+    let raw = read_config_file()?;
+    let ini = parse_ini(&raw, false)?;
     Ok(build_config_from_ini(&ini, path))
 }
 

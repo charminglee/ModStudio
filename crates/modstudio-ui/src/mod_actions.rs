@@ -228,7 +228,14 @@ impl ModStudioApp {
                 let res = if is_folder {
                     import_folder(&paths, &source, pref)
                 } else {
-                    import_archive(&paths, &source, pref, keep_archive)
+                    match import_archive(&paths, &source, pref, keep_archive) {
+                        Ok(item) => OperationResult::ok(format!(
+                            "已导入 {}{}",
+                            item.name,
+                            item.warning.map(|w| format!("，{w}")).unwrap_or_default()
+                        )),
+                        Err(error) => OperationResult::err(format!("{error:#}")),
+                    }
                 };
                 (res, None)
             },

@@ -9,6 +9,11 @@ pub fn ntemm_home_dir() -> PathBuf {
         .join(".ntemm")
 }
 
+pub fn community_download_dir() -> anyhow::Result<PathBuf> {
+    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("找不到用户主目录。"))?;
+    Ok(home.join(".mod_studio").join(".downloading"))
+}
+
 /// 主配置文件 `~/.ntemm/NteModManager.ini`（支持 `NTEMM_CONFIG` 环境变量覆盖）。
 pub fn config_file_path() -> PathBuf {
     if let Ok(override_path) = std::env::var("NTEMM_CONFIG") {

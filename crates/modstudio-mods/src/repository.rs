@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use modstudio_core::config::AppConfigData;
 use modstudio_core::logger::AppLogger;
 use uuid::Uuid;
 
@@ -1105,68 +1106,119 @@ fn extract_to_staging(
     })
 }
 
-/// 从压缩包导入新模组（支持自定义名称与保留／删除原压缩包）。
-pub fn import_archive(
-    paths: &RepoPaths,
-    archive_path: &Path,
-    preferred_name: Option<&str>,
-    keep_archive: bool,
-) -> OperationResult {
-    let res = (|| {
-        let init = initialize(paths);
-        if !init.success {
-            return init;
-        }
-        let staging = match extract_to_staging(paths, archive_path, "import") {
-            Ok(s) => s,
-            Err(err) => return err,
-        };
-        let _write = crate::LIBRARY_WRITE.lock();
-
-        if let Err(error) = load_manifest(&paths.backups_dir) {
-            let _ = fs::remove_dir_all(&staging.staging_path);
-            return OperationResult::err(format!("{error:#}"));
-        }
-        let raw_name = preferred_name
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| {
-                archive_path
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "Imported Mod".to_string())
-            });
-        let mod_name =
-            unique_directory_name(&paths.backups_dir, &sanitize_directory_name(&raw_name));
-        let target_path = paths.backups_dir.join(&mod_name);
-
-        let moved = move_directory_with_retry(&staging.extracted_root, &target_path);
-        if staging.extracted_root != staging.staging_path {
-            let _ = fs::remove_dir_all(&staging.staging_path);
-        }
-        if !moved.success {
-            let _ = fs::remove_dir_all(&staging.staging_path);
-            return moved;
-        }
-
-        let rec = record_action(&paths.backups_dir, &mod_name, "imported");
-        if !rec.success {
-            return OperationResult::err(format!("模组已导入，但状态记录失败：{}", rec.message));
-        }
-
-        if !keep_archive && let Err(error) = fs::remove_file(archive_path) {
-            return OperationResult::err(format!(
-                "模组已导入，但无法删除原压缩包：{}（{error}）",
-                archive_path.display()
-            ));
-        }
-        OperationResult::ok(format!("已导入 {mod_name}"))
-    })();
-    finalize("导入压缩包", res)
+#[derive(Debug)]
+pub struct ImportedMod {
+    pub name: String,
+    pub path: PathBuf,
+    pub warning: Option<String>,
 }
 
-/// 从本地文件夹直接导入模组（拖拽文件夹场景）。
+fn publish_import(
+    paths: &RepoPaths,
+    staging: StagingExtract,
+    preferred: &str,
+) -> AnyResult<ImportedMod> {
+    let _write = crate::LIBRARY_WRITE.lock();
+    let result = (|| {
+        let mut manifest = load_manifest(&paths.backups_dir)?;
+        let name = unique_directory_name(&paths.backups_dir, &sanitize_directory_name(preferred));
+        let path = paths.backups_dir.join(&name);
+        let moved = move_directory_with_retry(&staging.extracted_root, &path);
+        if !moved.success {
+            bail!("{}", moved.message);
+        }
+        manifest
+            .mods
+            .entry(name.clone())
+            .or_default()
+            .record("imported");
+        let saved = save_manifest(&paths.backups_dir, &manifest);
+        if !saved.success {
+            let rolled_back = move_directory_with_retry(&path, &staging.extracted_root);
+            if !rolled_back.success {
+                bail!("{}，回滚失败，文件保留在 {}", saved.message, path.display());
+            }
+            bail!("{}", saved.message);
+        }
+        Ok(ImportedMod {
+            name,
+            path,
+            warning: None,
+        })
+    })();
+    if staging.staging_path.exists() {
+        let _ = fs::remove_dir_all(staging.staging_path);
+    }
+    result
+}
+
+fn cleanup_archive(imported: &mut ImportedMod, archive: &Path) {
+    if let Err(e) = fs::remove_file(archive) {
+        let msg = format!("未能删除压缩包 {}（{e}）", archive.display());
+        AppLogger::global().warning(&msg);
+        imported.warning = Some(msg);
+    }
+}
+
+pub fn import_archive(
+    paths: &RepoPaths,
+    archive: &Path,
+    preferred: Option<&str>,
+    keep: bool,
+) -> AnyResult<ImportedMod> {
+    ensure_backup(paths)?;
+    let staging =
+        extract_to_staging(paths, archive, "import").map_err(|e| anyhow::anyhow!(e.message))?;
+    let name = preferred
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| archive.file_stem()?.to_str())
+        .unwrap_or("Imported Mod");
+    let mut imported = publish_import(paths, staging, name)?;
+    if !keep {
+        cleanup_archive(&mut imported, archive);
+    }
+    Ok(imported)
+}
+
+fn ensure_backup(paths: &RepoPaths) -> AnyResult<()> {
+    load_manifest(&paths.backups_dir)?;
+    let writable = ensure_writable_dir(&paths.backups_dir, "模组备份目录");
+    if !writable.success {
+        bail!("{}", writable.message);
+    }
+    Ok(())
+}
+
+pub fn import_download(archive: &Path, preferred: &str) -> AnyResult<(ImportedMod, AppConfigData)> {
+    loop {
+        let paths = RepoPaths::from_config(&modstudio_core::config::load_config()?);
+        ensure_backup(&paths)?;
+        let copy = tempfile::Builder::new()
+            .prefix(".download-")
+            .tempdir_in(&paths.backups_dir)?;
+        let local = copy
+            .path()
+            .join(archive.file_name().context("缺少下载文件名")?);
+        fs::copy(archive, &local).context("复制下载文件失败")?;
+        let staging =
+            extract_to_staging(&paths, &local, "import").map_err(|e| anyhow::anyhow!(e.message))?;
+        let _write = crate::LIBRARY_WRITE.lock();
+        let latest = modstudio_core::config::load_config();
+        if !latest
+            .as_ref()
+            .is_ok_and(|cfg| Path::new(&cfg.backups_directory) == paths.backups_dir)
+        {
+            let _ = fs::remove_dir_all(&staging.staging_path);
+            latest?;
+            continue;
+        }
+        let mut imported = publish_import(&paths, staging, preferred)?;
+        cleanup_archive(&mut imported, archive);
+        return Ok((imported, latest?));
+    }
+}
+
+/// 从本地文件夹导入模组。
 pub fn import_folder(
     paths: &RepoPaths,
     folder_path: &Path,
@@ -1581,6 +1633,37 @@ mod tests {
         assert!(replace_packaged_mod(&p, &item, tmp.path()).success);
         assert_eq!(fs::read(dir.join("info.txt")).unwrap(), b"doc");
         assert_eq!(fs::read(p.mods_dir.join("M/A_P.pak")).unwrap(), b"new");
+    }
+
+    #[test]
+    fn concurrent_imports_return_actual_paths() {
+        let (_tmp, p) = setup_repo();
+        std::thread::scope(|scope| {
+            let mut jobs = vec![];
+            for idx in 0..2 {
+                let stage = p.backups_dir.join(format!(".stage-{idx}"));
+                fs::create_dir(&stage).unwrap();
+                fs::write(stage.join("data"), [idx]).unwrap();
+                let paths = &p;
+                jobs.push(scope.spawn(move || {
+                    publish_import(
+                        paths,
+                        StagingExtract {
+                            extracted_root: stage.clone(),
+                            staging_path: stage,
+                        },
+                        "M",
+                    )
+                    .unwrap()
+                }));
+            }
+            let a = jobs.remove(0).join().unwrap();
+            let b = jobs.remove(0).join().unwrap();
+            assert_ne!(a.name, b.name);
+            assert_eq!(fs::read(a.path.join("data")).unwrap(), [0]);
+            assert_eq!(fs::read(b.path.join("data")).unwrap(), [1]);
+            assert_eq!(load_manifest(&p.backups_dir).unwrap().mods.len(), 2);
+        });
     }
 
     fn setup_repo() -> (tempfile::TempDir, RepoPaths) {

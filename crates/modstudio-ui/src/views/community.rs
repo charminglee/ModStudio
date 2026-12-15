@@ -27,9 +27,9 @@ use modstudio_community::{
 };
 use modstudio_core::cache::format_bytes;
 use modstudio_core::logger::AppLogger;
-use modstudio_core::paths::cache_dir;
+use modstudio_core::paths::community_download_dir;
 use modstudio_mods::operations::install_mod_exclusively;
-use modstudio_mods::repository::{RepoPaths, import_archive, sanitize_directory_name};
+use modstudio_mods::repository::{RepoPaths, import_download, sanitize_directory_name};
 use modstudio_mods::scanner::scan_mod_library;
 use smallvec::smallvec;
 use tokio::sync::mpsc;
@@ -467,10 +467,18 @@ impl ModStudioApp {
             .map(|e| e.to_ascii_lowercase())
             .filter(|e| matches!(e.as_str(), "zip" | "rar" | "7z"))
             .unwrap_or_else(|| "zip".to_string());
-        let staging_dir = cache_dir().join("ayakamods-downloads");
+        let staging_dir = match community_download_dir() {
+            Ok(dir) => dir,
+            Err(error) => {
+                if let Some(task) = self.community.download_tasks.first_mut() {
+                    task.status = DownloadTaskStatus::Failed;
+                    task.message = error.to_string();
+                }
+                return;
+            }
+        };
         let download_path = staging_dir.join(format!("{task_id}.{ext}"));
 
-        let config = self.config.clone();
         let runtime = self.runtime.clone();
         let (tx, mut rx) =
             mpsc::unbounded_channel::<(DownloadTaskStatus, u64, Option<u64>, String)>();
@@ -509,112 +517,80 @@ impl ModStudioApp {
                 "下载完成，正在解压并导入模组库……".to_string(),
             ));
 
-            let paths = RepoPaths::from_config(&config);
-            let dl_path_clone = download_path.clone();
-            let mod_name_clone = clean_name.clone();
-            let import_res = tokio::task::spawn_blocking(move || {
-                import_archive(&paths, &dl_path_clone, Some(&mod_name_clone), false)
-            })
-            .await;
-
-            let imported_ok = match import_res {
-                Ok(res) if res.success => res.message,
-                Ok(res) => {
-                    let _ = std::fs::remove_file(&download_path);
-                    let _ = tx.send((
-                        DownloadTaskStatus::Failed,
-                        0,
-                        size_bytes,
-                        format!("导入失败：{}", res.message),
-                    ));
-                    return;
-                }
+            let path = download_path.clone();
+            let imported = tokio::task::spawn_blocking(move || import_download(&path, &clean_name))
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|r| r);
+            let (item, config) = match imported {
+                Ok(r) => r,
                 Err(error) => {
-                    let _ = std::fs::remove_file(&download_path);
+                    let msg = format!(
+                        "导入失败：{error:#}，下载文件保留在 {}",
+                        download_path.display()
+                    );
+                    AppLogger::global().error(&msg);
                     let _ = tx.send((
                         DownloadTaskStatus::Failed,
-                        0,
+                        size_bytes.unwrap_or(0),
                         size_bytes,
-                        format!("导入任务异常：{error}"),
+                        msg,
                     ));
                     return;
                 }
             };
-
+            let mut message = format!("已导入 {}", item.name);
+            let mut status = DownloadTaskStatus::Completed;
+            if let Some(warning) = item.warning {
+                message.push_str(&format!("，{warning}"));
+                status = DownloadTaskStatus::Partial;
+            }
             if auto_install {
                 let _ = tx.send((
                     DownloadTaskStatus::Installing,
                     size_bytes.unwrap_or(0),
                     size_bytes,
-                    "导入完成，正在自动安装……".to_string(),
+                    "正在自动安装……".into(),
                 ));
-                let installed_name = imported_ok
-                    .strip_prefix("已导入 ")
-                    .unwrap_or(&clean_name)
-                    .to_string();
-                let cfg_install = config.clone();
-                let install_res = tokio::task::spawn_blocking(move || {
-                    let paths = RepoPaths::from_config(&cfg_install);
-                    let mods = match scan_mod_library(&paths.backups_dir, &paths.mods_dir) {
-                        Ok(list) => list,
-                        Err(error) => {
-                            return modstudio_mods::OperationResult::err(format!("{error:#}"));
-                        }
-                    };
-                    let Some(target) = mods.into_iter().find(|m| m.name == installed_name) else {
-                        return modstudio_mods::OperationResult::err("找不到刚导入的模组。");
-                    };
-                    install_mod_exclusively(
+                let install = tokio::task::spawn_blocking(move || {
+                    let paths = RepoPaths::from_config(&config);
+                    let mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir)?;
+                    let target = mods
+                        .iter()
+                        .find(|m| m.name == item.name)
+                        .ok_or_else(|| anyhow::anyhow!("找不到刚导入的模组。"))?;
+                    let result = install_mod_exclusively(
                         &paths,
-                        &target,
-                        &cfg_install.categories,
-                        &cfg_install.exclusive_install_exempt_groups,
+                        target,
+                        &config.categories,
+                        &config.exclusive_install_exempt_groups,
                         |_, _| {},
-                    )
+                    );
+                    anyhow::ensure!(result.success, "{}", result.message);
+                    Ok(())
                 })
-                .await;
-
-                match install_res {
-                    Ok(res) if res.success => {
-                        let _ = tx.send((
-                            DownloadTaskStatus::Completed,
-                            size_bytes.unwrap_or(0),
-                            size_bytes,
-                            format!("{imported_ok}，并已自动安装"),
-                        ));
-                    }
-                    Ok(res) => {
-                        let _ = tx.send((
-                            DownloadTaskStatus::Completed,
-                            size_bytes.unwrap_or(0),
-                            size_bytes,
-                            format!("{imported_ok}（自动安装失败：{}）", res.message),
-                        ));
-                    }
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|r| r);
+                match install {
+                    Ok(()) => message.push_str("，已自动安装"),
                     Err(error) => {
-                        let _ = tx.send((
-                            DownloadTaskStatus::Completed,
-                            size_bytes.unwrap_or(0),
-                            size_bytes,
-                            format!("{imported_ok}（自动安装异常：{error}）"),
-                        ));
+                        status = DownloadTaskStatus::Partial;
+                        message
+                            .push_str(&format!("，自动安装失败：{error:#}。可在模组库重试安装。"));
                     }
                 }
-            } else {
-                let _ = tx.send((
-                    DownloadTaskStatus::Completed,
-                    size_bytes.unwrap_or(0),
-                    size_bytes,
-                    imported_ok,
-                ));
             }
+            let _ = tx.send((status, size_bytes.unwrap_or(0), size_bytes, message));
         });
 
         cx.spawn(async move |this, cx| {
             while let Some((status, downloaded, total, message)) = rx.recv().await {
                 let finished = matches!(
                     status,
-                    DownloadTaskStatus::Completed | DownloadTaskStatus::Failed
+                    DownloadTaskStatus::Completed
+                        | DownloadTaskStatus::Partial
+                        | DownloadTaskStatus::Failed
                 );
                 let _ = this.update(cx, |view, cx| {
                     if let Some(item) = view
@@ -1807,7 +1783,9 @@ pub fn render_download_drawer(
             this.community.download_tasks.retain(|t| {
                 !matches!(
                     t.status,
-                    DownloadTaskStatus::Completed | DownloadTaskStatus::Failed
+                    DownloadTaskStatus::Completed
+                        | DownloadTaskStatus::Partial
+                        | DownloadTaskStatus::Failed
                 )
             });
             cx.notify();
