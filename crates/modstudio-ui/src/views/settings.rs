@@ -1,11 +1,14 @@
 //! 分组设置工作区（严格对齐原版 `SettingsView`：5 项墨黑侧栏 ＋ 950px 居中极简表单 ＋ 胶囊开关）。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::StyledExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState};
+use gpui_kit::component::popover::Popover;
+use gpui_kit::component::{Disableable as _, IconName, StyledExt as _};
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
@@ -16,6 +19,7 @@ use modstudio_community::youdao::{clear_credentials, get_credentials_status, sav
 use modstudio_core::cache::{CacheKind, CacheSizes, format_bytes};
 use modstudio_core::config::{AppConfigData, AppConfigPatch, read_config_file, save_config_file};
 use modstudio_core::logger::AppLogger;
+use modstudio_mods::logic::{normalize_categories, secondary_name_for_mod};
 
 use crate::assets::svg_icon;
 use crate::motion::{
@@ -76,7 +80,6 @@ pub struct SettingsViewState {
     pub game_dir_input: Entity<InputState>,
     pub backups_dir_input: Entity<InputState>,
     pub bg_service_exe_input: Entity<InputState>,
-    pub exempt_groups_input: Entity<InputState>,
     pub aes_key_input: Entity<InputState>,
     pub mapping_input: Entity<InputState>,
     pub youdao_id_input: Entity<InputState>,
@@ -113,11 +116,6 @@ impl SettingsViewState {
             let mut s = InputState::new(window, cx)
                 .placeholder("选择 SmartBackground 可执行文件（.exe），留空则不启用");
             s.set_value(config.bg_service_exe.clone(), window, cx);
-            s
-        });
-        let exempt_groups_input = cx.new(|cx| {
-            let mut s = InputState::new(window, cx).placeholder("逗号分隔，例如 UI");
-            s.set_value(config.exclusive_install_exempt_groups.join(","), window, cx);
             s
         });
         let aes_key_input = cx.new(|cx| {
@@ -293,28 +291,6 @@ impl SettingsViewState {
                 },
             ),
             cx.subscribe_in(
-                &exempt_groups_input,
-                window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Focus | InputEvent::Blur => {
-                        this.interactions.set_focus(
-                            "input-set-exempt",
-                            matches!(event, InputEvent::Focus),
-                            Instant::now(),
-                            this.reduced_motion,
-                        );
-                        if matches!(event, InputEvent::Blur) {
-                            this.commit_exempt_groups(window, cx);
-                        }
-                        cx.notify();
-                    }
-                    InputEvent::PressEnter { .. } => {
-                        this.commit_exempt_groups(window, cx);
-                    }
-                    _ => {}
-                },
-            ),
-            cx.subscribe_in(
                 &youdao_id_input,
                 window,
                 |this, _, event: &InputEvent, window, cx| match event {
@@ -381,7 +357,6 @@ impl SettingsViewState {
             game_dir_input,
             backups_dir_input,
             bg_service_exe_input,
-            exempt_groups_input,
             aes_key_input,
             mapping_input,
             youdao_id_input,
@@ -487,12 +462,6 @@ impl SettingsViewState {
             window,
             cx,
         );
-        set_input_if_changed(
-            &self.exempt_groups_input,
-            &config.exclusive_install_exempt_groups.join(","),
-            window,
-            cx,
-        );
         set_input_if_changed(&self.aes_key_input, &config.workbench_aes_key, window, cx);
         set_input_if_changed(&self.mapping_input, &config.workbench_mapping, window, cx);
         self.reload_ini_text(window, cx);
@@ -569,9 +538,7 @@ impl ModStudioApp {
                 self.commit_aes_key(window, cx);
                 self.commit_workbench_mapping(window, cx);
             }
-            SettingsSection::Preferences => {
-                self.commit_exempt_groups(window, cx);
-            }
+            SettingsSection::Preferences => {}
             SettingsSection::Translation => {
                 self.commit_youdao_credentials(window, cx);
             }
@@ -702,31 +669,41 @@ impl ModStudioApp {
         cx.notify();
     }
 
-    fn commit_exempt_groups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let raw = self.settings.exempt_groups_input.read(cx).value();
-        let groups: Vec<String> = raw
-            .split([',', '，'])
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-        if groups == self.config.exclusive_install_exempt_groups {
-            set_input_if_changed(
-                &self.settings.exempt_groups_input,
-                &groups.join(","),
+    fn available_exempt_groups(&self) -> Option<Vec<&str>> {
+        if self.mod_lib.backups_unavailable {
+            return None;
+        }
+        let categories = normalize_categories(&self.config.categories);
+        let mut seen = HashSet::new();
+        Some(
+            self.mod_lib
+                .mods
+                .iter()
+                .map(|item| secondary_name_for_mod(item, &categories))
+                .filter(|group| !group.is_empty() && seen.insert(*group))
+                .collect(),
+        )
+    }
+
+    fn save_exempt_groups(
+        &mut self,
+        groups: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if groups != self.config.exclusive_install_exempt_groups {
+            self.apply_config_patch(
+                AppConfigPatch {
+                    exclusive_install_exempt_groups: Some(groups.clone()),
+                    ..Default::default()
+                },
                 window,
                 cx,
             );
-            return;
+            if self.config.exclusive_install_exempt_groups == groups {
+                cx.notify();
+            }
         }
-        self.apply_config_patch(
-            AppConfigPatch {
-                exclusive_install_exempt_groups: Some(groups),
-                ..Default::default()
-            },
-            window,
-            cx,
-        );
-        cx.notify();
     }
 
     fn commit_youdao_credentials(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -803,6 +780,7 @@ impl ModStudioApp {
 
 pub fn render_settings_view(
     app: &mut ModStudioApp,
+    window: &mut Window,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
     let active_section = app.settings.section;
@@ -905,7 +883,9 @@ pub fn render_settings_view(
     let body = match active_section {
         SettingsSection::General => render_general_section(app, cx).into_any_element(),
         SettingsSection::Workbench => render_workbench_section(app, cx).into_any_element(),
-        SettingsSection::Preferences => render_preferences_section(app, cx).into_any_element(),
+        SettingsSection::Preferences => {
+            render_preferences_section(app, window, cx).into_any_element()
+        }
         SettingsSection::Translation => render_translation_section(app, cx).into_any_element(),
         SettingsSection::Advanced => render_advanced_section(app, cx).into_any_element(),
     };
@@ -1243,11 +1223,110 @@ fn render_workbench_section(
 
 fn render_preferences_section(
     app: &ModStudioApp,
+    window: &Window,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
     let auto_pack = app.config.auto_use_last_packaging_path;
     let restore_cat = app.config.restore_last_category;
     let auto_install_gb = app.config.gamebanana_install_after_download;
+    let available_groups = app.available_exempt_groups();
+    let saved_groups = &app.config.exclusive_install_exempt_groups;
+    let selected_groups: HashSet<&str> = saved_groups
+        .iter()
+        .map(String::as_str)
+        .filter(|group| {
+            available_groups
+                .as_ref()
+                .is_none_or(|groups| groups.contains(group))
+        })
+        .collect();
+    if available_groups.as_ref().is_some_and(|groups| {
+        saved_groups
+            .iter()
+            .any(|group| !groups.contains(&group.as_str()))
+    }) {
+        cx.defer_in(window, |this, window, cx| {
+            if this.active_page == crate::AppPage::Settings
+                && this.settings.section == SettingsSection::Preferences
+                && let Some(available) = this.available_exempt_groups()
+            {
+                let groups = this
+                    .config
+                    .exclusive_install_exempt_groups
+                    .iter()
+                    .filter(|group| available.contains(&group.as_str()))
+                    .cloned()
+                    .collect();
+                this.save_exempt_groups(groups, window, cx);
+            }
+        });
+    }
+    let groups_available = available_groups.is_some();
+    let group_options: Vec<_> = available_groups
+        .into_iter()
+        .flatten()
+        .map(|group| (group.to_string(), selected_groups.contains(group)))
+        .collect();
+    let app_handle = cx.weak_entity();
+    let group_picker = Popover::new("set-exempt-groups")
+        .trigger(
+            Button::new("set-exempt-groups-trigger")
+                .secondary()
+                .label(format!("已选 {} 个分组", selected_groups.len()))
+                .icon(IconName::ChevronDown)
+                .disabled(!groups_available),
+        )
+        .content(move |_, _, cx| {
+            let clear_app = app_handle.clone();
+            let dismiss = cx.entity();
+            let clear_button = Button::new("set-exempt-groups-clear")
+                .ghost()
+                .w_full()
+                .label("清除")
+                .on_click(move |_, window, cx| {
+                    let _ = clear_app.update(cx, |this, cx| {
+                        this.save_exempt_groups(Vec::new(), window, cx);
+                    });
+                    dismiss.update(cx, |popover, cx| popover.dismiss(window, cx));
+                });
+            let options = div()
+                .id("set-exempt-groups-options")
+                .max_h(px(240.0))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .children(group_options.iter().map(|(group, checked)| {
+                    let app_handle = app_handle.clone();
+                    let group = group.clone();
+                    Checkbox::new(gpui_kit::SharedString::from(group.clone()))
+                        .label(group.clone())
+                        .checked(*checked)
+                        .on_click(move |checked, window, cx| {
+                            let _ = app_handle.update(cx, |this, cx| {
+                                let mut groups =
+                                    this.config.exclusive_install_exempt_groups.clone();
+                                if *checked && !groups.contains(&group) {
+                                    groups.push(group.clone());
+                                } else if !checked {
+                                    groups.retain(|saved| saved != &group);
+                                }
+                                this.save_exempt_groups(groups, window, cx);
+                            });
+                        })
+                }));
+            div()
+                .min_w(px(152.0))
+                .max_w(px(320.0))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(clear_button)
+                .children(
+                    (!group_options.is_empty())
+                        .then(|| options.border_t_1().border_color(theme::rule()).pt(px(6.0))),
+                )
+        });
 
     let pack_t = app.settings.toggle_thumb_t(
         "set-toggle-pack",
@@ -1364,8 +1443,12 @@ fn render_preferences_section(
             3,
             settings_field_row(
                 "独占安装豁免分组",
-                "逗号分隔的二级分组名，列表中的分组允许同时安装多个模组。",
-                settings_input_wrap(app, "input-set-exempt", &app.settings.exempt_groups_input),
+                if groups_available {
+                    "选中的分组允许同时安装多个模组。"
+                } else {
+                    "无法读取模组分组。"
+                },
+                div().flex().justify_end().child(group_picker),
             ),
         ))
 }

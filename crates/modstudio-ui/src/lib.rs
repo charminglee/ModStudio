@@ -2251,7 +2251,7 @@ impl Render for ModStudioApp {
             AppPage::GameBanana => render_gamebanana_page(self, cx).into_any_element(),
             AppPage::AyakaMods => render_ayakamods_page(self, cx).into_any_element(),
             AppPage::Logs => render_logs_view(self, cx).into_any_element(),
-            AppPage::Settings => render_settings_view(self, cx).into_any_element(),
+            AppPage::Settings => render_settings_view(self, window, cx).into_any_element(),
         });
 
         // 汇总本帧视图构建期间新启动的过渡（例如顶栏／侧栏滑块、同分类筛选 FLIP 补间、交互悬停／按压）。
