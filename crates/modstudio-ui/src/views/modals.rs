@@ -588,6 +588,7 @@ pub fn render_active_modal(
                 options = options.child(
                     div()
                         .id(("install-choice", idx))
+                        .debug_selector(move || format!("install-choice-{idx}"))
                         .flex_shrink_0()
                         .rounded(px(6.))
                         .p_2()
@@ -654,6 +655,7 @@ pub fn render_active_modal(
                 }),
                 cx,
             )
+            .debug_selector(|| "install-choice-next".into())
             .when(selection.is_none(), |b| b.opacity(0.45));
             dark_dialog_shell(
                 format!("选择要安装的模组（{}／{count}）", index + 1),

@@ -73,6 +73,7 @@ fn overlay_interactions(cx: &mut gpui::TestAppContext) {
         cx.update(|_, c| fixture.update(c, |a, _| std::mem::take(&mut a.hits)))
     };
     cx.run_until_parked();
+    cx.update(|_, c| assert!(app.read(c).workbench.spine.renderer.is_none()));
     attempt(cx);
     assert_eq!(hits(cx), 5);
     edit(cx, |a, w, c| {
@@ -170,11 +171,52 @@ fn overlay_interactions(cx: &mut gpui::TestAppContext) {
         a.mod_lib.close_detail(Instant::now(), true);
         a.active_page = AppPage::Settings;
         a.settings.section = SettingsSection::Preferences;
-        a.settings.group_picker_open = true;
     });
-    cx.simulate_click(point(px(32.), px(90.)), Modifiers::default());
+    edit(cx, |a, _, _| a.settings.group_picker_open = true);
+    cx.update(|_, c| assert!(app.read(c).top_overlay == Some(Overlay::GroupPicker)));
+    cx.simulate_click(point(px(32.), px(540.)), Modifiers::default());
     cx.update(|_, c| assert!(!app.read(c).settings.group_picker_open));
     assert_eq!(hits(cx), 0);
+    edit(cx, |a, _, c| {
+        use modstudio_mods::operations::{BatchInstall, InstallConflict, InstallScope};
+        let names: Vec<_> = (0..5).map(|i| format!("角色-组{}-{i}", i / 2)).collect();
+        a.mod_lib.selected_batch = names.iter().cloned().collect();
+        a.install_batch(
+            BatchInstall {
+                conflicts: names
+                    .chunks_exact(2)
+                    .enumerate()
+                    .map(|(idx, items)| InstallConflict {
+                        category: "角色".into(),
+                        group: format!("组{idx}"),
+                        selected: None,
+                        candidates: items.iter().map(|name| (name.clone(), false)).collect(),
+                    })
+                    .collect(),
+                scope: InstallScope::Selected(names),
+            },
+            c,
+        );
+    });
+    for selector in ["install-choice-1", "install-choice-next"] {
+        let bounds = cx.debug_bounds(selector).unwrap();
+        cx.simulate_click(bounds.center(), Modifiers::default());
+        cx.run_until_parked();
+    }
+    edit(cx, |a, _, _| {
+        let Some(ActiveModal::InstallChoice { request, selection }) = a.modal.active_mut() else {
+            panic!()
+        };
+        assert_eq!(request.pending().unwrap().0, 1);
+        assert_eq!(request.conflicts[0].selected.as_deref(), Some("角色-组0-1"));
+        assert!(selection.is_none());
+    });
+    cx.simulate_keystrokes("escape");
+    edit(cx, |a, _, _| {
+        assert!(!a.modal.is_open() && a.busy_activity.is_none());
+        assert_eq!(a.mod_lib.selected_batch.len(), 5);
+        a.modal.close(Instant::now(), true);
+    });
     edit(cx, |a, _, _| {
         a.modal.open(
             ActiveModal::ClearCache {
