@@ -6,18 +6,18 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{
     Editor, EditorState, GutterStyle, Input, InputEvent, InputState, TextDecoration,
     TextDecorationCollection,
 };
-use gpui_kit::component::{Disableable as _, IconName, StyledExt as _, ThemeStyled as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AppContext as _, Bounds, Context, Entity, FontStyle, FontWeight, HighlightStyle,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, UnderlineStyle, Window,
-    anchored, div, point, px, relative, rgb,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    UnderlineStyle, Window, anchored, div, point, px, relative, rgb,
 };
 use modstudio_community::YoudaoCredentialsStatus;
 use modstudio_community::youdao::{clear_credentials, get_credentials_status, save_credentials};
@@ -29,9 +29,11 @@ use modstudio_core::logger::AppLogger;
 use modstudio_mods::logic::{normalize_categories, secondary_name_for_mod};
 
 use crate::assets::svg_icon;
+use crate::graphics::{popup_menu_separator, popup_menu_surface};
 use crate::motion::{
-    MAX_STAGGER_DELAY, MOTION_NORMAL, MOTION_SLOW, MOTION_STAGGER_ITEM, MotionCurve,
-    OneShotTransition, ScalarTransition, clamp_opacity, content_in_offset_y, stagger_delay,
+    InteractionMotionBank, MAX_STAGGER_DELAY, MOTION_NORMAL, MOTION_POPOVER_IN, MOTION_POPOVER_OUT,
+    MOTION_SLOW, MOTION_STAGGER_ITEM, MotionCurve, OneShotTransition, PresenceTransition,
+    ScalarTransition, clamp_opacity, content_in_offset_y, stagger_delay,
 };
 use crate::views::sidebar::{SidebarEntry, SidebarIcon, SidebarMotionState, render_sidebar};
 use crate::{ModStudioApp, theme};
@@ -86,7 +88,7 @@ impl CacheSizesState {
 
 pub struct SettingsViewState {
     pub section: SettingsSection,
-    pub group_picker_open: bool,
+    pub(crate) group_picker: PresenceTransition<InteractionMotionBank>,
     group_anchor: Rc<Cell<Bounds<Pixels>>>,
     pub game_dir_input: Entity<InputState>,
     pub backups_dir_input: Entity<InputState>,
@@ -391,7 +393,12 @@ impl SettingsViewState {
 
         Self {
             section: SettingsSection::General,
-            group_picker_open: false,
+            group_picker: PresenceTransition::new(
+                MOTION_POPOVER_IN,
+                MotionCurve::MotionOut,
+                MOTION_POPOVER_OUT,
+                MotionCurve::EaseIn,
+            ),
             group_anchor: Rc::default(),
             game_dir_input,
             backups_dir_input,
@@ -473,6 +480,7 @@ impl SettingsViewState {
 
     pub fn has_pending_motion(&self, now: Instant, reduced_motion: bool) -> bool {
         self.sidebar_motion.is_active(now, reduced_motion)
+            || self.group_picker.is_animating(now, reduced_motion)
     }
 
     pub fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
@@ -480,6 +488,10 @@ impl SettingsViewState {
         active |= self.sidebar_motion.advance(now, reduced_motion);
         active |= self.heading_enter.advance(now, reduced_motion);
         active |= self.items_enter.advance(now, reduced_motion);
+        active |= self.group_picker.advance(now, reduced_motion);
+        if let Some(items) = self.group_picker.value_mut() {
+            active |= items.advance(now, reduced_motion);
+        }
         for anim in self.toggle_anims.values_mut() {
             active |= anim.advance(now, reduced_motion);
         }
@@ -1314,15 +1326,66 @@ fn render_preferences_section(
     }
     let groups_available = available_groups.is_some();
     let anchor = app.settings.group_anchor.clone();
-    let group_picker = Button::new("set-exempt-groups-trigger")
-        .secondary()
-        .label(format!("已选 {} 个分组", selected_groups.len()))
-        .icon(IconName::ChevronDown)
-        .disabled(!groups_available)
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.settings.group_picker_open = true;
-            cx.notify();
-        }));
+    let trigger_id = "set-exempt-groups-trigger";
+    let sample = if groups_available {
+        app.interaction_sample(trigger_id)
+    } else {
+        Default::default()
+    };
+    let label = format!("已选 {} 个分组", selected_groups.len());
+    let group_picker = div()
+        .id(trigger_id)
+        .debug_selector(|| trigger_id.into())
+        .role(Role::Button)
+        .aria_label(format!("独占安装豁免分组，{label}"))
+        .aria_expanded(app.settings.group_picker.is_open())
+        .relative()
+        .flex_shrink_0()
+        .h(px(36.0))
+        .px(px(17.0))
+        .opacity(if groups_available { 1.0 } else { 0.45 })
+        .when(groups_available, |el| {
+            el.tab_index(0)
+                .cursor_pointer()
+                .on_hover(ModStudioApp::bind_hover(cx, trigger_id))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    ModStudioApp::bind_press_down(cx, trigger_id),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    ModStudioApp::bind_press_up(cx, trigger_id),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.group_picker.open(
+                        InteractionMotionBank::default(),
+                        Instant::now(),
+                        this.reduced_motion,
+                    );
+                    cx.notify();
+                }))
+        })
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .text_size(px(16.0))
+        .line_height(px(24.0))
+        .text_color(theme::ink())
+        .child(
+            div()
+                .absolute()
+                .inset(px(sample.press_inset(app.reduced_motion)))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(theme::border_control())
+                .bg(theme::lerp_hsla(
+                    rgb(0xfffcf5).into(),
+                    rgb(0xe6ded1).into(),
+                    sample.hover_fast,
+                )),
+        )
+        .child(label)
+        .child(svg_icon("icons/chevron-down.svg", 16.0, theme::ink()));
 
     let pack_t = app.settings.toggle_thumb_t(
         "set-toggle-pack",
@@ -1455,61 +1518,125 @@ fn render_preferences_section(
 
 pub fn render_group_picker(
     app: &ModStudioApp,
+    window: &Window,
     cx: &mut Context<ModStudioApp>,
-) -> impl IntoElement + use<> {
+) -> Option<impl IntoElement + use<>> {
+    let frame = app
+        .settings
+        .group_picker
+        .sample(app.frame_now, app.reduced_motion)?;
+    let anchor = app.settings.group_anchor.get();
+    let gap = px(4.0);
+    let margin = px(8.0);
+    let space = anchor
+        .top()
+        .max(window.viewport_size().height - anchor.bottom());
     let groups = app.available_exempt_groups().unwrap_or_default();
-    let clear = Button::new("set-exempt-groups-clear")
-        .ghost()
-        .w_full()
-        .label("清除")
+    let menu_item = |id: String, checked: Option<bool>, cx: &mut Context<ModStudioApp>| {
+        let t = frame
+            .value
+            .sample(&id, app.frame_now, app.reduced_motion)
+            .hover_fast;
+        let fg = theme::lerp_hsla(theme::ink(), rgb(0x9c2e26).into(), t);
+        div()
+            .id(SharedString::from(id.clone()))
+            .debug_selector(|| id.clone())
+            .role(Role::MenuItem)
+            .relative()
+            .flex_shrink_0()
+            .mx(px(4.0))
+            .px(px(8.0))
+            .py(px(6.0))
+            .rounded(px(6.0))
+            .text_size(px(14.0))
+            .line_height(px(20.0))
+            .text_color(fg)
+            .bg(rgb(0xf5e5e0).opacity(t))
+            .when(!frame.exiting, |el| {
+                el.tab_index(0)
+                    .on_hover(cx.listener(move |this, &hovered: &bool, _, cx| {
+                        if let Some(items) = this.settings.group_picker.active_mut() {
+                            items.set_hover(
+                                id.clone(),
+                                hovered,
+                                Instant::now(),
+                                this.reduced_motion,
+                            );
+                            cx.notify();
+                        }
+                    }))
+            })
+            .when_some(checked, |el, checked| {
+                el.role(Role::MenuItemCheckBox)
+                    .aria_toggled(checked.into())
+                    .pl(px(32.0))
+                    .when(checked, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .left(px(7.0))
+                                .top_0()
+                                .bottom_0()
+                                .flex()
+                                .items_center()
+                                .child(svg_icon("icons/check.svg", 16.0, fg)),
+                        )
+                    })
+            })
+    };
+    let clear = menu_item("set-exempt-groups-clear".into(), None, cx)
+        .child("清除")
         .on_click(cx.listener(|this, _, window, cx| {
-            this.settings.group_picker_open = false;
+            cx.stop_propagation();
+            this.settings
+                .group_picker
+                .close(Instant::now(), this.reduced_motion);
             this.save_exempt_groups(Vec::new(), window, cx);
             cx.notify();
         }));
     let options = div()
         .id("set-exempt-groups-options")
-        .max_h(px(240.0))
+        .debug_selector(|| "set-exempt-groups-options".into())
+        .role(Role::Menu)
+        // 扣除菜单外壳的双侧描边及上下各 4px 的内边距。
+        .max_w(px(320.0 - 2.0))
+        .max_h((space - margin - gap - px(10.0)).max(px(0.0)))
         .overflow_y_scroll()
         .flex()
         .flex_col()
-        .gap(px(4.0))
-        .children(groups.iter().map(|group| {
-            let group = group.to_string();
-            Checkbox::new(gpui_kit::SharedString::from(group.clone()))
-                .label(group.clone())
-                .checked(app.config.exclusive_install_exempt_groups.contains(&group))
-                .on_click(cx.listener(move |this, checked: &bool, window, cx| {
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .child(clear)
+        .child(div().flex_shrink_0().child(popup_menu_separator()))
+        .children(groups.into_iter().map(|group| {
+            let group = group.to_owned();
+            let checked = app.config.exclusive_install_exempt_groups.contains(&group);
+            menu_item(format!("set-exempt-group::{group}"), Some(checked), cx)
+                .child(group.clone())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
                     let mut groups = this.config.exclusive_install_exempt_groups.clone();
-                    if *checked && !groups.contains(&group) {
-                        groups.push(group.clone());
-                    } else if !checked {
+                    if checked {
                         groups.retain(|saved| saved != &group);
+                    } else {
+                        groups.push(group.clone());
                     }
                     this.save_exempt_groups(groups, window, cx);
                 }))
         }));
-    anchored()
-        .anchor(Anchor::TopRight)
-        .attach(app.settings.group_anchor.get(), Anchor::BottomRight)
-        .offset(point(px(0.), px(4.)))
-        .snap_to_window()
-        .child(
-            div()
-                .occlude()
-                .popover_style(cx)
-                .p_3()
-                .min_w(px(152.0))
-                .max_w(px(320.0))
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .child(clear)
-                .children(
-                    (!groups.is_empty())
-                        .then(|| options.border_t_1().border_color(theme::rule()).pt(px(6.0))),
-                ),
-        )
+    Some(
+        anchored()
+            .anchor(Anchor::TopLeft)
+            .attach(anchor, Anchor::BottomLeft)
+            .offset(point(px(0.), gap))
+            .snap_to_window_with_margin(margin)
+            .child(popup_menu_surface(
+                128.0,
+                frame.progress,
+                frame.exiting,
+                app.reduced_motion,
+                options,
+            )),
+    )
 }
 
 fn render_translation_section(

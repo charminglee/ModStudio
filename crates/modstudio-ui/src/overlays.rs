@@ -67,7 +67,7 @@ impl ModStudioApp {
                 self.community.close_drawer(now, reduced);
                 self.sync_webview_airspace(cx);
             }
-            Some(Overlay::GroupPicker) => self.settings.group_picker_open = false,
+            Some(Overlay::GroupPicker) => self.settings.group_picker.close(now, reduced),
             Some(Overlay::ContextMenu) => self.mod_lib.close_context_menu(now, reduced),
             Some(Overlay::BatchMenu) => self.mod_lib.close_batch_invalid_menu(now, reduced),
             Some(Overlay::MoreMenu) => self.mod_lib.close_detail_more(now, reduced),
@@ -142,12 +142,12 @@ impl ModStudioApp {
         if !self.chrome_hidden
             && self.active_page == AppPage::Settings
             && self.settings.section == SettingsSection::Preferences
-            && self.settings.group_picker_open
+            && let Some(picker) = render_group_picker(self, window, cx)
         {
             layers.push((
                 Overlay::GroupPicker,
-                false,
-                render_group_picker(self, cx).into_any_element(),
+                !self.settings.group_picker.is_open(),
+                picker.into_any_element(),
             ));
         }
         if let Some(drag) = drag_overlay {
@@ -441,7 +441,11 @@ mod tests {
             a.active_page = AppPage::Settings;
             a.settings.section = SettingsSection::Preferences;
         });
-        window.edit(cx, |a, _, _| a.settings.group_picker_open = true);
+        window.edit(cx, |a, _, _| {
+            a.settings
+                .group_picker
+                .open(Default::default(), Instant::now(), a.reduced_motion)
+        });
         cx.update(|_, c| assert!(window.app.read(c).top_overlay == Some(Overlay::GroupPicker)));
         cx.simulate_event(ScrollEvent {
             position: outside,
@@ -450,10 +454,14 @@ mod tests {
         });
         cx.simulate_mouse_down(outside, MouseButton::Right, Modifiers::default());
         cx.simulate_mouse_up(outside, MouseButton::Right, Modifiers::default());
-        cx.update(|_, c| assert!(!window.app.read(c).settings.group_picker_open));
-        window.edit(cx, |a, _, _| a.settings.group_picker_open = true);
+        cx.update(|_, c| assert!(!window.app.read(c).settings.group_picker.is_open()));
+        window.edit(cx, |a, _, _| {
+            a.settings
+                .group_picker
+                .open(Default::default(), Instant::now(), a.reduced_motion)
+        });
         cx.simulate_click(outside, Modifiers::default());
-        cx.update(|_, c| assert!(!window.app.read(c).settings.group_picker_open));
+        cx.update(|_, c| assert!(!window.app.read(c).settings.group_picker.is_open()));
         assert_eq!(window.take_hits(cx), 0);
     }
 
@@ -477,6 +485,47 @@ mod tests {
                 .collect();
             a.mod_lib.mark_filter_changed();
         });
+    }
+
+    #[gpui::test]
+    fn settings_picker_aligns_and_scrolls(cx: &mut gpui::TestAppContext) {
+        let (window, cx) = TestWindow::open(cx);
+        cx.update(|_, c| c.set_reduce_motion(true));
+        cx.simulate_resize(size(px(1280.), px(1080.)));
+        populate_library(&window, cx);
+        window.edit(cx, |a, _, _| {
+            a.config.exclusive_install_exempt_groups.clear();
+            a.active_page = AppPage::Settings;
+            a.settings.section = SettingsSection::Preferences;
+        });
+        let button = cx.debug_bounds("set-exempt-groups-trigger").unwrap();
+        cx.simulate_click(button.center(), Modifiers::default());
+        cx.run_until_parked();
+        let list = cx.debug_bounds("set-exempt-groups-options").unwrap();
+        let clear = cx.debug_bounds("set-exempt-groups-clear").unwrap();
+        let first = cx.debug_bounds("set-exempt-group::组000").unwrap();
+        assert_eq!(button.size.height, px(36.));
+        assert_eq!(list.left(), button.left().round() + px(1.));
+        assert_eq!(list.size.width, px(126.));
+        assert_eq!(list.top(), button.bottom() + px(9.));
+        assert_eq!(clear.size.height, px(32.));
+        assert_eq!(first.top(), clear.bottom() + px(9.));
+        assert_eq!(first.size.height, px(32.));
+        cx.simulate_event(ScrollEvent {
+            position: list.center(),
+            delta: ScrollDelta::Lines(point(0., -3.)),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("set-exempt-groups-clear")
+                .is_none_or(|row| row.top() < clear.top())
+        );
+        cx.simulate_resize(size(px(1280.), px(620.)));
+        cx.run_until_parked();
+        let list = cx.debug_bounds("set-exempt-groups-options").unwrap();
+        let button = cx.debug_bounds("set-exempt-groups-trigger").unwrap();
+        assert_eq!(list.bottom(), button.top() - px(9.));
     }
 
     #[gpui::test]
