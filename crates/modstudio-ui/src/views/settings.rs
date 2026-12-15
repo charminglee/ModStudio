@@ -1740,6 +1740,17 @@ fn render_advanced_section(
         app.reduced_motion,
     );
 
+    let ini_panel_progress = app
+        .settings
+        .items_enter
+        .sample(
+            app.frame_now,
+            stagger_delay(1).unwrap_or(MAX_STAGGER_DELAY),
+            app.reduced_motion,
+        )
+        .0;
+    let ini_panel_opacity = clamp_opacity(ini_panel_progress);
+
     div()
         .flex()
         .flex_col()
@@ -1774,11 +1785,13 @@ fn render_advanced_section(
                 }),
             ),
         ))
-        .child(stagger_settings_item(
-            app,
-            1,
+        .child(
             div()
                 .id("set-ini-panel")
+                // 编辑器底板、行号栏和当前行分别绘制，父层淡入会让背景重复叠加。
+                .relative()
+                .top(px(content_in_offset_y(ini_panel_progress)))
+                .w_full()
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
@@ -1797,6 +1810,7 @@ fn render_advanced_section(
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
+                        .opacity(ini_panel_opacity)
                         .child(
                             div()
                                 .text_size(px(15.0))
@@ -1838,12 +1852,17 @@ fn render_advanced_section(
                     div()
                         .text_size(px(12.0))
                         .text_color(theme::vermilion())
+                        .opacity(ini_panel_opacity)
                         .child(error.clone())
                 }))
-                .children(
-                    (conflict || !loaded).then(|| div().flex().justify_end().child(reload_ini)),
-                ),
-        ))
+                .children((conflict || !loaded).then(|| {
+                    div()
+                        .flex()
+                        .justify_end()
+                        .opacity(ini_panel_opacity)
+                        .child(reload_ini)
+                })),
+        )
 }
 
 fn normalize_ini_text(text: &str) -> String {
