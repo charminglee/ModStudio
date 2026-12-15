@@ -39,11 +39,6 @@ pub struct ActionBanner {
     pub message: String,
 }
 
-enum TaskEvent {
-    Progress(String, Option<u8>),
-    Done(OperationResult, Option<String>),
-}
-
 impl ModStudioApp {
     fn find_mod_clone(&self, name: &str) -> Option<ModInfo> {
         self.mod_lib.mods.iter().find(|m| m.name == name).cloned()
@@ -85,44 +80,40 @@ impl ModStudioApp {
             cx,
         );
 
-        let (tx, mut rx) = mpsc::unbounded_channel::<TaskEvent>();
-        let runtime = self.runtime.clone();
-        runtime.spawn_blocking(move || {
-            let reporter = |msg: &str, pct: Option<u8>| {
-                let _ = tx.send(TaskEvent::Progress(msg.to_string(), pct));
-            };
-            let (result, next_selected) = job(&reporter);
-            let _ = tx.send(TaskEvent::Done(result, next_selected));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let job = self.runtime.spawn_blocking(move || {
+            job(&|message, percent| {
+                let _ = tx.send(BusyActivity {
+                    message: message.to_string(),
+                    percent,
+                });
+            })
         });
-
         cx.spawn(async move |this, cx| {
-            while let Some(ev) = rx.recv().await {
-                let keep_going = this
-                    .update(cx, |view, cx| match ev {
-                        TaskEvent::Progress(message, percent) => {
-                            view.set_busy_activity(Some(BusyActivity { message, percent }), cx);
-                            true
-                        }
-                        TaskEvent::Done(result, next_selected) => {
-                            view.set_busy_activity(None, cx);
-                            view.mod_lib.rescan(&view.config);
-                            if let Some(sel) = next_selected
-                                && view.mod_lib.mods.iter().any(|m| m.name == sel)
-                            {
-                                view.mod_lib.selected_mod_name = Some(sel);
-                            }
-                            if !result.cancelled && !result.message.is_empty() {
-                                view.show_toast(result.success, result.message, cx);
-                            }
-                            cx.notify();
-                            false
-                        }
-                    })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
+            while let Some(progress) = rx.recv().await {
+                if this
+                    .update(cx, |view, cx| view.set_busy_activity(Some(progress), cx))
+                    .is_err()
+                {
+                    return;
                 }
             }
+            let (result, next_selected) = job.await.unwrap_or_else(|error| {
+                (OperationResult::err(format!("模组任务异常：{error}")), None)
+            });
+            let _ = this.update(cx, |view, cx| {
+                view.set_busy_activity(None, cx);
+                view.mod_lib.rescan(&view.config);
+                if let Some(sel) = next_selected
+                    && view.mod_lib.mods.iter().any(|m| m.name == sel)
+                {
+                    view.mod_lib.selected_mod_name = Some(sel);
+                }
+                if !result.cancelled && !result.message.is_empty() {
+                    view.show_toast(result.success, result.message, cx);
+                }
+                cx.notify();
+            });
         })
         .detach();
     }

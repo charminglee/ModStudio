@@ -187,51 +187,34 @@ impl ModStudioApp {
         self.workbench.projects.notice = Some("正在启动 UE 5.6 烘焙与容器校验……".to_string());
         cx.notify();
 
-        let (tx, mut rx) = mpsc::unbounded_channel::<Result<String, String>>();
-        let runtime = self.runtime.clone();
-        runtime.spawn_blocking(move || {
-            let res = build_project(&proj, |msg| {
-                let _ = tx.send(Ok(msg.to_string()));
-            });
-            match res {
-                Ok(out_dir) => {
-                    let _ = tx.send(Ok(format!("DONE:{}", out_dir.display())));
-                }
-                Err(error) => {
-                    let _ = tx.send(Err(format!("{error:#}")));
-                }
-            }
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let job = self.runtime.spawn_blocking(move || {
+            build_project(&proj, |msg| {
+                let _ = tx.send(msg.to_owned());
+            })
         });
-
         cx.spawn(async move |this, cx| {
-            while let Some(ev) = rx.recv().await {
-                let finished = this
-                    .update(cx, |view, cx| match ev {
-                        Ok(msg) => {
-                            if let Some(dir) = msg.strip_prefix("DONE:") {
-                                view.workbench.projects.building = false;
-                                view.workbench.projects.notice =
-                                    Some(format!("构建成功并已通过容器校验：{dir}"));
-                                cx.notify();
-                                true
-                            } else {
-                                view.workbench.projects.notice = Some(msg);
-                                cx.notify();
-                                false
-                            }
-                        }
-                        Err(err) => {
-                            view.workbench.projects.building = false;
-                            view.workbench.projects.notice = Some(format!("构建失败：{err}"));
-                            cx.notify();
-                            true
-                        }
+            while let Some(message) = rx.recv().await {
+                if this
+                    .update(cx, |view, cx| {
+                        view.workbench.projects.notice = Some(message);
+                        cx.notify();
                     })
-                    .unwrap_or(true);
-                if finished {
-                    break;
+                    .is_err()
+                {
+                    return;
                 }
             }
+            let result = job.await;
+            let _ = this.update(cx, |view, cx| {
+                view.workbench.projects.building = false;
+                view.workbench.projects.notice = Some(match result {
+                    Ok(Ok(dir)) => format!("构建成功并已通过容器校验：{}", dir.display()),
+                    Ok(Err(error)) => format!("构建失败：{error:#}"),
+                    Err(error) => format!("构建任务异常：{error}"),
+                });
+                cx.notify();
+            });
         })
         .detach();
     }
