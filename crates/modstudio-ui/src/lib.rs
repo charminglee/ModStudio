@@ -27,6 +27,7 @@ use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use gpui::base::FocusTrapElement as _;
 use gpui::component::StyledExt as _;
 use gpui::component::TitleBar;
 use gpui::component::input::InputEvent;
@@ -1506,31 +1507,10 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match event.keystroke.key.as_str() {
-            "escape" => self.dismiss_overlay(cx),
-            "tab" => {
-                let mut first = None;
-                loop {
-                    if event.keystroke.modifiers.shift {
-                        window.focus_prev(cx);
-                    } else {
-                        window.focus_next(cx);
-                    }
-                    if self.overlay_focus.contains_focused(window, cx) {
-                        break;
-                    }
-                    let focus = window.focused(cx);
-                    if focus.is_none() || first == focus {
-                        window.focus(&self.overlay_focus, cx);
-                        break;
-                    }
-                    if first.is_none() {
-                        first = focus;
-                    }
-                }
-            }
-            _ => return,
+        if event.keystroke.key != "escape" {
+            return;
         }
+        self.dismiss_overlay(cx);
         window.prevent_default();
         cx.stop_propagation();
     }
@@ -2449,14 +2429,11 @@ impl Render for ModStudioApp {
         let overlays = layers
             .into_iter()
             .map(|(kind, content)| {
-                div()
+                let layer = div()
                     .id(("overlay", kind as usize))
                     .absolute()
                     .inset_0()
                     .occlude()
-                    .when(Some(kind) == top, |layer| {
-                        layer.track_focus(&self.overlay_focus).tab_group()
-                    })
                     .when(
                         matches!(
                             kind,
@@ -2473,7 +2450,25 @@ impl Render for ModStudioApp {
                                 )
                         },
                     )
-                    .child(content)
+                    .child(content);
+                if Some(kind) != top {
+                    return layer.into_any_element();
+                }
+                if kind == Overlay::Modal {
+                    return gpui::base::Dialog::new(cx)
+                        .focus_handle(self.overlay_focus.clone())
+                        .close_on_escape(false)
+                        .close_on_backdrop_press(false)
+                        .popup(
+                            layer
+                                .when(exiting, |el| el.child(div().absolute().inset_0().occlude())),
+                        )
+                        .into_any_element();
+                }
+                layer
+                    .tab_group()
+                    .focus_trap("modstudio-overlay", &self.overlay_focus)
+                    .into_any_element()
             })
             .collect::<SmallVec<[_; 4]>>();
 
