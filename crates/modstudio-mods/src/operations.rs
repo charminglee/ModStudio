@@ -70,50 +70,34 @@ where
     F: FnMut(&str, u8),
 {
     let _write = crate::LIBRARY_WRITE.lock();
+    let all = try_operation!(scan_mod_library(&paths.backups_dir, &paths.mods_dir));
+    let Some(item) = all.iter().find(|item| item.name == mod_info.name) else {
+        return OperationResult::err("模组已变化，请刷新后重试。");
+    };
     let normalized = normalize_categories(categories);
-    let cat_name = category_for_mod(mod_info, &normalized);
-    let sec_name = secondary_name_for_mod(mod_info, &normalized);
+    let group = exclusive_group(item, &normalized, exempt_groups);
+    let conflicts: Vec<_> = all
+        .iter()
+        .filter(|old| {
+            old.installed
+                && old.name != item.name
+                && group.is_some()
+                && exclusive_group(old, &normalized, exempt_groups) == group
+        })
+        .collect();
+    let msg = format!("正在安装 {}……", item.name);
+    report(&msg, 0);
+    repository::install_group(paths, item, &conflicts, |pct| report(&msg, pct))
+}
 
-    if !sec_name.is_empty() && !exempt_groups.iter().any(|g| g == sec_name) {
-        let disabled = mod_info
-            .sub_mods
-            .iter()
-            .flatten()
-            .filter(|child| !child.enabled)
-            .map(|child| child.name.clone())
-            .collect::<Vec<_>>();
-        if let Err(error) = repository::InstallPlan::from_entries(&mod_info.files, &disabled) {
-            return OperationResult::err(error.to_string());
-        }
-        let all_mods = try_operation!(scan_mod_library(&paths.backups_dir, &paths.mods_dir));
-        for installed in all_mods {
-            if !installed.installed || installed.name == mod_info.name {
-                continue;
-            }
-            if category_for_mod(&installed, &normalized) != cat_name
-                || secondary_name_for_mod(&installed, &normalized) != sec_name
-            {
-                continue;
-            }
-            let msg = format!("正在卸载同组模组 {}……", installed.name);
-            report(&msg, 0);
-            AppLogger::global().info(format!(
-                "独占安装：自动卸载同组模组 {}（与 {} 同属「{sec_name}」组）",
-                installed.name, mod_info.name
-            ));
-            let res = repository::uninstall(paths, &installed);
-            if !res.success {
-                return OperationResult::err(format!(
-                    "无法自动卸载同组模组 {}：{}",
-                    installed.name, res.message
-                ));
-            }
-        }
-    }
-
-    let install_msg = format!("正在安装 {}……", mod_info.name);
-    report(&install_msg, 0);
-    repository::install(paths, mod_info, |pct| report(&install_msg, pct))
+fn exclusive_group<'a>(
+    item: &'a ModInfo,
+    categories: &[String],
+    exempt: &[String],
+) -> Option<(&'a str, &'a str)> {
+    let name = secondary_name_for_mod(item, categories);
+    (!name.is_empty() && !exempt.iter().any(|g| g == name))
+        .then(|| (category_for_mod(item, categories), name))
 }
 
 /// 按当前分类批量全部安装或全部卸载。
@@ -474,6 +458,21 @@ mod tests {
         // 安装同组「黑羽-泳装-黑」时应自动卸载「黑羽-泳装-白」
         let list = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
         let black = list.iter().find(|m| m.name == "黑羽-泳装-黑").unwrap();
+        let occupied = paths.mods_dir.join(&black.name);
+        fs::write(&occupied, "occupied").unwrap();
+        assert!(!install_mod_exclusively(&paths, black, &cats, &exempt, |_, _| {}).success);
+        assert!(paths.mods_dir.join("黑羽-泳装-白").is_dir());
+        fs::remove_file(&occupied).unwrap();
+        use std::os::windows::fs::OpenOptionsExt;
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(paths.backups_dir.join(crate::logic::MANIFEST_FILE_NAME))
+            .unwrap();
+        assert!(!install_mod_exclusively(&paths, black, &cats, &exempt, |_, _| {}).success);
+        assert!(paths.mods_dir.join("黑羽-泳装-白").is_dir());
+        assert!(!occupied.exists());
+        drop(lock);
         assert!(install_mod_exclusively(&paths, black, &cats, &exempt, |_, _| {}).success);
         assert!(!paths.mods_dir.join("黑羽-泳装-白").exists());
         assert!(paths.mods_dir.join("黑羽-泳装-黑").is_dir());

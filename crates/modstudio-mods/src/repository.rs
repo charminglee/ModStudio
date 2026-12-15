@@ -437,6 +437,7 @@ fn deploy(
     item: &ModInfo,
     mut manifest: crate::manifest::Manifest,
     record_install: bool,
+    conflicts: &[&ModInfo],
     mut progress: impl FnMut(u8),
 ) -> AnyResult<String> {
     let source = Path::new(&item.source_path);
@@ -454,41 +455,67 @@ fn deploy(
         .tempdir_in(&paths.mods_dir)
         .context("无法创建临时安装目录，请检查游戏目录写入权限")?;
     let next = stage.path().join("new");
-    let old = stage.path().join("old");
+
     let copied = plan.stage(source, &next, &mut progress)?;
     entry.copied_packages = copied;
     if record_install {
         entry.record("installed");
     }
-    let replace = target.try_exists()?;
-    if replace {
-        use std::os::windows::fs::MetadataExt;
-        let metadata = fs::symlink_metadata(&target)?;
-        if !item.installed || !metadata.is_dir() || metadata.file_attributes() & 0x400 != 0 {
-            bail!("安装位置已被占用：{}", target.display());
+    use std::os::windows::fs::MetadataExt;
+    let mut previous = Vec::new();
+    for old in conflicts.iter().copied().chain(std::iter::once(item)) {
+        let dir = paths.mods_dir.join(&old.name);
+        if !dir.try_exists()? {
+            continue;
         }
-        let moved = move_directory_with_retry(&target, &old);
-        if !moved.success {
-            bail!("{}", moved.message);
-        }
-    }
-    let swapped = move_directory_with_retry(&next, &target);
-    let result = if swapped.success {
-        save_manifest(&paths.backups_dir, &manifest)
-    } else {
-        swapped.clone()
-    };
-    if !result.success {
-        if (swapped.success && !move_directory_with_retry(&target, &next).success)
-            || (replace && !move_directory_with_retry(&old, &target).success)
+        let metadata = fs::symlink_metadata(&dir)?;
+        if !old.installed
+            || !metadata.is_dir()
+            || metadata.file_attributes() & 0x400 != 0
+            || same_file::is_same_file(&old.source_path, &dir)?
         {
-            bail!(
-                "{}，回滚失败，文件保留在 {}",
-                result.message,
-                stage.keep().display()
-            );
+            bail!("安装位置已被占用：{}", dir.display());
         }
-        bail!("{}", result.message);
+        if old.name != item.name {
+            manifest
+                .mods
+                .entry(old.name.clone())
+                .or_default()
+                .record("uninstalled");
+        }
+        previous.push(dir);
+    }
+    let mut moved = Vec::new();
+    let mut published = false;
+    let result = (|| -> AnyResult<()> {
+        for dir in previous {
+            let backup = stage.path().join(format!("old-{}", moved.len()));
+            let result = move_directory_with_retry(&dir, &backup);
+            if !result.success {
+                bail!("{}", result.message);
+            }
+            moved.push((dir, backup));
+        }
+        let result = move_directory_with_retry(&next, &target);
+        if !result.success {
+            bail!("{}", result.message);
+        }
+        published = true;
+        let saved = save_manifest(&paths.backups_dir, &manifest);
+        if !saved.success {
+            bail!("{}", saved.message);
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let mut failed = published && !move_directory_with_retry(&target, &next).success;
+        for (dir, backup) in moved.into_iter().rev() {
+            failed |= !move_directory_with_retry(&backup, &dir).success;
+        }
+        if failed {
+            bail!("{error:#}，回滚失败，文件保留在 {}", stage.keep().display());
+        }
+        return Err(error);
     }
     if let Err(error) = stage.close() {
         AppLogger::global().warning(format!("旧安装文件清理失败：{error}"));
@@ -503,6 +530,15 @@ fn deploy(
 }
 
 pub fn install(paths: &RepoPaths, item: &ModInfo, on_progress: impl FnMut(u8)) -> OperationResult {
+    install_group(paths, item, &[], on_progress)
+}
+
+pub(crate) fn install_group(
+    paths: &RepoPaths,
+    item: &ModInfo,
+    conflicts: &[&ModInfo],
+    on_progress: impl FnMut(u8),
+) -> OperationResult {
     let _write = crate::LIBRARY_WRITE.lock();
     let init = initialize(paths);
     if !init.success {
@@ -516,6 +552,7 @@ pub fn install(paths: &RepoPaths, item: &ModInfo, on_progress: impl FnMut(u8)) -
         item,
         try_operation!(load_manifest(&paths.backups_dir)),
         true,
+        conflicts,
         on_progress,
     ) {
         Ok(message) => OperationResult::ok(message),
@@ -712,7 +749,7 @@ pub fn set_sub_mod_enabled(
         entry.disabled_sub_mods = disabled_vec;
 
         if mod_info.installed {
-            if let Err(error) = deploy(paths, mod_info, manifest, false, |_| {}) {
+            if let Err(error) = deploy(paths, mod_info, manifest, false, &[], |_| {}) {
                 return OperationResult::err(format!("{error:#}"));
             }
         } else {
