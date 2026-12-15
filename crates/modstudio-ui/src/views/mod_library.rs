@@ -28,7 +28,7 @@ use modstudio_mods::logic::{
     ALL_CATEGORY, OTHER_CATEGORY, category_for_mod, count_by_category, filter_by_category,
     group_by_secondary_name, normalize_categories, ordered_categories,
 };
-use modstudio_mods::scanner::scan_mod_library;
+use modstudio_mods::scanner::{LibraryScan, scan_for_display};
 use modstudio_mods::{BatchModAction, Installation, ModFileEntry, ModInfo};
 
 use crate::assets::{spinning_icon, svg_icon, svg_icon_transformed};
@@ -122,6 +122,7 @@ pub struct ModLibraryState {
     pub selected_batch: HashSet<String>,
     pub mods: Vec<ModInfo>,
     pub backups_unavailable: bool,
+    scan_warning: Option<String>,
     scanning: bool,
     scan_generation: u64,
     pub(crate) open_first_on_scan: bool,
@@ -177,7 +178,7 @@ impl ModStudioApp {
                     return;
                 };
                 let result = runtime
-                    .spawn_blocking(move || scan_mod_library(&paths.backups_dir, &paths.mods_dir))
+                    .spawn_blocking(move || scan_for_display(&paths.backups_dir, &paths.mods_dir))
                     .await
                     .map_err(anyhow::Error::from)
                     .and_then(|r| r);
@@ -206,6 +207,7 @@ impl ModStudioApp {
     pub(crate) fn reset_mod_library(&mut self, cx: &mut Context<Self>) {
         self.mod_lib.mods.clear();
         self.mod_lib.backups_unavailable = true;
+        self.mod_lib.scan_warning = None;
         self.mod_lib.pending_selection = None;
         self.mod_lib.clear_batch_selection(true);
         self.mod_lib.close_detail(Instant::now(), true);
@@ -240,6 +242,7 @@ impl ModLibraryState {
             selected_batch: HashSet::new(),
             mods: Vec::new(),
             backups_unavailable: true,
+            scan_warning: None,
             scanning: false,
             scan_generation: 0,
             open_first_on_scan: false,
@@ -299,11 +302,20 @@ impl ModLibraryState {
         }
     }
 
-    fn apply_scan(&mut self, config: &AppConfigData, result: anyhow::Result<Vec<ModInfo>>) {
+    fn apply_scan(&mut self, config: &AppConfigData, result: anyhow::Result<LibraryScan>) {
         self.data_epoch = self.data_epoch.wrapping_add(1);
         self.cache.valid = false;
         match result {
-            Ok(list) => {
+            Ok(LibraryScan {
+                items: list,
+                warnings,
+            }) => {
+                for warning in &warnings {
+                    AppLogger::global().warning(warning);
+                }
+                self.scan_warning = warnings.first().map(|warning| {
+                    format!("扫描不完整，安装和批量操作已暂停。{warning}。请排除问题后重新扫描。")
+                });
                 let count = list.len();
                 self.mods = list;
                 if self.open_first_on_scan
@@ -352,6 +364,7 @@ impl ModLibraryState {
                 ));
             }
             Err(error) => {
+                self.scan_warning = Some(format!("{error:#}"));
                 self.mods.clear();
                 self.selected_batch.clear();
                 self.batch_mode = false;
@@ -1269,6 +1282,16 @@ fn render_mod_list(
         .sample(now, Duration::ZERO, reduced)
         .0;
 
+    if let Some(warning) = &app.mod_lib.scan_warning {
+        scroll = scroll.child(
+            div()
+                .flex_shrink_0()
+                .p_2()
+                .text_sm()
+                .text_color(theme::destructive())
+                .child(warning.clone()),
+        );
+    }
     if app.mod_lib.scanning && app.mod_lib.mods.is_empty() {
         scroll = scroll.child(render_empty_library_state(
             "正在扫描模组库……",
@@ -1279,8 +1302,16 @@ fn render_mod_list(
         ));
     } else if app.mod_lib.backups_unavailable {
         scroll = scroll.child(render_empty_library_state(
-            "无法读取模组备份目录",
-            "请前往「设置」检查并配置正确的模组备份目录。",
+            "无法读取模组库",
+            "请检查备份路径、访问权限及状态清单后重新扫描。",
+            None,
+            empty_p,
+            reduced,
+        ));
+    } else if app.mod_lib.mods.is_empty() && app.mod_lib.scan_warning.is_some() {
+        scroll = scroll.child(render_empty_library_state(
+            "扫描未完成",
+            "请查看上方的读取错误。",
             None,
             empty_p,
             reduced,

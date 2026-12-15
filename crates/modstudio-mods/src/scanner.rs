@@ -10,10 +10,6 @@ use crate::repository::InstallPlan;
 use crate::{Installation, ModFileEntry, ModInfo};
 
 /// 递归扫描单个目录构建排序后的文件树与总字节数。
-pub fn scan_directory_entries(dir: &Path) -> (Vec<ModFileEntry>, u64) {
-    read_directory_entries(dir).unwrap_or_default()
-}
-
 pub(crate) fn read_directory_entries(dir: &Path) -> std::io::Result<(Vec<ModFileEntry>, u64)> {
     use std::os::windows::fs::MetadataExt;
     let mut dirs = Vec::new();
@@ -61,8 +57,20 @@ pub(crate) fn read_directory_entries(dir: &Path) -> std::io::Result<(Vec<ModFile
     Ok((result, total_size))
 }
 
-/// 扫描备份目录与安装目录，生成模组清单（已安装排在前，稳定排序）。
+pub struct LibraryScan {
+    pub items: Vec<ModInfo>,
+    pub warnings: Vec<String>,
+}
+
+/// 依赖全库状态的写入必须使用完整扫描结果。
 pub fn scan_mod_library(backups_dir: &Path, mods_dir: &Path) -> Result<Vec<ModInfo>> {
+    let scan = scan_for_display(backups_dir, mods_dir)?;
+    anyhow::ensure!(scan.warnings.is_empty(), "{}", scan.warnings.join("\n"));
+    Ok(scan.items)
+}
+
+pub fn scan_for_display(backups_dir: &Path, mods_dir: &Path) -> Result<LibraryScan> {
+    let mut warnings = Vec::new();
     let _snapshot = crate::LIBRARY_WRITE.lock();
     let entries = fs::read_dir(backups_dir)
         .with_context(|| format!("无法读取模组备份目录：{}", backups_dir.display()))?;
@@ -70,13 +78,21 @@ pub fn scan_mod_library(backups_dir: &Path, mods_dir: &Path) -> Result<Vec<ModIn
 
     let mut names = Vec::new();
     for entry in entries {
-        let entry = entry?;
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                warnings.push(format!("读取备份目录项失败：{e}"));
+                continue;
+            }
+        };
         let name = entry.file_name().to_string_lossy().to_string();
         if name.starts_with('.') {
             continue;
         }
-        if entry.file_type()?.is_dir() {
-            names.push(name);
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => names.push(name),
+            Ok(_) => {}
+            Err(e) => warnings.push(format!("无法识别备份目录项「{name}」：{e}")),
         }
     }
     names.sort_by_key(|a| a.to_lowercase());
@@ -84,8 +100,13 @@ pub fn scan_mod_library(backups_dir: &Path, mods_dir: &Path) -> Result<Vec<ModIn
     let mut mods = Vec::with_capacity(names.len());
     for name in names {
         let source_path = backups_dir.join(&name);
-        let (files, size_bytes) = read_directory_entries(&source_path)
-            .with_context(|| format!("无法完整读取模组：{}", source_path.display()))?;
+        let (files, size_bytes) = match read_directory_entries(&source_path) {
+            Ok(data) => data,
+            Err(e) => {
+                warnings.push(format!("无法完整读取模组「{name}」：{e}"));
+                continue;
+            }
+        };
         let meta = manifest.mods.get(&name);
         let disabled = meta.map(|m| m.disabled_sub_mods.as_slice()).unwrap_or(&[]);
         let subs = bundle_children(&files, disabled);
@@ -93,14 +114,21 @@ pub fn scan_mod_library(backups_dir: &Path, mods_dir: &Path) -> Result<Vec<ModIn
         let installed = match fs::metadata(&install_path) {
             Ok(meta) => meta.is_dir(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-            Err(e) => return Err(e.into()),
+            Err(e) => {
+                warnings.push(format!("无法读取「{name}」安装状态：{e}"));
+                continue;
+            }
         };
         let installation = installed.then(|| {
             let Ok(plan) = InstallPlan::from_entries(&files, disabled) else {
                 return Installation::NeedsRepair;
             };
-            let Ok((installed_files, _)) = read_directory_entries(&install_path) else {
-                return Installation::NeedsRepair;
+            let (installed_files, _) = match read_directory_entries(&install_path) {
+                Ok(data) => data,
+                Err(e) => {
+                    warnings.push(format!("无法读取「{name}」安装文件：{e}"));
+                    return Installation::NeedsRepair;
+                }
             };
             let Ok(installed_plan) = InstallPlan::from_entries(&installed_files, &[]) else {
                 return Installation::NeedsRepair;
@@ -154,5 +182,30 @@ pub fn scan_mod_library(backups_dir: &Path, mods_dir: &Path) -> Result<Vec<ModIn
 
     // 与旧版保持一致：已安装模组优先展示（稳定排序）。
     mods.sort_by_key(|m| !m.installed);
-    Ok(mods)
+    Ok(LibraryScan {
+        items: mods,
+        warnings,
+    })
+}
+
+#[test]
+fn unreadable_mod_does_not_hide_other_items_or_allow_partial_writes() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let backup = tmp.path().join("backup");
+    let mods = tmp.path().join("mods");
+    for name in ["A", "B"] {
+        fs::create_dir_all(backup.join(name)).unwrap();
+    }
+    let _locked = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(0x02000000)
+        .share_mode(0)
+        .open(backup.join("A"))
+        .unwrap();
+    let scan = scan_for_display(&backup, &mods).unwrap();
+    assert_eq!(scan.items.len(), 1);
+    assert_eq!(scan.items[0].name, "B");
+    assert!(scan.warnings[0].contains("A"));
+    assert!(scan_mod_library(&backup, &mods).is_err());
 }
