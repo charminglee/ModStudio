@@ -2014,6 +2014,7 @@ fn render_mod_group(
             .justify_center()
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
                 if !this.mod_lib.selected_batch.remove(&name_for_check) {
                     this.mod_lib.selected_batch.insert(name_for_check.clone());
                 }
