@@ -1516,9 +1516,10 @@ fn render_translation_section(
     app: &ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
-    let clear_btn = secondary_text_button(
+    let clear_btn = secondary_icon_button(
         app,
         "set-youdao-clear",
+        "icons/trash.svg",
         "清除凭据",
         cx.listener(|this, _, window, cx| {
             match clear_credentials() {
@@ -1667,34 +1668,21 @@ fn render_advanced_section(
                 .child(
                     div()
                         .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(12.0))
+                        .flex_col()
+                        .gap(px(4.0))
                         .child(
                             div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(4.0))
-                                .child(
-                                    div()
-                                        .text_size(px(15.0))
-                                        .font_bold()
-                                        .text_color(theme::ink())
-                                        .child("配置文件"),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(12.0))
-                                        .text_color(theme::help_ink())
-                                        .child(config_path),
-                                ),
+                                .text_size(px(15.0))
+                                .font_bold()
+                                .text_color(theme::ink())
+                                .child("配置文件"),
                         )
-                        .children(dirty.then(|| {
+                        .child(
                             div()
                                 .text_size(px(12.0))
                                 .text_color(theme::help_ink())
-                                .child("未保存")
-                        })),
+                                .child(config_path),
+                        ),
                 )
                 .children(loaded.then(|| {
                     div()
@@ -2003,52 +1991,6 @@ where
                 .font_semibold()
                 .text_color(theme::ink())
                 .child(svg_icon(icon_path, 15.0, theme::ink()))
-                .child(label),
-        )
-}
-
-fn secondary_text_button<F>(
-    app: &ModStudioApp,
-    id: &'static str,
-    label: &'static str,
-    on_click: F,
-    cx: &mut Context<ModStudioApp>,
-) -> impl IntoElement + use<F>
-where
-    F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
-{
-    let sample = app.interaction_sample(id);
-    let bg = theme::lerp_hsla(theme::cream(), theme::sand_pill(), sample.hover_fast);
-    let inset = sample.press_inset(app.reduced_motion);
-    div()
-        .id(id)
-        .relative()
-        .h(px(36.0))
-        .px(px(14.0))
-        .flex_shrink_0()
-        .cursor_pointer()
-        .on_hover(ModStudioApp::bind_hover(cx, id))
-        .on_mouse_down(MouseButton::Left, ModStudioApp::bind_press_down(cx, id))
-        .on_mouse_up(MouseButton::Left, ModStudioApp::bind_press_up(cx, id))
-        .on_click(on_click)
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .absolute()
-                .inset(px(inset))
-                .rounded(px(6.0))
-                .bg(bg)
-                .border_1()
-                .border_color(theme::border_control()),
-        )
-        .child(
-            div()
-                .relative()
-                .text_size(px(14.0))
-                .font_semibold()
-                .text_color(theme::ink())
                 .child(label),
         )
 }
