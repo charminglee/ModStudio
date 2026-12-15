@@ -60,7 +60,7 @@ use crate::graphics::{
     brand_barcode, brand_slash, launch_city_svg, operation_progress_bar, titlebar_tooltip_bubble,
     toast_card_view,
 };
-use crate::hosted_webview::{HostedWebView, InterceptedDownload};
+use crate::hosted_webview::HostedWebView;
 use crate::mod_actions::{ActionBanner, BusyActivity};
 use crate::motion::{
     InteractionMotionBank, InteractionSample, MOTION_EXIT, MOTION_FAST, MOTION_NORMAL, MOTION_SLOW,
@@ -175,8 +175,6 @@ pub struct ModStudioApp {
     last_window_state: SavedWindowState,
     last_viewport: (u32, u32),
     pub(crate) ayakamods_webview: Option<HostedWebView>,
-    ayaka_download_tx: tokio::sync::mpsc::UnboundedSender<InterceptedDownload>,
-    pending_ayaka_downloads: VecDeque<InterceptedDownload>,
     pub(crate) model_webview: Option<HostedWebView>,
     webview_building: bool,
     file_dialog_open: bool,
@@ -458,21 +456,6 @@ impl ModStudioApp {
         let init_w = initial_window_state.width.round().max(1.0) as u32;
         let init_h = initial_window_state.height.round().max(1.0) as u32;
 
-        let (ayaka_download_tx, mut ayaka_download_rx) =
-            tokio::sync::mpsc::unbounded_channel::<InterceptedDownload>();
-        cx.spawn(async move |this, cx| {
-            while let Some(download) = ayaka_download_rx.recv().await {
-                let updated = this.update(cx, |view, cx| {
-                    view.pending_ayaka_downloads.push_back(download);
-                    cx.notify();
-                });
-                if updated.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-
         let initial_mask_opacity = (config.background_mask_opacity as f32 / 100.0).clamp(0.0, 1.0);
         let mut header_mod_actions = PresenceTransition::new(
             MOTION_FAST,
@@ -526,8 +509,6 @@ impl ModStudioApp {
             last_window_state: initial_window_state,
             last_viewport: (init_w, init_h),
             ayakamods_webview: None,
-            ayaka_download_tx,
-            pending_ayaka_downloads: VecDeque::new(),
             model_webview: None,
             webview_building: false,
             file_dialog_open: false,
@@ -1217,7 +1198,7 @@ impl ModStudioApp {
 
         let label = if is_ayaka { "AyakaMods" } else { "离线 3D" };
         let prepared = if is_ayaka {
-            HostedWebView::prepare_ayakamods(window, self.ayaka_download_tx.clone())
+            HostedWebView::prepare_ayakamods(window, self.community.ayaka_download_tx.clone())
         } else {
             HostedWebView::prepare_offline_model_viewer(window)
         };
@@ -2014,29 +1995,7 @@ impl Render for ModStudioApp {
 
         // 推进本帧全部短期／交互过渡动画，并在动画完成时释放退场快照。
         let mut need_fast_frame = self.advance_fast_motion(now);
-        if !self.modal.is_mounted()
-            && !self.drag_overlay.is_mounted()
-            && let Some(dl) = self.pending_ayaka_downloads.pop_front()
-        {
-            let stem = std::path::Path::new(&dl.suggested_file_name)
-                .file_stem()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| dl.suggested_file_name.clone());
-            let clean_name = modstudio_mods::repository::sanitize_directory_name(&stem);
-            let auto_install = self.config.gamebanana_install_after_download;
-            self.open_modal_with_text(
-                ActiveModal::CommunityDownload {
-                    source: modstudio_community::DownloadSource::AyakaMods,
-                    file_name: dl.suggested_file_name,
-                    download_url: dl.url,
-                    size_bytes: None,
-                    auto_install,
-                },
-                clean_name,
-                window,
-                cx,
-            );
-        }
+        self.prompt_next_download(window, cx);
         self.sync_webview_airspace(cx);
 
         let fps = self.record_fps(now);

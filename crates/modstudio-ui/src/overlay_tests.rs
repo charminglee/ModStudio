@@ -220,6 +220,32 @@ fn overlay_interactions(cx: &mut gpui::TestAppContext) {
         a.modal.close(Instant::now(), true);
     });
     edit(cx, |a, _, _| {
+        for name in ["A.zip", "B.7z"] {
+            a.community
+                .ayaka_download_tx
+                .send(crate::hosted_webview::InterceptedDownload {
+                    url: format!("https://example.invalid/{name}"),
+                    suggested_file_name: name.into(),
+                })
+                .unwrap();
+        }
+    });
+    for expected in ["A.zip", "B.7z"] {
+        cx.update(|w, c| {
+            app.update(c, |a, c| {
+                let Some(ActiveModal::CommunityDownload { file_name, .. }) = a.modal.active_mut()
+                else {
+                    panic!()
+                };
+                assert_eq!(file_name, expected);
+                assert!(a.modal.text_input.focus_handle(c).is_focused(w));
+            })
+        });
+        cx.simulate_keystrokes("escape");
+        edit(cx, |a, _, _| a.modal.close(Instant::now(), true));
+    }
+    cx.update(|_, c| assert!(!app.read(c).modal.is_open()));
+    edit(cx, |a, _, _| {
         a.modal.open(
             ActiveModal::ClearCache {
                 selection: vec![],

@@ -1,6 +1,6 @@
 //! 双社区统一视图：GameBanana 原生分页浏览／富文本详情／有道翻译 ＋ AyakaMods WebView2 ＋ 统一下载队列抽屉。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
@@ -34,6 +34,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::assets::{spinning_loader_icon, svg_icon};
+use crate::hosted_webview::InterceptedDownload;
 use crate::motion::{
     MOTION_DRAWER_IN, MOTION_DRAWER_OUT, MOTION_EXIT, MOTION_SLOW, MotionCurve, PresenceTransition,
     clamp_opacity, content_in_offset_y,
@@ -74,6 +75,8 @@ pub struct CommunityState {
     pub revealed_spoilers: HashSet<String>,
     images: HashMap<String, Option<Arc<RenderImage>>>,
     loading_images: HashSet<String>,
+    pub(crate) ayaka_download_tx: mpsc::UnboundedSender<InterceptedDownload>,
+    pending_ayaka_downloads: VecDeque<InterceptedDownload>,
     pub download_tasks: Vec<CommunityDownloadTask>,
     drawer_presence: PresenceTransition<()>,
     detail_presence: PresenceTransition<GameBananaMod>,
@@ -83,6 +86,20 @@ pub struct CommunityState {
 
 impl CommunityState {
     pub fn new(window: &mut Window, cx: &mut Context<ModStudioApp>) -> Self {
+        let (ayaka_download_tx, mut ayaka_download_rx) =
+            mpsc::unbounded_channel::<InterceptedDownload>();
+        cx.spawn(async move |this, cx| {
+            while let Some(download) = ayaka_download_rx.recv().await {
+                let updated = this.update(cx, |view, cx| {
+                    view.community.pending_ayaka_downloads.push_back(download);
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索模组或作者"));
         Self {
             search_input,
@@ -109,6 +126,8 @@ impl CommunityState {
             revealed_spoilers: HashSet::new(),
             images: HashMap::new(),
             loading_images: HashSet::new(),
+            ayaka_download_tx,
+            pending_ayaka_downloads: VecDeque::new(),
             download_tasks: Vec::new(),
             drawer_presence: PresenceTransition::new(
                 MOTION_DRAWER_IN,
@@ -459,6 +478,32 @@ impl ModStudioApp {
             });
         })
         .detach();
+    }
+
+    pub(crate) fn prompt_next_download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.modal.is_mounted()
+            && !self.drag_overlay.is_mounted()
+            && let Some(dl) = self.community.pending_ayaka_downloads.pop_front()
+        {
+            let stem = Path::new(&dl.suggested_file_name)
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| dl.suggested_file_name.clone());
+            let clean_name = sanitize_directory_name(&stem);
+            let auto_install = self.config.gamebanana_install_after_download;
+            self.open_modal_with_text(
+                ActiveModal::CommunityDownload {
+                    source: DownloadSource::AyakaMods,
+                    file_name: dl.suggested_file_name,
+                    download_url: dl.url,
+                    size_bytes: None,
+                    auto_install,
+                },
+                clean_name,
+                window,
+                cx,
+            );
+        }
     }
 
     /// 启动统一社区下载 → 导入 → 可选独占安装流水线（GameBanana 与 AyakaMods 共用）。
