@@ -626,7 +626,6 @@ impl ModStudioApp {
             window,
             cx,
         );
-        self.mod_lib.rescan(&self.config);
         cx.notify();
     }
 
@@ -655,7 +654,6 @@ impl ModStudioApp {
             window,
             cx,
         );
-        self.mod_lib.rescan(&self.config);
         cx.notify();
     }
 
@@ -678,7 +676,6 @@ impl ModStudioApp {
             window,
             cx,
         );
-        self.reconnect_background(cx);
         cx.notify();
     }
 
@@ -810,24 +807,10 @@ impl ModStudioApp {
             return;
         };
         let content = self.settings.ini_editor.read(cx).value().to_string();
-        let prev_game_dir = self.config.game_directory.clone();
-        let prev_backups_dir = self.config.backups_directory.clone();
-        let prev_bg_exe = self.config.bg_service_exe.clone();
-
         match save_config_file(original, &content) {
             Ok(next) => {
                 self.settings.ini_original = Some(content);
-                self.config = next.clone();
-                self.settings.sync_from_config(&next, window, cx);
-                self.sync_mask_opacity_target(Instant::now());
-                if next.game_directory != prev_game_dir
-                    || next.backups_directory != prev_backups_dir
-                {
-                    self.mod_lib.rescan(&next);
-                }
-                if next.bg_service_exe != prev_bg_exe {
-                    self.reconnect_background(cx);
-                }
+                self.apply_saved_config(next, window, cx);
                 AppLogger::global().info("已保存 INI 配置文件");
             }
             Err(error) => {
@@ -1041,7 +1024,6 @@ fn render_general_section(
                         window,
                         cx,
                     );
-                    this.mod_lib.rescan(&this.config);
                     cx.notify();
                 },
             );
@@ -1072,7 +1054,6 @@ fn render_general_section(
                         window,
                         cx,
                     );
-                    this.mod_lib.rescan(&this.config);
                     cx.notify();
                 },
             );
@@ -1104,7 +1085,6 @@ fn render_general_section(
                         window,
                         cx,
                     );
-                    this.reconnect_background(cx);
                     cx.notify();
                 },
             );

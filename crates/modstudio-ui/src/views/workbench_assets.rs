@@ -111,6 +111,21 @@ impl AssetBrowserState {
         }
     }
 
+    pub fn invalidate_index(&mut self) {
+        self.index_cache = Arc::default();
+        self.total_count = 0;
+        self.effective_count = 0;
+        self.snapshots.clear();
+        self.selected_snapshot_idx = 0;
+        self.current_dir.clear();
+        self.selected_keys.clear();
+        self.directory_view = AssetDirectory::default();
+        self.active_entry = None;
+        self.preview = RenderedAssetPreview::Empty;
+        self.pending_glb = None;
+        self.status_notice = Some("资源配置已更改，请重新建立索引。".into());
+    }
+
     pub fn trigger_list_enter(&mut self, now: Instant, reduced_motion: bool) {
         self.list_enter = if reduced_motion {
             OneShotTransition::settled()
@@ -156,6 +171,7 @@ impl ModStudioApp {
 
         let cfg = self.config.clone();
         let cache = Arc::clone(&self.workbench.assets.index_cache);
+        let original = cache.clone();
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let res = runtime
@@ -169,6 +185,10 @@ impl ModStudioApp {
 
             let _ = this.update(cx, |view, cx| {
                 view.workbench.assets.busy = false;
+                if !Arc::ptr_eq(&original, &view.workbench.assets.index_cache) {
+                    cx.notify();
+                    return;
+                }
                 match res {
                     Ok(Ok(summary)) => {
                         view.workbench.assets.total_count = summary.total_count;
@@ -279,6 +299,7 @@ impl ModStudioApp {
         if self.workbench.assets.busy {
             return;
         }
+        let original = Arc::clone(&self.workbench.assets.index_cache);
         self.workbench.assets.active_entry = Some(entry.clone());
         self.workbench.assets.preview_mode = mode;
         self.workbench.assets.busy = true;
@@ -294,6 +315,10 @@ impl ModStudioApp {
 
             let _ = this.update(cx, |view, cx| {
                 view.workbench.assets.busy = false;
+                if !Arc::ptr_eq(&original, &view.workbench.assets.index_cache) {
+                    cx.notify();
+                    return;
+                }
                 match res {
                     Ok(Ok(prev)) => {
                         match prev.format {

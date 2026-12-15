@@ -22,7 +22,7 @@ use gpui_kit::{
     Transformation, Window, anchored, canvas, div, point, px, radians, rgb, size,
 };
 use modstudio_core::cache::format_bytes;
-use modstudio_core::config::{AppConfigData, set_category_order, set_last_category};
+use modstudio_core::config::{AppConfigData, AppConfigPatch};
 use modstudio_core::logger::AppLogger;
 use modstudio_mods::logic::{
     ALL_CATEGORY, OTHER_CATEGORY, category_for_mod, count_by_category, filter_by_category,
@@ -730,7 +730,7 @@ fn render_character_sidebar(
 
         let target = cat.clone();
         let has_palette = palette.is_some();
-        let on_select = cx.listener(move |this, &(local_x, local_y): &(f32, f32), _, cx| {
+        let on_select = cx.listener(move |this, &(local_x, local_y): &(f32, f32), window, cx| {
             let click_now = Instant::now();
             let changed = this.mod_lib.selected_category != target;
             this.mod_lib.selected_category = target.clone();
@@ -750,7 +750,14 @@ fn render_character_sidebar(
                     started_at: click_now,
                 });
             }
-            let _ = set_last_category(&target);
+            this.apply_config_patch(
+                AppConfigPatch {
+                    last_category: Some(target.clone()),
+                    ..Default::default()
+                },
+                window,
+                cx,
+            );
             cx.notify();
         });
         items.push(SidebarEntry {
@@ -768,7 +775,7 @@ fn render_character_sidebar(
     let other_count = counts.get(OTHER_CATEGORY).copied().unwrap_or(0);
     let all_count = counts.get(ALL_CATEGORY).copied().unwrap_or(0);
 
-    let on_other = cx.listener(|this, _: &(), _, cx| {
+    let on_other = cx.listener(|this, _: &(), window, cx| {
         let click_now = Instant::now();
         let changed = this.mod_lib.selected_category != OTHER_CATEGORY;
         this.mod_lib.selected_category = OTHER_CATEGORY.to_string();
@@ -780,10 +787,17 @@ fn render_character_sidebar(
             this.mod_lib
                 .trigger_entry_motion(click_now, this.reduced_motion);
         }
-        let _ = set_last_category(OTHER_CATEGORY);
+        this.apply_config_patch(
+            AppConfigPatch {
+                last_category: Some((OTHER_CATEGORY).to_string()),
+                ..Default::default()
+            },
+            window,
+            cx,
+        );
         cx.notify();
     });
-    let on_all = cx.listener(|this, _: &(), _, cx| {
+    let on_all = cx.listener(|this, _: &(), window, cx| {
         let click_now = Instant::now();
         let changed = this.mod_lib.selected_category != ALL_CATEGORY;
         this.mod_lib.selected_category = ALL_CATEGORY.to_string();
@@ -795,7 +809,14 @@ fn render_character_sidebar(
             this.mod_lib
                 .trigger_entry_motion(click_now, this.reduced_motion);
         }
-        let _ = set_last_category(ALL_CATEGORY);
+        this.apply_config_patch(
+            AppConfigPatch {
+                last_category: Some((ALL_CATEGORY).to_string()),
+                ..Default::default()
+            },
+            window,
+            cx,
+        );
         cx.notify();
     });
 
@@ -3448,13 +3469,26 @@ fn format_imported_at(raw: &str) -> String {
 }
 
 /// 调整配置文件中的分类显示顺序并立即持久化。
-pub fn swap_category_order(config: &mut AppConfigData, from_idx: usize, to_idx: usize) {
+pub fn swap_category_order(
+    app: &mut ModStudioApp,
+    from_idx: usize,
+    to_idx: usize,
+    window: &mut Window,
+    cx: &mut Context<ModStudioApp>,
+) {
+    let config = &app.config;
     let normalized = normalize_categories(&config.categories);
     let mut ordered = ordered_categories(&normalized, &config.category_order);
     if from_idx >= ordered.len() || to_idx >= ordered.len() || from_idx == to_idx {
         return;
     }
     ordered.swap(from_idx, to_idx);
-    config.category_order = ordered.clone();
-    let _ = set_category_order(&ordered);
+    app.apply_config_patch(
+        AppConfigPatch {
+            category_order: Some(ordered),
+            ..Default::default()
+        },
+        window,
+        cx,
+    );
 }

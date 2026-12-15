@@ -97,6 +97,8 @@ pub struct AppConfigData {
 /// 设置界面增量修改补丁，未指定字段保持原值不变。
 #[derive(Debug, Clone, Default)]
 pub struct AppConfigPatch {
+    pub last_category: Option<String>,
+    pub category_order: Option<Vec<String>>,
     pub game_directory: Option<String>,
     pub mods_directory: Option<String>,
     pub backups_directory: Option<String>,
@@ -439,27 +441,13 @@ pub fn update_config(patch: AppConfigPatch) -> Result<AppConfigData> {
         );
     }
 
+    if let Some(category) = patch.last_category {
+        ini.set("Preferences", "last_category", category);
+    }
+    if let Some(order) = patch.category_order {
+        ini.set("Preferences", "mod_category_order", order.join(","));
+    }
     let next_text = update_ini_text(&original, &ini);
     write_text_atomically(&path, &next_text)?;
     load_config()
-}
-
-/// 持久化分类拖拽排序结果。
-pub fn set_category_order(order: &[String]) -> Result<()> {
-    let path = config_file_path();
-    let original = read_config_file()?;
-    let mut ini = parse_ini(&original, false)?;
-    ini.set("Preferences", "mod_category_order", order.join(","));
-    let next_text = update_ini_text(&original, &ini);
-    write_text_atomically(&path, &next_text)
-}
-
-/// 持久化上次打开的分类名称。
-pub fn set_last_category(category: &str) -> Result<()> {
-    let path = config_file_path();
-    let original = read_config_file()?;
-    let mut ini = parse_ini(&original, false)?;
-    ini.set("Preferences", "last_category", category);
-    let next_text = update_ini_text(&original, &ini);
-    write_text_atomically(&path, &next_text)
 }

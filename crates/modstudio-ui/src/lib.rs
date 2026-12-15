@@ -1130,15 +1130,41 @@ impl ModStudioApp {
         cx: &mut Context<Self>,
     ) {
         match update_config(patch) {
-            Ok(next) => {
-                self.config = next.clone();
-                self.settings.sync_from_config(&next, window, cx);
-                self.sync_mask_opacity_target(Instant::now());
-            }
+            Ok(next) => self.apply_saved_config(next, window, cx),
             Err(error) => {
-                AppLogger::global().error(format!("更新配置失败：{error:#}"));
+                self.settings.sync_from_config(&self.config, window, cx);
+                let message = format!("更新配置失败：{error:#}");
+                AppLogger::global().error(&message);
+                self.show_toast(false, message, cx);
             }
         }
+    }
+
+    fn apply_saved_config(
+        &mut self,
+        next: AppConfigData,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = std::mem::replace(&mut self.config, next);
+        self.settings.sync_from_config(&self.config, window, cx);
+        self.sync_mask_opacity_target(Instant::now());
+        let game_changed = before.game_directory != self.config.game_directory
+            || before.mods_directory != self.config.mods_directory;
+        if game_changed || before.backups_directory != self.config.backups_directory {
+            self.mod_lib.rescan(&self.config);
+        }
+        if game_changed
+            || before.workbench_mapping != self.config.workbench_mapping
+            || before.workbench_aes_key != self.config.workbench_aes_key
+        {
+            self.workbench.assets.invalidate_index();
+            self.sync_webview_airspace(cx);
+        }
+        if before.bg_service_exe != self.config.bg_service_exe {
+            self.reconnect_background(cx);
+        }
+        cx.notify();
     }
 
     fn sync_window_metrics(&mut self, window: &Window, cx: &mut Context<Self>) {
