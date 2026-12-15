@@ -75,7 +75,7 @@ use crate::views::workbench::{WorkbenchState, WorkbenchSubTab, render_workbench_
 pub const WINDOW_TITLE: &str = "Mod Studio";
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const AMBIENT_GLOW_INTERVAL: Duration = Duration::from_millis(66);
+const AMBIENT_GLOW_INTERVAL: Duration = Duration::from_millis(16);
 const TOAST_AUTO_DISMISS: Duration = Duration::from_millis(4200);
 const FPS_PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -1529,7 +1529,7 @@ impl ModStudioApp {
             && self.mod_lib.has_selected_character_palette()
     }
 
-    /// 按需启停角色 6 秒呼吸边框的低频调度器；无可见角色边框、切页、失焦或有高速帧驱动时自动取消。
+    /// 按需启停角色 6 秒呼吸边框的帧调度器；无可见角色边框、切页、失焦或有高速帧驱动时自动取消。
     fn sync_ambient_glow_ticker(&mut self, has_fast_motion: bool, cx: &mut Context<Self>) {
         if has_fast_motion || self.fps_counter_active() || !self.needs_ambient_character_glow() {
             self.ambient_glow_task = None;
