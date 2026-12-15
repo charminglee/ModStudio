@@ -184,7 +184,9 @@ fn overlay_interactions(cx: &mut gpui::TestAppContext) {
         a.install_batch(
             BatchInstall {
                 conflicts: names
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .enumerate()
                     .map(|(idx, items)| InstallConflict {
                         category: "角色".into(),
