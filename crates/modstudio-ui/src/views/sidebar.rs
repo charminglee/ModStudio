@@ -337,11 +337,7 @@ fn render_sidebar_row(
             gpui_kit::transparent_black()
         }
     } else {
-        theme::lerp_hsla(
-            gpui_kit::transparent_black(),
-            theme::sidebar_hover(),
-            sample.hover_fast,
-        )
+        theme::sidebar_hover().opacity(sample.hover_fast)
     };
 
     let press_inset = sample.press_inset(reduced_motion);

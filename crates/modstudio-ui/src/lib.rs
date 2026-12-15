@@ -2445,11 +2445,7 @@ fn render_toolbar_nav_svg(
             theme::vermilion()
         }
     } else {
-        theme::lerp_hsla(
-            gpui::transparent_black(),
-            theme::nav_hover(),
-            sample.hover_fast,
-        )
+        theme::nav_hover().opacity(sample.hover_fast)
     };
     let press_inset = sample.press_inset(reduced_motion);
     let icon_scale = sample.press_scale(reduced_motion);
@@ -2535,11 +2531,7 @@ fn render_toolbar_nav_img(
             theme::vermilion()
         }
     } else {
-        theme::lerp_hsla(
-            gpui::transparent_black(),
-            theme::nav_hover(),
-            sample.hover_fast,
-        )
+        theme::nav_hover().opacity(sample.hover_fast)
     };
     let press_inset = sample.press_inset(reduced_motion);
     let icon_size = 19.0 * sample.press_scale(reduced_motion);
