@@ -4,6 +4,7 @@ use ego_tree::NodeRef;
 use scraper::{Html, Node};
 use url::Url;
 
+use crate::GameBananaChangeItem;
 use crate::image_cache::parse_gamebanana_image_url;
 
 /// 行内富文本片段。
@@ -47,20 +48,136 @@ pub enum RichBlock {
         summary: String,
         body: Vec<RichBlock>,
     },
+    UpdateChange {
+        index: usize,
+        body: Vec<RichBlock>,
+    },
     Divider,
 }
 
-/// 仅放行安全的 `https://` 或 `http://` 外链，拒绝 `javascript:`、`data:`、`file:` 等协议。
+/// 构造与原版 `updateTranslationHtml` 一致的更新记录待翻译 HTML，
+/// 将更新说明正文与各条变更项拼合，方便整条更新一次请求翻译并保留分类标题槽位。
+pub fn build_update_translation_html(
+    description: &str,
+    changes: &[GameBananaChangeItem],
+) -> String {
+    let mut out = String::from(description);
+    for (index, change) in changes.iter().enumerate() {
+        out.push_str(&format!(
+            "<div data-ntemm-update-change=\"{index}\"><div>{}</div></div>",
+            change.text
+        ));
+    }
+    out
+}
+
+/// 仅放行安全的 `https://` 或 `http://` 外链（支持相对路径基于 `https://gamebanana.com/` 解析），
+/// 拒绝 `javascript:`、`data:`、`file:` 等协议。
 pub fn sanitize_external_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed.starts_with('#') {
         return None;
     }
-    let parsed = Url::parse(trimmed).ok()?;
+    let base = Url::parse("https://gamebanana.com/").ok()?;
+    let parsed = base.join(trimmed).ok()?;
     if matches!(parsed.scheme(), "https" | "http") {
         Some(parsed.to_string())
     } else {
         None
+    }
+}
+
+/// 提取 HTML 中真正需要翻译的标准化正文（1:1 对齐原版 `getTranslatableText`）：
+/// 忽略代码块、脚本、样式、SVG、iframe 与 `translate="no"` / `.notranslate` 等受保护区域及纯链接，
+/// 用于判断是否展示翻译按钮及校验译文是否实际改变了正文。
+pub fn extract_translatable_text(html: &str) -> String {
+    if html.trim().is_empty() {
+        return String::new();
+    }
+    let fragment = Html::parse_fragment(html);
+    let mut parts = Vec::new();
+    collect_translatable_text(*fragment.root_element(), false, &mut parts);
+    let mut normalized = String::new();
+    for part in parts {
+        for ch in part.chars() {
+            if ch.is_alphanumeric() {
+                for lower in ch.to_lowercase() {
+                    normalized.push(lower);
+                }
+            }
+        }
+    }
+    normalized
+}
+
+fn is_protected_translation_element(el: &scraper::node::Element) -> bool {
+    let tag = el.name().to_ascii_lowercase();
+    if matches!(
+        tag.as_str(),
+        "script"
+            | "style"
+            | "template"
+            | "noscript"
+            | "svg"
+            | "math"
+            | "iframe"
+            | "object"
+            | "embed"
+            | "textarea"
+            | "code"
+            | "pre"
+            | "kbd"
+            | "samp"
+    ) {
+        return true;
+    }
+    if el.attr("hidden").is_some() {
+        return true;
+    }
+    if el
+        .attr("translate")
+        .is_some_and(|v| v.eq_ignore_ascii_case("no"))
+    {
+        return true;
+    }
+    if el
+        .attr("data-translate")
+        .is_some_and(|v| v.eq_ignore_ascii_case("no"))
+    {
+        return true;
+    }
+    el.attr("class").is_some_and(|classes| {
+        classes
+            .split_whitespace()
+            .any(|c| c.eq_ignore_ascii_case("notranslate"))
+    })
+}
+
+fn looks_like_bare_url(text: &str) -> bool {
+    if text.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let lower = text.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("www.")
+}
+
+fn collect_translatable_text(parent: NodeRef<'_, Node>, protected: bool, parts: &mut Vec<String>) {
+    for child in parent.children() {
+        match child.value() {
+            Node::Text(text) if !protected => {
+                let trimmed = text.text.trim();
+                if trimmed.chars().any(char::is_alphabetic) && !looks_like_bare_url(trimmed) {
+                    parts.push(trimmed.to_string());
+                }
+            }
+            Node::Element(el) => {
+                let child_protected = protected || is_protected_translation_element(el);
+                if !child_protected {
+                    collect_translatable_text(child, false, parts);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -142,194 +259,201 @@ fn collect_children(
     pending: &mut Vec<RichInline>,
 ) {
     for child in parent.children() {
-        match child.value() {
-            Node::Text(text) => {
-                push_normalized_text(pending, &text.text);
-            }
-            Node::Element(el) => {
-                let tag = el.name().to_ascii_lowercase();
-                if is_blocked_tag(&tag) {
-                    continue;
-                }
-
-                if is_spoiler_element(el) {
-                    flush_paragraph(blocks, pending);
-                    let mut summary = "剧透／折叠内容".to_string();
-                    let mut body = Vec::new();
-                    let mut body_inlines = Vec::new();
-                    for sub in child.children() {
-                        if let Node::Element(sub_el) = sub.value()
-                            && sub_el.name().eq_ignore_ascii_case("summary")
-                        {
-                            let s = collect_plain_text(sub).trim().to_string();
-                            if !s.is_empty() {
-                                summary = s;
-                            }
-                            continue;
-                        }
-                        collect_single_node(sub, &mut body, &mut body_inlines);
-                    }
-                    flush_paragraph(&mut body, &mut body_inlines);
-                    if !body.is_empty() {
-                        blocks.push(RichBlock::Spoiler { summary, body });
-                    }
-                    continue;
-                }
-
-                match tag.as_str() {
-                    "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-                        flush_paragraph(blocks, pending);
-                        let level = tag.as_bytes()[1].saturating_sub(b'0').clamp(1, 6);
-                        let mut inlines = Vec::new();
-                        collect_inlines(child, &mut inlines);
-                        let inlines = trim_inlines(inlines);
-                        if !inlines.is_empty() {
-                            blocks.push(RichBlock::Heading { level, inlines });
-                        }
-                    }
-                    "p" => {
-                        flush_paragraph(blocks, pending);
-                        let mut sub_inlines = Vec::new();
-                        collect_children(child, blocks, &mut sub_inlines);
-                        flush_paragraph(blocks, &mut sub_inlines);
-                    }
-                    "blockquote" => {
-                        flush_paragraph(blocks, pending);
-                        let mut quoted = Vec::new();
-                        let mut q_inlines = Vec::new();
-                        collect_children(child, &mut quoted, &mut q_inlines);
-                        flush_paragraph(&mut quoted, &mut q_inlines);
-                        if !quoted.is_empty() {
-                            blocks.push(RichBlock::Quote(quoted));
-                        }
-                    }
-                    "ul" | "ol" => {
-                        flush_paragraph(blocks, pending);
-                        let ordered = tag == "ol";
-                        let mut items = Vec::new();
-                        for sub in child.children() {
-                            if let Node::Element(li) = sub.value()
-                                && li.name().eq_ignore_ascii_case("li")
-                            {
-                                let mut inlines = Vec::new();
-                                collect_inlines(sub, &mut inlines);
-                                let inlines = trim_inlines(inlines);
-                                if !inlines.is_empty() {
-                                    items.push(inlines);
-                                }
-                            }
-                        }
-                        if !items.is_empty() {
-                            blocks.push(RichBlock::List { ordered, items });
-                        }
-                    }
-                    "pre" => {
-                        flush_paragraph(blocks, pending);
-                        let code = collect_plain_text(child).trim_matches('\n').to_string();
-                        if !code.trim().is_empty() {
-                            blocks.push(RichBlock::CodeBlock(code));
-                        }
-                    }
-                    "table" => {
-                        flush_paragraph(blocks, pending);
-                        if let Some(tbl) = parse_table(child) {
-                            blocks.push(tbl);
-                        }
-                    }
-                    "hr" => {
-                        flush_paragraph(blocks, pending);
-                        blocks.push(RichBlock::Divider);
-                    }
-                    "img" => {
-                        if let Some(src) = el.attr("src") {
-                            let safe_url = parse_gamebanana_image_url(src)
-                                .map(|u| u.to_string())
-                                .or_else(|| sanitize_external_url(src));
-                            if let Some(url) = safe_url {
-                                flush_paragraph(blocks, pending);
-                                let alt = el.attr("alt").unwrap_or("").trim().to_string();
-                                blocks.push(RichBlock::Image { url, alt });
-                            }
-                        }
-                    }
-                    "iframe" => {
-                        if let Some(src) = el.attr("src")
-                            && let Some(video_id) = extract_youtube_id(src)
-                        {
-                            flush_paragraph(blocks, pending);
-                            blocks.push(RichBlock::YouTube {
-                                url: format!("https://www.youtube.com/watch?v={video_id}"),
-                                video_id,
-                            });
-                        }
-                    }
-                    "br" => pending.push(RichInline::LineBreak),
-                    "b" | "strong" => {
-                        let text = collect_plain_text(child);
-                        let cleaned = collapse_ws(&text);
-                        if !cleaned.is_empty() {
-                            pending.push(RichInline::Bold(cleaned));
-                        }
-                    }
-                    "i" | "em" => {
-                        let text = collect_plain_text(child);
-                        let cleaned = collapse_ws(&text);
-                        if !cleaned.is_empty() {
-                            pending.push(RichInline::Italic(cleaned));
-                        }
-                    }
-                    "code" => {
-                        let text = collect_plain_text(child).trim().to_string();
-                        if !text.is_empty() {
-                            pending.push(RichInline::Code(text));
-                        }
-                    }
-                    "a" => {
-                        let href = el.attr("href").unwrap_or("");
-                        if let Some(video_id) = extract_youtube_id(href) {
-                            flush_paragraph(blocks, pending);
-                            blocks.push(RichBlock::YouTube {
-                                url: format!("https://www.youtube.com/watch?v={video_id}"),
-                                video_id,
-                            });
-                        } else if let Some(url) = sanitize_external_url(href) {
-                            let label = collapse_ws(&collect_plain_text(child));
-                            let text = if label.is_empty() { url.clone() } else { label };
-                            pending.push(RichInline::Link { text, url });
-                        } else {
-                            collect_inlines(child, pending);
-                        }
-                    }
-                    "div" | "section" | "article" | "header" | "footer" | "figure" => {
-                        flush_paragraph(blocks, pending);
-                        let mut sub_inlines = Vec::new();
-                        collect_children(child, blocks, &mut sub_inlines);
-                        flush_paragraph(blocks, &mut sub_inlines);
-                    }
-                    _ => {
-                        collect_children(child, blocks, pending);
-                    }
-                }
-            }
-            _ => {}
-        }
+        collect_single_node(child, blocks, pending);
     }
 }
 
 fn collect_single_node(
-    node: NodeRef<'_, Node>,
+    child: NodeRef<'_, Node>,
     blocks: &mut Vec<RichBlock>,
     pending: &mut Vec<RichInline>,
 ) {
-    match node.value() {
-        Node::Text(t) => push_normalized_text(pending, &t.text),
-        Node::Element(_) => {
-            if let Some(parent) = node.parent() {
-                let _ = parent;
+    match child.value() {
+        Node::Text(text) => {
+            push_normalized_text(pending, &text.text);
+        }
+        Node::Element(el) => {
+            let tag = el.name().to_ascii_lowercase();
+            if is_blocked_tag(&tag) {
+                return;
             }
-            let mut single_inlines = Vec::new();
-            collect_children(node, blocks, &mut single_inlines);
-            pending.extend(single_inlines);
+
+            if let Some(change_idx) = el
+                .attr("data-ntemm-update-change")
+                .and_then(|v| v.trim().parse::<usize>().ok())
+            {
+                flush_paragraph(blocks, pending);
+                let mut body = Vec::new();
+                let mut body_inlines = Vec::new();
+                collect_children(child, &mut body, &mut body_inlines);
+                flush_paragraph(&mut body, &mut body_inlines);
+                if !body.is_empty() {
+                    blocks.push(RichBlock::UpdateChange {
+                        index: change_idx,
+                        body,
+                    });
+                }
+                return;
+            }
+
+            if is_spoiler_element(el) {
+                flush_paragraph(blocks, pending);
+                let mut summary = "剧透／折叠内容".to_string();
+                let mut body = Vec::new();
+                let mut body_inlines = Vec::new();
+                for sub in child.children() {
+                    if let Node::Element(sub_el) = sub.value()
+                        && sub_el.name().eq_ignore_ascii_case("summary")
+                    {
+                        let s = collect_plain_text(sub).trim().to_string();
+                        if !s.is_empty() {
+                            summary = s;
+                        }
+                        continue;
+                    }
+                    collect_single_node(sub, &mut body, &mut body_inlines);
+                }
+                flush_paragraph(&mut body, &mut body_inlines);
+                if !body.is_empty() {
+                    blocks.push(RichBlock::Spoiler { summary, body });
+                }
+                return;
+            }
+
+            match tag.as_str() {
+                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                    flush_paragraph(blocks, pending);
+                    let level = tag.as_bytes()[1].saturating_sub(b'0').clamp(1, 6);
+                    let mut inlines = Vec::new();
+                    collect_inlines(child, &mut inlines);
+                    let inlines = trim_inlines(inlines);
+                    if !inlines.is_empty() {
+                        blocks.push(RichBlock::Heading { level, inlines });
+                    }
+                }
+                "p" => {
+                    flush_paragraph(blocks, pending);
+                    let mut sub_inlines = Vec::new();
+                    collect_children(child, blocks, &mut sub_inlines);
+                    flush_paragraph(blocks, &mut sub_inlines);
+                }
+                "blockquote" => {
+                    flush_paragraph(blocks, pending);
+                    let mut quoted = Vec::new();
+                    let mut q_inlines = Vec::new();
+                    collect_children(child, &mut quoted, &mut q_inlines);
+                    flush_paragraph(&mut quoted, &mut q_inlines);
+                    if !quoted.is_empty() {
+                        blocks.push(RichBlock::Quote(quoted));
+                    }
+                }
+                "ul" | "ol" => {
+                    flush_paragraph(blocks, pending);
+                    let ordered = tag == "ol";
+                    let mut items = Vec::new();
+                    for sub in child.children() {
+                        if let Node::Element(li) = sub.value()
+                            && li.name().eq_ignore_ascii_case("li")
+                        {
+                            let mut inlines = Vec::new();
+                            collect_inlines(sub, &mut inlines);
+                            let inlines = trim_inlines(inlines);
+                            if !inlines.is_empty() {
+                                items.push(inlines);
+                            }
+                        }
+                    }
+                    if !items.is_empty() {
+                        blocks.push(RichBlock::List { ordered, items });
+                    }
+                }
+                "pre" => {
+                    flush_paragraph(blocks, pending);
+                    let code = collect_plain_text(child).trim_matches('\n').to_string();
+                    if !code.trim().is_empty() {
+                        blocks.push(RichBlock::CodeBlock(code));
+                    }
+                }
+                "table" => {
+                    flush_paragraph(blocks, pending);
+                    if let Some(tbl) = parse_table(child) {
+                        blocks.push(tbl);
+                    }
+                }
+                "hr" => {
+                    flush_paragraph(blocks, pending);
+                    blocks.push(RichBlock::Divider);
+                }
+                "img" => {
+                    if let Some(src) = el.attr("src") {
+                        let safe_url = parse_gamebanana_image_url(src)
+                            .map(|u| u.to_string())
+                            .or_else(|| sanitize_external_url(src));
+                        if let Some(url) = safe_url {
+                            flush_paragraph(blocks, pending);
+                            let alt = el.attr("alt").unwrap_or("").trim().to_string();
+                            blocks.push(RichBlock::Image { url, alt });
+                        }
+                    }
+                }
+                "iframe" => {
+                    if let Some(src) = el.attr("src")
+                        && let Some(video_id) = extract_youtube_id(src)
+                    {
+                        flush_paragraph(blocks, pending);
+                        blocks.push(RichBlock::YouTube {
+                            url: format!("https://www.youtube.com/watch?v={video_id}"),
+                            video_id,
+                        });
+                    }
+                }
+                "br" => pending.push(RichInline::LineBreak),
+                "b" | "strong" => {
+                    let text = collect_plain_text(child);
+                    let cleaned = collapse_ws(&text);
+                    if !cleaned.is_empty() {
+                        pending.push(RichInline::Bold(cleaned));
+                    }
+                }
+                "i" | "em" => {
+                    let text = collect_plain_text(child);
+                    let cleaned = collapse_ws(&text);
+                    if !cleaned.is_empty() {
+                        pending.push(RichInline::Italic(cleaned));
+                    }
+                }
+                "code" => {
+                    let text = collect_plain_text(child).trim().to_string();
+                    if !text.is_empty() {
+                        pending.push(RichInline::Code(text));
+                    }
+                }
+                "a" => {
+                    let href = el.attr("href").unwrap_or("");
+                    if let Some(video_id) = extract_youtube_id(href) {
+                        flush_paragraph(blocks, pending);
+                        blocks.push(RichBlock::YouTube {
+                            url: format!("https://www.youtube.com/watch?v={video_id}"),
+                            video_id,
+                        });
+                    } else if let Some(url) = sanitize_external_url(href) {
+                        let label = collapse_ws(&collect_plain_text(child));
+                        let text = if label.is_empty() { url.clone() } else { label };
+                        pending.push(RichInline::Link { text, url });
+                    } else {
+                        collect_inlines(child, pending);
+                    }
+                }
+                "div" | "section" | "article" | "header" | "footer" | "figure" => {
+                    flush_paragraph(blocks, pending);
+                    let mut sub_inlines = Vec::new();
+                    collect_children(child, blocks, &mut sub_inlines);
+                    flush_paragraph(blocks, &mut sub_inlines);
+                }
+                _ => {
+                    collect_children(child, blocks, pending);
+                }
+            }
         }
         _ => {}
     }
@@ -568,5 +692,49 @@ mod tests {
         let serialized = format!("{blocks:?}");
         assert!(!serialized.contains("alert('xss')"));
         assert!(!serialized.contains("javascript:"));
+    }
+
+    #[test]
+    fn parses_update_changes_and_extracts_translatable_text() {
+        let html = build_update_translation_html(
+            "<p>Overview <code>mod_P.pak</code></p>",
+            &[
+                GameBananaChangeItem {
+                    category: "Bugfix".to_string(),
+                    text: "Fixed <b>crash</b>".to_string(),
+                },
+                GameBananaChangeItem {
+                    category: "Addition".to_string(),
+                    text: "<a href=\"/mods/123\">Details</a>".to_string(),
+                },
+            ],
+        );
+        let blocks = parse_safe_html(&html);
+        assert!(matches!(blocks[0], RichBlock::Paragraph(_)));
+        assert!(matches!(
+            blocks.get(1),
+            Some(RichBlock::UpdateChange { index: 0, .. })
+        ));
+        assert!(matches!(
+            blocks.get(2),
+            Some(RichBlock::UpdateChange { index: 1, .. })
+        ));
+
+        assert_eq!(
+            extract_translatable_text(
+                "<pre>code only</pre><a href=\"https://a.b\">https://a.b</a>"
+            ),
+            ""
+        );
+        assert_eq!(
+            extract_translatable_text(
+                "<p>Hello, World! <code>skip_me</code> <span translate=\"no\">NO</span></p>"
+            ),
+            "helloworld"
+        );
+        assert_eq!(
+            sanitize_external_url("/mods/123").as_deref(),
+            Some("https://gamebanana.com/mods/123")
+        );
     }
 }

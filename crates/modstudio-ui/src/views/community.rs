@@ -1,4 +1,4 @@
-//! 双社区统一视图：GameBanana 原生分页浏览／富文本详情／有道翻译 ＋ AyakaMods WebView2 ＋ 统一下载队列抽屉。
+//! 双社区统一视图：GameBanana 原生网格浏览／居中富文本详情与灯箱／多区块有道翻译 ＋ AyakaMods WebView2 ＋ 统一下载队列抽屉。
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -11,15 +11,17 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderImage, StatefulInteractiveElement as _, Styled as _, Window, div, img, px, rgb,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ObjectFit,
+    ParentElement as _, RenderImage, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Window, div, img, point, px, rgb,
 };
 use image::{Frame, RgbaImage};
+use modstudio_community::download_marks::{load_download_marks, record_download_mark};
 use modstudio_community::gamebanana::{
     download_file_streaming, get_mod, get_mod_comments, get_mod_updates, list_mods,
 };
 use modstudio_community::image_cache::fetch_cached_image;
-use modstudio_community::rich_html::{RichBlock, parse_safe_html};
+use modstudio_community::rich_html::{RichBlock, extract_translatable_text};
 use modstudio_community::translation_cache::translate_section;
 use modstudio_community::{
     CommunityDownloadTask, DownloadSource, DownloadTaskStatus, GameBananaComment, GameBananaMod,
@@ -36,18 +38,41 @@ use uuid::Uuid;
 use crate::assets::{spinning_loader_icon, svg_icon};
 use crate::hosted_webview::InterceptedDownload;
 use crate::motion::{
-    MOTION_DRAWER_IN, MOTION_DRAWER_OUT, MOTION_EXIT, MOTION_SLOW, MotionCurve, PresenceTransition,
-    clamp_opacity, content_in_offset_y,
+    MOTION_DIALOG_IN, MOTION_DRAWER_IN, MOTION_DRAWER_OUT, MOTION_EXIT, MOTION_NORMAL, MotionCurve,
+    PresenceTransition, ScalarTransition, clamp_opacity, content_in_offset_y,
 };
+use crate::views::gamebanana_detail::hash_html;
 use crate::views::modals::ActiveModal;
-use crate::views::rich_text::{open_external_url, render_rich_blocks};
 use crate::{ModStudioApp, theme};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GameBananaDetailTab {
-    Overview,
-    Updates,
-    Comments,
+/// 详情页独立异步数据请求状态（1:1 对齐原版 `DetailRequest<T>`）。
+#[derive(Debug, Clone)]
+pub enum DetailRequest<T> {
+    Loading,
+    Error(String),
+    Ready(T),
+}
+
+/// 单个可翻译内容区块的翻译状态与富文本 AST 缓存（1:1 对齐原版 `GameBananaTranslation`）。
+#[derive(Debug, Clone, Default)]
+pub struct SectionTranslationState {
+    pub translated_html: Option<String>,
+    pub show_translation: bool,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub unchanged_source_hash: Option<u64>,
+    pub cached_orig_key: Option<(usize, u64)>,
+    pub cached_orig_blocks: Vec<RichBlock>,
+    pub cached_trans_key: Option<(usize, u64)>,
+    pub cached_trans_blocks: Vec<RichBlock>,
+}
+
+/// 内存解码后的社区图片与原始像素尺寸（供灯箱原始尺寸展示使用）。
+#[derive(Clone)]
+pub struct CachedCommunityImage {
+    pub image: Arc<RenderImage>,
+    pub width: u32,
+    pub height: u32,
 }
 
 pub struct CommunityState {
@@ -57,31 +82,29 @@ pub struct CommunityState {
     pub loaded_once: bool,
     pub loading_list: bool,
     pub list_error: Option<String>,
-    pub selected_detail: Option<GameBananaMod>,
-    pub loading_detail: bool,
-    pub detail_error: Option<String>,
-    pub detail_tab: GameBananaDetailTab,
-    pub screenshot_idx: usize,
-    pub updates: Vec<GameBananaUpdate>,
-    pub comments: Vec<GameBananaComment>,
-    pub comments_next_page: Option<u32>,
-    detail_generation: u64,
-    loading_updates: bool,
-    loading_comments: Option<u32>,
-    pub translated_html: Option<String>,
-    pub show_translated: bool,
-    pub translating: bool,
-    pub translate_error: Option<String>,
+    pub download_marks: HashMap<u64, String>,
+    pub detail_initial: Option<GameBananaMod>,
+    pub detail_request_gen: u64,
+    pub detail_profile: DetailRequest<GameBananaMod>,
+    pub detail_updates: DetailRequest<Vec<GameBananaUpdate>>,
+    pub detail_comments: Vec<GameBananaComment>,
+    pub detail_comments_next_page: Option<u32>,
+    pub detail_comments_loading: bool,
+    pub detail_comments_error: Option<String>,
+    pub detail_scroll: ScrollHandle,
+    pub detail_collapsible_open: HashMap<String, bool>,
+    pub detail_collapsible_anim: HashMap<String, ScalarTransition>,
+    pub detail_translations: HashMap<String, SectionTranslationState>,
     pub revealed_spoilers: HashSet<String>,
-    images: HashMap<String, Option<Arc<RenderImage>>>,
+    images: HashMap<String, Option<CachedCommunityImage>>,
     loading_images: HashSet<String>,
     pub(crate) ayaka_download_tx: mpsc::UnboundedSender<InterceptedDownload>,
     pending_ayaka_downloads: VecDeque<InterceptedDownload>,
     pub download_tasks: Vec<CommunityDownloadTask>,
     drawer_presence: PresenceTransition<()>,
-    detail_presence: PresenceTransition<GameBananaMod>,
-    cached_desc_key: Option<(u64, bool, usize)>,
-    cached_desc_blocks: Vec<RichBlock>,
+    pub detail_dialog_presence: PresenceTransition<GameBananaMod>,
+    pub lightbox_presence: PresenceTransition<usize>,
+    pub lightbox_original_size: bool,
 }
 
 impl CommunityState {
@@ -108,21 +131,19 @@ impl CommunityState {
             loaded_once: false,
             loading_list: false,
             list_error: None,
-            selected_detail: None,
-            loading_detail: false,
-            detail_error: None,
-            detail_tab: GameBananaDetailTab::Overview,
-            screenshot_idx: 0,
-            updates: Vec::new(),
-            comments: Vec::new(),
-            comments_next_page: None,
-            detail_generation: 0,
-            loading_updates: false,
-            loading_comments: None,
-            translated_html: None,
-            show_translated: false,
-            translating: false,
-            translate_error: None,
+            download_marks: load_download_marks(),
+            detail_initial: None,
+            detail_request_gen: 0,
+            detail_profile: DetailRequest::Loading,
+            detail_updates: DetailRequest::Loading,
+            detail_comments: Vec::new(),
+            detail_comments_next_page: None,
+            detail_comments_loading: false,
+            detail_comments_error: None,
+            detail_scroll: ScrollHandle::new(),
+            detail_collapsible_open: HashMap::new(),
+            detail_collapsible_anim: HashMap::new(),
+            detail_translations: HashMap::new(),
             revealed_spoilers: HashSet::new(),
             images: HashMap::new(),
             loading_images: HashSet::new(),
@@ -135,14 +156,19 @@ impl CommunityState {
                 MOTION_DRAWER_OUT,
                 MotionCurve::DrawerOut,
             ),
-            detail_presence: PresenceTransition::new(
-                MOTION_SLOW,
+            detail_dialog_presence: PresenceTransition::new(
+                MOTION_DIALOG_IN,
                 MotionCurve::MotionOut,
                 MOTION_EXIT,
                 MotionCurve::EaseIn,
             ),
-            cached_desc_key: None,
-            cached_desc_blocks: Vec::new(),
+            lightbox_presence: PresenceTransition::new(
+                MOTION_DIALOG_IN,
+                MotionCurve::MotionOut,
+                MOTION_EXIT,
+                MotionCurve::EaseIn,
+            ),
+            lightbox_original_size: false,
         }
     }
 
@@ -170,10 +196,85 @@ impl CommunityState {
         }
     }
 
+    pub fn is_detail_open(&self) -> bool {
+        self.detail_dialog_presence.is_open()
+    }
+
+    pub fn is_detail_mounted(&self) -> bool {
+        self.detail_dialog_presence.is_mounted()
+    }
+
+    pub fn is_lightbox_open(&self) -> bool {
+        self.lightbox_presence.is_open()
+    }
+
+    pub fn is_collapsible_open(&self, key: &str, default_open: bool) -> bool {
+        self.detail_collapsible_open
+            .get(key)
+            .copied()
+            .unwrap_or(default_open)
+    }
+
+    pub fn collapsible_progress(
+        &self,
+        key: &str,
+        default_open: bool,
+        now: Instant,
+        reduced_motion: bool,
+    ) -> f32 {
+        if let Some(anim) = self.detail_collapsible_anim.get(key) {
+            anim.value(now, reduced_motion).clamp(0.0, 1.0)
+        } else if self.is_collapsible_open(key, default_open) {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    pub fn toggle_collapsible(
+        &mut self,
+        key: String,
+        default_open: bool,
+        now: Instant,
+        reduced_motion: bool,
+    ) {
+        let was_open = self.is_collapsible_open(&key, default_open);
+        let next_open = !was_open;
+        self.detail_collapsible_open.insert(key.clone(), next_open);
+        let anim = self
+            .detail_collapsible_anim
+            .entry(key)
+            .or_insert_with(|| ScalarTransition::new(if was_open { 1.0 } else { 0.0 }));
+        anim.set_target(
+            if next_open { 1.0 } else { 0.0 },
+            MOTION_NORMAL,
+            MotionCurve::MotionOut,
+            now,
+            reduced_motion,
+        );
+    }
+
     pub fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
-        let a = self.drawer_presence.advance(now, reduced_motion);
-        let b = self.detail_presence.advance(now, reduced_motion);
-        a || b
+        let mut active = false;
+        active |= self.drawer_presence.advance(now, reduced_motion);
+        active |= self.detail_dialog_presence.advance(now, reduced_motion);
+        active |= self.lightbox_presence.advance(now, reduced_motion);
+        for anim in self.detail_collapsible_anim.values_mut() {
+            active |= anim.advance(now, reduced_motion);
+        }
+        active
+    }
+
+    pub fn has_pending_motion(&self, now: Instant, reduced_motion: bool) -> bool {
+        self.drawer_presence.is_animating(now, reduced_motion)
+            || self
+                .detail_dialog_presence
+                .is_animating(now, reduced_motion)
+            || self.lightbox_presence.is_animating(now, reduced_motion)
+            || self
+                .detail_collapsible_anim
+                .values()
+                .any(|anim| anim.is_active(now, reduced_motion))
     }
 
     pub fn clear_image_cache(&mut self) {
@@ -181,32 +282,26 @@ impl CommunityState {
     }
 
     pub fn clear_translation_cache(&mut self) {
-        self.translated_html = None;
-        self.show_translated = false;
-        self.cached_desc_key = None;
+        for state in self.detail_translations.values_mut() {
+            state.translated_html = None;
+            state.show_translation = false;
+            state.error = None;
+            state.unchanged_source_hash = None;
+            state.cached_trans_key = None;
+            state.cached_trans_blocks.clear();
+        }
     }
 
-    fn description_blocks(&mut self, detail: &GameBananaMod) -> Vec<RichBlock> {
-        let html = if self.show_translated {
-            self.translated_html
-                .as_deref()
-                .unwrap_or(&detail.description)
-        } else {
-            &detail.description
-        };
-        let key = (detail.id, self.show_translated, html.len());
-        if self.cached_desc_key != Some(key) {
-            self.cached_desc_blocks = parse_safe_html(html);
-            self.cached_desc_key = Some(key);
-        }
-        self.cached_desc_blocks.clone()
+    pub fn clear_download_marks(&mut self) {
+        self.download_marks.clear();
     }
-    /// 按 URL 从内存缓存读取已解码图片；未命中时触发后台磁盘缓存与解码，就绪后自动重绘。
-    pub fn request_image(
+
+    /// 按 URL 从内存缓存读取已解码图片与原始尺寸；未命中时触发后台磁盘缓存与解码，就绪后自动重绘。
+    pub fn request_image_info(
         &mut self,
         url: &str,
         cx: &mut Context<ModStudioApp>,
-    ) -> Option<Arc<RenderImage>> {
+    ) -> Option<CachedCommunityImage> {
         if let Some(cached) = self.images.get(url) {
             return cached.clone();
         }
@@ -243,9 +338,18 @@ impl CommunityState {
         .detach();
         None
     }
+
+    /// 按 URL 读取已解码的 `RenderImage`（未命中时异步缓存与解码）。
+    pub fn request_image(
+        &mut self,
+        url: &str,
+        cx: &mut Context<ModStudioApp>,
+    ) -> Option<Arc<RenderImage>> {
+        self.request_image_info(url, cx).map(|info| info.image)
+    }
 }
 
-fn decode_render_image(path: &Path) -> Option<Arc<RenderImage>> {
+fn decode_render_image(path: &Path) -> Option<CachedCommunityImage> {
     let decoded = image::open(path).ok()?.to_rgba8();
     let (w, h) = (decoded.width(), decoded.height());
     let mut bgra = decoded.into_raw();
@@ -253,7 +357,11 @@ fn decode_render_image(path: &Path) -> Option<Arc<RenderImage>> {
         pixel.swap(0, 2);
     }
     let buf = RgbaImage::from_raw(w, h, bgra)?;
-    Some(Arc::new(RenderImage::new(smallvec![Frame::new(buf)])))
+    Some(CachedCommunityImage {
+        image: Arc::new(RenderImage::new(smallvec![Frame::new(buf)])),
+        width: w,
+        height: h,
+    })
 }
 
 impl ModStudioApp {
@@ -296,53 +404,77 @@ impl ModStudioApp {
         .detach();
     }
 
-    /// 打开单个 GameBanana 模组详情页（并发拉取 ProfilePage）。
-    pub(crate) fn open_gamebanana_detail(&mut self, mod_id: u64, cx: &mut Context<Self>) {
-        self.community.detail_generation = self.community.detail_generation.wrapping_add(1);
-        let generation = self.community.detail_generation;
-        self.community.selected_detail = None;
-        self.community.loading_updates = false;
-        self.community.loading_comments = None;
-        self.community.translating = false;
-        self.community.loading_detail = true;
-        self.community.detail_error = None;
-        self.community.detail_tab = GameBananaDetailTab::Overview;
-        self.community.screenshot_idx = 0;
-        self.community.updates.clear();
-        self.community.comments.clear();
-        self.community.comments_next_page = None;
-        self.community.translated_html = None;
-        self.community.show_translated = false;
-        self.community.translate_error = None;
+    /// 打开单个 GameBanana 模组详情居中模态弹窗（立刻展示初始标题，同时并发拉取资料、更新日志与第 1 页评论）。
+    pub(crate) fn open_gamebanana_detail(
+        &mut self,
+        initial: GameBananaMod,
+        cx: &mut Context<Self>,
+    ) {
+        let mod_id = initial.id;
+        let now = Instant::now();
+        self.community.detail_request_gen = self.community.detail_request_gen.wrapping_add(1);
+        let request_gen = self.community.detail_request_gen;
+
+        self.community.detail_initial = Some(initial.clone());
+        self.community.detail_profile = DetailRequest::Loading;
+        self.community.detail_updates = DetailRequest::Loading;
+        self.community.detail_comments.clear();
+        self.community.detail_comments_next_page = Some(1);
+        self.community.detail_comments_loading = false;
+        self.community.detail_comments_error = None;
+        self.community
+            .detail_scroll
+            .set_offset(point(px(0.0), px(0.0)));
+        self.community.detail_collapsible_open.clear();
+        self.community.detail_collapsible_anim.clear();
+        self.community.detail_translations.clear();
         self.community.revealed_spoilers.clear();
+        self.community.lightbox_original_size = false;
+        self.community.lightbox_presence.close(now, true);
+        self.community
+            .detail_dialog_presence
+            .reopen(initial, now, self.reduced_motion);
         cx.notify();
 
+        self.spawn_gamebanana_profile(mod_id, request_gen, cx);
+        self.spawn_gamebanana_updates(mod_id, request_gen, cx);
+        self.load_next_gamebanana_comments(cx);
+    }
+
+    /// 关闭 GameBanana 模组详情弹窗（若灯箱打开也会同步关闭）。
+    pub(crate) fn close_gamebanana_detail(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        self.community.detail_initial = None;
+        self.community.lightbox_original_size = false;
+        self.community
+            .lightbox_presence
+            .close(now, self.reduced_motion);
+        self.community
+            .detail_dialog_presence
+            .close(now, self.reduced_motion);
+        cx.notify();
+    }
+
+    fn spawn_gamebanana_profile(&mut self, mod_id: u64, request_gen: u64, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let result = runtime.spawn(async move { get_mod(mod_id).await }).await;
             let _ = this.update(cx, |view, cx| {
-                if view.community.detail_generation != generation {
+                if view.community.detail_request_gen != request_gen {
                     return;
                 }
-                view.community.loading_detail = false;
                 match result {
                     Ok(Ok(detail)) => {
-                        view.community.detail_presence.reopen(
-                            detail.clone(),
-                            Instant::now(),
-                            view.reduced_motion,
-                        );
-                        view.community.selected_detail = Some(detail);
-                        view.community.cached_desc_key = None;
-                        view.community.detail_error = None;
+                        view.community.detail_profile = DetailRequest::Ready(detail);
                     }
                     Ok(Err(error)) => {
                         let msg = format!("{error:#}");
                         AppLogger::global().warning(format!("加载模组详情失败：{msg}"));
-                        view.community.detail_error = Some(msg);
+                        view.community.detail_profile = DetailRequest::Error(msg);
                     }
                     Err(error) => {
-                        view.community.detail_error = Some(format!("详情任务异常：{error}"));
+                        view.community.detail_profile =
+                            DetailRequest::Error(format!("详情任务异常：{error}"));
                     }
                 }
                 cx.notify();
@@ -351,29 +483,39 @@ impl ModStudioApp {
         .detach();
     }
 
-    /// 按需拉取当前模组的更新日志。
-    pub(crate) fn load_gamebanana_updates(&mut self, mod_id: u64, cx: &mut Context<Self>) {
-        let generation = self.community.detail_generation;
-        if self.community.loading_updates {
+    pub(crate) fn retry_gamebanana_profile(&mut self, cx: &mut Context<Self>) {
+        let Some(mod_id) = self.community.detail_initial.as_ref().map(|m| m.id) else {
             return;
-        }
-        self.community.loading_updates = true;
+        };
+        let request_gen = self.community.detail_request_gen;
+        self.community.detail_profile = DetailRequest::Loading;
         cx.notify();
+        self.spawn_gamebanana_profile(mod_id, request_gen, cx);
+    }
 
+    fn spawn_gamebanana_updates(&mut self, mod_id: u64, request_gen: u64, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let result = runtime
                 .spawn(async move { get_mod_updates(mod_id).await })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if view.community.detail_generation != generation
-                    || view.community.selected_detail.as_ref().map(|d| d.id) != Some(mod_id)
-                {
+                if view.community.detail_request_gen != request_gen {
                     return;
                 }
-                view.community.loading_updates = false;
-                if let Ok(Ok(updates)) = result {
-                    view.community.updates = updates;
+                match result {
+                    Ok(Ok(updates)) => {
+                        view.community.detail_updates = DetailRequest::Ready(updates);
+                    }
+                    Ok(Err(error)) => {
+                        let msg = format!("{error:#}");
+                        AppLogger::global().warning(format!("加载模组更新信息失败：{msg}"));
+                        view.community.detail_updates = DetailRequest::Error(msg);
+                    }
+                    Err(error) => {
+                        view.community.detail_updates =
+                            DetailRequest::Error(format!("更新信息任务异常：{error}"));
+                    }
                 }
                 cx.notify();
             });
@@ -381,41 +523,67 @@ impl ModStudioApp {
         .detach();
     }
 
-    /// 按页拉取当前模组评论区。
-    pub(crate) fn load_gamebanana_comments(
-        &mut self,
-        mod_id: u64,
-        page: u32,
-        append: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let generation = self.community.detail_generation;
-        if self.community.loading_comments.is_some() {
+    pub(crate) fn retry_gamebanana_updates(&mut self, cx: &mut Context<Self>) {
+        let Some(mod_id) = self.community.detail_initial.as_ref().map(|m| m.id) else {
+            return;
+        };
+        let request_gen = self.community.detail_request_gen;
+        self.community.detail_updates = DetailRequest::Loading;
+        cx.notify();
+        self.spawn_gamebanana_updates(mod_id, request_gen, cx);
+    }
+
+    /// 加载下一页模组评论（按 ID 去重合并，防止重复追加）。
+    pub(crate) fn load_next_gamebanana_comments(&mut self, cx: &mut Context<Self>) {
+        if self.community.detail_comments_loading {
             return;
         }
-        self.community.loading_comments = Some(page);
+        let Some(next_page) = self.community.detail_comments_next_page else {
+            return;
+        };
+        let Some(mod_id) = self.community.detail_initial.as_ref().map(|m| m.id) else {
+            return;
+        };
+        let request_gen = self.community.detail_request_gen;
+        self.community.detail_comments_loading = true;
+        self.community.detail_comments_error = None;
         cx.notify();
 
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let result = runtime
-                .spawn(async move { get_mod_comments(mod_id, page).await })
+                .spawn(async move { get_mod_comments(mod_id, next_page).await })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if view.community.detail_generation != generation
-                    || view.community.loading_comments != Some(page)
-                    || view.community.selected_detail.as_ref().map(|d| d.id) != Some(mod_id)
-                {
+                if view.community.detail_request_gen != request_gen {
                     return;
                 }
-                view.community.loading_comments = None;
-                if let Ok(Ok(page_res)) = result {
-                    if append {
-                        view.community.comments.extend(page_res.comments);
-                    } else {
-                        view.community.comments = page_res.comments;
+                view.community.detail_comments_loading = false;
+                match result {
+                    Ok(Ok(page_res)) => {
+                        let existing_ids: HashSet<String> = view
+                            .community
+                            .detail_comments
+                            .iter()
+                            .map(|c| c.id.clone())
+                            .collect();
+                        for comment in page_res.comments {
+                            if !existing_ids.contains(&comment.id) {
+                                view.community.detail_comments.push(comment);
+                            }
+                        }
+                        view.community.detail_comments_next_page = page_res.next_page;
+                        view.community.detail_comments_error = None;
                     }
-                    view.community.comments_next_page = page_res.next_page;
+                    Ok(Err(error)) => {
+                        let msg = format!("{error:#}");
+                        AppLogger::global().warning(format!("加载模组评论失败：{msg}"));
+                        view.community.detail_comments_error = Some(msg);
+                    }
+                    Err(error) => {
+                        view.community.detail_comments_error =
+                            Some(format!("评论任务异常：{error}"));
+                    }
                 }
                 cx.notify();
             });
@@ -423,61 +591,147 @@ impl ModStudioApp {
         .detach();
     }
 
-    /// 调用有道大模型翻译当前模组简介（优先命中缓存，支持强制重译）。
-    pub(crate) fn translate_current_detail(&mut self, bypass_cache: bool, cx: &mut Context<Self>) {
-        if self.community.translating {
+    pub(crate) fn retry_gamebanana_comments(&mut self, cx: &mut Context<Self>) {
+        self.community.detail_comments_error = None;
+        self.load_next_gamebanana_comments(cx);
+    }
+
+    /// 滚动详情区接近底部（剩余不足 240px）时自动触发下一页评论加载。
+    pub(crate) fn maybe_load_next_gamebanana_comments(&mut self, cx: &mut Context<Self>) {
+        if self.community.detail_comments_loading
+            || self.community.detail_comments_error.is_some()
+            || self.community.detail_comments_next_page.is_none()
+        {
             return;
         }
-        let Some(detail) = &self.community.selected_detail else {
+        let max_y = f32::from(self.community.detail_scroll.max_offset().y);
+        let scrolled_y = -f32::from(self.community.detail_scroll.offset().y);
+        if max_y - scrolled_y <= 240.0 {
+            self.load_next_gamebanana_comments(cx);
+        }
+    }
+
+    /// 切换指定区块的译文／原文展示；若尚未翻译则异步请求有道大模型翻译（与原版 `GameBananaTranslation` 1:1 一致）。
+    pub(crate) fn toggle_or_translate_section(
+        &mut self,
+        mod_id: u64,
+        section_key: String,
+        updated_at: u64,
+        source_html: String,
+        cx: &mut Context<Self>,
+    ) {
+        let source_hash = hash_html(&source_html);
+        let entry = self
+            .community
+            .detail_translations
+            .entry(section_key.clone())
+            .or_default();
+        if entry.loading {
             return;
-        };
-        let mod_id = detail.id;
-        let html = detail.description.clone();
-        let updated_at = detail.updated_at.max(detail.modified_at);
-        if html.trim().is_empty() {
-            self.community.translate_error = Some("当前模组没有可翻译的简介正文。".to_string());
+        }
+        if entry.translated_html.is_some() {
+            entry.show_translation = !entry.show_translation;
             cx.notify();
             return;
         }
 
-        let generation = self.community.detail_generation;
-        self.community.translating = true;
-        self.community.translate_error = None;
+        let bypass_cache = entry.unchanged_source_hash == Some(source_hash);
+        entry.loading = true;
+        entry.error = None;
         cx.notify();
 
+        let request_gen = self.community.detail_request_gen;
+        let source_norm = extract_translatable_text(&source_html);
         let runtime = self.runtime.clone();
+        let section_for_req = section_key.clone();
         cx.spawn(async move |this, cx| {
             let res = runtime
                 .spawn(async move {
-                    translate_section(mod_id, "description", &html, updated_at, bypass_cache).await
+                    translate_section(
+                        mod_id,
+                        &section_for_req,
+                        &source_html,
+                        updated_at,
+                        bypass_cache,
+                    )
+                    .await
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if view.community.detail_generation != generation
-                    || view.community.selected_detail.as_ref().map(|d| d.id) != Some(mod_id)
-                {
+                if view.community.detail_request_gen != request_gen {
                     return;
                 }
-                view.community.translating = false;
+                let entry = view
+                    .community
+                    .detail_translations
+                    .entry(section_key)
+                    .or_default();
+                entry.loading = false;
                 match res {
                     Ok(Ok(translated)) => {
-                        view.community.translated_html = Some(translated);
-                        view.community.show_translated = true;
-                        view.community.translate_error = None;
+                        let translated_norm = extract_translatable_text(&translated);
+                        if translated_norm.is_empty() || translated_norm == source_norm {
+                            entry.unchanged_source_hash = Some(source_hash);
+                            entry.error = Some("译文没有改变正文，请重试翻译。".to_string());
+                        } else {
+                            entry.unchanged_source_hash = None;
+                            entry.translated_html = Some(translated);
+                            entry.show_translation = true;
+                            entry.error = None;
+                            entry.cached_trans_key = None;
+                        }
                     }
                     Ok(Err(error)) => {
                         let msg = format!("{error:#}");
-                        AppLogger::global().warning(format!("翻译模组简介失败：{msg}"));
-                        view.community.translate_error = Some(msg);
+                        AppLogger::global().warning(format!("翻译模组内容失败：{msg}"));
+                        entry.error = Some(msg);
                     }
                     Err(error) => {
-                        view.community.translate_error = Some(format!("翻译任务异常：{error}"));
+                        entry.error = Some(format!("翻译任务异常：{error}"));
                     }
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// 打开截图预览灯箱（默认“适应窗口”模式）。
+    pub(crate) fn open_gamebanana_lightbox(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.community.lightbox_original_size = false;
+        self.community
+            .lightbox_presence
+            .reopen(index, Instant::now(), self.reduced_motion);
+        cx.notify();
+    }
+
+    /// 关闭截图预览灯箱（不关闭底层的模组详情弹窗）。
+    pub(crate) fn close_gamebanana_lightbox(&mut self, cx: &mut Context<Self>) {
+        self.community.lightbox_original_size = false;
+        self.community
+            .lightbox_presence
+            .close(Instant::now(), self.reduced_motion);
+        cx.notify();
+    }
+
+    /// 在截图灯箱中向前或向后翻页并重置为“适应窗口”模式。
+    pub(crate) fn step_gamebanana_lightbox(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let DetailRequest::Ready(detail) = &self.community.detail_profile else {
+            return;
+        };
+        let total = detail.screenshots.len();
+        if total < 2 {
+            return;
+        }
+        let Some(&current) = self.community.lightbox_presence.value() else {
+            return;
+        };
+        let next = ((current as isize + delta).rem_euclid(total as isize)) as usize;
+        self.community.lightbox_original_size = false;
+        if let Some(slot) = self.community.lightbox_presence.active_mut() {
+            *slot = next;
+        }
+        cx.notify();
     }
 
     pub(crate) fn prompt_next_download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -494,6 +748,8 @@ impl ModStudioApp {
             self.open_modal_with_text(
                 ActiveModal::CommunityDownload {
                     source: DownloadSource::AyakaMods,
+                    mod_id: None,
+                    file_id: None,
                     file_name: dl.suggested_file_name,
                     download_url: dl.url,
                     size_bytes: None,
@@ -511,6 +767,8 @@ impl ModStudioApp {
     pub(crate) fn start_community_download(
         &mut self,
         source: DownloadSource,
+        mod_id: Option<u64>,
+        file_id: Option<String>,
         mod_name: String,
         file_name: String,
         download_url: String,
@@ -556,16 +814,24 @@ impl ModStudioApp {
 
         let runtime = self.runtime.clone();
         let (tx, mut rx) =
-            mpsc::unbounded_channel::<(DownloadTaskStatus, u64, Option<u64>, String)>();
+            mpsc::unbounded_channel::<(DownloadTaskStatus, u64, Option<u64>, String, bool)>();
 
         let id_for_ui = task_id.clone();
         let name_for_log = clean_name.clone();
+        let mark_info = if source == DownloadSource::GameBanana {
+            mod_id.zip(file_id)
+        } else {
+            None
+        };
+        let mark_info_for_ui = mark_info.clone();
+
         runtime.spawn(async move {
             let _ = tx.send((
                 DownloadTaskStatus::Downloading,
                 0,
                 size_bytes,
                 "正在下载压缩包……".to_string(),
+                false,
             ));
 
             let dl_res = download_file_streaming(&download_url, &download_path, |got, total| {
@@ -574,6 +840,7 @@ impl ModStudioApp {
                     got,
                     total.or(size_bytes),
                     "正在下载压缩包……".to_string(),
+                    false,
                 ));
             })
             .await;
@@ -581,7 +848,7 @@ impl ModStudioApp {
             if let Err(error) = dl_res {
                 let msg = format!("下载失败：{error:#}");
                 AppLogger::global().error(format!("[{}] {name_for_log} {msg}", source.label()));
-                let _ = tx.send((DownloadTaskStatus::Failed, 0, size_bytes, msg));
+                let _ = tx.send((DownloadTaskStatus::Failed, 0, size_bytes, msg, false));
                 return;
             }
 
@@ -590,6 +857,7 @@ impl ModStudioApp {
                 size_bytes.unwrap_or(0),
                 size_bytes,
                 "下载完成，正在解压并导入模组库……".to_string(),
+                false,
             ));
 
             let path = download_path.clone();
@@ -601,6 +869,7 @@ impl ModStudioApp {
                         size_bytes.unwrap_or(0),
                         size_bytes,
                         "正在自动安装……".into(),
+                        false,
                     ));
                 })
             })
@@ -620,6 +889,7 @@ impl ModStudioApp {
                         size_bytes.unwrap_or(0),
                         size_bytes,
                         msg,
+                        false,
                     ));
                     return;
                 }
@@ -641,16 +911,33 @@ impl ModStudioApp {
                     ));
                 }
             }
+            let mark_recorded = if matches!(status, DownloadTaskStatus::Completed)
+                && let Some((mid, fid)) = mark_info
+            {
+                tokio::task::spawn_blocking(move || record_download_mark(mid, &fid))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .is_some()
+            } else {
+                false
+            };
             if matches!(status, DownloadTaskStatus::Partial) {
                 AppLogger::global().warning(&message);
             } else {
                 AppLogger::global().info(&message);
             }
-            let _ = tx.send((status, size_bytes.unwrap_or(0), size_bytes, message));
+            let _ = tx.send((
+                status,
+                size_bytes.unwrap_or(0),
+                size_bytes,
+                message,
+                mark_recorded,
+            ));
         });
 
         cx.spawn(async move |this, cx| {
-            while let Some((status, downloaded, total, message)) = rx.recv().await {
+            while let Some((status, downloaded, total, message, mark_recorded)) = rx.recv().await {
                 let finished = matches!(
                     status,
                     DownloadTaskStatus::Completed
@@ -671,6 +958,9 @@ impl ModStudioApp {
                         }
                         item.message = message;
                     }
+                    if mark_recorded && let Some((mid, fid)) = &mark_info_for_ui {
+                        view.community.download_marks.insert(*mid, fid.clone());
+                    }
                     if finished {
                         view.refresh_mod_library(None, cx);
                     }
@@ -685,7 +975,7 @@ impl ModStudioApp {
     }
 }
 
-/// 渲染独立 GameBanana 社区页（严格对齐原版 `step_23_shot_1.png`：像素字标 ＋ 4 列纵卡网格 ＋ 暗墨抽屉）。
+/// 渲染独立 GameBanana 社区页（严格对齐原版：像素字标 ＋ 始终 4 列纵卡网格，详情弹窗与下载抽屉由统一浮层栈挂载）。
 pub fn render_gamebanana_page(
     app: &mut ModStudioApp,
     cx: &mut Context<ModStudioApp>,
@@ -751,7 +1041,7 @@ pub fn render_gamebanana_page(
                 .child("浏览 Neverness To Everness 社区模组。"),
         );
 
-    let workspace = render_gamebanana_workspace(app, cx);
+    let list_view = render_gamebanana_list(app, cx);
     let page_p = app.page_enter_progress();
     let page_alpha = clamp_opacity(page_p);
     let page_offset_y = if app.reduced_motion {
@@ -802,7 +1092,7 @@ pub fn render_gamebanana_page(
                 .flex_1()
                 .min_h_0()
                 .pt(px(14.0))
-                .child(workspace),
+                .child(list_view),
         )
 }
 
@@ -1006,25 +1296,6 @@ where
         .child(svg_icon(icon_path, 16.0, theme::ink()))
 }
 
-fn render_gamebanana_workspace(
-    app: &mut ModStudioApp,
-    cx: &mut Context<ModStudioApp>,
-) -> impl IntoElement + use<> {
-    let list_col = render_gamebanana_list(app, cx);
-    let detail_col = render_gamebanana_detail(app, cx);
-
-    let mut split = div()
-        .flex()
-        .size_full()
-        .min_h_0()
-        .gap(px(14.0))
-        .child(list_col);
-    if let Some(detail) = detail_col {
-        split = split.child(detail);
-    }
-    split
-}
-
 fn render_gamebanana_list(
     app: &mut ModStudioApp,
     cx: &mut Context<ModStudioApp>,
@@ -1032,7 +1303,7 @@ fn render_gamebanana_list(
     let page = app.community.page;
     let loading = app.community.loading_list;
     let error = app.community.list_error.clone();
-    let selected_id = app.community.selected_detail.as_ref().map(|m| m.id);
+    let selected_id = app.community.detail_initial.as_ref().map(|m| m.id);
     let query = app
         .community
         .search_input
@@ -1140,15 +1411,8 @@ fn render_gamebanana_list(
                 .child("换一个关键词试试。"),
         );
     } else {
-        // 原版 4 列纵卡网格（有详情打开或退场期间保持 2 列，避免列数突变抖动）
-        let cols = if selected_id.is_some()
-            || app.community.loading_detail
-            || app.community.detail_presence.is_mounted()
-        {
-            2
-        } else {
-            4
-        };
+        // 原版固定 4 列纵卡网格（详情改为全窗口居中模态弹窗，不再挤压列表列数）。
+        let cols = 4;
         for (row_idx, chunk) in mods.chunks(cols).enumerate() {
             let mut row_el = div().w_full().flex().gap(px(14.0));
             for (col_idx, item) in chunk.iter().enumerate() {
@@ -1158,7 +1422,7 @@ fn render_gamebanana_list(
                     .preview_url
                     .as_deref()
                     .and_then(|u| app.community.request_image(u, cx));
-                let mod_id = item.id;
+                let item_for_open = item.clone();
 
                 let cover = match thumb {
                     Some(image) => div()
@@ -1167,7 +1431,7 @@ fn render_gamebanana_list(
                         .flex_shrink_0()
                         .bg(rgb(0x2f2e2a))
                         .overflow_hidden()
-                        .child(img(image).size_full()),
+                        .child(img(image).size_full().object_fit(ObjectFit::Cover)),
                     None => div()
                         .w_full()
                         .h(px(154.0))
@@ -1206,7 +1470,7 @@ fn render_gamebanana_list(
                         .flex()
                         .flex_col()
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_gamebanana_detail(mod_id, cx);
+                            this.open_gamebanana_detail(item_for_open.clone(), cx);
                         }))
                         .child(cover)
                         .child(
@@ -1276,552 +1540,6 @@ fn render_gamebanana_list(
         .flex()
         .flex_col()
         .child(scroll)
-}
-
-fn render_gamebanana_detail(
-    app: &mut ModStudioApp,
-    cx: &mut Context<ModStudioApp>,
-) -> Option<impl IntoElement + use<>> {
-    if app.community.loading_detail {
-        return Some(
-            div()
-                .w(px(520.0))
-                .h_full()
-                .flex_shrink_0()
-                .bg(theme::surface_panel())
-                .border_l_1()
-                .border_color(theme::rule())
-                .p_5()
-                .text_xs()
-                .text_color(theme::muted_ink())
-                .child("正在加载模组详情……"),
-        );
-    }
-
-    let detail_frame = app
-        .community
-        .detail_presence
-        .sample(app.frame_now, app.reduced_motion);
-    let (detail, detail_alpha, detail_offset_y) = match detail_frame {
-        Some(frame) => {
-            let alpha = clamp_opacity(frame.progress);
-            let dy = if app.reduced_motion || frame.exiting {
-                0.0
-            } else {
-                content_in_offset_y(frame.progress)
-            };
-            (frame.value.clone(), alpha, dy)
-        }
-        None => (app.community.selected_detail.clone()?, 1.0, 0.0),
-    };
-    let mod_id = detail.id;
-    let detail_tab = app.community.detail_tab;
-    let screenshot_idx = app
-        .community
-        .screenshot_idx
-        .min(detail.screenshots.len().saturating_sub(1));
-    let active_shot = detail
-        .screenshots
-        .get(screenshot_idx)
-        .and_then(|s| app.community.request_image(&s.url, cx));
-
-    let open_page_url = detail.profile_url.clone();
-    let open_web_btn = Button::new("gb-open-web")
-        .secondary()
-        .xsmall()
-        .label("浏览器打开")
-        .on_click(move |_, _, _| {
-            open_external_url(&open_page_url);
-        });
-    let close_detail = Button::new("gb-close-detail")
-        .secondary()
-        .xsmall()
-        .label("关闭")
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.community.detail_generation = this.community.detail_generation.wrapping_add(1);
-            this.community.selected_detail = None;
-            this.community
-                .detail_presence
-                .close(Instant::now(), this.reduced_motion);
-            cx.notify();
-        }));
-
-    let tab_btn = |id: &'static str,
-                   label: &'static str,
-                   target: GameBananaDetailTab,
-                   cx: &mut Context<ModStudioApp>| {
-        let b = Button::new(id).xsmall().label(label);
-        let b = if detail_tab == target {
-            b.primary()
-        } else {
-            b.secondary()
-        };
-        b.on_click(cx.listener(move |this, _, _, cx| {
-            this.community.detail_tab = target;
-            if target == GameBananaDetailTab::Updates && this.community.updates.is_empty() {
-                this.load_gamebanana_updates(mod_id, cx);
-            } else if target == GameBananaDetailTab::Comments && this.community.comments.is_empty()
-            {
-                this.load_gamebanana_comments(mod_id, 1, false, cx);
-            }
-            cx.notify();
-        }))
-    };
-
-    let t_over = tab_btn(
-        "gb-dtab-overview",
-        "简介与文件",
-        GameBananaDetailTab::Overview,
-        cx,
-    );
-    let t_upd = tab_btn(
-        "gb-dtab-updates",
-        "更新日志",
-        GameBananaDetailTab::Updates,
-        cx,
-    );
-    let t_cmt = tab_btn(
-        "gb-dtab-comments",
-        "评论区",
-        GameBananaDetailTab::Comments,
-        cx,
-    );
-
-    let mut body = div()
-        .id("gb-detail-scroll")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p_4()
-        .flex()
-        .flex_col()
-        .gap_3();
-
-    // 截图画廊
-    if !detail.screenshots.is_empty() {
-        let mut shot_box = div()
-            .p_2()
-            .rounded(px(8.0))
-            .bg(theme::surface_ink())
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .h(px(220.0))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .overflow_hidden()
-                    .child(match active_shot {
-                        Some(image) => img(image)
-                            .max_w(px(480.0))
-                            .max_h(px(220.0))
-                            .into_any_element(),
-                        None => div()
-                            .text_xs()
-                            .text_color(theme::ink_muted())
-                            .child("正在加载高清截图……")
-                            .into_any_element(),
-                    }),
-            );
-        if detail.screenshots.len() > 1 {
-            let shot_count = detail.screenshots.len();
-            let prev_shot = Button::new("gb-shot-prev")
-                .secondary()
-                .xsmall()
-                .label("上一张")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.community.screenshot_idx = if this.community.screenshot_idx == 0 {
-                        shot_count - 1
-                    } else {
-                        this.community.screenshot_idx - 1
-                    };
-                    cx.notify();
-                }));
-            let next_shot = Button::new("gb-shot-next")
-                .secondary()
-                .xsmall()
-                .label("下一张")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.community.screenshot_idx =
-                        (this.community.screenshot_idx + 1) % shot_count;
-                    cx.notify();
-                }));
-            shot_box = shot_box.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(prev_shot)
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme::ink_muted())
-                            .child(format!("{} ／ {shot_count}", screenshot_idx + 1)),
-                    )
-                    .child(next_shot),
-            );
-        }
-        body = body.child(shot_box);
-    }
-
-    match detail_tab {
-        GameBananaDetailTab::Overview => {
-            // 翻译工具条
-            let translating = app.community.translating;
-            let show_trans = app.community.show_translated;
-            let has_trans = app.community.translated_html.is_some();
-
-            let trans_btn = Button::new("gb-translate-btn")
-                .primary()
-                .xsmall()
-                .label(if translating {
-                    "正在翻译……"
-                } else if has_trans && show_trans {
-                    "查看原文"
-                } else if has_trans {
-                    "查看译文"
-                } else {
-                    "翻译为简体中文"
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.community.translating {
-                        return;
-                    }
-                    if this.community.translated_html.is_some() {
-                        this.community.show_translated = !this.community.show_translated;
-                        cx.notify();
-                    } else {
-                        this.translate_current_detail(false, cx);
-                    }
-                }));
-
-            let mut trans_bar = div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(div().text_xs().font_semibold().child("模组简介"))
-                .child(
-                    div().flex().items_center().gap_1().child(trans_btn).child(
-                        Button::new("gb-retranslate-btn")
-                            .secondary()
-                            .xsmall()
-                            .label("重译")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.translate_current_detail(true, cx);
-                            })),
-                    ),
-                );
-            if let Some(err) = app.community.translate_error.clone() {
-                trans_bar = div().flex().flex_col().gap_1().child(trans_bar).child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::vermilion())
-                        .child(format!("翻译提示：{err}")),
-                );
-            }
-
-            let blocks = app.community.description_blocks(&detail);
-
-            let desc_box = div()
-                .p_3()
-                .rounded(px(6.0))
-                .bg(theme::paper())
-                .border_1()
-                .border_color(theme::rule())
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(trans_bar)
-                .child(if blocks.is_empty() {
-                    div()
-                        .text_xs()
-                        .text_color(theme::muted_ink())
-                        .child("该模组未填写文字简介。")
-                        .into_any_element()
-                } else {
-                    render_rich_blocks(app, &blocks, "gb-desc", cx).into_any_element()
-                });
-            body = body.child(desc_box);
-
-            // 可下载文件列表
-            let mut files_box = div()
-                .p_3()
-                .rounded(px(6.0))
-                .bg(theme::paper())
-                .border_1()
-                .border_color(theme::rule())
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_semibold()
-                        .child(format!("可下载文件（{} 个）", detail.files.len())),
-                );
-
-            for (f_idx, file) in detail.files.iter().enumerate() {
-                let default_mod_name = sanitize_directory_name(&detail.name);
-                let f_name = file.name.clone();
-                let f_url = file.download_url.clone();
-                let f_size = file.size_bytes;
-                let dl_btn = Button::new(("gb-dl-file", f_idx))
-                    .primary()
-                    .xsmall()
-                    .label("下载并导入")
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let auto_install = this.config.gamebanana_install_after_download;
-                        this.open_modal_with_text(
-                            ActiveModal::CommunityDownload {
-                                source: DownloadSource::GameBanana,
-                                file_name: f_name.clone(),
-                                download_url: f_url.clone(),
-                                size_bytes: Some(f_size),
-                                auto_install,
-                            },
-                            default_mod_name.clone(),
-                            window,
-                            cx,
-                        );
-                    }));
-
-                files_box = files_box.child(
-                    div()
-                        .p_2()
-                        .rounded(px(5.0))
-                        .bg(theme::surface_cream())
-                        .border_1()
-                        .border_color(theme::rule())
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .min_w_0()
-                                .flex_1()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_semibold()
-                                        .truncate()
-                                        .child(file.name.clone()),
-                                )
-                                .child(div().text_xs().text_color(theme::muted_ink()).child(
-                                    format!(
-                                        "{} ｜ 下载 {} 次{}",
-                                        format_bytes(file.size_bytes),
-                                        file.download_count,
-                                        if file.version.is_empty() {
-                                            String::new()
-                                        } else {
-                                            format!(" ｜ v{}", file.version)
-                                        }
-                                    ),
-                                )),
-                        )
-                        .child(dl_btn),
-                );
-            }
-            body = body.child(files_box);
-        }
-        GameBananaDetailTab::Updates => {
-            if app.community.loading_updates {
-                body = body.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::muted_ink())
-                        .child("正在加载更新日志……"),
-                );
-            } else if app.community.updates.is_empty() {
-                body = body.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::muted_ink())
-                        .child("该模组暂无更新日志。"),
-                );
-            } else {
-                let updates = app.community.updates.clone();
-                for (u_idx, upd) in updates.into_iter().enumerate() {
-                    let blocks = parse_safe_html(&upd.description);
-                    let mut card = div()
-                        .p_3()
-                        .rounded(px(6.0))
-                        .bg(theme::paper())
-                        .border_1()
-                        .border_color(theme::rule())
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(div().text_xs().font_semibold().child(format!(
-                            "{}{}",
-                            upd.name,
-                            if upd.version.is_empty() {
-                                String::new()
-                            } else {
-                                format!("（{}）", upd.version)
-                            }
-                        )));
-                    for change in upd.changes {
-                        card = card.child(
-                            div()
-                                .text_xs()
-                                .text_color(theme::muted_ink())
-                                .child(format!("• [{}] {}", change.category, change.text)),
-                        );
-                    }
-                    if !blocks.is_empty() {
-                        card = card.child(render_rich_blocks(
-                            app,
-                            &blocks,
-                            &format!("gb-upd-{u_idx}"),
-                            cx,
-                        ));
-                    }
-                    body = body.child(card);
-                }
-            }
-        }
-        GameBananaDetailTab::Comments => {
-            if app.community.loading_comments.is_some() && app.community.comments.is_empty() {
-                body = body.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::muted_ink())
-                        .child("正在加载评论……"),
-                );
-            } else if app.community.comments.is_empty() {
-                body = body.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::muted_ink())
-                        .child("暂无评论。"),
-                );
-            } else {
-                let comments = app.community.comments.clone();
-                for (c_idx, cmt) in comments.into_iter().enumerate() {
-                    body = body.child(render_comment_card(
-                        app,
-                        &cmt,
-                        &format!("gb-c-{c_idx}"),
-                        0,
-                        cx,
-                    ));
-                }
-                if let Some(next_p) = app.community.comments_next_page {
-                    body = body.child(
-                        Button::new("gb-more-comments")
-                            .secondary()
-                            .xsmall()
-                            .label("加载更多评论")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.load_gamebanana_comments(mod_id, next_p, true, cx);
-                            })),
-                    );
-                }
-            }
-        }
-    }
-
-    Some(
-        div()
-            .relative()
-            .top(px(detail_offset_y))
-            .opacity(detail_alpha)
-            .w(px(520.0))
-            .h_full()
-            .flex_shrink_0()
-            .bg(theme::surface_panel())
-            .border_l_1()
-            .border_color(theme::rule())
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .px_4()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(theme::rule())
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_semibold()
-                                    .truncate()
-                                    .flex_1()
-                                    .child(detail.name),
-                            )
-                            .child(div().flex().gap_1().child(open_web_btn).child(close_detail)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme::muted_ink())
-                                    .child(format!("作者：{}", detail.authors)),
-                            )
-                            .child(div().flex().gap_1().child(t_over).child(t_upd).child(t_cmt)),
-                    ),
-            )
-            .child(body),
-    )
-}
-
-fn render_comment_card(
-    app: &mut ModStudioApp,
-    comment: &GameBananaComment,
-    prefix: &str,
-    depth: usize,
-    cx: &mut Context<ModStudioApp>,
-) -> impl IntoElement + use<> {
-    let blocks = parse_safe_html(&comment.content);
-    let mut card = div()
-        .ml(px((depth.min(3) * 14) as f32))
-        .p_2()
-        .rounded(px(6.0))
-        .bg(theme::paper())
-        .border_1()
-        .border_color(theme::rule())
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .text_xs()
-                .font_semibold()
-                .text_color(theme::ink())
-                .child(comment.author.name.clone()),
-        )
-        .child(render_rich_blocks(app, &blocks, prefix, cx));
-
-    for (r_idx, reply) in comment.replies.iter().enumerate() {
-        card = card.child(render_comment_card(
-            app,
-            reply,
-            &format!("{prefix}-r{r_idx}"),
-            depth + 1,
-            cx,
-        ));
-    }
-    card
 }
 
 pub fn render_download_drawer(

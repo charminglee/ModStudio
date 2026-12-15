@@ -1,4 +1,7 @@
 use crate::views::community::render_download_drawer;
+use crate::views::gamebanana_detail::{
+    render_gamebanana_detail_overlay, render_gamebanana_lightbox_overlay,
+};
 use crate::views::mod_library::{
     render_batch_menu_overlay, render_mod_context_menu_overlay, render_mod_detail_overlay,
     render_more_menu_overlay,
@@ -22,6 +25,8 @@ pub(super) enum Overlay {
     BatchMenu,
     ContextMenu,
     GroupPicker,
+    GameBananaDetail,
+    GameBananaLightbox,
     Downloads,
     Drag,
     Modal,
@@ -67,6 +72,14 @@ impl ModStudioApp {
                 self.community.close_drawer(now, reduced);
                 self.sync_webview_airspace(cx);
             }
+            Some(Overlay::GameBananaLightbox) => {
+                self.close_gamebanana_lightbox(cx);
+                return;
+            }
+            Some(Overlay::GameBananaDetail) => {
+                self.close_gamebanana_detail(cx);
+                return;
+            }
             Some(Overlay::GroupPicker) => self.settings.group_picker.close(now, reduced),
             Some(Overlay::ContextMenu) => self.mod_lib.close_context_menu(now, reduced),
             Some(Overlay::BatchMenu) => self.mod_lib.close_batch_invalid_menu(now, reduced),
@@ -83,6 +96,23 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.top_overlay == Some(Overlay::GameBananaLightbox) {
+            match event.keystroke.key.as_str() {
+                "left" => {
+                    self.step_gamebanana_lightbox(-1, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+                "right" => {
+                    self.step_gamebanana_lightbox(1, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
+        }
         if event.keystroke.key != "escape" {
             return;
         }
@@ -126,6 +156,25 @@ impl ModStudioApp {
                     Overlay::ContextMenu,
                     !self.mod_lib.is_context_menu_open(),
                     menu.into_any_element(),
+                ));
+            }
+        }
+        if !self.chrome_hidden && self.active_page == AppPage::GameBanana {
+            let vp = window.viewport_size();
+            let vw = f32::from(vp.width);
+            let vh = f32::from(vp.height);
+            if let Some(detail) = render_gamebanana_detail_overlay(self, vw, vh, cx) {
+                layers.push((
+                    Overlay::GameBananaDetail,
+                    !self.community.is_detail_open(),
+                    detail.into_any_element(),
+                ));
+            }
+            if let Some(lightbox) = render_gamebanana_lightbox_overlay(self, vw, vh, cx) {
+                layers.push((
+                    Overlay::GameBananaLightbox,
+                    !self.community.is_lightbox_open(),
+                    lightbox.into_any_element(),
                 ));
             }
         }
@@ -672,5 +721,107 @@ mod tests {
             window.edit(cx, |a, _, _| a.modal.close(Instant::now(), true));
         }
         cx.update(|_, c| assert!(!window.app.read(c).modal.is_open()));
+    }
+
+    #[gpui::test]
+    fn gamebanana_detail_and_lightbox_stack_and_handle_keys(cx: &mut gpui::TestAppContext) {
+        use crate::views::community::DetailRequest;
+        use modstudio_community::{GameBananaAuthor, GameBananaMod, GameBananaScreenshot};
+
+        let (window, cx) = TestWindow::open(cx);
+        cx.update(|_, c| c.set_reduce_motion(true));
+
+        let sample = GameBananaMod {
+            id: 654321,
+            name: "Lacrimosa_Christmas".into(),
+            authors: "也许".into(),
+            author: GameBananaAuthor {
+                name: "也许".into(),
+                avatar_url: String::new(),
+                profile_url: "https://gamebanana.com/members/1".into(),
+            },
+            profile_url: "https://gamebanana.com/mods/654321".into(),
+            description: "<p>Sample description</p>".into(),
+            screenshots: vec![
+                GameBananaScreenshot {
+                    url: "https://images.gamebanana.com/img/ss/mods/a.jpg".into(),
+                    thumbnail_url: "https://images.gamebanana.com/img/ss/mods/a_220.jpg".into(),
+                    width: 1280,
+                    height: 720,
+                },
+                GameBananaScreenshot {
+                    url: "https://images.gamebanana.com/img/ss/mods/b.jpg".into(),
+                    thumbnail_url: "https://images.gamebanana.com/img/ss/mods/b_220.jpg".into(),
+                    width: 1280,
+                    height: 720,
+                },
+            ],
+            ..GameBananaMod::default()
+        };
+
+        window.edit(cx, |a, _, _| {
+            a.active_page = AppPage::GameBanana;
+            a.community.loaded_once = true;
+            a.community.detail_initial = Some(sample.clone());
+            a.community.detail_profile = DetailRequest::Ready(sample.clone());
+            a.community.detail_updates = DetailRequest::Ready(Vec::new());
+            a.community.detail_comments_next_page = None;
+            a.community
+                .detail_dialog_presence
+                .reopen(sample, Instant::now(), true);
+        });
+
+        cx.update(|_, c| {
+            assert!(window.app.read(c).top_overlay == Some(Overlay::GameBananaDetail));
+        });
+        window.take_hits(cx);
+
+        // 打开灯箱：浮层应切到灯箱，左右方向键切换索引并重置原始尺寸标记。
+        window.edit(cx, |a, _, c| {
+            a.open_gamebanana_lightbox(0, c);
+            a.community.lightbox_original_size = true;
+        });
+        cx.update(|_, c| {
+            let app = window.app.read(c);
+            assert!(app.top_overlay == Some(Overlay::GameBananaLightbox));
+            assert_eq!(app.community.lightbox_presence.value().copied(), Some(0));
+        });
+
+        cx.simulate_keystrokes("right");
+        cx.update(|_, c| {
+            let app = window.app.read(c);
+            assert_eq!(app.community.lightbox_presence.value().copied(), Some(1));
+            assert!(!app.community.lightbox_original_size);
+        });
+
+        cx.simulate_keystrokes("left");
+        cx.update(|_, c| {
+            assert_eq!(
+                window
+                    .app
+                    .read(c)
+                    .community
+                    .lightbox_presence
+                    .value()
+                    .copied(),
+                Some(0)
+            );
+        });
+
+        // 第一次 Escape 仅关闭灯箱，保留底层详情弹窗；第二次 Escape 关闭详情弹窗。
+        cx.simulate_keystrokes("escape");
+        cx.update(|_, c| {
+            let app = window.app.read(c);
+            assert!(!app.community.is_lightbox_open());
+            assert!(app.community.is_detail_open());
+            assert!(app.top_overlay == Some(Overlay::GameBananaDetail));
+        });
+
+        cx.simulate_keystrokes("escape");
+        cx.update(|_, c| {
+            let app = window.app.read(c);
+            assert!(!app.community.is_detail_open());
+            assert!(app.top_overlay.is_none());
+        });
     }
 }

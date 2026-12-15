@@ -1,6 +1,7 @@
 //! ModStudio 业务页面视图集合。
 
 pub mod community;
+pub mod gamebanana_detail;
 pub mod logs;
 pub mod mod_library;
 pub mod modals;

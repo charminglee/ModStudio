@@ -15,6 +15,7 @@ use gpui_kit::{
 };
 use modstudio_community::DownloadSource;
 use modstudio_core::cache::{CacheKind, format_bytes};
+use modstudio_core::config::AppConfigPatch;
 use modstudio_mods::BatchModAction;
 
 use crate::assets::svg_icon;
@@ -61,6 +62,8 @@ pub enum ActiveModal {
     /// 社区下载（GameBanana 与 AyakaMods 共享）命名与自动安装确认。
     CommunityDownload {
         source: DownloadSource,
+        mod_id: Option<u64>,
+        file_id: Option<String>,
         file_name: String,
         download_url: String,
         size_bytes: Option<u64>,
@@ -717,6 +720,8 @@ pub fn render_active_modal(
         }
         ActiveModal::CommunityDownload {
             source,
+            mod_id,
+            file_id,
             file_name,
             download_url,
             size_bytes,
@@ -732,7 +737,7 @@ pub fn render_active_modal(
                 auto_install,
                 switch_t,
                 interactive,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, _, window, cx| {
                     let next = if let Some(ActiveModal::CommunityDownload {
                         auto_install: flag,
                         ..
@@ -746,6 +751,14 @@ pub fn render_active_modal(
                     if let Some(checked) = next {
                         this.modal
                             .toggle_switch(checked, Instant::now(), this.reduced_motion);
+                        this.apply_config_patch(
+                            AppConfigPatch {
+                                gamebanana_install_after_download: Some(checked),
+                                ..AppConfigPatch::default()
+                            },
+                            window,
+                            cx,
+                        );
                         cx.notify();
                     }
                 }),
@@ -760,6 +773,7 @@ pub fn render_active_modal(
                 }),
                 cx,
             );
+            let f_id = file_id.clone();
             let f_name = file_name.clone();
             let dl_url = download_url.clone();
             let confirm_btn = dialog_primary_btn(
@@ -776,6 +790,8 @@ pub fn render_active_modal(
                     this.close_modal(cx);
                     this.start_community_download(
                         source,
+                        mod_id,
+                        f_id.clone(),
                         mod_name,
                         f_name.clone(),
                         dl_url.clone(),

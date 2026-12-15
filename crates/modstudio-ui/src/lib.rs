@@ -840,6 +840,9 @@ impl ModStudioApp {
                 }
                 match res {
                     Ok(Ok(report)) => {
+                        if report.cleared.contains(&CacheKind::Runtime) {
+                            view.community.clear_download_marks();
+                        }
                         if report.cleared.contains(&CacheKind::Image) {
                             view.community.clear_image_cache();
                         }
@@ -2272,6 +2275,7 @@ impl Render for ModStudioApp {
             .is_active(now, self.reduced_motion);
         need_fast_frame |= self.titlebar_tooltip.is_animating(now, self.reduced_motion);
         need_fast_frame |= self.mod_lib.has_pending_motion(now, self.reduced_motion);
+        need_fast_frame |= self.community.has_pending_motion(now, self.reduced_motion);
         need_fast_frame |= self.settings.has_pending_motion(now, self.reduced_motion);
         need_fast_frame |= self.workbench.has_pending_motion(now, self.reduced_motion);
         self.sync_ambient_glow_ticker(need_fast_frame, cx);
