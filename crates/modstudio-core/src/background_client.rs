@@ -119,12 +119,14 @@ pub fn spawn_background_client(
                     tokio::pin!(incoming);
                     loop {
                         tokio::select! {
-                            result=&mut incoming=>{
-                                if let Err(error)=result {warn!("读取背景事件失败：{error:#}");}
+                            result = &mut incoming => {
+                                if let Err(error) = result {
+                                    warn!("读取背景事件失败：{error:#}");
+                                }
                                 break;
                             }
-                            maybe_cmd=cmd_rx.recv()=>{
-                                let Some(cmd)=maybe_cmd else{return};
+                            maybe_cmd = cmd_rx.recv() => {
+                                let Some(cmd) = maybe_cmd else { return };
                                 match &cmd {
                                     ClientMsg::UpdateViewport(size) => viewport = size.normalized(),
                                     ClientMsg::SetDebugOverlay { enabled } => debug_enabled = *enabled,
@@ -305,7 +307,11 @@ async fn control_messages_preserve_partial_frames() {
         let incoming = receive_frames(reader, &tx);
         tokio::pin!(incoming);
         writer.write_all(&bytes[..split]).await.unwrap();
-        tokio::select! {biased; _=&mut incoming=>panic!("提前结束"),_=std::future::ready(())=>{}}
+        tokio::select! {
+            biased;
+            _ = &mut incoming => panic!("提前结束"),
+            _ = std::future::ready(()) => {}
+        }
         writer.write_all(&bytes[split..]).await.unwrap();
         write_frame(&mut writer, &ServerEvent::Cleared)
             .await
