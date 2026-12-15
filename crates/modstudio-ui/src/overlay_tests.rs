@@ -110,22 +110,54 @@ fn overlay_interactions(cx: &mut gpui::TestAppContext) {
         )
     });
     edit(cx, |a, _, _| {
-        a.mod_lib.mods = vec![modstudio_mods::ModInfo {
-            name: "abc".into(),
-            source_path: String::new(),
-            files: vec![],
-            size_bytes: 0,
-            imported_at: String::new(),
-            installed: false,
-            installation: None,
-            invalid: false,
-            sub_mods: None,
-        }];
+        a.mod_lib.backups_unavailable = false;
+        a.config.categories = vec!["角色".into()];
+        a.mod_lib.selected_category = modstudio_mods::logic::ALL_CATEGORY.into();
+        a.mod_lib.mods = (0..100)
+            .map(|index| modstudio_mods::ModInfo {
+                name: format!("角色-组{index:03}-A"),
+                source_path: String::new(),
+                files: vec![],
+                size_bytes: 0,
+                imported_at: String::new(),
+                installed: false,
+                installation: None,
+                invalid: false,
+                sub_mods: None,
+            })
+            .collect();
+        a.mod_lib.mark_filter_changed();
+    });
+    let row = cx.debug_bounds("mod-row-角色-组000-A").unwrap();
+    assert!(cx.debug_bounds("mod-row-角色-组099-A").is_none());
+    cx.simulate_event(ScrollEvent {
+        position: row.center(),
+        delta: ScrollDelta::Lines(point(0., -30.)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("mod-row-角色-组000-A").is_none());
+    edit(cx, |a, w, c| {
         a.mod_lib
-            .open_context_menu("abc".into(), 200., 160., Instant::now(), true);
+            .search_input
+            .update(c, |input, c| input.set_value("099", w, c))
+    });
+    let row = cx.debug_bounds("mod-row-角色-组099-A").unwrap();
+    cx.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::default());
+    cx.update(|_, c| assert!(app.read(c).mod_lib.is_context_menu_open()));
+    hits(cx);
+    edit(cx, |a, _, _| {
+        a.mod_lib
+            .open_context_menu("角色-组099-A".into(), 200., 160., Instant::now(), true)
     });
     cx.simulate_click(point(px(240.), px(178.)), Modifiers::default());
-    cx.update(|_, c| assert!(app.read(c).mod_lib.is_detail_open()));
+    cx.update(|_, c| {
+        assert_eq!(
+            app.read(c).mod_lib.selected_mod_name.as_deref(),
+            Some("角色-组099-A")
+        )
+    });
     edit(cx, |a, _, _| {
         a.mod_lib.close_context_menu(Instant::now(), true);
         a.mod_lib.toggle_detail_more(Instant::now(), true);
