@@ -471,18 +471,20 @@ pub fn save_spine_files(files: &[SpineFile], parent_dir: &Path) -> Result<PathBu
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let out_dir = parent_dir.join(format!("{stem}-{ts}"));
-    fs::create_dir_all(&out_dir)?;
+    let stage = tempfile::Builder::new()
+        .prefix(&format!("{stem}-{ts}-"))
+        .tempdir_in(parent_dir)?;
     for f in files {
         if f.name.contains('/') || f.name.contains('\\') || f.name.contains("..") {
-            let _ = fs::remove_dir_all(&out_dir);
             bail!("Spine 输出文件名无效：{}", f.name);
         }
-        if let Err(error) = fs::write(out_dir.join(&f.name), &f.bytes) {
-            let _ = fs::remove_dir_all(&out_dir);
-            bail!("写入 Spine 输出文件失败：{error}");
-        }
+        use std::io::Write;
+        let mut file =
+            fs::File::create_new(stage.path().join(&f.name)).context("无法创建 Spine 文件")?;
+        file.write_all(&f.bytes)
+            .context("写入 Spine 输出文件失败")?;
     }
+    let out_dir = stage.keep();
     Ok(out_dir)
 }
 
@@ -595,6 +597,22 @@ pub fn solve_spine_json_pose(doc: &SpineJsonDocument, anim_phase: f32) -> Vec<So
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_exports_are_independent() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |b| SpineFile {
+            name: "pose.json".into(),
+            bytes: vec![b],
+        };
+        let a = save_spine_files(&[file(1)], dir.path()).unwrap();
+        let b = save_spine_files(&[file(2)], dir.path()).unwrap();
+        assert_ne!(a, b);
+        assert!(save_spine_files(&[file(3), file(4)], dir.path()).is_err());
+        assert_eq!(fs::read(a.join("pose.json")).unwrap(), [1]);
+        assert_eq!(fs::read(b.join("pose.json")).unwrap(), [2]);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
 
     #[test]
     fn native_skeleton_unpack_and_repack_updates_header_sizes() {
