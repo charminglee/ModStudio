@@ -9,8 +9,9 @@ use modstudio_core::logger::AppLogger;
 use modstudio_mods::archive::is_supported_archive;
 use modstudio_mods::manifest::last_packaging_path;
 use modstudio_mods::operations::{
-    change_installation_for_all, detect_running_game_process, install_mod_exclusively,
-    repackage_mod, resolve_reusable_packaging_source, run_batch_mod_action,
+    BatchInstall, InstallScope, detect_running_game_process, execute_install,
+    install_mod_exclusively, repackage_mod, resolve_reusable_packaging_source,
+    run_batch_mod_action,
 };
 use modstudio_mods::packager::run_native_packager;
 use modstudio_mods::repository::{
@@ -722,23 +723,86 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
             return;
         }
-        let cfg = self.config.clone();
-        let cat = self.mod_lib.selected_category.clone();
-        let label = if install_mode {
-            "全部安装"
+        let category = self.mod_lib.selected_category.clone();
+        if install_mode {
+            self.install_batch(
+                BatchInstall {
+                    scope: InstallScope::Category(category),
+                    conflicts: vec![],
+                },
+                cx,
+            );
         } else {
-            "全部卸载"
-        };
-        self.run_mod_task(
-            format!("正在对「{cat}」执行{label}……"),
-            move |report| {
-                let res = change_installation_for_all(&cfg, install_mode, &cat, |msg, pct| {
-                    report(msg, Some(pct));
-                });
-                (res, None)
-            },
+            use modstudio_mods::logic::{ALL_CATEGORY, category_for_mod, normalize_categories};
+            let categories = normalize_categories(&self.config.categories);
+            let names = self
+                .mod_lib
+                .mods
+                .iter()
+                .filter(|item| {
+                    item.installed
+                        && (category == ALL_CATEGORY
+                            || category_for_mod(item, &categories) == category)
+                })
+                .map(|item| item.name.clone())
+                .collect();
+            self.start_batch_action(BatchModAction::Uninstall, names, cx);
+        }
+    }
+
+    pub(crate) fn install_batch(&mut self, request: BatchInstall, cx: &mut Context<Self>) {
+        if request.pending().is_some() {
+            self.open_modal(
+                ActiveModal::InstallChoice {
+                    request,
+                    selection: None,
+                },
+                cx,
+            );
+            return;
+        }
+        if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
+            return;
+        }
+        let config = self.config.clone();
+        let runtime = self.runtime.clone();
+        self.set_busy_activity(
+            Some(BusyActivity {
+                message: "正在检查批量安装计划……".into(),
+                percent: None,
+            }),
             cx,
         );
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let job = runtime.spawn_blocking(move || {
+            execute_install(&config, request, |msg, pct| {
+                let _ = tx.send(BusyActivity {
+                    message: msg.into(),
+                    percent: Some(pct),
+                });
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            while let Some(progress) = rx.recv().await {
+                let _ = this.update(cx, |view, cx| view.set_busy_activity(Some(progress), cx));
+            }
+            let result = job.await;
+            let _ = this.update(cx, |view, cx| {
+                view.set_busy_activity(None, cx);
+                match result {
+                    Ok(Err(request)) => view.install_batch(request, cx),
+                    Ok(Ok(result)) => {
+                        if result.success {
+                            view.mod_lib.clear_batch_selection(view.reduced_motion);
+                        }
+                        view.mod_lib.rescan(&view.config);
+                        view.show_toast(result.success, result.message, cx);
+                    }
+                    Err(error) => view.show_toast(false, format!("安装任务异常：{error}"), cx),
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn start_batch_action(
@@ -747,6 +811,16 @@ impl ModStudioApp {
         names: Vec<String>,
         cx: &mut Context<Self>,
     ) {
+        if action == BatchModAction::Install && !names.is_empty() {
+            self.install_batch(
+                BatchInstall {
+                    scope: InstallScope::Selected(names),
+                    conflicts: vec![],
+                },
+                cx,
+            );
+            return;
+        }
         if names.is_empty() || !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
             return;
         }

@@ -1,6 +1,6 @@
 //! 高层模组编排：同组互斥安装、批量操作、重新打包、备份目录迁移与游戏进程占用检测。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -100,71 +100,162 @@ fn exclusive_group<'a>(
         .then(|| (category_for_mod(item, categories), name))
 }
 
-/// 按当前分类批量全部安装或全部卸载。
-pub fn change_installation_for_all<F>(
+#[derive(Debug, Clone)]
+pub enum InstallScope {
+    Selected(Vec<String>),
+    Category(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallConflict {
+    pub category: String,
+    pub group: String,
+    pub candidates: Vec<(String, bool)>,
+    pub selected: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct BatchInstall {
+    pub scope: InstallScope,
+    pub conflicts: Vec<InstallConflict>,
+}
+
+impl BatchInstall {
+    pub fn pending(&self) -> Option<(usize, &InstallConflict)> {
+        self.conflicts
+            .iter()
+            .enumerate()
+            .find(|(_, g)| g.selected.is_none())
+    }
+
+    fn resolve<'a>(
+        &mut self,
+        all: &'a [ModInfo],
+        categories: &[String],
+        exempt: &[String],
+    ) -> Vec<&'a ModInfo> {
+        let mut groups = BTreeMap::new();
+        let mut targets = Vec::new();
+        let selected: HashSet<_> = match &self.scope {
+            InstallScope::Selected(names) => names.iter().collect(),
+            _ => HashSet::new(),
+        };
+        for item in all {
+            let include = match &self.scope {
+                InstallScope::Category(cat) => {
+                    cat == ALL_CATEGORY || category_for_mod(item, categories) == cat
+                }
+                InstallScope::Selected(_) => selected.contains(&item.name),
+            };
+            if !include {
+                continue;
+            }
+            if let Some(key) = exclusive_group(item, categories, exempt) {
+                groups.entry(key).or_insert_with(Vec::new).push(item);
+            } else {
+                targets.push(item);
+            }
+        }
+        let previous = std::mem::take(&mut self.conflicts);
+        for ((category, group), items) in groups {
+            if items.len() == 1 {
+                targets.push(items[0]);
+                continue;
+            }
+            let candidates = items
+                .iter()
+                .map(|item| (item.name.clone(), item.installed))
+                .collect::<Vec<_>>();
+            let choice = previous
+                .iter()
+                .find(|g| g.category == category && g.group == group && g.candidates == candidates)
+                .and_then(|g| g.selected.as_ref())
+                .and_then(|name| items.iter().copied().find(|item| item.name == *name));
+            if let Some(item) = choice {
+                targets.push(item);
+            }
+            self.conflicts.push(InstallConflict {
+                category: category.into(),
+                group: group.into(),
+                candidates,
+                selected: choice.map(|i| i.name.clone()),
+            });
+        }
+        targets
+    }
+}
+
+pub fn execute_install(
     config: &AppConfigData,
-    install_mode: bool,
-    category: &str,
-    mut report: F,
-) -> OperationResult
-where
-    F: FnMut(&str, u8),
-{
+    mut request: BatchInstall,
+    mut report: impl FnMut(&str, u8),
+) -> std::result::Result<OperationResult, BatchInstall> {
     let _write = crate::LIBRARY_WRITE.lock();
     let paths = RepoPaths::from_config(config);
-    let normalized = normalize_categories(&config.categories);
-    let all_mods = try_operation!(scan_mod_library(&paths.backups_dir, &paths.mods_dir));
-    let pending: Vec<ModInfo> = all_mods
-        .into_iter()
-        .filter(|m| {
-            m.installed != install_mode
-                && (category == ALL_CATEGORY || category_for_mod(m, &normalized) == category)
-        })
-        .collect();
-
-    let action_label = if install_mode { "安装" } else { "卸载" };
-    let total = pending.len();
-    if total == 0 {
-        return OperationResult::ok(format!("当前分类没有需要{action_label}的模组。"));
-    }
-
-    let mut changed = 0usize;
-    let mut failures = Vec::new();
-    for (idx, item) in pending.into_iter().enumerate() {
-        let header = format!("正在{action_label} {}（{}／{total}）……", item.name, idx + 1);
-        report(&header, ((idx * 100) / total) as u8);
-        let res = if install_mode {
-            install_mod_exclusively(
-                &paths,
-                &item,
-                &config.categories,
-                &config.exclusive_install_exempt_groups,
-                |msg, pct| {
-                    let overall = ((idx * 100 + pct as usize) / total).min(99) as u8;
-                    report(msg, overall);
-                },
-            )
-        } else {
-            repository::uninstall(&paths, &item)
-        };
-        if res.success {
-            changed += 1;
-        } else {
-            failures.push(format!("{}：{}", item.name, res.message));
+    let all = match scan_mod_library(&paths.backups_dir, &paths.mods_dir) {
+        Ok(items) => items,
+        Err(e) => return Ok(OperationResult::err(format!("{e:#}"))),
+    };
+    let categories = normalize_categories(&config.categories);
+    let exempt = &config.exclusive_install_exempt_groups;
+    if let InstallScope::Selected(names) = &request.scope {
+        let available: HashSet<_> = all.iter().map(|i| &i.name).collect();
+        if names.iter().any(|n| !available.contains(n)) {
+            return Ok(OperationResult::err("选中的模组已变化，请刷新后重试。"));
         }
     }
-    report("操作完成", 100);
-
-    let summary = format!("已{action_label} {changed} 个模组");
-    AppLogger::global().info(format!(
-        "批量{action_label}完成：成功 {changed} 个，失败 {} 个（分类：{category}）",
+    let targets = request.resolve(&all, &categories, exempt);
+    if request.pending().is_some() {
+        return Err(request);
+    }
+    let mut installed: HashMap<_, Vec<_>> = HashMap::new();
+    for item in all.iter().filter(|i| i.installed) {
+        if let Some(key) = exclusive_group(item, &categories, exempt) {
+            installed.entry(key).or_default().push(item);
+        }
+    }
+    let mut added = 0;
+    let mut replaced = 0;
+    let mut unchanged = 0;
+    let mut failures = Vec::new();
+    let skipped: usize = request
+        .conflicts
+        .iter()
+        .map(|g| g.candidates.len() - 1)
+        .sum();
+    let total = targets.len();
+    for (idx, item) in targets.into_iter().enumerate() {
+        let conflicts = exclusive_group(item, &categories, exempt)
+            .and_then(|k| installed.remove(&k))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|old| old.name != item.name)
+            .collect::<Vec<_>>();
+        if item.installed && conflicts.is_empty() {
+            unchanged += 1;
+            continue;
+        }
+        let msg = format!("正在安装 {}（{}／{total}）……", item.name, idx + 1);
+        let result = repository::install_group(&paths, item, &conflicts, |pct| {
+            report(&msg, ((idx * 100 + pct as usize) / total) as u8)
+        });
+        if !result.success {
+            failures.push(result.message);
+        } else if conflicts.is_empty() {
+            added += 1;
+        } else {
+            replaced += 1;
+        }
+    }
+    let summary = format!(
+        "新增 {added}，替换 {replaced}，已安装 {unchanged}，未选用 {skipped}，失败 {}",
         failures.len()
-    ));
-    if failures.is_empty() {
+    );
+    Ok(if failures.is_empty() {
         OperationResult::ok(summary)
     } else {
         OperationResult::err(format!("{summary}\n{}", failures.join("\n")))
-    }
+    })
 }
 
 /// 对选中的多个模组批量执行同一写操作。
@@ -177,6 +268,17 @@ pub fn run_batch_mod_action<F>(
 where
     F: FnMut(&str, u8),
 {
+    if action == BatchModAction::Install {
+        return execute_install(
+            config,
+            BatchInstall {
+                scope: InstallScope::Selected(names.to_vec()),
+                conflicts: vec![],
+            },
+            report,
+        )
+        .unwrap_or_else(|_| OperationResult::err("请先逐组确认要安装的模组。"));
+    }
     let _write = crate::LIBRARY_WRITE.lock();
     let paths = RepoPaths::from_config(config);
     let label = action.label();
@@ -199,16 +301,7 @@ where
         report(&header, ((idx * 100) / total) as u8);
 
         let res = match action {
-            BatchModAction::Install => install_mod_exclusively(
-                &paths,
-                item,
-                &config.categories,
-                &config.exclusive_install_exempt_groups,
-                |msg, pct| {
-                    let overall = ((idx * 100 + pct as usize) / total).min(99) as u8;
-                    report(msg, overall);
-                },
-            ),
+            BatchModAction::Install => unreachable!(),
             BatchModAction::Uninstall => repository::uninstall(&paths, item),
             BatchModAction::Remove => repository::remove_mod(&paths, item),
             BatchModAction::MarkInvalid => {
@@ -485,6 +578,58 @@ mod tests {
         assert!(install_mod_exclusively(&paths, ui2, &cats, &exempt, |_, _| {}).success);
         assert!(paths.mods_dir.join("黑羽-UI-一").is_dir());
         assert!(paths.mods_dir.join("黑羽-UI-二").is_dir());
+    }
+
+    #[test]
+    fn batch_requires_all_choices_before_any_write() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = RepoPaths {
+            backups_dir: tmp.path().join("backup"),
+            mods_dir: tmp.path().join("Paks/mods"),
+        };
+        let mut config = AppConfigData {
+            backups_directory: paths.backups_dir.display().to_string(),
+            mods_directory: paths.mods_dir.display().to_string(),
+            categories: vec!["黑羽".into()],
+            exclusive_install_exempt_groups: vec![],
+            ..Default::default()
+        };
+        fs::create_dir_all(&paths.mods_dir).unwrap();
+        let names = ["黑羽-A-白", "黑羽-A-黑", "黑羽-B-白", "黑羽-B-黑", "独立"];
+        for name in names {
+            let dir = paths.backups_dir.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            for ext in ["pak", "ucas", "utoc"] {
+                fs::write(dir.join(format!("m_P.{ext}")), "old").unwrap();
+            }
+        }
+        let request = BatchInstall {
+            scope: InstallScope::Selected(names.iter().rev().map(|s| s.to_string()).collect()),
+            conflicts: vec![],
+        };
+        let mut req = execute_install(&config, request, |_, _| {}).unwrap_err();
+        assert_eq!(req.conflicts.len(), 2);
+        req.conflicts[0].selected = Some(names[1].into());
+        let mut req = execute_install(&config, req, |_, _| {}).unwrap_err();
+        assert_eq!(req.pending().unwrap().0, 1);
+        assert_eq!(fs::read_dir(&paths.mods_dir).unwrap().count(), 0);
+        req.conflicts[1].selected = Some(names[2].into());
+        assert!(execute_install(&config, req, |_, _| {}).unwrap().success);
+        for (i, name) in names.iter().enumerate() {
+            assert_eq!(paths.mods_dir.join(name).exists(), matches!(i, 1 | 2 | 4));
+        }
+        config.exclusive_install_exempt_groups = vec!["A".into()];
+        let req = execute_install(
+            &config,
+            BatchInstall {
+                scope: InstallScope::Category(ALL_CATEGORY.into()),
+                conflicts: vec![],
+            },
+            |_, _| {},
+        )
+        .unwrap_err();
+        assert_eq!(req.conflicts.len(), 1);
+        assert_eq!(req.conflicts[0].group, "B");
     }
 
     #[test]

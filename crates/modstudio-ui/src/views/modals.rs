@@ -28,6 +28,10 @@ use crate::{ModStudioApp, theme};
 /// 当前打开的模态对话框种类。
 #[derive(Debug, Clone)]
 pub enum ActiveModal {
+    InstallChoice {
+        request: modstudio_mods::operations::BatchInstall,
+        selection: Option<usize>,
+    },
     /// 拖拽或选择压缩包／文件夹导入队列确认。
     ImportItem {
         source: PathBuf,
@@ -562,6 +566,104 @@ pub fn render_active_modal(
                     .child(cancel_btn)
                     .child(confirm_btn),
                 busy,
+            )
+        }
+        ActiveModal::InstallChoice { request, selection } => {
+            let (index, group) = request.pending()?;
+            let count = request.conflicts.len();
+            let mut options = div()
+                .id(("install-candidates", index))
+                .max_h(px(230.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(5.));
+            for (idx, (name, installed)) in group.candidates.iter().enumerate() {
+                let checked = selection == Some(idx);
+                let label = if *installed {
+                    format!("{name}（已安装）")
+                } else {
+                    name.clone()
+                };
+                options = options.child(
+                    div()
+                        .id(("install-choice", idx))
+                        .flex_shrink_0()
+                        .rounded(px(6.))
+                        .p_2()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .bg(if checked {
+                            theme::vermilion()
+                        } else {
+                            theme::dark_header()
+                        })
+                        .when(interactive, |el| {
+                            el.cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(ActiveModal::InstallChoice { selection, .. }) =
+                                        this.modal.active_mut()
+                                    {
+                                        *selection = Some(idx);
+                                        cx.notify();
+                                    }
+                                }))
+                        })
+                        .child(
+                            div()
+                                .size(px(14.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(theme::paper())
+                                .when(checked, |el| el.bg(theme::paper())),
+                        )
+                        .child(label),
+                );
+            }
+            let cancel = dialog_secondary_btn(
+                app,
+                "modal-cancel",
+                "取消",
+                interactive,
+                cx.listener(|this, _, _, cx| this.close_modal(cx)),
+                cx,
+            );
+            let last = index + 1 == count;
+            let confirm = dialog_primary_btn(
+                app,
+                "install-choice-next",
+                if last { "确认安装" } else { "下一组" },
+                false,
+                interactive && selection.is_some(),
+                cx.listener(move |this, _, _, cx| {
+                    let Some(ActiveModal::InstallChoice {
+                        request,
+                        selection: Some(selected),
+                    }) = this.modal.active_mut()
+                    else {
+                        return;
+                    };
+                    let group = &mut request.conflicts[index];
+                    group.selected = Some(group.candidates[*selected].0.clone());
+                    let request = request.clone();
+                    if last {
+                        this.close_modal(cx);
+                    }
+                    this.install_batch(request, cx);
+                }),
+                cx,
+            )
+            .when(selection.is_none(), |b| b.opacity(0.45));
+            dark_dialog_shell(
+                format!("选择要安装的模组（{}／{count}）", index + 1),
+                Some(format!(
+                    "{} · {}　同组只能安装一个模组。",
+                    group.category, group.group
+                )),
+                options,
+                div().flex().gap_2().child(cancel).child(confirm),
+                false,
             )
         }
         ActiveModal::ConfirmBatchDelete { mod_names } => {
