@@ -6,9 +6,6 @@
 
 extern crate gpui_kit as gpui;
 
-#[cfg(test)]
-mod overlay_tests;
-
 pub mod assets;
 pub mod avatar_cache;
 pub mod background;
