@@ -457,6 +457,44 @@ pub fn load_game_spine(config: &AppConfigData, skeleton_name: &str) -> Result<Ve
     Ok(result)
 }
 
+pub fn skeleton_files(files: Vec<SpineFile>) -> Result<Vec<SpineFile>> {
+    let mut primary = None;
+    let mut body = None;
+    for file in files {
+        let extension = Path::new(&file.name)
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let slot = match extension.as_str() {
+            "json" | "skel" | "uasset" => &mut primary,
+            "uexp" => &mut body,
+            _ => continue,
+        };
+        if slot.replace(file).is_some() {
+            bail!("请一次选择一个骨架或一对同名 UE 骨架文件。");
+        }
+    }
+    let main = primary.context("未找到骨架文件。")?;
+    if main.name.to_ascii_lowercase().ends_with(".uasset") {
+        let data = body.context("缺少同名 .uexp 文件。")?;
+        if !Path::new(&main.name)
+            .file_stem()
+            .unwrap_or_default()
+            .eq_ignore_ascii_case(Path::new(&data.name).file_stem().unwrap_or_default())
+        {
+            bail!("骨架文件对名称不一致。");
+        }
+        unpack_native_skeleton(&main, &data)?;
+        Ok(vec![main, data])
+    } else {
+        if body.is_some() {
+            bail!("缺少与 .uexp 配对的 .uasset 文件。");
+        }
+        Ok(vec![main])
+    }
+}
+
 /// 将 Spine 导出文件安全保存至目标目录下的新建时间戳子目录。
 pub fn save_spine_files(files: &[SpineFile], parent_dir: &Path) -> Result<PathBuf> {
     if files.is_empty() || files.len() > 2 {
@@ -597,6 +635,24 @@ pub fn solve_spine_json_pose(doc: &SpineJsonDocument, anim_phase: f32) -> Vec<So
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skeleton_selection_ignores_attachments_and_rejects_mismatches() {
+        let file = |name: &str| SpineFile {
+            name: name.into(),
+            bytes: vec![],
+        };
+        for files in [
+            vec![file("a.atlas"), file("a.json"), file("texture.png")],
+            vec![file("a.json"), file("a.atlas")],
+        ] {
+            let selected = skeleton_files(files).unwrap();
+            assert_eq!(selected.len(), 1);
+            assert_eq!(selected[0].name, "a.json");
+        }
+        assert!(skeleton_files(vec![file("a.uexp"), file("b.uasset")]).is_err());
+        assert!(skeleton_files(vec![file("a.json"), file("b.json")]).is_err());
+    }
 
     #[test]
     fn repeated_exports_are_independent() {

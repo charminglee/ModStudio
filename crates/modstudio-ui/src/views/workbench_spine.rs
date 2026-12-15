@@ -17,35 +17,29 @@ use gpui_kit::{
 use image::{Frame, RgbaImage};
 use modstudio_render::{SpineOffscreenRenderer, SpineVertex};
 use modstudio_workbench::spine_native::{
-    SolvedBone, SpineFile, SpineJsonDocument, load_game_spine, save_spine_files,
-    solve_spine_json_pose, unpack_native_skeleton,
+    SolvedBone, SpineFile, SpineJsonDocument, load_game_spine, save_spine_files, skeleton_files,
+    solve_spine_json_pose,
 };
 use smallvec::smallvec;
 
 use crate::assets::{spinning_loader_icon, svg_icon};
 use crate::{ModStudioApp, theme};
 
-const DEFAULT_SAMPLE_SPINE_JSON: &str = r#"{
-  "skeleton": { "spine": "4.2", "width": 260, "height": 340 },
-  "bones": [
-    { "name": "root", "x": 0, "y": -110, "length": 45, "rotation": 90 },
-    { "name": "pelvis", "parent": "root", "x": 45, "y": 0, "length": 55, "rotation": 0 },
-    { "name": "chest", "parent": "pelvis", "x": 55, "y": 0, "length": 60, "rotation": 0 },
-    { "name": "head", "parent": "chest", "x": 60, "y": 0, "length": 42, "rotation": 4 },
-    { "name": "arm_L", "parent": "chest", "x": 42, "y": -18, "length": 58, "rotation": -115 },
-    { "name": "arm_R", "parent": "chest", "x": 42, "y": 18, "length": 58, "rotation": 115 },
-    { "name": "leg_L", "parent": "pelvis", "x": 8, "y": -14, "length": 68, "rotation": -165 },
-    { "name": "leg_R", "parent": "pelvis", "x": 8, "y": 14, "length": 68, "rotation": 165 }
-  ],
-  "animations": { "idle": {} }
-}"#;
+enum SpineDocument {
+    Empty,
+    Loading,
+    Failed,
+    Files(Vec<SpineFile>),
+    Preview {
+        files: Vec<SpineFile>,
+        json: SpineJsonDocument,
+    },
+}
 
 pub struct SpineEditorState {
     pub skeleton_query_input: Entity<InputState>,
-    pub document: SpineJsonDocument,
+    document: SpineDocument,
     pub solved_bones: Vec<SolvedBone>,
-    pub loaded_files: Vec<SpineFile>,
-    pub has_loaded_skeleton: bool,
     pub anim_phase: f32,
     pub zoom: f32,
     pub renderer: Option<SpineOffscreenRenderer>,
@@ -53,7 +47,6 @@ pub struct SpineEditorState {
     pub last_render_ms: f64,
     pub frame: Option<Arc<RenderImage>>,
     pub notice: Option<String>,
-    pub busy: bool,
 }
 
 impl SpineEditorState {
@@ -63,16 +56,10 @@ impl SpineEditorState {
             s.set_value("SP_YEMJX_Data".to_string(), window, cx);
             s
         });
-        let document: SpineJsonDocument =
-            serde_json::from_str(DEFAULT_SAMPLE_SPINE_JSON).expect("解析默认示例骨架失败");
-        let solved_bones = solve_spine_json_pose(&document, 0.0);
-
-        let mut state = Self {
+        Self {
             skeleton_query_input,
-            document,
-            solved_bones,
-            loaded_files: Vec::new(),
-            has_loaded_skeleton: false,
+            document: SpineDocument::Empty,
+            solved_bones: Vec::new(),
             anim_phase: 0.0,
             zoom: 1.0,
             renderer: None,
@@ -80,14 +67,40 @@ impl SpineEditorState {
             last_render_ms: 0.0,
             frame: None,
             notice: None,
-            busy: false,
-        };
-        state.rerender_wgpu();
-        state
+        }
+    }
+
+    fn finish_load(&mut self, files: anyhow::Result<Vec<SpineFile>>) {
+        self.frame = None;
+        self.solved_bones.clear();
+        self.anim_phase = 0.;
+        let result = files.and_then(skeleton_files).and_then(|files| {
+            if files[0].name.to_ascii_lowercase().ends_with(".json") {
+                let json: SpineJsonDocument = serde_json::from_slice(&files[0].bytes)?;
+                anyhow::ensure!(!json.bones.is_empty(), "JSON 中没有骨骼。");
+                Ok(SpineDocument::Preview { files, json })
+            } else {
+                Ok(SpineDocument::Files(files))
+            }
+        });
+        match result {
+            Ok(doc) => {
+                self.document = doc;
+                self.notice = None;
+                self.rerender_wgpu();
+            }
+            Err(error) => {
+                self.document = SpineDocument::Failed;
+                self.notice = Some(format!("载入骨架失败：{error:#}"));
+            }
+        }
     }
 
     pub fn rerender_wgpu(&mut self) {
-        self.solved_bones = solve_spine_json_pose(&self.document, self.anim_phase);
+        let SpineDocument::Preview { json, .. } = &self.document else {
+            return;
+        };
+        self.solved_bones = solve_spine_json_pose(json, self.anim_phase);
         let vertices = build_bone_vertices(&self.solved_bones, self.zoom);
         if self.renderer.is_none() {
             match SpineOffscreenRenderer::new() {
@@ -180,7 +193,7 @@ fn build_bone_vertices(bones: &[SolvedBone], zoom: f32) -> Vec<SpineVertex> {
 
 impl ModStudioApp {
     pub(crate) fn wb_spine_load_from_game(&mut self, cx: &mut Context<Self>) {
-        if self.workbench.spine.busy {
+        if matches!(self.workbench.spine.document, SpineDocument::Loading) {
             return;
         }
         let name = self
@@ -197,7 +210,8 @@ impl ModStudioApp {
             cx.notify();
             return;
         }
-        self.workbench.spine.busy = true;
+        self.workbench.spine.document = SpineDocument::Loading;
+        self.workbench.spine.frame = None;
         self.workbench.spine.notice = Some(format!("正在从游戏容器中提取骨架「{name}」……"));
         cx.notify();
 
@@ -208,22 +222,9 @@ impl ModStudioApp {
                 .spawn_blocking(move || load_game_spine(&cfg, &name))
                 .await;
             let _ = this.update(cx, |view, cx| {
-                view.workbench.spine.busy = false;
-                match res {
-                    Ok(Ok(files)) => {
-                        let count = files.len();
-                        view.workbench.spine.loaded_files = files;
-                        view.workbench.spine.notice = Some(format!(
-                            "已从游戏提取完整 Spine 资产（共 {count} 个文件）。"
-                        ));
-                    }
-                    Ok(Err(error)) => {
-                        view.workbench.spine.notice = Some(format!("提取失败：{error:#}"));
-                    }
-                    Err(error) => {
-                        view.workbench.spine.notice = Some(format!("提取任务异常：{error}"));
-                    }
-                }
+                view.workbench
+                    .spine
+                    .finish_load(res.map_err(anyhow::Error::from).and_then(|r| r));
                 cx.notify();
             });
         })
@@ -231,83 +232,45 @@ impl ModStudioApp {
     }
 
     pub(crate) fn wb_spine_import_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.workbench.spine.document, SpineDocument::Loading) {
+            return;
+        }
         let dialog = rfd::AsyncFileDialog::new()
             .set_parent(window)
             .set_title("选择 Spine JSON 或 UE 原生 .uasset／.uexp 文件")
             .add_filter("Spine 资产", &["json", "uasset", "uexp", "skel", "atlas"]);
         self.run_file_dialog(window, cx, dialog.pick_files(), |this, handles, _, cx| {
-            let mut loaded = Vec::new();
-            for handle in &handles {
-                let path = handle.path();
-                if let Ok(bytes) = fs::read(path) {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_default();
-                    if name.to_ascii_lowercase().ends_with(".json")
-                        && let Ok(doc) = serde_json::from_slice::<SpineJsonDocument>(&bytes)
-                    {
-                        this.workbench.spine.document = doc;
-                        this.workbench.spine.has_loaded_skeleton = true;
-                        this.workbench.spine.anim_phase = 0.0;
-                        this.workbench.spine.rerender_wgpu();
-                        this.workbench.spine.notice = Some(format!(
-                            "已载入 Spine JSON 骨架「{name}」（{} 根骨骼）。",
-                            this.workbench.spine.solved_bones.len()
-                        ));
-                    }
-                    loaded.push(SpineFile { name, bytes });
-                }
-            }
-
-            // 若同时导入了 .uasset 与 .uexp，校验 UE 5.6 原生 Spine 二进制布局。
-            let uasset = loaded
-                .iter()
-                .find(|f| f.name.to_ascii_lowercase().ends_with(".uasset"));
-            let uexp = loaded
-                .iter()
-                .find(|f| f.name.to_ascii_lowercase().ends_with(".uexp"));
-            if let (Some(h), Some(b)) = (uasset, uexp) {
-                match unpack_native_skeleton(h, b) {
-                    Ok(native) => {
-                        this.workbench.spine.notice = Some(format!(
-                            "已解析 UE 5.6 原生骨架：内部 .skel 二进制 {} 字节。",
-                            native.skeleton_bytes.len()
-                        ));
-                    }
-                    Err(error) => {
-                        this.workbench.spine.notice = Some(format!("原生资产校验提示：{error:#}"));
-                    }
-                }
-            }
-            if !loaded.is_empty() {
-                this.workbench.spine.has_loaded_skeleton = true;
-            }
-            this.workbench.spine.loaded_files = loaded;
+            let files = handles
+                .into_iter()
+                .map(|handle| {
+                    let path = handle.path();
+                    Ok(SpineFile {
+                        name: path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned(),
+                        bytes: fs::read(path)?,
+                    })
+                })
+                .collect();
+            this.workbench.spine.finish_load(files);
             cx.notify();
         });
     }
 
     pub(crate) fn wb_spine_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.workbench.spine.loaded_files.is_empty() {
-            self.workbench.spine.notice = Some("当前没有可导出的已载入 Spine 文件。".to_string());
-            cx.notify();
-            return;
-        }
         let dialog = rfd::AsyncFileDialog::new()
             .set_parent(window)
             .set_title("选择 Spine 导出保存目录");
         self.run_file_dialog(window, cx, dialog.pick_folder(), |this, handle, _, cx| {
             let parent = handle.path();
-            let to_save: Vec<SpineFile> = this
-                .workbench
-                .spine
-                .loaded_files
-                .iter()
-                .take(2)
-                .cloned()
-                .collect();
-            match save_spine_files(&to_save, parent) {
+            let (SpineDocument::Files(files) | SpineDocument::Preview { files, .. }) =
+                &this.workbench.spine.document
+            else {
+                return;
+            };
+            match save_spine_files(files, parent) {
                 Ok(out_dir) => {
                     this.workbench.spine.notice = Some(format!("已导出至：{}", out_dir.display()));
                 }
@@ -326,7 +289,7 @@ pub fn render_spine_toolbar(
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
     let st = &app.workbench.spine;
-    let busy = st.busy;
+    let busy = matches!(st.document, SpineDocument::Loading);
 
     let query_box = div()
         .w(px(195.0))
@@ -363,7 +326,6 @@ pub fn render_spine_toolbar(
             ModStudioApp::bind_press_up(cx, "wb-spine-extract"),
         )
         .on_click(cx.listener(|this, _, _, cx| {
-            this.workbench.spine.has_loaded_skeleton = true;
             this.wb_spine_load_from_game(cx);
         }))
         .flex()
@@ -476,7 +438,10 @@ pub fn render_spine_editor_view(
         );
     }
 
-    if !st.has_loaded_skeleton {
+    if matches!(
+        st.document,
+        SpineDocument::Empty | SpineDocument::Failed | SpineDocument::Loading
+    ) {
         return root.child(
             div()
                 .w_full()
@@ -497,7 +462,7 @@ pub fn render_spine_editor_view(
                         .text_size(px(18.0))
                         .font_bold()
                         .text_color(theme::ink())
-                        .child("尚未载入骨架"),
+                        .child(match st.document{SpineDocument::Loading=>"正在载入骨架……",SpineDocument::Failed=>"骨架载入失败",_=>"尚未载入骨架"}),
                 )
                 .child(
                     div()
@@ -513,6 +478,14 @@ pub fn render_spine_editor_view(
         .xsmall()
         .label("导出骨架文件")
         .on_click(cx.listener(|this, _, window, cx| this.wb_spine_export(window, cx)));
+    if let SpineDocument::Files(files) = &st.document {
+        return root
+            .child(div().child(format!(
+                "已载入 {}，可导出骨架文件。姿态预览需要 Spine JSON。",
+                files[0].name
+            )))
+            .child(export_btn);
+    }
     let step_btn = Button::new("wb-spine-step")
         .secondary()
         .xsmall()
