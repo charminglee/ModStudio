@@ -215,14 +215,20 @@ impl ModStudioApp {
         gpui::base::apply_system_reduce_motion(cx);
         let reduced_motion = cx.reduce_motion();
 
-        let config = match load_config() {
-            Ok(cfg) => {
-                AppLogger::global().info(format!("已加载配置文件：{}", cfg.config_path.display()));
-                cfg
-            }
-            Err(error) => {
-                AppLogger::global().error(format!("加载配置文件失败，将使用默认配置：{error:#}"));
-                AppConfigData::default()
+        let config = if cfg!(test) {
+            AppConfigData::default()
+        } else {
+            match load_config() {
+                Ok(cfg) => {
+                    AppLogger::global()
+                        .info(format!("已加载配置文件：{}", cfg.config_path.display()));
+                    cfg
+                }
+                Err(error) => {
+                    AppLogger::global()
+                        .error(format!("加载配置文件失败，将使用默认配置：{error:#}"));
+                    AppConfigData::default()
+                }
             }
         };
 
@@ -242,7 +248,9 @@ impl ModStudioApp {
 
         // 供自动化视觉回归使用的初始测试页面定位（无参数时始终默认模组库）。
         let mut initial_page = AppPage::Mods;
-        if let Ok(smoke_page) = std::env::var("MODSTUDIO_SMOKE_PAGE") {
+        if !cfg!(test)
+            && let Ok(smoke_page) = std::env::var("MODSTUDIO_SMOKE_PAGE")
+        {
             match smoke_page.trim() {
                 "mods-char" => {
                     if let Some(first) = config.categories.first() {
@@ -1990,7 +1998,9 @@ impl Render for ModStudioApp {
                 self.ensure_active_webview(window, cx);
             }
         }
-        self.sync_window_metrics(window, cx);
+        if !cfg!(test) {
+            self.sync_window_metrics(window, cx);
+        }
         self.sync_mask_opacity_target(now);
 
         // 推进本帧全部短期／交互过渡动画，并在动画完成时释放退场快照。

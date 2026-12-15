@@ -143,7 +143,11 @@ impl SettingsViewState {
             s.set_value(config.workbench_mapping.clone(), window, cx);
             s
         });
-        let youdao_status = get_credentials_status().unwrap_or_default();
+        let youdao_status = if cfg!(test) {
+            YoudaoCredentialsStatus::default()
+        } else {
+            get_credentials_status().unwrap_or_default()
+        };
         let initial_youdao_id = youdao_status.app_id.clone();
         let youdao_id_input = cx.new(|cx| {
             let mut s = InputState::new(window, cx).placeholder("有道智云大模型翻译应用 ID");
@@ -155,9 +159,13 @@ impl SettingsViewState {
                 .placeholder("有道应用密钥（更新应用 ID 时留空可沿用已保存密钥）")
         });
 
-        let (ini_original, ini_error) = match read_config_file() {
-            Ok(raw) => (Some(raw), None),
-            Err(error) => (None, Some(format!("{error:#}"))),
+        let (ini_original, ini_error) = if cfg!(test) {
+            (Some(String::new()), None)
+        } else {
+            match read_config_file() {
+                Ok(raw) => (Some(raw), None),
+                Err(error) => (None, Some(format!("{error:#}"))),
+            }
         };
         let ini_text = ini_original
             .as_deref()

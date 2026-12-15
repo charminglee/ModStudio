@@ -148,6 +148,16 @@ fn overlay_interactions(cx: &mut gpui::TestAppContext) {
     cx.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::default());
     cx.update(|_, c| assert!(app.read(c).mod_lib.is_context_menu_open()));
     hits(cx);
+    let outside = point(px(32.), px(540.));
+    cx.simulate_event(ScrollEvent {
+        position: outside,
+        delta: ScrollDelta::Lines(point(0., -1.)),
+        ..Default::default()
+    });
+    cx.simulate_mouse_down(outside, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(outside, MouseButton::Right, Modifiers::default());
+    cx.update(|_, c| assert!(!app.read(c).mod_lib.is_context_menu_open()));
+    assert_eq!(hits(cx), 0);
     edit(cx, |a, _, _| {
         a.mod_lib
             .open_context_menu("角色-组099-A".into(), 200., 160., Instant::now(), true)
@@ -174,7 +184,16 @@ fn overlay_interactions(cx: &mut gpui::TestAppContext) {
     });
     edit(cx, |a, _, _| a.settings.group_picker_open = true);
     cx.update(|_, c| assert!(app.read(c).top_overlay == Some(Overlay::GroupPicker)));
-    cx.simulate_click(point(px(32.), px(540.)), Modifiers::default());
+    cx.simulate_event(ScrollEvent {
+        position: outside,
+        delta: ScrollDelta::Lines(point(0., -1.)),
+        ..Default::default()
+    });
+    cx.simulate_mouse_down(outside, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(outside, MouseButton::Right, Modifiers::default());
+    cx.update(|_, c| assert!(!app.read(c).settings.group_picker_open));
+    edit(cx, |a, _, _| a.settings.group_picker_open = true);
+    cx.simulate_click(outside, Modifiers::default());
     cx.update(|_, c| assert!(!app.read(c).settings.group_picker_open));
     assert_eq!(hits(cx), 0);
     edit(cx, |a, _, c| {
