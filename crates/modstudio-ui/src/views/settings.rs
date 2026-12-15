@@ -1374,16 +1374,6 @@ fn render_translation_section(
     app: &ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
-    let status_text = if app.settings.youdao_status.configured {
-        format!(
-            "已通过 Win32 DPAPI 加密保存（应用 ID：{}）。",
-            app.settings.youdao_status.app_id
-        )
-    } else {
-        "尚未配置凭据。请填写有道智云大模型翻译应用 ID 与应用密钥（使用独立 DPAPI 文件加密保存）。"
-            .to_string()
-    };
-
     let clear_btn = secondary_text_button(
         app,
         "set-youdao-clear",
@@ -1408,14 +1398,18 @@ fn render_translation_section(
         .flex()
         .flex_col()
         .gap(px(27.0))
-        .child(stagger_settings_item(
-            app,
-            0,
-            div()
-                .text_size(px(12.0))
-                .text_color(theme::help_ink())
-                .child(status_text),
-        ))
+        .children((!app.settings.youdao_status.configured).then(|| {
+            stagger_settings_item(
+                app,
+                0,
+                div()
+                    .text_size(px(12.0))
+                    .text_color(theme::help_ink())
+                    .child(
+                        "尚未配置凭据。请填写有道智云大模型翻译应用 ID 与应用密钥（使用独立 DPAPI 文件加密保存）。",
+                    ),
+            )
+        }))
         .child(stagger_settings_item(
             app,
             1,
