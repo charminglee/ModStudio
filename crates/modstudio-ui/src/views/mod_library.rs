@@ -122,6 +122,10 @@ pub struct ModLibraryState {
     pub selected_batch: HashSet<String>,
     pub mods: Vec<ModInfo>,
     pub backups_unavailable: bool,
+    scanning: bool,
+    scan_generation: u64,
+    pub(crate) open_first_on_scan: bool,
+    pending_selection: Option<String>,
     pub active_wave: Option<ActiveWave>,
     data_epoch: u64,
     cache: ModLibraryDerivedCache,
@@ -145,6 +149,70 @@ pub struct ModLibraryState {
     rescan_spin_until: Option<Instant>,
 }
 
+impl ModStudioApp {
+    pub(crate) fn refresh_mod_library(
+        &mut self,
+        selection: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let state = &mut self.mod_lib;
+        if selection.is_some() {
+            state.pending_selection = selection;
+        }
+        state.scan_generation = state.scan_generation.wrapping_add(1);
+        if state.scanning {
+            return;
+        }
+        state.scanning = true;
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok((generation, paths)) = this.read_with(cx, |app, _| {
+                    (
+                        app.mod_lib.scan_generation,
+                        modstudio_mods::repository::RepoPaths::from_config(&app.config),
+                    )
+                }) else {
+                    return;
+                };
+                let result = runtime
+                    .spawn_blocking(move || scan_mod_library(&paths.backups_dir, &paths.mods_dir))
+                    .await
+                    .map_err(anyhow::Error::from)
+                    .and_then(|r| r);
+                if !this
+                    .update(cx, |view, cx| {
+                        if view.mod_lib.scan_generation != generation {
+                            return true;
+                        }
+                        view.mod_lib.scanning = false;
+                        view.mod_lib.apply_scan(&view.config, result);
+                        view.mod_lib.open_first_on_scan = false;
+                        view.mod_lib.pending_selection = None;
+                        cx.notify();
+                        false
+                    })
+                    .unwrap_or(false)
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(crate) fn reset_mod_library(&mut self, cx: &mut Context<Self>) {
+        self.mod_lib.mods.clear();
+        self.mod_lib.backups_unavailable = true;
+        self.mod_lib.pending_selection = None;
+        self.mod_lib.clear_batch_selection(true);
+        self.mod_lib.close_detail(Instant::now(), true);
+        self.mod_lib.mark_filter_changed();
+        self.refresh_mod_library(None, cx);
+    }
+}
+
 impl ModLibraryState {
     pub fn new(
         config: &AppConfigData,
@@ -161,7 +229,7 @@ impl ModLibraryState {
             ALL_CATEGORY.to_string()
         };
 
-        let mut state = Self {
+        Self {
             selected_category,
             status_filter: StatusFilter::All,
             search_input,
@@ -170,7 +238,11 @@ impl ModLibraryState {
             batch_mode: false,
             selected_batch: HashSet::new(),
             mods: Vec::new(),
-            backups_unavailable: false,
+            backups_unavailable: true,
+            scanning: false,
+            scan_generation: 0,
+            open_first_on_scan: false,
+            pending_selection: None,
             active_wave: None,
             data_epoch: 0,
             cache: ModLibraryDerivedCache::default(),
@@ -222,20 +294,25 @@ impl ModLibraryState {
             ),
             dir_reveal: HashMap::new(),
             rescan_spin_until: None,
-        };
-        state.rescan(config);
-        state
+        }
     }
 
-    pub fn rescan(&mut self, config: &AppConfigData) {
-        let backups = std::path::Path::new(&config.backups_directory);
-        let mods_dir = std::path::Path::new(&config.mods_directory);
+    fn apply_scan(&mut self, config: &AppConfigData, result: anyhow::Result<Vec<ModInfo>>) {
         self.data_epoch = self.data_epoch.wrapping_add(1);
         self.cache.valid = false;
-        match scan_mod_library(backups, mods_dir) {
+        match result {
             Ok(list) => {
                 let count = list.len();
                 self.mods = list;
+                if self.open_first_on_scan
+                    && let Some(item) = self.mods.first()
+                {
+                    self.open_detail(item.name.clone(), Instant::now(), true);
+                }
+                self.open_first_on_scan = false;
+                if let Some(name) = self.pending_selection.take() {
+                    self.selected_mod_name = Some(name);
+                }
                 self.status_tracker.sync_mods(
                     self.mods.iter().map(|m| {
                         (
@@ -1008,7 +1085,7 @@ fn render_mod_list(
         .on_click(cx.listener(|this, _, _, cx| {
             this.mod_lib
                 .trigger_rescan_spin(Instant::now(), this.reduced_motion);
-            this.mod_lib.rescan(&this.config);
+            this.refresh_mod_library(None, cx);
             cx.notify();
         }))
         .child(
@@ -1187,7 +1264,15 @@ fn render_mod_list(
         .sample(now, Duration::ZERO, reduced)
         .0;
 
-    if app.mod_lib.backups_unavailable {
+    if app.mod_lib.scanning && app.mod_lib.mods.is_empty() {
+        scroll = scroll.child(render_empty_library_state(
+            "正在扫描模组库……",
+            "",
+            None,
+            empty_p,
+            reduced,
+        ));
+    } else if app.mod_lib.backups_unavailable {
         scroll = scroll.child(render_empty_library_state(
             "无法读取模组备份目录",
             "请前往「设置」检查并配置正确的模组备份目录。",

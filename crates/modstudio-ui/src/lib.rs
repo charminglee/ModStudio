@@ -269,10 +269,7 @@ impl ModStudioApp {
                     if let Some(first) = config.categories.first() {
                         mod_lib.selected_category = first.clone();
                     }
-                    if let Some(m) = mod_lib.mods.first() {
-                        let name = m.name.clone();
-                        mod_lib.open_detail(name, now, true);
-                    }
+                    mod_lib.open_first_on_scan = true;
                 }
                 "workbench-assets" => {
                     initial_page = AppPage::Workbench;
@@ -594,6 +591,7 @@ impl ModStudioApp {
             fps_display: None,
         };
 
+        app.refresh_mod_library(None, cx);
         app.reconnect_background(cx);
         if initial_page == AppPage::GameBanana && std::env::var("MODSTUDIO_SMOKE_OFFLINE").is_err()
         {
@@ -1153,7 +1151,7 @@ impl ModStudioApp {
         let game_changed = before.game_directory != self.config.game_directory
             || before.mods_directory != self.config.mods_directory;
         if game_changed || before.backups_directory != self.config.backups_directory {
-            self.mod_lib.rescan(&self.config);
+            self.reset_mod_library(cx);
         }
         if game_changed
             || before.workbench_mapping != self.config.workbench_mapping

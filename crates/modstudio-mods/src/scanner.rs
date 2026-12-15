@@ -63,6 +63,7 @@ pub(crate) fn read_directory_entries(dir: &Path) -> std::io::Result<(Vec<ModFile
 
 /// 扫描备份目录与安装目录，生成模组清单（已安装排在前，稳定排序）。
 pub fn scan_mod_library(backups_dir: &Path, mods_dir: &Path) -> Result<Vec<ModInfo>> {
+    let _snapshot = crate::LIBRARY_WRITE.lock();
     let entries = fs::read_dir(backups_dir)
         .with_context(|| format!("无法读取模组备份目录：{}", backups_dir.display()))?;
     let manifest = load_manifest(backups_dir)?;

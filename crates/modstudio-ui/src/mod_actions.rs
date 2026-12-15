@@ -103,12 +103,7 @@ impl ModStudioApp {
             });
             let _ = this.update(cx, |view, cx| {
                 view.set_busy_activity(None, cx);
-                view.mod_lib.rescan(&view.config);
-                if let Some(sel) = next_selected
-                    && view.mod_lib.mods.iter().any(|m| m.name == sel)
-                {
-                    view.mod_lib.selected_mod_name = Some(sel);
-                }
+                view.refresh_mod_library(next_selected, cx);
                 if !result.cancelled && !result.message.is_empty() {
                     view.show_toast(result.success, result.message, cx);
                 }
@@ -793,7 +788,7 @@ impl ModStudioApp {
                         if result.success {
                             view.mod_lib.clear_batch_selection(view.reduced_motion);
                         }
-                        view.mod_lib.rescan(&view.config);
+                        view.refresh_mod_library(None, cx);
                         view.show_toast(result.success, result.message, cx);
                     }
                     Err(error) => view.show_toast(false, format!("安装任务异常：{error}"), cx),

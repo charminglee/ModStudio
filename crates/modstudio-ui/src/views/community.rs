@@ -639,7 +639,7 @@ impl ModStudioApp {
                         item.message = message;
                     }
                     if finished {
-                        view.mod_lib.rescan(&view.config);
+                        view.refresh_mod_library(None, cx);
                     }
                     cx.notify();
                 });
