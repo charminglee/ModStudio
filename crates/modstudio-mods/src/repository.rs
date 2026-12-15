@@ -30,7 +30,7 @@ pub struct RepoPaths {
 }
 
 impl RepoPaths {
-    pub fn from_config(config: &modstudio_core::config::AppConfigData) -> Self {
+    pub fn from_config(config: &AppConfigData) -> Self {
         Self {
             backups_dir: PathBuf::from(&config.backups_directory),
             mods_dir: PathBuf::from(&config.mods_directory),
@@ -1189,7 +1189,12 @@ fn ensure_backup(paths: &RepoPaths) -> AnyResult<()> {
     Ok(())
 }
 
-pub fn import_download(archive: &Path, preferred: &str) -> AnyResult<(ImportedMod, AppConfigData)> {
+pub fn import_download(
+    archive: &Path,
+    preferred: &str,
+    auto_install: bool,
+    on_install: impl FnOnce(),
+) -> AnyResult<(ImportedMod, Option<OperationResult>)> {
     loop {
         let paths = RepoPaths::from_config(&modstudio_core::config::load_config()?);
         ensure_backup(&paths)?;
@@ -1214,7 +1219,18 @@ pub fn import_download(archive: &Path, preferred: &str) -> AnyResult<(ImportedMo
         }
         let mut imported = publish_import(&paths, staging, preferred)?;
         cleanup_archive(&mut imported, archive);
-        return Ok((imported, latest?));
+        let config = latest?;
+        let install = auto_install.then(|| {
+            on_install();
+            crate::operations::install_mod_exclusively(
+                &RepoPaths::from_config(&config),
+                &imported.name,
+                &config.categories,
+                &config.exclusive_install_exempt_groups,
+                |_, _| {},
+            )
+        });
+        return Ok((imported, install));
     }
 }
 

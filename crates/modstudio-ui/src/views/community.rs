@@ -28,9 +28,7 @@ use modstudio_community::{
 use modstudio_core::cache::format_bytes;
 use modstudio_core::logger::AppLogger;
 use modstudio_core::paths::community_download_dir;
-use modstudio_mods::operations::install_mod_exclusively;
-use modstudio_mods::repository::{RepoPaths, import_download, sanitize_directory_name};
-use modstudio_mods::scanner::scan_mod_library;
+use modstudio_mods::repository::{import_download, sanitize_directory_name};
 use smallvec::smallvec;
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -550,11 +548,21 @@ impl ModStudioApp {
             ));
 
             let path = download_path.clone();
-            let imported = tokio::task::spawn_blocking(move || import_download(&path, &clean_name))
-                .await
-                .map_err(anyhow::Error::from)
-                .and_then(|r| r);
-            let (item, config) = match imported {
+            let progress = tx.clone();
+            let imported = tokio::task::spawn_blocking(move || {
+                import_download(&path, &clean_name, auto_install, || {
+                    let _ = progress.send((
+                        DownloadTaskStatus::Installing,
+                        size_bytes.unwrap_or(0),
+                        size_bytes,
+                        "正在自动安装……".into(),
+                    ));
+                })
+            })
+            .await
+            .map_err(anyhow::Error::from)
+            .and_then(|r| r);
+            let (item, install) = match imported {
                 Ok(r) => r,
                 Err(error) => {
                     let msg = format!(
@@ -577,41 +585,21 @@ impl ModStudioApp {
                 message.push_str(&format!("，{warning}"));
                 status = DownloadTaskStatus::Partial;
             }
-            if auto_install {
-                let _ = tx.send((
-                    DownloadTaskStatus::Installing,
-                    size_bytes.unwrap_or(0),
-                    size_bytes,
-                    "正在自动安装……".into(),
-                ));
-                let install = tokio::task::spawn_blocking(move || {
-                    let paths = RepoPaths::from_config(&config);
-                    let mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir)?;
-                    let target = mods
-                        .iter()
-                        .find(|m| m.name == item.name)
-                        .ok_or_else(|| anyhow::anyhow!("找不到刚导入的模组。"))?;
-                    let result = install_mod_exclusively(
-                        &paths,
-                        target,
-                        &config.categories,
-                        &config.exclusive_install_exempt_groups,
-                        |_, _| {},
-                    );
-                    anyhow::ensure!(result.success, "{}", result.message);
-                    Ok(())
-                })
-                .await
-                .map_err(anyhow::Error::from)
-                .and_then(|r| r);
-                match install {
-                    Ok(()) => message.push_str("，已自动安装"),
-                    Err(error) => {
-                        status = DownloadTaskStatus::Partial;
-                        message
-                            .push_str(&format!("，自动安装失败：{error:#}。可在模组库重试安装。"));
-                    }
+            if let Some(result) = install {
+                if result.success {
+                    message.push_str("，已自动安装");
+                } else {
+                    status = DownloadTaskStatus::Partial;
+                    message.push_str(&format!(
+                        "，自动安装失败：{}。可在模组库重试安装。",
+                        result.message
+                    ));
                 }
+            }
+            if matches!(status, DownloadTaskStatus::Partial) {
+                AppLogger::global().warning(&message);
+            } else {
+                AppLogger::global().info(&message);
             }
             let _ = tx.send((status, size_bytes.unwrap_or(0), size_bytes, message));
         });

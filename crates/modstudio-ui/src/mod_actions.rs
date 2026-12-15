@@ -322,16 +322,13 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
             return;
         }
-        let Some(item) = self.find_mod_clone(&mod_name) else {
-            return;
-        };
         let paths = RepoPaths::from_config(&self.config);
         let cats = self.config.categories.clone();
         let exempt = self.config.exclusive_install_exempt_groups.clone();
         self.run_mod_task(
             format!("正在安装 {mod_name}……"),
             move |report| {
-                let res = install_mod_exclusively(&paths, &item, &cats, &exempt, |msg, pct| {
+                let res = install_mod_exclusively(&paths, &mod_name, &cats, &exempt, |msg, pct| {
                     report(msg, Some(pct));
                 });
                 (res, None)

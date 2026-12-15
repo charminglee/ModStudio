@@ -61,7 +61,7 @@ pub fn detect_running_game_process() -> Option<String> {
 /// 同一角色下同一二级名称分组仅允许安装一个模组；安装前自动卸载同组已装模组（豁免分组除外）。
 pub fn install_mod_exclusively<F>(
     paths: &RepoPaths,
-    mod_info: &ModInfo,
+    mod_name: &str,
     categories: &[String],
     exempt_groups: &[String],
     mut report: F,
@@ -71,7 +71,7 @@ where
 {
     let _write = crate::LIBRARY_WRITE.lock();
     let all = try_operation!(scan_mod_library(&paths.backups_dir, &paths.mods_dir));
-    let Some(item) = all.iter().find(|item| item.name == mod_info.name) else {
+    let Some(item) = all.iter().find(|item| item.name == mod_name) else {
         return OperationResult::err("模组已变化，请刷新后重试。");
     };
     let normalized = normalize_categories(categories);
@@ -545,7 +545,7 @@ mod tests {
 
         let list = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
         let white = list.iter().find(|m| m.name == "黑羽-泳装-白").unwrap();
-        assert!(install_mod_exclusively(&paths, white, &cats, &exempt, |_, _| {}).success);
+        assert!(install_mod_exclusively(&paths, &white.name, &cats, &exempt, |_, _| {}).success);
         assert!(paths.mods_dir.join("黑羽-泳装-白").is_dir());
 
         // 安装同组「黑羽-泳装-黑」时应自动卸载「黑羽-泳装-白」
@@ -553,7 +553,7 @@ mod tests {
         let black = list.iter().find(|m| m.name == "黑羽-泳装-黑").unwrap();
         let occupied = paths.mods_dir.join(&black.name);
         fs::write(&occupied, "occupied").unwrap();
-        assert!(!install_mod_exclusively(&paths, black, &cats, &exempt, |_, _| {}).success);
+        assert!(!install_mod_exclusively(&paths, &black.name, &cats, &exempt, |_, _| {}).success);
         assert!(paths.mods_dir.join("黑羽-泳装-白").is_dir());
         fs::remove_file(&occupied).unwrap();
         use std::os::windows::fs::OpenOptionsExt;
@@ -562,11 +562,11 @@ mod tests {
             .share_mode(1)
             .open(paths.backups_dir.join(crate::logic::MANIFEST_FILE_NAME))
             .unwrap();
-        assert!(!install_mod_exclusively(&paths, black, &cats, &exempt, |_, _| {}).success);
+        assert!(!install_mod_exclusively(&paths, &black.name, &cats, &exempt, |_, _| {}).success);
         assert!(paths.mods_dir.join("黑羽-泳装-白").is_dir());
         assert!(!occupied.exists());
         drop(lock);
-        assert!(install_mod_exclusively(&paths, black, &cats, &exempt, |_, _| {}).success);
+        assert!(install_mod_exclusively(&paths, &black.name, &cats, &exempt, |_, _| {}).success);
         assert!(!paths.mods_dir.join("黑羽-泳装-白").exists());
         assert!(paths.mods_dir.join("黑羽-泳装-黑").is_dir());
 
@@ -574,8 +574,8 @@ mod tests {
         let list = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
         let ui1 = list.iter().find(|m| m.name == "黑羽-UI-一").unwrap();
         let ui2 = list.iter().find(|m| m.name == "黑羽-UI-二").unwrap();
-        assert!(install_mod_exclusively(&paths, ui1, &cats, &exempt, |_, _| {}).success);
-        assert!(install_mod_exclusively(&paths, ui2, &cats, &exempt, |_, _| {}).success);
+        assert!(install_mod_exclusively(&paths, &ui1.name, &cats, &exempt, |_, _| {}).success);
+        assert!(install_mod_exclusively(&paths, &ui2.name, &cats, &exempt, |_, _| {}).success);
         assert!(paths.mods_dir.join("黑羽-UI-一").is_dir());
         assert!(paths.mods_dir.join("黑羽-UI-二").is_dir());
     }
@@ -630,6 +630,24 @@ mod tests {
         .unwrap_err();
         assert_eq!(req.conflicts.len(), 1);
         assert_eq!(req.conflicts[0].group, "B");
+        let selected: Vec<_> = names.map(String::from).into();
+        for action in [
+            BatchModAction::Uninstall,
+            BatchModAction::MarkInvalid,
+            BatchModAction::UnmarkInvalid,
+            BatchModAction::Remove,
+        ] {
+            let res = run_batch_mod_action(&config, action, &selected, |_, _| {});
+            assert!(res.success, "{}", res.message);
+            let items = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
+            if action == BatchModAction::Remove {
+                assert!(items.is_empty());
+            } else {
+                assert_eq!(items.len(), 5);
+                assert!(items.iter().all(|item| !item.installed
+                    && item.invalid == (action == BatchModAction::MarkInvalid)));
+            }
+        }
     }
 
     #[test]
