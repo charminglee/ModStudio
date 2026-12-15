@@ -14,10 +14,7 @@ use gpui_kit::{
 use modstudio_community::YoudaoCredentialsStatus;
 use modstudio_community::youdao::{clear_credentials, get_credentials_status, save_credentials};
 use modstudio_core::cache::{CacheKind, CacheSizes, format_bytes};
-use modstudio_core::config::{
-    AppConfigData, AppConfigPatch, BACKGROUND_MASK_OPACITY_MAX, BACKGROUND_MASK_OPACITY_MIN,
-    read_config_file, save_config_file,
-};
+use modstudio_core::config::{AppConfigData, AppConfigPatch, read_config_file, save_config_file};
 use modstudio_core::logger::AppLogger;
 
 use crate::assets::svg_icon;
@@ -970,7 +967,6 @@ fn render_general_section(
 ) -> impl IntoElement + use<> {
     let total_cache = app.settings.cache_sizes.format_total();
     let bg_configured = !app.config.bg_service_exe.trim().is_empty();
-    let opacity = app.config.background_mask_opacity;
     let bg_help = if !bg_configured {
         "当前状态：未配置路径（纯底色降级中）。配置 .exe 路径后，启动管理器时自动启动背景服务；留空则使用暖白纸面底色。"
     } else if app.bg_connected {
@@ -1084,47 +1080,6 @@ fn render_general_section(
         cx,
     );
 
-    let dec_opacity = secondary_text_button(
-        app,
-        "set-opacity-dec",
-        "－5%",
-        cx.listener(move |this, _, window, cx| {
-            let next = opacity
-                .saturating_sub(5)
-                .clamp(BACKGROUND_MASK_OPACITY_MIN, BACKGROUND_MASK_OPACITY_MAX);
-            this.apply_config_patch(
-                AppConfigPatch {
-                    background_mask_opacity: Some(next),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            );
-            cx.notify();
-        }),
-        cx,
-    );
-    let inc_opacity = secondary_text_button(
-        app,
-        "set-opacity-inc",
-        "＋5%",
-        cx.listener(move |this, _, window, cx| {
-            let next = opacity
-                .saturating_add(5)
-                .clamp(BACKGROUND_MASK_OPACITY_MIN, BACKGROUND_MASK_OPACITY_MAX);
-            this.apply_config_patch(
-                AppConfigPatch {
-                    background_mask_opacity: Some(next),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            );
-            cx.notify();
-        }),
-        cx,
-    );
-
     div()
         .flex()
         .flex_col()
@@ -1189,30 +1144,6 @@ fn render_general_section(
         .child(stagger_settings_item(
             app,
             3,
-            settings_field_row(
-                "背景遮罩不透明度",
-                "调节底层背景图之上的墨黑遮罩浓度以保证文字清晰可读。",
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(10.0))
-                    .child(dec_opacity)
-                    .child(
-                        div()
-                            .w(px(56.0))
-                            .text_center()
-                            .text_size(px(14.0))
-                            .font_semibold()
-                            .text_color(theme::ink())
-                            .child(format!("{opacity}%")),
-                    )
-                    .child(inc_opacity),
-            ),
-        ))
-        .child(stagger_settings_item(
-            app,
-            4,
             div()
                 .flex()
                 .items_center()
