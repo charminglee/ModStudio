@@ -237,25 +237,16 @@ pub fn render_sidebar(
                 .child(
                     canvas(
                         |_, _, _| (),
-                        move |bounds: Bounds<Pixels>, _, _, _| {
+                        move |bounds: Bounds<Pixels>, _, window, _| {
                             bounds_container.borrow_mut().container = Some(bounds);
+                            if let Some(rect) = highlight_rect {
+                                crate::graphics::paint_nav_highlight(window, bounds, rect);
+                            }
                         },
                     )
                     .absolute()
                     .inset_0(),
                 )
-                .when_some(highlight_rect, |wrap, (x, y, w, h)| {
-                    wrap.child(
-                        div()
-                            .absolute()
-                            .left(px(x))
-                            .top(px(y))
-                            .w(px(w))
-                            .h(px(h))
-                            .rounded(px(6.0))
-                            .bg(theme::vermilion()),
-                    )
-                })
                 .child(
                     div()
                         .id(scroll_id)

@@ -1,12 +1,14 @@
 //! 运行日志页面（严格对齐原版 `LogView` 布局、暗墨日志表、级别配色、360ms 页面入场与筛选缓存）。
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ListAlignment,
+    ListState, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    Window, div, list, px, rgb,
 };
 use modstudio_core::logger::{AppLogger, LogEntry, LogLevel};
 
@@ -58,7 +60,8 @@ pub struct LogViewState {
     cached_epoch: u64,
     cached_filter: LogFilter,
     cached_query: String,
-    cached_visible: Vec<LogEntry>,
+    cached_visible: Rc<[LogEntry]>,
+    list_state: ListState,
     cache_valid: bool,
     was_empty: bool,
     empty_enter: OneShotTransition,
@@ -77,7 +80,8 @@ impl LogViewState {
             cached_epoch: 0,
             cached_filter: LogFilter::All,
             cached_query: String::new(),
-            cached_visible: Vec::new(),
+            cached_visible: Rc::default(),
+            list_state: ListState::new(0, ListAlignment::Top, px(80.0)),
             cache_valid: false,
             was_empty: false,
             empty_enter: OneShotTransition::start(
@@ -151,6 +155,14 @@ impl LogViewState {
             .take(500)
             .cloned()
             .collect();
+        let offset = self.list_state.logical_scroll_top();
+        self.list_state.reset(self.cached_visible.len());
+        if self.cached_filter == filter
+            && self.cached_query == query
+            && offset.item_ix < self.cached_visible.len()
+        {
+            self.list_state.scroll_to(offset);
+        }
         let now_empty = self.cached_visible.is_empty();
         if now_empty && !self.was_empty && !reduced_motion {
             self.empty_enter = OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut);
@@ -381,9 +393,7 @@ pub fn render_logs_view(
         .id("log-scroll-list")
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
-        .flex()
-        .flex_col();
+        .overflow_hidden();
 
     if app.log_state.cached_visible.is_empty() {
         let empty_p = app
@@ -416,14 +426,16 @@ pub fn render_logs_view(
                 .child(empty_text),
         );
     } else {
-        for entry in &app.log_state.cached_visible {
-            let level_color = match entry.level {
-                LogLevel::Debug => rgb(0xb3aa9c),
-                LogLevel::Info => rgb(0xf3efe6),
-                LogLevel::Warning => rgb(0xefbf69),
-                LogLevel::Error => rgb(0xff9a88),
-            };
-            rows = rows.child(
+        let entries = Rc::clone(&app.log_state.cached_visible);
+        rows = rows.child(
+            list(app.log_state.list_state.clone(), move |index, _, _| {
+                let entry = &entries[index];
+                let level_color = match entry.level {
+                    LogLevel::Debug => rgb(0xb3aa9c),
+                    LogLevel::Info => rgb(0xf3efe6),
+                    LogLevel::Warning => rgb(0xefbf69),
+                    LogLevel::Error => rgb(0xff9a88),
+                };
                 div()
                     .w_full()
                     .flex()
@@ -458,9 +470,11 @@ pub fn render_logs_view(
                             .py(px(8.0))
                             .text_color(theme::paper())
                             .child(entry.message.clone()),
-                    ),
-            );
-        }
+                    )
+                    .into_any_element()
+            })
+            .size_full(),
+        );
     }
 
     div()

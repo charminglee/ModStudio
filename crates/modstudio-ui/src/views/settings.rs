@@ -2003,7 +2003,6 @@ where
     F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 {
     let help = help.to_string();
-    let thumb_left = 2.0 + thumb_t * 16.0;
     let track_bg = theme::lerp_hsla(
         theme::rgb_with_alpha(0x20201e, 0.16),
         theme::vermilion(),
@@ -2047,18 +2046,7 @@ where
                 .relative()
                 .bg(track_bg)
                 .on_click(on_click)
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(2.0))
-                        .left(px(thumb_left))
-                        .w(px(16.0))
-                        .h(px(16.0))
-                        .rounded_full()
-                        .bg(gpui_kit::rgb(0xffffff))
-                        .border_1()
-                        .border_color(theme::rgb_with_alpha(0x000000, 0.12)),
-                ),
+                .child(crate::graphics::switch_thumb(thumb_t, true)),
         )
 }
 

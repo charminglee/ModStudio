@@ -187,6 +187,69 @@ pub fn launch_city_svg(animate: bool) -> impl IntoElement + use<> {
         .child(animated)
 }
 
+// 布局和矩形绘制都会对齐到整像素，滑动中的高亮用路径保留小数位置。
+pub(crate) fn paint_nav_highlight(
+    window: &mut gpui_kit::Window,
+    bounds: Bounds<Pixels>,
+    (x, y, w, h): (f32, f32, f32, f32),
+) {
+    let left = bounds.left() + px(x);
+    let top = bounds.top() + px(y);
+    let right = left + px(w);
+    let bottom = top + px(h);
+    let r = px(6.0_f32.min(w * 0.5).min(h * 0.5));
+    let rect = Bounds::from_corners(point(left, top), point(right, bottom));
+    if rect == window.pixel_snap_bounds(rect) {
+        window.paint_quad(fill(rect, theme::vermilion()).corner_radii(r));
+        return;
+    }
+    let radii = point(r, r);
+    let mut path = PathBuilder::fill();
+    path.move_to(point(left + r, top));
+    path.line_to(point(right - r, top));
+    path.arc_to(radii, px(0.), false, true, point(right, top + r));
+    path.line_to(point(right, bottom - r));
+    path.arc_to(radii, px(0.), false, true, point(right - r, bottom));
+    path.line_to(point(left + r, bottom));
+    path.arc_to(radii, px(0.), false, true, point(left, bottom - r));
+    path.line_to(point(left, top + r));
+    path.arc_to(radii, px(0.), false, true, point(left + r, top));
+    path.close();
+    if let Ok(path) = path.build() {
+        window.paint_path(path, theme::vermilion());
+    }
+}
+
+pub(crate) fn switch_thumb(progress: f32, outlined: bool) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds: Bounds<Pixels>, _, window, _| {
+            let x = f32::from(bounds.left()) + 10.0 + progress * 16.0;
+            let y = f32::from(bounds.center().y);
+            let white = gpui_kit::rgb(0xffffff);
+            let border = theme::rgb_with_alpha(0x000000, 0.12);
+            if progress == 0.0 || progress == 1.0 {
+                let rect = Bounds::new(point(px(x - 8.0), px(y - 8.0)), size(px(16.), px(16.)));
+                let thumb = fill(rect, white).corner_radii(px(8.0));
+                window.paint_quad(if outlined {
+                    thumb.border_widths(px(1.0)).border_color(border)
+                } else {
+                    thumb
+                });
+                return;
+            }
+            if let Ok(path) = build_circle_path(x, y, 8.0, None) {
+                window.paint_path(path, white);
+            }
+            if outlined && let Ok(path) = build_circle_path(x, y, 7.5, Some(px(1.0))) {
+                window.paint_path(path, border);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// 角色侧边栏选中行专属特效：
 /// 1. 1px 内缩、9px 圆角、2px 宽的 6 秒 4 色平滑呼吸发光边框；
 /// 2. 12% 不透明度主色调微光底纹（还原 `.character-edge-gpu`，减少动态效果时隐藏）；
@@ -233,10 +296,10 @@ pub fn character_selection_overlay(
                         // 扩散外圈描边 + 柔光半透明填充圈
                         let ring_color = theme::rgb_with_alpha(wave_hex, alpha * 0.9);
                         let fill_color = theme::rgb_with_alpha(wave_hex, alpha * 0.22);
-                        if let Ok(path) = build_circle_path(cx, cy, radius, true) {
+                        if let Ok(path) = build_circle_path(cx, cy, radius, None) {
                             window.paint_path(path, fill_color);
                         }
-                        if let Ok(path) = build_circle_path(cx, cy, radius, false) {
+                        if let Ok(path) = build_circle_path(cx, cy, radius, Some(px(1.5))) {
                             window.paint_path(path, ring_color);
                         }
                     },
@@ -251,7 +314,7 @@ fn build_circle_path(
     cx: f32,
     cy: f32,
     radius: f32,
-    filled: bool,
+    stroke: Option<Pixels>,
 ) -> anyhow::Result<gpui_kit::Path> {
     const SEGMENTS: usize = 36;
     let mut pts = Vec::with_capacity(SEGMENTS);
@@ -262,11 +325,7 @@ fn build_circle_path(
             px(cy + radius * angle.sin()),
         ));
     }
-    let mut pb = if filled {
-        PathBuilder::fill()
-    } else {
-        PathBuilder::stroke(px(1.5))
-    };
+    let mut pb = stroke.map_or_else(PathBuilder::fill, PathBuilder::stroke);
     pb.add_polygon(&pts, true);
     pb.build()
 }

@@ -1070,7 +1070,6 @@ fn dialog_switch_row<F>(
 where
     F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 {
-    let thumb_left = 2.0 + thumb_t * 16.0;
     let track_bg = theme::lerp_hsla(
         theme::rgb_with_alpha(0xf3efe6, 0.22),
         theme::vermilion(),
@@ -1099,16 +1098,7 @@ where
                 .relative()
                 .bg(track_bg)
                 .when(interactive, |b| b.cursor_pointer().on_click(on_click))
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(2.0))
-                        .left(px(thumb_left))
-                        .w(px(16.0))
-                        .h(px(16.0))
-                        .rounded_full()
-                        .bg(gpui_kit::rgb(0xffffff)),
-                ),
+                .child(crate::graphics::switch_thumb(thumb_t, false)),
         )
 }
 

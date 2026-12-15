@@ -1930,25 +1930,16 @@ impl ModStudioApp {
                     .child(
                         canvas(
                             |_, _, _| (),
-                            move |bounds: Bounds<Pixels>, _, _, _| {
+                            move |bounds: Bounds<Pixels>, _, window, _| {
                                 container_collector.borrow_mut().container = Some(bounds);
+                                if let Some(rect) = nav_highlight_rect {
+                                    crate::graphics::paint_nav_highlight(window, bounds, rect);
+                                }
                             },
                         )
                         .absolute()
                         .inset_0(),
                     )
-                    .when_some(nav_highlight_rect, |nav, (x, y, w, h)| {
-                        nav.child(
-                            div()
-                                .absolute()
-                                .left(px(x))
-                                .top(px(y))
-                                .w(px(w))
-                                .h(px(h))
-                                .rounded(px(6.0))
-                                .bg(theme::vermilion()),
-                        )
-                    })
                     .child(nav_mods)
                     .child(nav_wb)
                     .child(toolbar_divider())

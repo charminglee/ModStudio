@@ -1,5 +1,5 @@
-//! 统一 UI 动效引擎：1:1 对齐原版 `motion.css`、`motion-presence.tsx`、`use-mod-list-motion.ts`
-//! 与 `nav-selection-highlight.tsx` 的时长、贝塞尔曲线、延迟卸载、错峰入场与减少动态效果规则。
+//! 统一 UI 动效引擎：沿用原版 `motion.css`、`motion-presence.tsx`、`use-mod-list-motion.ts`
+//! 与 `nav-selection-highlight.tsx` 的时长、延迟卸载、错峰入场与减少动态效果规则。
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -64,9 +64,9 @@ pub enum MotionCurve {
     EaseIn,
     EaseOut,
     EaseInOut,
-    /// `--motion-out: cubic-bezier(0.16, 1, 0.3, 1)`
+    /// `--motion-out: cubic-bezier(0.25, 0.7, 0.35, 1)`
     MotionOut,
-    /// `--motion-settle: cubic-bezier(0.22, 1.15, 0.36, 1)`（允许轻微过冲回弹）
+    /// `--motion-settle: cubic-bezier(0.32, 0.76, 0.41, 1.08)`（允许轻微过冲回弹）
     MotionSettle,
     /// `.app-drawer[data-state='open']: cubic-bezier(0.22, 0.61, 0.36, 1)`
     DrawerIn,
@@ -91,8 +91,8 @@ impl MotionCurve {
             Self::EaseIn => solve_cubic_bezier(0.42, 0.0, 1.0, 1.0, t),
             Self::EaseOut => solve_cubic_bezier(0.0, 0.0, 0.58, 1.0, t),
             Self::EaseInOut => solve_cubic_bezier(0.42, 0.0, 0.58, 1.0, t),
-            Self::MotionOut => solve_cubic_bezier(0.16, 1.0, 0.3, 1.0, t),
-            Self::MotionSettle => solve_cubic_bezier(0.22, 1.15, 0.36, 1.0, t),
+            Self::MotionOut => solve_cubic_bezier(0.25, 0.7, 0.35, 1.0, t),
+            Self::MotionSettle => solve_cubic_bezier(0.32, 0.76, 0.41, 1.08, t),
             Self::DrawerIn => solve_cubic_bezier(0.22, 0.61, 0.36, 1.0, t),
             Self::DrawerOut => solve_cubic_bezier(0.4, 0.0, 0.75, 0.65, t),
         }
@@ -1220,7 +1220,11 @@ mod tests {
         let mid_out = MotionCurve::MotionOut.sample(0.35);
         assert!(mid_out > 0.75 && mid_out < 1.0, "mid_out={mid_out}");
 
-        // `--motion-settle`（cubic-bezier(0.22, 1.15, 0.36, 1)）在中后段应略微超过 1.0（约 1.0064）。
+        for curve in [MotionCurve::MotionOut, MotionCurve::MotionSettle] {
+            assert!((0.5..0.7).contains(&curve.sample(0.25)));
+            assert!(curve.sample(0.5) < 0.95);
+        }
+
         let peak_settle = (1..100)
             .map(|i| MotionCurve::MotionSettle.sample(i as f32 / 100.0))
             .fold(0.0_f32, f32::max);
