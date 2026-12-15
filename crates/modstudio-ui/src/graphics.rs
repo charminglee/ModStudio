@@ -13,8 +13,8 @@ use std::time::Duration;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Bounds, Hsla, IntoElement, ParentElement as _, PathBuilder, Pixels, Styled as _,
-    TimedTransformation, Transformation, canvas, div, fill, point, px, size, svg,
+    Bounds, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, Pixels,
+    Styled as _, TimedTransformation, Transformation, canvas, div, fill, point, px, size, svg,
 };
 
 use crate::assets::{spinning_loader_icon, svg_icon_transformed};
@@ -492,6 +492,7 @@ pub fn popup_menu_surface(
     let shadow_color = theme::rgb_with_alpha(0x20201e, 0.135 * alpha);
 
     div()
+        .occlude()
         .relative()
         .top(px(shift_y))
         .opacity(alpha)

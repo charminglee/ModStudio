@@ -6,7 +6,7 @@
 //! - 详情抽屉 180ms 滑入／150ms 滑出退场与可中断反向过渡、更多操作菜单 200ms／120ms 弹出退场；
 //! - 文件树 `MotionReveal` 240ms 高度展开收起＋箭头 90° 平滑旋转、底部批量操作栏 300ms 回弹入场／160ms 退场。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
 use std::rc::Rc;
@@ -17,9 +17,9 @@ use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Bounds, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement as _, Pixels, StatefulInteractiveElement as _,
-    Styled as _, Transformation, Window, canvas, div, px, radians, rgb, size,
+    Anchor, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _,
+    Transformation, Window, anchored, canvas, div, point, px, radians, rgb, size,
 };
 use modstudio_core::cache::format_bytes;
 use modstudio_core::config::{AppConfigData, set_category_order, set_last_category};
@@ -135,6 +135,8 @@ pub struct ModLibraryState {
     list_viewport: Rc<RefCell<Option<Bounds<Pixels>>>>,
     batch_bar_presence: PresenceTransition<Vec<String>>,
     batch_invalid_menu: PresenceTransition<()>,
+    batch_anchor: Rc<Cell<Bounds<Pixels>>>,
+    more_anchor: Rc<Cell<Bounds<Pixels>>>,
     context_menu: PresenceTransition<ModContextMenu>,
     detail_presence: PresenceTransition<ModInfo>,
     detail_content_enter: OneShotTransition,
@@ -191,6 +193,8 @@ impl ModLibraryState {
                 MOTION_EXIT,
                 MotionCurve::EaseIn,
             ),
+            batch_anchor: Rc::default(),
+            more_anchor: Rc::default(),
             batch_invalid_menu: PresenceTransition::new(
                 MOTION_POPOVER_IN,
                 MotionCurve::MotionOut,
@@ -309,6 +313,10 @@ impl ModLibraryState {
 
     pub fn is_detail_open(&self) -> bool {
         self.detail_presence.is_open()
+    }
+
+    pub fn is_detail_more_open(&self) -> bool {
+        self.detail_more_presence.is_open()
     }
 
     pub fn is_context_menu_open(&self) -> bool {
@@ -1489,7 +1497,7 @@ fn render_mod_list(
                             cx.notify();
                         }),
                     )
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         let click_now = Instant::now();
                         this.mod_lib
                             .close_context_menu(click_now, this.reduced_motion);
@@ -1505,7 +1513,6 @@ fn render_mod_list(
                                 click_now,
                                 this.reduced_motion,
                             );
-                            window.focus(&this.focus_handle(cx), cx);
                         }
                         cx.notify();
                     }))
@@ -1742,63 +1749,7 @@ fn render_mod_list(
 
             // 批量「标记失效」按钮＋原版 `.menu-surface` 暖白黑框下拉菜单（200ms 弹出／120ms 退场）
             let inv_s = app.interaction_sample("batch-inv-trigger");
-            let names_mark_inv = names.clone();
-            let names_unmark_inv = names.clone();
-            let invalid_dropdown =
-                app.mod_lib
-                    .batch_invalid_menu
-                    .sample(now, reduced)
-                    .map(|m_frame| {
-                        let m_interactive = interactive && !m_frame.exiting;
-                        let item_mark = render_menu_item(
-                            "batch-menu-mark-inv",
-                            "icons/triangle-alert.svg",
-                            "标记为失效",
-                            false,
-                            m_interactive,
-                            app.interaction_sample("batch-menu-mark-inv"),
-                            cx.listener(move |this, _, _, cx| {
-                                this.mod_lib
-                                    .close_batch_invalid_menu(Instant::now(), this.reduced_motion);
-                                this.start_batch_action(
-                                    BatchModAction::MarkInvalid,
-                                    names_mark_inv.clone(),
-                                    cx,
-                                );
-                            }),
-                            cx,
-                        );
-                        let item_unmark = render_menu_item(
-                            "batch-menu-unmark-inv",
-                            "icons/check.svg",
-                            "取消失效标记",
-                            false,
-                            m_interactive,
-                            app.interaction_sample("batch-menu-unmark-inv"),
-                            cx.listener(move |this, _, _, cx| {
-                                this.mod_lib
-                                    .close_batch_invalid_menu(Instant::now(), this.reduced_motion);
-                                this.start_batch_action(
-                                    BatchModAction::UnmarkInvalid,
-                                    names_unmark_inv.clone(),
-                                    cx,
-                                );
-                            }),
-                            cx,
-                        );
-                        div()
-                            .absolute()
-                            .right_0()
-                            .bottom(px(38.0))
-                            .child(popup_menu_surface(
-                                150.0,
-                                m_frame.progress,
-                                m_frame.exiting,
-                                reduced,
-                                div().flex().flex_col().child(item_mark).child(item_unmark),
-                            ))
-                    });
-
+            let batch_anchor = app.mod_lib.batch_anchor.clone();
             let b_inv_group = div()
                 .relative()
                 .child(
@@ -1856,7 +1807,7 @@ fn render_mod_list(
                                 .child("标记失效"),
                         ),
                 )
-                .when_some(invalid_dropdown, |wrap, dd| wrap.child(dd));
+                .on_children_prepainted(move |bounds, _, _| batch_anchor.set(bounds[0]));
 
             let names_for_del = names.clone();
             let del_s = app.interaction_sample("batch-del");
@@ -1983,6 +1934,7 @@ fn render_mod_list(
                 .justify_center()
                 .child(
                     div()
+                        .occlude()
                         .p(px(10.0))
                         .rounded(px(12.0))
                         .bg(theme::ink())
@@ -2385,7 +2337,6 @@ fn render_mod_detail_drawer(
     let src_open = item.source_path.clone();
     let ins_open = app.config.mods_directory.clone();
     let installed = item.installed;
-    let invalid = item.invalid;
 
     let b_repack = drawer_white_btn(
         "d-act-repack",
@@ -2464,100 +2415,7 @@ fn render_mod_detail_drawer(
         cx,
     );
 
-    // 更多操作菜单（原版 `.menu-surface` 暖白黑框硬投影＋200ms 弹出／120ms 退场）
-    let more_panel = app
-        .mod_lib
-        .detail_more_presence
-        .sample(now, reduced)
-        .map(|more_frame| {
-            let more_interactive = interactive && !more_frame.exiting;
-            let n_rep = item.name.clone();
-            let n_exp = item.name.clone();
-            let n_inv = item.name.clone();
-            let n_del = item.name.clone();
-            let menu_list = div()
-                .flex()
-                .flex_col()
-                .child(render_menu_item(
-                    "d-more-replace",
-                    "icons/circle-arrow-up.svg",
-                    "更新／替换",
-                    false,
-                    more_interactive,
-                    app.interaction_sample("d-more-replace"),
-                    cx.listener(move |this, _, window, cx| {
-                        this.mod_lib
-                            .close_detail_more(Instant::now(), this.reduced_motion);
-                        this.start_replace_from_archive(n_rep.clone(), window, cx);
-                    }),
-                    cx,
-                ))
-                .child(render_menu_item(
-                    "d-more-export",
-                    "icons/download.svg",
-                    "导出",
-                    false,
-                    more_interactive,
-                    app.interaction_sample("d-more-export"),
-                    cx.listener(move |this, _, window, cx| {
-                        this.mod_lib
-                            .close_detail_more(Instant::now(), this.reduced_motion);
-                        this.start_export_zip(n_exp.clone(), window, cx);
-                    }),
-                    cx,
-                ))
-                .child(popup_menu_separator())
-                .child(render_menu_item(
-                    "d-more-invalid",
-                    "icons/triangle-alert.svg",
-                    if invalid {
-                        "取消失效标记"
-                    } else {
-                        "标记为失效"
-                    },
-                    false,
-                    more_interactive,
-                    app.interaction_sample("d-more-invalid"),
-                    cx.listener(move |this, _, _, cx| {
-                        this.mod_lib
-                            .close_detail_more(Instant::now(), this.reduced_motion);
-                        this.start_toggle_invalid(n_inv.clone(), !invalid, cx);
-                    }),
-                    cx,
-                ))
-                .child(popup_menu_separator())
-                .child(render_menu_item(
-                    "d-more-delete",
-                    "icons/trash.svg",
-                    "删除模组",
-                    true,
-                    more_interactive,
-                    app.interaction_sample("d-more-delete"),
-                    cx.listener(move |this, _, _, cx| {
-                        this.mod_lib
-                            .close_detail_more(Instant::now(), this.reduced_motion);
-                        this.open_modal(
-                            ActiveModal::ConfirmDeleteMod {
-                                mod_name: n_del.clone(),
-                            },
-                            cx,
-                        );
-                    }),
-                    cx,
-                ));
-            div()
-                .mb(px(10.0))
-                .flex()
-                .justify_end()
-                .child(popup_menu_surface(
-                    188.0,
-                    more_frame.progress,
-                    more_frame.exiting,
-                    reduced,
-                    menu_list,
-                ))
-        });
-
+    let more_anchor = app.mod_lib.more_anchor.clone();
     let n_primary = item.name.clone();
     let primary_s = app.interaction_sample("d-act-primary");
     let primary_bg = if installed {
@@ -2662,7 +2520,6 @@ fn render_mod_detail_drawer(
             .inset_0()
             .overflow_hidden()
             .flex()
-            .when(interactive, |el| el.occlude())
             .child(
                 // 左侧点击关闭抽屉的模态遮罩（随抽屉进退场同步淡入淡出，阻断底层全部鼠标交互）
                 div()
@@ -2671,23 +2528,16 @@ fn render_mod_detail_drawer(
                     .h_full()
                     .bg(overlay_bg)
                     .when(interactive, |b| {
-                        b.on_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            if event.button == MouseButton::Left {
-                                this.mod_lib
-                                    .close_detail(Instant::now(), this.reduced_motion);
-                                cx.notify();
-                            }
+                        b.on_click(cx.listener(|this, _, _, cx| {
+                            this.mod_lib
+                                .close_detail(Instant::now(), this.reduced_motion);
+                            cx.notify();
                         }))
                     }),
             )
             .child(
                 div()
                     .id("mod-detail-drawer-panel")
-                    .occlude()
-                    .on_any_mouse_down(|_, _, cx| {
-                        cx.stop_propagation();
-                    })
                     .w(px(440.0))
                     .h_full()
                     .mr(px(-slide_offset))
@@ -2699,7 +2549,7 @@ fn render_mod_detail_drawer(
                     .flex()
                     .flex_col()
                     .child(
-                        // 抽屉顶栏（#302d28，顶部留 60px 避让悬浮于最顶层的 6 键窗口控制栏）
+                        // 抽屉顶栏
                         div()
                             .flex_shrink_0()
                             .px(px(30.0))
@@ -2773,7 +2623,7 @@ fn render_mod_detail_drawer(
                             .border_color(theme::dark_rule())
                             .flex()
                             .flex_col()
-                            .when_some(more_panel, |f, mp| f.child(mp))
+                            .on_children_prepainted(move |bounds, _, _| more_anchor.set(bounds[0]))
                             .child(
                                 div()
                                     .flex()
@@ -2995,12 +2845,11 @@ pub fn render_mod_context_menu_overlay(
             false,
             interactive,
             app.interaction_sample("ctx-detail"),
-            cx.listener(move |this, _, window, cx| {
+            cx.listener(move |this, _, _, cx| {
                 let t = Instant::now();
                 this.mod_lib.close_context_menu(t, this.reduced_motion);
                 this.mod_lib
                     .open_detail(n_detail.clone(), t, this.reduced_motion);
-                window.focus(&this.focus_handle(cx), cx);
                 cx.notify();
             }),
             cx,
@@ -3226,47 +3075,175 @@ pub fn render_mod_context_menu_overlay(
         ));
 
     Some(
-        div()
-            .id("mod-context-menu-backdrop")
-            .absolute()
-            .inset_0()
-            .when(interactive, |el| {
-                el.on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.mod_lib
-                            .close_context_menu(Instant::now(), this.reduced_motion);
-                        cx.notify();
-                    }),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|this, _, _, cx| {
-                        this.mod_lib
-                            .close_context_menu(Instant::now(), this.reduced_motion);
-                        cx.notify();
-                    }),
-                )
-            })
-            .child(
-                div()
-                    .absolute()
-                    .left(px(ctx.x))
-                    .top(px(ctx.y))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                        cx.stop_propagation();
-                    })
-                    .on_mouse_down(MouseButton::Right, |_, _, cx| {
-                        cx.stop_propagation();
-                    })
-                    .child(popup_menu_surface(
-                        196.0,
-                        frame.progress,
-                        frame.exiting,
-                        reduced,
-                        menu_items,
-                    )),
-            ),
+        anchored()
+            .position(point(px(ctx.x), px(ctx.y)))
+            .snap_to_window()
+            .child(popup_menu_surface(
+                196.0,
+                frame.progress,
+                frame.exiting,
+                reduced,
+                menu_items,
+            )),
+    )
+}
+
+pub fn render_batch_menu_overlay(
+    app: &ModStudioApp,
+    cx: &mut Context<ModStudioApp>,
+) -> Option<impl IntoElement + use<>> {
+    let reduced = app.reduced_motion;
+    let frame = app
+        .mod_lib
+        .batch_invalid_menu
+        .sample(app.frame_now, reduced)?;
+    let names = app.mod_lib.batch_bar_presence.value()?;
+    let names_mark_inv = names.clone();
+    let names_unmark_inv = names.clone();
+    let interactive = !frame.exiting && app.mod_lib.batch_bar_presence.is_open();
+    let item_mark = render_menu_item(
+        "batch-menu-mark-inv",
+        "icons/triangle-alert.svg",
+        "标记为失效",
+        false,
+        interactive,
+        app.interaction_sample("batch-menu-mark-inv"),
+        cx.listener(move |this, _, _, cx| {
+            this.mod_lib
+                .close_batch_invalid_menu(Instant::now(), this.reduced_motion);
+            this.start_batch_action(BatchModAction::MarkInvalid, names_mark_inv.clone(), cx);
+        }),
+        cx,
+    );
+    let item_unmark = render_menu_item(
+        "batch-menu-unmark-inv",
+        "icons/check.svg",
+        "取消失效标记",
+        false,
+        interactive,
+        app.interaction_sample("batch-menu-unmark-inv"),
+        cx.listener(move |this, _, _, cx| {
+            this.mod_lib
+                .close_batch_invalid_menu(Instant::now(), this.reduced_motion);
+            this.start_batch_action(BatchModAction::UnmarkInvalid, names_unmark_inv.clone(), cx);
+        }),
+        cx,
+    );
+    Some(
+        anchored()
+            .anchor(Anchor::BottomRight)
+            .attach(app.mod_lib.batch_anchor.get(), Anchor::TopRight)
+            .offset(point(px(0.), px(-8.)))
+            .snap_to_window()
+            .child(popup_menu_surface(
+                150.0,
+                frame.progress,
+                frame.exiting,
+                reduced,
+                div().flex().flex_col().child(item_mark).child(item_unmark),
+            )),
+    )
+}
+
+pub fn render_more_menu_overlay(
+    app: &ModStudioApp,
+    cx: &mut Context<ModStudioApp>,
+) -> Option<impl IntoElement + use<>> {
+    let reduced = app.reduced_motion;
+    let frame = app
+        .mod_lib
+        .detail_more_presence
+        .sample(app.frame_now, reduced)?;
+    let item = app.mod_lib.detail_presence.value()?;
+    let invalid = item.invalid;
+    let interactive = !frame.exiting && app.mod_lib.is_detail_open();
+    let n_rep = item.name.clone();
+    let n_exp = item.name.clone();
+    let n_inv = item.name.clone();
+    let n_del = item.name.clone();
+    let menu_list = div()
+        .flex()
+        .flex_col()
+        .child(render_menu_item(
+            "d-more-replace",
+            "icons/circle-arrow-up.svg",
+            "更新／替换",
+            false,
+            interactive,
+            app.interaction_sample("d-more-replace"),
+            cx.listener(move |this, _, window, cx| {
+                this.mod_lib
+                    .close_detail_more(Instant::now(), this.reduced_motion);
+                this.start_replace_from_archive(n_rep.clone(), window, cx);
+            }),
+            cx,
+        ))
+        .child(render_menu_item(
+            "d-more-export",
+            "icons/download.svg",
+            "导出",
+            false,
+            interactive,
+            app.interaction_sample("d-more-export"),
+            cx.listener(move |this, _, window, cx| {
+                this.mod_lib
+                    .close_detail_more(Instant::now(), this.reduced_motion);
+                this.start_export_zip(n_exp.clone(), window, cx);
+            }),
+            cx,
+        ))
+        .child(popup_menu_separator())
+        .child(render_menu_item(
+            "d-more-invalid",
+            "icons/triangle-alert.svg",
+            if invalid {
+                "取消失效标记"
+            } else {
+                "标记为失效"
+            },
+            false,
+            interactive,
+            app.interaction_sample("d-more-invalid"),
+            cx.listener(move |this, _, _, cx| {
+                this.mod_lib
+                    .close_detail_more(Instant::now(), this.reduced_motion);
+                this.start_toggle_invalid(n_inv.clone(), !invalid, cx);
+            }),
+            cx,
+        ))
+        .child(popup_menu_separator())
+        .child(render_menu_item(
+            "d-more-delete",
+            "icons/trash.svg",
+            "删除模组",
+            true,
+            interactive,
+            app.interaction_sample("d-more-delete"),
+            cx.listener(move |this, _, _, cx| {
+                this.mod_lib
+                    .close_detail_more(Instant::now(), this.reduced_motion);
+                this.open_modal(
+                    ActiveModal::ConfirmDeleteMod {
+                        mod_name: n_del.clone(),
+                    },
+                    cx,
+                );
+            }),
+            cx,
+        ));
+    Some(
+        anchored()
+            .anchor(Anchor::BottomRight)
+            .attach(app.mod_lib.more_anchor.get(), Anchor::TopRight)
+            .offset(point(px(0.), px(-10.)))
+            .snap_to_window()
+            .child(popup_menu_surface(
+                188.0,
+                frame.progress,
+                frame.exiting,
+                reduced,
+                menu_list,
+            )),
     )
 }
 

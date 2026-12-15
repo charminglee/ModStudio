@@ -109,6 +109,20 @@ impl ModalState {
         self.presence.active_mut()
     }
 
+    pub fn has_text_input(&self) -> bool {
+        matches!(
+            self.presence.value(),
+            Some(
+                ActiveModal::ImportItem { .. }
+                    | ActiveModal::PackageImport { .. }
+                    | ActiveModal::RenameMod { .. }
+                    | ActiveModal::RenameSubMod { .. }
+                    | ActiveModal::RenameFile { .. }
+                    | ActiveModal::CommunityDownload { .. }
+            )
+        )
+    }
+
     pub fn is_closing_locked(&self) -> bool {
         matches!(
             self.presence.value(),
@@ -828,12 +842,7 @@ pub fn render_active_modal(
             .justify_center()
             .p(px(20.0))
             .when(overlay_can_dismiss, |overlay| {
-                overlay.on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.close_modal(cx);
-                    }),
-                )
+                overlay.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
             })
             .child(
                 div()
@@ -842,11 +851,7 @@ pub fn render_active_modal(
                     .max_w_full()
                     .top(px(panel_offset_y))
                     .opacity(progress)
-                    .when(overlay_can_dismiss, |el| {
-                        el.on_mouse_down(MouseButton::Left, |_, _, cx| {
-                            cx.stop_propagation();
-                        })
-                    })
+                    .occlude()
                     .child(panel),
             ),
     )

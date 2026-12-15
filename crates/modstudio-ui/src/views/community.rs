@@ -707,7 +707,6 @@ pub fn render_gamebanana_page(
         );
 
     let workspace = render_gamebanana_workspace(app, cx);
-    let drawer = render_download_drawer(app, cx);
     let page_p = app.page_enter_progress();
     let page_alpha = clamp_opacity(page_p);
     let page_offset_y = if app.reduced_motion {
@@ -760,7 +759,6 @@ pub fn render_gamebanana_page(
                 .pt(px(14.0))
                 .child(workspace),
         )
-        .when_some(drawer, |root, d| root.child(d))
 }
 
 /// 渲染独立 AyakaMods 社区页（严格对齐原版 `step_29.png`）。
@@ -792,7 +790,6 @@ pub fn render_ayakamods_page(
         }),
     );
 
-    let drawer = render_download_drawer(app, cx);
     let page_p = app.page_enter_progress();
     let page_alpha = clamp_opacity(page_p);
     let page_offset_y = if app.reduced_motion {
@@ -936,7 +933,6 @@ pub fn render_ayakamods_page(
                         .child(body),
                 ),
         )
-        .when_some(drawer, |root, d| root.child(d))
 }
 
 fn community_icon_btn<F>(
@@ -1782,7 +1778,7 @@ fn render_comment_card(
     card
 }
 
-fn render_download_drawer(
+pub fn render_download_drawer(
     app: &ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> Option<impl IntoElement + use<>> {
@@ -1940,7 +1936,8 @@ fn render_download_drawer(
                     .child(
                         div()
                             .px(px(28.0))
-                            .py(px(22.0))
+                            .pt(px(56.0))
+                            .pb(px(22.0))
                             .bg(theme::dark_header())
                             .border_b_1()
                             .border_color(theme::dark_rule())

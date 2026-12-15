@@ -1,7 +1,9 @@
 //! 分组设置工作区（严格对齐原版 `SettingsView`：5 项墨黑侧栏 ＋ 950px 居中极简表单 ＋ 胶囊开关）。
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -10,13 +12,12 @@ use gpui_kit::component::input::{
     Editor, EditorState, GutterStyle, Input, InputEvent, InputState, TextDecoration,
     TextDecorationCollection,
 };
-use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{Disableable as _, IconName, StyledExt as _};
+use gpui_kit::component::{Disableable as _, IconName, StyledExt as _, ThemeStyled as _};
 use gpui_kit::{
-    AppContext as _, Context, Entity, FontStyle, FontWeight, HighlightStyle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, UnderlineStyle, Window, div,
-    px, relative, rgb,
+    Anchor, AppContext as _, Bounds, Context, Entity, FontStyle, FontWeight, HighlightStyle,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, UnderlineStyle, Window,
+    anchored, div, point, px, relative, rgb,
 };
 use modstudio_community::YoudaoCredentialsStatus;
 use modstudio_community::youdao::{clear_credentials, get_credentials_status, save_credentials};
@@ -85,6 +86,8 @@ impl CacheSizesState {
 
 pub struct SettingsViewState {
     pub section: SettingsSection,
+    pub group_picker_open: bool,
+    group_anchor: Rc<Cell<Bounds<Pixels>>>,
     pub game_dir_input: Entity<InputState>,
     pub backups_dir_input: Entity<InputState>,
     pub bg_service_exe_input: Entity<InputState>,
@@ -380,6 +383,8 @@ impl SettingsViewState {
 
         Self {
             section: SettingsSection::General,
+            group_picker_open: false,
+            group_anchor: Rc::default(),
             game_dir_input,
             backups_dir_input,
             bg_service_exe_input,
@@ -1320,71 +1325,16 @@ fn render_preferences_section(
         });
     }
     let groups_available = available_groups.is_some();
-    let group_options: Vec<_> = available_groups
-        .into_iter()
-        .flatten()
-        .map(|group| (group.to_string(), selected_groups.contains(group)))
-        .collect();
-    let app_handle = cx.weak_entity();
-    let group_picker = Popover::new("set-exempt-groups")
-        .trigger(
-            Button::new("set-exempt-groups-trigger")
-                .secondary()
-                .label(format!("已选 {} 个分组", selected_groups.len()))
-                .icon(IconName::ChevronDown)
-                .disabled(!groups_available),
-        )
-        .content(move |_, _, cx| {
-            let clear_app = app_handle.clone();
-            let dismiss = cx.entity();
-            let clear_button = Button::new("set-exempt-groups-clear")
-                .ghost()
-                .w_full()
-                .label("清除")
-                .on_click(move |_, window, cx| {
-                    let _ = clear_app.update(cx, |this, cx| {
-                        this.save_exempt_groups(Vec::new(), window, cx);
-                    });
-                    dismiss.update(cx, |popover, cx| popover.dismiss(window, cx));
-                });
-            let options = div()
-                .id("set-exempt-groups-options")
-                .max_h(px(240.0))
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .children(group_options.iter().map(|(group, checked)| {
-                    let app_handle = app_handle.clone();
-                    let group = group.clone();
-                    Checkbox::new(gpui_kit::SharedString::from(group.clone()))
-                        .label(group.clone())
-                        .checked(*checked)
-                        .on_click(move |checked, window, cx| {
-                            let _ = app_handle.update(cx, |this, cx| {
-                                let mut groups =
-                                    this.config.exclusive_install_exempt_groups.clone();
-                                if *checked && !groups.contains(&group) {
-                                    groups.push(group.clone());
-                                } else if !checked {
-                                    groups.retain(|saved| saved != &group);
-                                }
-                                this.save_exempt_groups(groups, window, cx);
-                            });
-                        })
-                }));
-            div()
-                .min_w(px(152.0))
-                .max_w(px(320.0))
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .child(clear_button)
-                .children(
-                    (!group_options.is_empty())
-                        .then(|| options.border_t_1().border_color(theme::rule()).pt(px(6.0))),
-                )
-        });
+    let anchor = app.settings.group_anchor.clone();
+    let group_picker = Button::new("set-exempt-groups-trigger")
+        .secondary()
+        .label(format!("已选 {} 个分组", selected_groups.len()))
+        .icon(IconName::ChevronDown)
+        .disabled(!groups_available)
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.settings.group_picker_open = true;
+            cx.notify();
+        }));
 
     let pack_t = app.settings.toggle_thumb_t(
         "set-toggle-pack",
@@ -1506,9 +1456,72 @@ fn render_preferences_section(
                 } else {
                     "无法读取模组分组。"
                 },
-                div().flex().justify_end().child(group_picker),
+                div()
+                    .flex()
+                    .justify_end()
+                    .child(group_picker)
+                    .on_children_prepainted(move |bounds, _, _| anchor.set(bounds[0])),
             ),
         ))
+}
+
+pub fn render_group_picker(
+    app: &ModStudioApp,
+    cx: &mut Context<ModStudioApp>,
+) -> impl IntoElement + use<> {
+    let groups = app.available_exempt_groups().unwrap_or_default();
+    let clear = Button::new("set-exempt-groups-clear")
+        .ghost()
+        .w_full()
+        .label("清除")
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.settings.group_picker_open = false;
+            this.save_exempt_groups(Vec::new(), window, cx);
+            cx.notify();
+        }));
+    let options = div()
+        .id("set-exempt-groups-options")
+        .max_h(px(240.0))
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .children(groups.iter().map(|group| {
+            let group = group.to_string();
+            Checkbox::new(gpui_kit::SharedString::from(group.clone()))
+                .label(group.clone())
+                .checked(app.config.exclusive_install_exempt_groups.contains(&group))
+                .on_click(cx.listener(move |this, checked: &bool, window, cx| {
+                    let mut groups = this.config.exclusive_install_exempt_groups.clone();
+                    if *checked && !groups.contains(&group) {
+                        groups.push(group.clone());
+                    } else if !checked {
+                        groups.retain(|saved| saved != &group);
+                    }
+                    this.save_exempt_groups(groups, window, cx);
+                }))
+        }));
+    anchored()
+        .anchor(Anchor::TopRight)
+        .attach(app.settings.group_anchor.get(), Anchor::BottomRight)
+        .offset(point(px(0.), px(4.)))
+        .snap_to_window()
+        .child(
+            div()
+                .occlude()
+                .popover_style(cx)
+                .p_3()
+                .min_w(px(152.0))
+                .max_w(px(320.0))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(clear)
+                .children(
+                    (!groups.is_empty())
+                        .then(|| options.border_t_1().border_color(theme::rule()).pt(px(6.0))),
+                ),
+        )
 }
 
 fn render_translation_section(

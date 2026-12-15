@@ -44,6 +44,7 @@ use modstudio_core::logger::AppLogger;
 use modstudio_core::window_state::{
     MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, SavedWindowState, load_window_state, save_window_state,
 };
+use smallvec::SmallVec;
 use smart_background_protocol::ViewportSize;
 use tracing::warn;
 
@@ -61,14 +62,18 @@ use crate::motion::{
     MOTION_TOAST, MOTION_TOAST_ICON, MOTION_TOOLTIP_IN, MOTION_TOOLTIP_OUT, MotionCurve,
     NavHighlightState, OneShotTransition, PresenceTransition, ScalarTransition, clamp_opacity,
 };
-use crate::views::community::{CommunityState, render_ayakamods_page, render_gamebanana_page};
+use crate::views::community::{
+    CommunityState, render_ayakamods_page, render_download_drawer, render_gamebanana_page,
+};
 use crate::views::logs::{LogViewState, render_logs_view};
 use crate::views::mod_library::{
-    ModLibraryState, render_mod_context_menu_overlay, render_mod_detail_overlay,
-    render_mod_library_view,
+    ModLibraryState, render_batch_menu_overlay, render_mod_context_menu_overlay,
+    render_mod_detail_overlay, render_mod_library_view, render_more_menu_overlay,
 };
 use crate::views::modals::{ActiveModal, ModalState, render_active_modal};
-use crate::views::settings::{SettingsSection, SettingsViewState, render_settings_view};
+use crate::views::settings::{
+    SettingsSection, SettingsViewState, render_group_picker, render_settings_view,
+};
 use crate::views::workbench::{WorkbenchState, WorkbenchSubTab, render_workbench_page};
 
 /// 供 Win32 单实例锁唤醒定位使用的主窗口标题。
@@ -134,9 +139,24 @@ impl NavBoundsCollector {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Overlay {
+    ModDetail,
+    MoreMenu,
+    BatchMenu,
+    ContextMenu,
+    GroupPicker,
+    Downloads,
+    Drag,
+    Modal,
+}
+
 /// ModStudio 应用根视图。
 pub struct ModStudioApp {
     focus_handle: FocusHandle,
+    overlay_focus: FocusHandle,
+    return_focus: Option<FocusHandle>,
+    top_overlay: Option<Overlay>,
     _subscriptions: Vec<Subscription>,
     pub(crate) runtime: tokio::runtime::Handle,
     pub(crate) config: AppConfigData,
@@ -487,6 +507,9 @@ impl ModStudioApp {
 
         let mut app = Self {
             focus_handle,
+            overlay_focus: cx.focus_handle(),
+            return_focus: None,
+            top_overlay: None,
             _subscriptions: subscriptions,
             runtime,
             config,
@@ -1353,6 +1376,32 @@ impl ModStudioApp {
             .detach();
     }
 
+    fn release_presses(&mut self, _: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .interactions
+            .release_all_press(Instant::now(), self.reduced_motion)
+        {
+            cx.notify();
+        }
+    }
+
+    fn handle_file_drop(
+        &mut self,
+        paths: &ExternalPaths,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.top_overlay.is_some_and(|layer| layer != Overlay::Drag) {
+            return;
+        }
+        if self.drag_overlay.is_open() {
+            self.drag_overlay.close(Instant::now(), self.reduced_motion);
+            self.sync_webview_airspace(cx);
+            cx.notify();
+        }
+        self.enqueue_imports(paths.paths().to_vec(), window, cx);
+    }
+
     fn open_current_background_file(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.bg_layer.current_path().cloned() else {
             self.show_toast(false, "当前没有可打开的背景图。", cx);
@@ -1367,13 +1416,96 @@ impl ModStudioApp {
         open_path_detached(path);
     }
 
+    fn sync_overlay_focus(
+        &mut self,
+        top: Option<Overlay>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.top_overlay.is_none() && top.is_some() {
+            self.return_focus = window.focused(cx);
+            window.release_pointer();
+        }
+        if let Some(layer) = top {
+            if self.top_overlay != top || !self.overlay_focus.contains_focused(window, cx) {
+                if layer == Overlay::Modal && self.modal.is_open() && self.modal.has_text_input() {
+                    window.focus(&self.modal.text_input.focus_handle(cx), cx);
+                } else {
+                    window.focus(&self.overlay_focus, cx);
+                }
+            }
+        } else if self.top_overlay.is_some() {
+            window.focus(
+                self.return_focus
+                    .take()
+                    .as_ref()
+                    .unwrap_or(&self.focus_handle),
+                cx,
+            );
+        }
+        self.top_overlay = top;
+    }
+
+    fn dismiss_overlay(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let reduced = self.reduced_motion;
+        match self.top_overlay {
+            Some(Overlay::Modal) => self.close_modal(cx),
+            Some(Overlay::Downloads) => {
+                self.community.close_drawer(now, reduced);
+                self.sync_webview_airspace(cx);
+            }
+            Some(Overlay::GroupPicker) => self.settings.group_picker_open = false,
+            Some(Overlay::ContextMenu) => self.mod_lib.close_context_menu(now, reduced),
+            Some(Overlay::BatchMenu) => self.mod_lib.close_batch_invalid_menu(now, reduced),
+            Some(Overlay::MoreMenu) => self.mod_lib.close_detail_more(now, reduced),
+            Some(Overlay::ModDetail) => self.mod_lib.close_detail(now, reduced),
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    fn capture_overlay_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event.keystroke.key.as_str() {
+            "escape" => self.dismiss_overlay(cx),
+            "tab" => {
+                let mut first = None;
+                loop {
+                    if event.keystroke.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    if self.overlay_focus.contains_focused(window, cx) {
+                        break;
+                    }
+                    let focus = window.focused(cx);
+                    if focus.is_none() || first == focus {
+                        window.focus(&self.overlay_focus, cx);
+                        break;
+                    }
+                    if first.is_none() {
+                        first = focus;
+                    }
+                }
+            }
+            _ => return,
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+    }
+
     fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let now = Instant::now();
         match event.keystroke.key.as_str() {
             "f9" => {
                 self.set_chrome_hidden(!self.chrome_hidden, cx);
@@ -1391,28 +1523,7 @@ impl ModStudioApp {
                 }
                 cx.notify();
             }
-            "escape" if self.modal.is_open() => {
-                self.close_modal(cx);
-            }
-            "escape" if self.mod_lib.is_context_menu_open() => {
-                self.mod_lib.close_context_menu(now, self.reduced_motion);
-                cx.notify();
-            }
-            "escape" if self.mod_lib.is_batch_invalid_menu_open() => {
-                self.mod_lib
-                    .close_batch_invalid_menu(now, self.reduced_motion);
-                cx.notify();
-            }
-            "escape" if self.mod_lib.is_detail_open() => {
-                self.mod_lib.close_detail(now, self.reduced_motion);
-                cx.notify();
-            }
-            "escape" if self.community.is_drawer_open() => {
-                self.community.close_drawer(now, self.reduced_motion);
-                self.sync_webview_airspace(cx);
-                cx.notify();
-            }
-            "down" if !self.modal.is_open() => {
+            "down" => {
                 if let Some(handle) = &self.bg_handle {
                     handle.next_background();
                 }
@@ -2007,16 +2118,6 @@ impl Render for ModStudioApp {
         let show_shell = !self.chrome_hidden || shell_vis_alpha > 0.01;
 
         let app_header = show_shell.then(|| self.render_app_header(window, fps.is_some(), cx));
-        let mod_detail_drawer = if !self.chrome_hidden && self.active_page == AppPage::Mods {
-            render_mod_detail_overlay(self, cx)
-        } else {
-            None
-        };
-        let mod_context_menu = if !self.chrome_hidden && self.active_page == AppPage::Mods {
-            render_mod_context_menu_overlay(self, cx)
-        } else {
-            None
-        };
         let window_controls_overlay = (!window.is_fullscreen()).then(|| {
             let is_maximized = window.is_maximized();
             let chrome_hidden = self.chrome_hidden;
@@ -2141,7 +2242,6 @@ impl Render for ModStudioApp {
                     self.reduced_motion,
                 )
             });
-        let active_modal = render_active_modal(self, cx);
 
         let sweep = self.progress_sweep_phase();
         let smooth_pct = self
@@ -2179,6 +2279,7 @@ impl Render for ModStudioApp {
                 };
                 div()
                     .id("toast-dismiss")
+                    .occlude()
                     .absolute()
                     .right(px(20.0))
                     .bottom(px(20.0))
@@ -2211,6 +2312,7 @@ impl Render for ModStudioApp {
                 div()
                     .absolute()
                     .inset_0()
+                    .on_drop(cx.listener(Self::handle_file_drop))
                     .bg(theme::rgb_with_alpha(0x11100e, 0.72 * backdrop_alpha))
                     .flex()
                     .items_center()
@@ -2256,6 +2358,87 @@ impl Render for ModStudioApp {
             AppPage::Settings => render_settings_view(self, window, cx).into_any_element(),
         });
 
+        // 以实际挂载的绘制顺序决定输入归属。退场快照也独占命中区域，直到完全卸载。
+        let mut layers = SmallVec::<[(Overlay, gpui::AnyElement); 4]>::new();
+        if !self.chrome_hidden && self.active_page == AppPage::Mods {
+            if let Some(detail) = render_mod_detail_overlay(self, cx) {
+                layers.push((Overlay::ModDetail, detail.into_any_element()));
+            }
+            if let Some(menu) = render_more_menu_overlay(self, cx) {
+                layers.push((Overlay::MoreMenu, menu.into_any_element()));
+            }
+            if let Some(menu) = render_batch_menu_overlay(self, cx) {
+                layers.push((Overlay::BatchMenu, menu.into_any_element()));
+            }
+            if let Some(menu) = render_mod_context_menu_overlay(self, cx) {
+                layers.push((Overlay::ContextMenu, menu.into_any_element()));
+            }
+        }
+        if !self.chrome_hidden
+            && matches!(self.active_page, AppPage::GameBanana | AppPage::AyakaMods)
+            && let Some(drawer) = render_download_drawer(self, cx)
+        {
+            layers.push((Overlay::Downloads, drawer.into_any_element()));
+        }
+        if !self.chrome_hidden
+            && self.active_page == AppPage::Settings
+            && self.settings.section == SettingsSection::Preferences
+            && self.settings.group_picker_open
+        {
+            layers.push((
+                Overlay::GroupPicker,
+                render_group_picker(self, cx).into_any_element(),
+            ));
+        }
+        if let Some(drag) = drag_overlay {
+            layers.push((Overlay::Drag, drag.into_any_element()));
+        }
+        if let Some(modal) = render_active_modal(self, cx) {
+            layers.push((Overlay::Modal, modal.into_any_element()));
+        }
+        let top = layers.last().map(|(kind, _)| *kind);
+        self.sync_overlay_focus(top, window, cx);
+        let exiting = match top {
+            Some(Overlay::ModDetail) => !self.mod_lib.is_detail_open(),
+            Some(Overlay::MoreMenu) => !self.mod_lib.is_detail_more_open(),
+            Some(Overlay::BatchMenu) => !self.mod_lib.is_batch_invalid_menu_open(),
+            Some(Overlay::ContextMenu) => !self.mod_lib.is_context_menu_open(),
+            Some(Overlay::Downloads) => !self.community.is_drawer_open(),
+            Some(Overlay::Modal) => !self.modal.is_open(),
+            Some(Overlay::Drag) => !self.drag_overlay.is_open(),
+            Some(Overlay::GroupPicker) | None => false,
+        };
+        let overlays = layers
+            .into_iter()
+            .map(|(kind, content)| {
+                div()
+                    .id(("overlay", kind as usize))
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .when(Some(kind) == top, |layer| {
+                        layer.track_focus(&self.overlay_focus).tab_group()
+                    })
+                    .when(
+                        matches!(
+                            kind,
+                            Overlay::MoreMenu
+                                | Overlay::BatchMenu
+                                | Overlay::ContextMenu
+                                | Overlay::GroupPicker
+                        ),
+                        |layer| {
+                            layer
+                                .on_click(cx.listener(|this, _, _, cx| this.dismiss_overlay(cx)))
+                                .on_aux_click(
+                                    cx.listener(|this, _, _, cx| this.dismiss_overlay(cx)),
+                                )
+                        },
+                    )
+                    .child(content)
+            })
+            .collect::<SmallVec<[_; 4]>>();
+
         // 汇总本帧视图构建期间新启动的过渡（例如顶栏／侧栏滑块、同分类筛选 FLIP 补间、交互悬停／按压）。
         need_fast_frame |= self.interactions.is_active(now, self.reduced_motion);
         need_fast_frame |= self
@@ -2279,21 +2462,26 @@ impl Render for ModStudioApp {
             .bg(theme::paper())
             .text_color(theme::ink())
             .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::handle_key_down))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _: &gpui::MouseUpEvent, _, cx| {
-                    if this
-                        .interactions
-                        .release_all_press(Instant::now(), this.reduced_motion)
-                    {
-                        cx.notify();
-                    }
-                }),
-            )
+            .when(exiting, |root| {
+                root.capture_key_down(|_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+            })
+            .when(top.is_some() && !exiting, |root| {
+                root.capture_key_down(cx.listener(Self::capture_overlay_key))
+            })
+            .when(top.is_none(), |root| {
+                root.on_key_down(cx.listener(Self::handle_key_down))
+            })
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::release_presses))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release_presses))
             .on_drag_move(
                 cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
-                    if this.busy_activity.is_none() && !this.drag_overlay.is_open() {
+                    if this.busy_activity.is_none()
+                        && this.top_overlay.is_none()
+                        && !this.drag_overlay.is_open()
+                    {
                         this.drag_overlay
                             .open((), Instant::now(), this.reduced_motion);
                         this.sync_webview_airspace(cx);
@@ -2308,13 +2496,7 @@ impl Render for ModStudioApp {
                     cx.notify();
                 }
             }))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                if this.drag_overlay.is_open() {
-                    this.drag_overlay.close(Instant::now(), this.reduced_motion);
-                    this.sync_webview_airspace(cx);
-                }
-                this.enqueue_imports(paths.paths().to_vec(), window, cx);
-            }))
+            .on_drop(cx.listener(Self::handle_file_drop))
             // 底层：策略 A 双槽 900ms 交叉淡化背景图与可选 F12 调试线框。
             .child(bg_element)
             // 隐藏界面时双击背景任意位置即可恢复界面。
@@ -2388,14 +2570,14 @@ impl Render for ModStudioApp {
                         .child(format!("{value} FPS")),
                 )
             })
-            .when_some(mod_detail_drawer, |root, drawer| root.child(drawer))
-            .when_some(mod_context_menu, |root, menu| root.child(menu))
             .when_some(window_controls_overlay, |root, controls| {
                 root.child(controls)
             })
             .when_some(titlebar_tooltip_overlay, |root, tip| root.child(tip))
-            .when_some(drag_overlay, |root, overlay| root.child(overlay))
-            .when_some(active_modal, |root, modal_el| root.child(modal_el))
+            .children(overlays)
+            .when(exiting, |root| {
+                root.child(div().absolute().inset_0().occlude())
+            })
             .when_some(toast_overlay, |root, toast| root.child(toast))
     }
 }
