@@ -495,13 +495,19 @@ pub fn render_spine_editor_view(
                         .text_size(px(18.0))
                         .font_bold()
                         .text_color(theme::ink())
-                        .child(match st.document{SpineDocument::Loading=>"正在载入骨架……",SpineDocument::Failed=>"骨架载入失败",_=>"尚未载入骨架"}),
+                        .child(match st.document {
+                            SpineDocument::Loading => "正在载入骨架……",
+                            SpineDocument::Failed => "骨架载入失败",
+                            _ => "尚未载入骨架",
+                        }),
                 )
                 .child(
                     div()
                         .text_size(px(12.0))
                         .text_color(theme::muted_ink())
-                        .child("从游戏载入，或打开 Spine 4.2 的 JSON、SKEL、配对的 .uasset 与 .uexp。可同时选择图集和 PNG。"),
+                        .child(
+                            "从游戏载入，或打开 Spine 4.2 的 JSON、SKEL、配对的 .uasset 与 .uexp。",
+                        ),
                 ),
         );
     }
