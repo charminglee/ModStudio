@@ -15,6 +15,7 @@ use gpui_kit::{
     img, px,
 };
 use image::{Frame, RgbaImage};
+use modstudio_core::logger::AppLogger;
 use modstudio_render::{SpineOffscreenRenderer, SpineVertex};
 use modstudio_workbench::spine_native::{
     SolvedBone, SpineFile, SpineJsonDocument, load_game_spine, save_spine_files, skeleton_files,
@@ -42,6 +43,8 @@ pub struct SpineEditorState {
     pub solved_bones: Vec<SolvedBone>,
     pub anim_phase: f32,
     pub zoom: f32,
+    rendering: bool,
+    render_pending: bool,
     pub renderer: Option<SpineOffscreenRenderer>,
     pub adapter_name: String,
     pub last_render_ms: f64,
@@ -62,6 +65,8 @@ impl SpineEditorState {
             solved_bones: Vec::new(),
             anim_phase: 0.0,
             zoom: 1.0,
+            rendering: false,
+            render_pending: false,
             renderer: None,
             adapter_name: String::new(),
             last_render_ms: 0.0,
@@ -87,49 +92,10 @@ impl SpineEditorState {
             Ok(doc) => {
                 self.document = doc;
                 self.notice = None;
-                self.rerender_wgpu();
             }
             Err(error) => {
                 self.document = SpineDocument::Failed;
                 self.notice = Some(format!("载入骨架失败：{error:#}"));
-            }
-        }
-    }
-
-    pub fn rerender_wgpu(&mut self) {
-        let SpineDocument::Preview { json, .. } = &self.document else {
-            return;
-        };
-        self.solved_bones = solve_spine_json_pose(json, self.anim_phase);
-        let vertices = build_bone_vertices(&self.solved_bones, self.zoom);
-        if self.renderer.is_none() {
-            match SpineOffscreenRenderer::new() {
-                Ok(renderer) => {
-                    self.adapter_name = renderer.adapter_name().to_string();
-                    self.renderer = Some(renderer);
-                }
-                Err(error) => {
-                    self.adapter_name = "不可用".to_string();
-                    self.notice = Some(format!("初始化 wgpu 离屏渲染器失败：{error:#}"));
-                    return;
-                }
-            }
-        }
-        if let Some(renderer) = &self.renderer {
-            let started = Instant::now();
-            match renderer.render_triangles(680, 420, &vertices) {
-                Ok(offscreen) => {
-                    self.last_render_ms = started.elapsed().as_secs_f64() * 1000.0;
-                    self.frame = RgbaImage::from_raw(
-                        offscreen.width,
-                        offscreen.height,
-                        offscreen.bgra_pixels,
-                    )
-                    .map(|buf| Arc::new(RenderImage::new(smallvec![Frame::new(buf)])));
-                }
-                Err(error) => {
-                    self.notice = Some(format!("wgpu 渲染骨骼帧失败：{error:#}"));
-                }
             }
         }
     }
@@ -192,6 +158,71 @@ fn build_bone_vertices(bones: &[SolvedBone], zoom: f32) -> Vec<SpineVertex> {
 }
 
 impl ModStudioApp {
+    fn request_spine_frame(&mut self, cx: &mut Context<Self>) {
+        let st = &mut self.workbench.spine;
+        let SpineDocument::Preview { json, .. } = &st.document else {
+            return;
+        };
+        if st.rendering {
+            st.render_pending = true;
+            return;
+        }
+        st.solved_bones = solve_spine_json_pose(json, st.anim_phase);
+        let vertices = build_bone_vertices(&st.solved_bones, st.zoom);
+        let renderer = st.renderer.take();
+        st.rendering = true;
+        st.notice = None;
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let result = runtime
+                .spawn_blocking(move || -> anyhow::Result<_> {
+                    let mut renderer = match renderer {
+                        Some(existing) => existing,
+                        None => SpineOffscreenRenderer::new()?,
+                    };
+                    let started = Instant::now();
+                    let frame = renderer.render_triangles(680, 420, &vertices)?;
+                    let image = RgbaImage::from_raw(frame.width, frame.height, frame.bgra_pixels)
+                        .ok_or_else(|| anyhow::anyhow!("离屏帧尺寸异常。"))?;
+                    Ok((renderer, started.elapsed().as_secs_f64() * 1000., image))
+                })
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|r| r);
+            let _ = this.update(cx, |app, cx| {
+                let st = &mut app.workbench.spine;
+                st.rendering = false;
+                let pending = std::mem::take(&mut st.render_pending);
+                let current = !pending && matches!(st.document, SpineDocument::Preview { .. });
+                match result {
+                    Ok((renderer, elapsed, image)) => {
+                        st.adapter_name = renderer.adapter_name().to_owned();
+                        st.renderer = Some(renderer);
+                        if current {
+                            st.last_render_ms = elapsed;
+                            st.frame =
+                                Some(Arc::new(RenderImage::new(smallvec![Frame::new(image)])));
+                        }
+                    }
+                    Err(error) => {
+                        let message = format!("wgpu 渲染骨骼帧失败：{error:#}");
+                        AppLogger::global().error(&message);
+                        if current {
+                            st.frame = None;
+                            st.adapter_name = "不可用".into();
+                            st.notice = Some(message);
+                        }
+                    }
+                }
+                if pending {
+                    app.request_spine_frame(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(crate) fn wb_spine_load_from_game(&mut self, cx: &mut Context<Self>) {
         if matches!(self.workbench.spine.document, SpineDocument::Loading) {
             return;
@@ -225,6 +256,7 @@ impl ModStudioApp {
                 view.workbench
                     .spine
                     .finish_load(res.map_err(anyhow::Error::from).and_then(|r| r));
+                view.request_spine_frame(cx);
                 cx.notify();
             });
         })
@@ -255,6 +287,7 @@ impl ModStudioApp {
                 })
                 .collect();
             this.workbench.spine.finish_load(files);
+            this.request_spine_frame(cx);
             cx.notify();
         });
     }
@@ -492,7 +525,7 @@ pub fn render_spine_editor_view(
         .label("步进姿态")
         .on_click(cx.listener(|this, _, _, cx| {
             this.workbench.spine.anim_phase = (this.workbench.spine.anim_phase + 0.125) % 1.0;
-            this.workbench.spine.rerender_wgpu();
+            this.request_spine_frame(cx);
             cx.notify();
         }));
     let zoom_out = Button::new("wb-spine-zout")
@@ -501,7 +534,7 @@ pub fn render_spine_editor_view(
         .label("缩小")
         .on_click(cx.listener(|this, _, _, cx| {
             this.workbench.spine.zoom = (this.workbench.spine.zoom - 0.25).max(0.5);
-            this.workbench.spine.rerender_wgpu();
+            this.request_spine_frame(cx);
             cx.notify();
         }));
     let zoom_in = Button::new("wb-spine-zin")
@@ -510,7 +543,7 @@ pub fn render_spine_editor_view(
         .label("放大")
         .on_click(cx.listener(|this, _, _, cx| {
             this.workbench.spine.zoom = (this.workbench.spine.zoom + 0.25).min(2.5);
-            this.workbench.spine.rerender_wgpu();
+            this.request_spine_frame(cx);
             cx.notify();
         }));
 
@@ -635,7 +668,11 @@ pub fn render_spine_editor_view(
                                 None => div()
                                     .text_xs()
                                     .text_color(theme::ink_muted())
-                                    .child("暂无可显示的离屏骨骼帧")
+                                    .child(if st.rendering {
+                                        "正在渲染骨架……"
+                                    } else {
+                                        "暂无可显示的离屏骨骼帧"
+                                    })
                                     .into_any_element(),
                             }),
                     ),

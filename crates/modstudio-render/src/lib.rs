@@ -49,6 +49,14 @@ pub struct SpineOffscreenRenderer {
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
     adapter_name: String,
+    target: Option<RenderTarget>,
+    vertices: Option<wgpu::Buffer>,
+}
+
+struct RenderTarget {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    readback: wgpu::Buffer,
 }
 
 impl SpineOffscreenRenderer {
@@ -133,6 +141,8 @@ impl SpineOffscreenRenderer {
             queue,
             pipeline,
             adapter_name,
+            target: None,
+            vertices: None,
         })
     }
 
@@ -142,7 +152,7 @@ impl SpineOffscreenRenderer {
 
     /// 将给定 2D 三角形顶点列表离屏渲染并回读为紧密排列的 BGRA8 像素数组。
     pub fn render_triangles(
-        &self,
+        &mut self,
         width: u32,
         height: u32,
         vertices: &[SpineVertex],
@@ -150,43 +160,67 @@ impl SpineOffscreenRenderer {
         let width = width.max(1);
         let height = height.max(1);
 
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("spine-offscreen-target"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Bgra8Unorm,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-
-        let vertex_bytes = bytemuck::cast_slice(vertices);
-        let vertex_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("spine-vertices"),
-            size: vertex_bytes.len().max(std::mem::size_of::<SpineVertex>()) as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        if !vertex_bytes.is_empty() {
-            self.queue.write_buffer(&vertex_buffer, 0, vertex_bytes);
-        }
-
         let unpadded_bytes_per_row = width * 4;
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let padded_bytes_per_row = unpadded_bytes_per_row.div_ceil(align) * align;
-        let readback_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("spine-readback"),
-            size: (padded_bytes_per_row * height) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+        if self
+            .target
+            .as_ref()
+            .is_none_or(|t| t.texture.width() != width || t.texture.height() != height)
+        {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("spine-offscreen-target"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Bgra8Unorm,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+            let readback_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("spine-readback"),
+                size: u64::from(padded_bytes_per_row) * u64::from(height),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+
+            self.target = Some(RenderTarget {
+                texture,
+                view,
+                readback: readback_buffer,
+            });
+        }
+        let RenderTarget {
+            texture,
+            view,
+            readback: readback_buffer,
+        } = self.target.as_ref().unwrap();
+        let vertex_bytes = bytemuck::cast_slice(vertices);
+        if self
+            .vertices
+            .as_ref()
+            .is_none_or(|b| b.size() < vertex_bytes.len() as u64)
+        {
+            let vertex_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("spine-vertices"),
+                size: vertex_bytes.len().max(std::mem::size_of::<SpineVertex>()) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.vertices = Some(vertex_buffer);
+        }
+        let vertex_buffer = self.vertices.as_ref().unwrap();
+        if !vertex_bytes.is_empty() {
+            self.queue.write_buffer(vertex_buffer, 0, vertex_bytes);
+        }
 
         let mut encoder = self
             .device
@@ -197,7 +231,7 @@ impl SpineOffscreenRenderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("spine-2d-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
@@ -224,13 +258,13 @@ impl SpineOffscreenRenderer {
 
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
-                texture: &texture,
+                texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::TexelCopyBufferInfo {
-                buffer: &readback_buffer,
+                buffer: readback_buffer,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(padded_bytes_per_row),
@@ -251,7 +285,9 @@ impl SpineOffscreenRenderer {
         slice.map_async(wgpu::MapMode::Read, move |result| {
             let _ = tx.send(result);
         });
-        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .context("等待 wgpu 设备失败")?;
         rx.recv()
             .context("等待 wgpu 回读信号失败")?
             .context("映射 wgpu 回读缓冲区失败")?;
@@ -303,7 +339,7 @@ mod tests {
 
     #[test]
     fn renders_vermilion_triangle_to_bgra_frame() {
-        let renderer = SpineOffscreenRenderer::new().expect("wgpu 离屏初始化失败");
+        let mut renderer = SpineOffscreenRenderer::new().expect("wgpu 离屏初始化失败");
         let vertices = [
             SpineVertex {
                 pos: [0.0, 0.7],
@@ -325,6 +361,15 @@ mod tests {
         let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
         assert_eq!(frame.bgra_pixels.len(), 320 * 180 * 4);
 
+        let texture = renderer.target.as_ref().unwrap().texture.clone();
+        let again = renderer
+            .render_triangles(320, 180, &vertices.repeat(3))
+            .unwrap();
+        assert_eq!(frame.bgra_pixels, again.bgra_pixels);
+        assert_eq!(texture, renderer.target.as_ref().unwrap().texture);
+        let resized = renderer.render_triangles(17, 25, &[]).unwrap();
+        assert_eq!(resized.bgra_pixels.len(), 17 * 25 * 4);
+        assert_ne!(texture, renderer.target.as_ref().unwrap().texture);
         // 检查画布中心像素确为朱红色（BGRA 布局：R > B）。
         let center_offset = ((90 * 320) + 160) * 4;
         let b = frame.bgra_pixels[center_offset];
