@@ -1,5 +1,8 @@
 //! 模组仓库、事务引擎、压缩归档、原生打包器与分类分组逻辑。
 
+// 组合操作会在同一工作线程内调用仓库与清单写入，整个提交期间保持独占。
+static LIBRARY_WRITE: parking_lot::ReentrantMutex<()> = parking_lot::ReentrantMutex::new(());
+
 macro_rules! try_operation {
     ($result:expr) => {
         match $result {

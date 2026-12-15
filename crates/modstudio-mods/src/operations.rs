@@ -69,6 +69,7 @@ pub fn install_mod_exclusively<F>(
 where
     F: FnMut(&str, u8),
 {
+    let _write = crate::LIBRARY_WRITE.lock();
     let normalized = normalize_categories(categories);
     let cat_name = category_for_mod(mod_info, &normalized);
     let sec_name = secondary_name_for_mod(mod_info, &normalized);
@@ -125,6 +126,7 @@ pub fn change_installation_for_all<F>(
 where
     F: FnMut(&str, u8),
 {
+    let _write = crate::LIBRARY_WRITE.lock();
     let paths = RepoPaths::from_config(config);
     let normalized = normalize_categories(&config.categories);
     let all_mods = try_operation!(scan_mod_library(&paths.backups_dir, &paths.mods_dir));
@@ -191,6 +193,7 @@ pub fn run_batch_mod_action<F>(
 where
     F: FnMut(&str, u8),
 {
+    let _write = crate::LIBRARY_WRITE.lock();
     let paths = RepoPaths::from_config(config);
     let label = action.label();
     let by_name: HashMap<String, ModInfo> =
@@ -316,6 +319,7 @@ where
 
 /// 备份目录事务迁移：同盘直接 rename，跨盘复制后切换，任一步失败自动倒序回滚。
 pub fn migrate_backups(old_dir: &Path, new_dir: &Path, config_path: &Path) -> Result<()> {
+    let _write = crate::LIBRARY_WRITE.lock();
     if old_dir == new_dir {
         return Ok(());
     }

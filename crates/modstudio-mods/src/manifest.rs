@@ -46,6 +46,8 @@ fn is_false(value: &bool) -> bool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
+    #[serde(skip)]
+    original: Option<String>,
     #[serde(default = "default_version")]
     pub version: u32,
     #[serde(default)]
@@ -59,6 +61,7 @@ fn default_version() -> u32 {
 impl Default for Manifest {
     fn default() -> Self {
         Self {
+            original: None,
             version: 1,
             mods: BTreeMap::new(),
         }
@@ -112,6 +115,7 @@ pub fn load_manifest(backups_dir: &Path) -> Result<Manifest> {
     if manifest.version == 0 {
         manifest.version = 1;
     }
+    manifest.original = Some(raw);
     Ok(manifest)
 }
 
@@ -133,11 +137,36 @@ fn only_a_missing_manifest_is_initialized() {
     assert!(load_manifest(dir).is_err());
 }
 
+#[test]
+fn stale_snapshot_cannot_erase_another_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let mut stale = load_manifest(dir).unwrap();
+    stale.mods.entry("A".into()).or_default().invalid = true;
+    assert!(record_action(dir, "B", "imported").success);
+    assert!(!save_manifest(dir, &stale).success);
+    assert!(load_manifest(dir).unwrap().mods.contains_key("B"));
+    std::thread::scope(|scope| {
+        for name in ["A", "C"] {
+            scope.spawn(move || assert!(record_action(dir, name, "imported").success));
+        }
+    });
+    assert_eq!(load_manifest(dir).unwrap().mods.len(), 3);
+}
+
 /// 以临时文件加原子重命名方式保存状态清单，失败时自动清理临时文件。
 pub fn save_manifest(backups_dir: &Path, manifest: &Manifest) -> OperationResult {
+    let _write = crate::LIBRARY_WRITE.lock();
     let path = backups_dir.join(MANIFEST_FILE_NAME);
     if let Err(error) = fs::create_dir_all(backups_dir) {
         return OperationResult::err(format!("无法创建模组备份目录：{error}"));
+    }
+    match fs::read_to_string(&path) {
+        Ok(raw) if Some(&raw) == manifest.original.as_ref() => {}
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound && manifest.original.is_none() => {}
+        Err(error) => return OperationResult::err(format!("无法复核状态清单：{error}")),
+        _ => return OperationResult::err("状态清单已变化，请刷新后重试。"),
     }
     let body = match serde_json::to_string_pretty(manifest) {
         Ok(text) => text,
@@ -178,6 +207,7 @@ impl ManifestMod {
 }
 
 pub fn record_action(backups_dir: &Path, mod_name: &str, action: &str) -> OperationResult {
+    let _write = crate::LIBRARY_WRITE.lock();
     let mut manifest = try_operation!(load_manifest(backups_dir));
     let entry = manifest.mods.entry(mod_name.to_string()).or_default();
     entry.record(action);
@@ -186,12 +216,14 @@ pub fn record_action(backups_dir: &Path, mod_name: &str, action: &str) -> Operat
 }
 
 pub fn remove_entry(backups_dir: &Path, mod_name: &str) -> OperationResult {
+    let _write = crate::LIBRARY_WRITE.lock();
     let mut manifest = try_operation!(load_manifest(backups_dir));
     manifest.mods.remove(mod_name);
     save_manifest(backups_dir, &manifest)
 }
 
 pub fn rename_entry(backups_dir: &Path, old_name: &str, new_name: &str) -> OperationResult {
+    let _write = crate::LIBRARY_WRITE.lock();
     let mut manifest = try_operation!(load_manifest(backups_dir));
     if manifest.mods.contains_key(new_name) {
         return OperationResult::err(format!("状态清单中已存在同名模组：{new_name}"));
@@ -216,6 +248,7 @@ pub fn last_packaging_path(backups_dir: &Path, mod_name: &str) -> String {
 }
 
 pub fn set_last_packaging_path(backups_dir: &Path, mod_name: &str, path: &str) -> OperationResult {
+    let _write = crate::LIBRARY_WRITE.lock();
     if mod_name.trim().is_empty() {
         return OperationResult::err("无法保存空的模组名称。");
     }

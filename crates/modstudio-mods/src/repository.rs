@@ -503,6 +503,7 @@ fn deploy(
 }
 
 pub fn install(paths: &RepoPaths, item: &ModInfo, on_progress: impl FnMut(u8)) -> OperationResult {
+    let _write = crate::LIBRARY_WRITE.lock();
     let init = initialize(paths);
     if !init.success {
         return init;
@@ -525,6 +526,7 @@ pub fn install(paths: &RepoPaths, item: &ModInfo, on_progress: impl FnMut(u8)) -
 
 /// 卸载单个模组（安全删除 `~mods/<name>` 并记录状态清单）。
 pub fn uninstall(paths: &RepoPaths, mod_info: &ModInfo) -> OperationResult {
+    let _write = crate::LIBRARY_WRITE.lock();
     try_operation!(load_manifest(&paths.backups_dir));
     let res = (|| {
         let install_path = paths.mods_dir.join(&mod_info.name);
@@ -552,6 +554,7 @@ pub fn uninstall(paths: &RepoPaths, mod_info: &ModInfo) -> OperationResult {
 
 /// 永久删除模组（已安装时先卸载，再删备份目录并移除清单条目）。
 pub fn remove_mod(paths: &RepoPaths, mod_info: &ModInfo) -> OperationResult {
+    let _write = crate::LIBRARY_WRITE.lock();
     try_operation!(load_manifest(&paths.backups_dir));
     let res = (|| {
         let install_path = paths.mods_dir.join(&mod_info.name);
@@ -585,6 +588,7 @@ pub fn remove_mod(paths: &RepoPaths, mod_info: &ModInfo) -> OperationResult {
 
 /// 设置或取消模组失效标记。
 pub fn set_invalid(paths: &RepoPaths, mod_info: &ModInfo, invalid: bool) -> OperationResult {
+    let _write = crate::LIBRARY_WRITE.lock();
     let res = (|| {
         let mut manifest = try_operation!(load_manifest(&paths.backups_dir));
         let entry = manifest.mods.entry(mod_info.name.clone()).or_default();
@@ -605,6 +609,7 @@ pub fn set_invalid(paths: &RepoPaths, mod_info: &ModInfo, invalid: bool) -> Oper
 
 /// 重命名模组（同步更新备份目录、已安装目录与状态清单，任一步失败自动完整回滚）。
 pub fn rename_mod(paths: &RepoPaths, mod_info: &ModInfo, new_name: &str) -> OperationResult {
+    let _write = crate::LIBRARY_WRITE.lock();
     let res = (|| {
         let trimmed = new_name.trim();
         if trimmed.is_empty() {
@@ -684,6 +689,7 @@ pub fn set_sub_mod_enabled(
     child_name: &str,
     enabled: bool,
 ) -> OperationResult {
+    let _write = crate::LIBRARY_WRITE.lock();
     let res = (|| {
         let valid_child = mod_info
             .sub_mods
@@ -736,6 +742,7 @@ pub fn rename_sub_mod(
     child_name: &str,
     new_name: &str,
 ) -> OperationResult {
+    let _write = crate::LIBRARY_WRITE.lock();
     let res = (|| {
         let valid_child = mod_info
             .sub_mods
@@ -839,6 +846,7 @@ pub fn rename_mod_file(
     relative_file_path: &str,
     new_file_name: &str,
 ) -> OperationResult {
+    let _write = crate::LIBRARY_WRITE.lock();
     try_operation!(load_manifest(&paths.backups_dir));
     let res = (|| {
         let clean_rel = relative_file_path.replace('\\', "/");
@@ -1076,7 +1084,12 @@ pub fn import_archive(
             Ok(s) => s,
             Err(err) => return err,
         };
+        let _write = crate::LIBRARY_WRITE.lock();
 
+        if let Err(error) = load_manifest(&paths.backups_dir) {
+            let _ = fs::remove_dir_all(&staging.staging_path);
+            return OperationResult::err(format!("{error:#}"));
+        }
         let raw_name = preferred_name
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -1122,6 +1135,7 @@ pub fn import_folder(
     folder_path: &Path,
     preferred_name: Option<&str>,
 ) -> OperationResult {
+    let _write = crate::LIBRARY_WRITE.lock();
     let res = (|| {
         if !folder_path.is_dir() {
             return OperationResult::err(format!(
@@ -1256,6 +1270,7 @@ pub fn add_from_archive(
             Ok(s) => s,
             Err(err) => return err,
         };
+        let _write = crate::LIBRARY_WRITE.lock();
         let merged = update_source(paths, mod_info, |next| {
             merge_directory(&staging.extracted_root, next)
         });
@@ -1291,6 +1306,7 @@ pub fn replace_from_archive(
             Ok(s) => s,
             Err(err) => return err,
         };
+        let _write = crate::LIBRARY_WRITE.lock();
 
         let result = switch_source(paths, mod_info, &staging.extracted_root);
         let _ = fs::remove_dir_all(&staging.staging_path);
@@ -1337,6 +1353,7 @@ pub fn import_packaged_mod(
     mod_name: &str,
     package_dir: &Path,
 ) -> OperationResult {
+    let _write = crate::LIBRARY_WRITE.lock();
     let res = (|| {
         let trimmed = mod_name.trim();
         if trimmed.is_empty() {
@@ -1390,6 +1407,7 @@ pub fn replace_packaged_mod(
     mod_info: &ModInfo,
     package_dir: &Path,
 ) -> OperationResult {
+    let _write = crate::LIBRARY_WRITE.lock();
     let res = (|| {
         let source = Path::new(&mod_info.source_path);
         if !source.is_dir() {
