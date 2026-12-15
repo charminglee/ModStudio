@@ -3,83 +3,90 @@
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
+use modstudio_core::paths::{asset_dirs, tool_dirs};
 
-/// 定位 `libs/` 根目录（按 exe 同级 → resources/libs → 当前目录 → 旧仓库回退顺序查找）。
-pub fn locate_libs_dir() -> Result<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        candidates.push(dir.join("libs"));
-        candidates.push(dir.join("resources").join("libs"));
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("libs"));
-        candidates.push(cwd.join("..").join("ModManager").join("libs"));
-    }
-    candidates.push(PathBuf::from(r"E:\Projects\ModManager\libs"));
-
-    for dir in candidates {
-        if dir.is_dir() {
-            return Ok(dir);
-        }
-    }
-    bail!("未找到工作台原生工具目录 libs/，请确认发布包或开发环境完整。")
+pub fn locate_model_viewer_assets_dir() -> Option<PathBuf> {
+    asset_dirs()
+        .map(|dir| dir.join("model-viewer"))
+        .find(|dir| {
+            [
+                "model-viewer.min.js",
+                "workbench-model-light.hdr",
+                "workbench-model-sky.jpg",
+            ]
+            .iter()
+            .all(|file| dir.join(file).is_file())
+        })
 }
 
-/// 定位离线 `assets/model-viewer/` 目录。
-pub fn locate_model_viewer_assets_dir() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        candidates.push(dir.join("assets").join("model-viewer"));
-        candidates.push(dir.join("resources").join("model-viewer"));
+fn find_tool(
+    roots: impl Iterator<Item = PathBuf>,
+    folder: &str,
+    files: &[&str],
+) -> Result<PathBuf> {
+    for root in roots {
+        let dir = root.join(folder);
+        if files.iter().all(|file| dir.join(file).is_file()) {
+            return Ok(dir.join(files[0]));
+        }
     }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("assets").join("model-viewer"));
-    }
-    candidates.push(PathBuf::from(r"E:\Projects\ModStudio\assets\model-viewer"));
-
-    candidates
-        .into_iter()
-        .find(|dir| dir.join("model-viewer.min.js").is_file())
+    bail!(
+        "缺少工作台依赖，请检查 libs/{folder} 下的文件：{}",
+        files.join("、")
+    )
 }
 
 pub fn cue4parse_executable() -> Result<PathBuf> {
-    let exe = locate_libs_dir()?
-        .join("cue4parse")
-        .join("win-x64")
-        .join("WorkbenchAssets.exe");
-    if !exe.is_file() {
-        bail!("缺少工作台资源解析器：{}", exe.display());
-    }
-    Ok(exe)
+    find_tool(
+        tool_dirs(),
+        "cue4parse/win-x64",
+        &[
+            "WorkbenchAssets.exe",
+            "WorkbenchAssets.dll",
+            "WorkbenchAssets.deps.json",
+            "WorkbenchAssets.runtimeconfig.json",
+            "CUE4Parse.dll",
+            "CUE4Parse-Conversion.dll",
+        ],
+    )
 }
 
 pub fn default_usmap_path() -> Result<PathBuf> {
-    Ok(locate_libs_dir()?
-        .join("cue4parse")
-        .join("Mappings")
-        .join("HT-5.6.1-0+UE5-0196ef29.usmap"))
+    find_tool(
+        tool_dirs(),
+        "cue4parse/Mappings",
+        &["HT-5.6.1-0+UE5-0196ef29.usmap"],
+    )
 }
 
 pub fn oodle_dll_path() -> Result<PathBuf> {
-    Ok(locate_libs_dir()?.join("retoc").join("oo2core_9_win64.dll"))
+    find_tool(tool_dirs(), "retoc", &["oo2core_9_win64.dll"])
 }
 
 pub fn retoc_executable() -> Result<PathBuf> {
-    let exe = locate_libs_dir()?.join("retoc").join("retoc.exe");
-    if !exe.is_file() {
-        bail!("缺少 retoc 工具：{}", exe.display());
-    }
-    Ok(exe)
+    find_tool(tool_dirs(), "retoc", &["retoc.exe"])
 }
 
 pub fn repak_executable() -> Result<PathBuf> {
-    let exe = locate_libs_dir()?.join("repak").join("repak.exe");
-    if !exe.is_file() {
-        bail!("缺少 repak 工具：{}", exe.display());
+    find_tool(tool_dirs(), "repak", &["repak.exe"])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn skips_partial_tool_directories() {
+        let temp = tempfile::tempdir().unwrap();
+        let roots = [temp.path().join("first"), temp.path().join("second")];
+        let find = || find_tool(roots.iter().cloned(), "tool", &["tool.exe", "tool.dll"]);
+        for root in &roots {
+            std::fs::create_dir_all(root.join("tool")).unwrap();
+            std::fs::write(root.join("tool/tool.exe"), b"exe").unwrap();
+        }
+        assert!(find().unwrap_err().to_string().contains("tool.dll"));
+        for root in roots.iter().rev() {
+            std::fs::write(root.join("tool/tool.dll"), b"dll").unwrap();
+            assert_eq!(find().unwrap(), root.join("tool/tool.exe"));
+        }
     }
-    Ok(exe)
 }

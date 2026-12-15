@@ -30,20 +30,7 @@ pub struct PackagedOutput {
 
 /// 自动定位 `libs/` 下的 `NteMorphTargetPatch.exe`、`repak.exe` 与 `retoc.exe`。
 pub fn locate_packager_tools() -> Result<PackagerTools> {
-    let mut libs_candidates = Vec::new();
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        libs_candidates.push(dir.join("libs"));
-        libs_candidates.push(dir.join("resources").join("libs"));
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        libs_candidates.push(cwd.join("libs"));
-        libs_candidates.push(cwd.join("..").join("ModManager").join("libs"));
-    }
-    libs_candidates.push(PathBuf::from(r"E:\Projects\ModManager\libs"));
-
-    for libs_root in libs_candidates {
+    for libs_root in modstudio_core::paths::tool_dirs() {
         let morph = libs_root.join("packager").join("NteMorphTargetPatch.exe");
         let repak = libs_root.join("repak").join("repak.exe");
         let retoc = libs_root.join("retoc").join("retoc.exe");

@@ -17,12 +17,14 @@
 
 ## 开发与构建
 
+在 Windows 上安装支持 Rust 2024 的 MSVC 工具链，并将 `SmartBackground` 仓库放在本仓库旁边。编译时需要 `../SmartBackground/crates/smart-background-protocol`，管道测试使用内存流，无需启动服务。WebView 页面需要 WebView2 运行时。
+
 编译产物统一输出至 `build/`，绿色便携发布包输出至 `release/`。
 
 ```powershell
 # 静态检查与单元测试
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
 
 # 日常调试运行
 cargo run
@@ -34,11 +36,13 @@ cargo run
 release.cmd
 ```
 
-若外部工具目录不在默认位置（`libs/` 或 `..\ModManager\libs`），可在执行前设置环境变量 `MODSTUDIO_LIBS_SRC`。
+`release.cmd` 优先使用显式指定的 `MODSTUDIO_LIBS_SRC`。未指定时，依次检查 `libs/` 和 `../ModManager/libs/`，优先选取完整目录。发布时列出缺项及影响。可用 `release.cmd --check [发布目录]` 单独检查现有包，默认检查 `release/`，缺项时返回非零退出码。该命令只核对文件，不编译或启动程序。
+
+运行时按 `MODSTUDIO_LIBS_SRC`、程序同级 `libs/`、`resources/libs/` 查找工具。调试版还会检查当前工作目录与相邻的 `ModManager`。资源解析依赖 `cue4parse/win-x64/` 运行时、映射和 `retoc/oo2core_9_win64.dll`。封包依赖 `packager/NteMorphTargetPatch.exe`、`repak/repak.exe`、`retoc/retoc.exe`。导入和导出压缩包需要 7-Zip，可以设置 `NTE_7ZIP_PATH` 指向可执行文件，或使用程序同级、`libs/7zip/`、系统搜索路径及常见安装目录中的 7-Zip。
 
 ## 与 SmartBackground 协同
 
-`ModStudio` 不托管背景服务进程的生命周期，启动后通过命名管道（默认 `\\.\pipe\smart-background`，可在设置页修改或关闭）异步连接独立 CLI 服务 `SmartBackground`。服务端未运行时静默降级为暖白纯底色并指数退避重连；服务端上线后自动切换为本地原图无损双槽 900ms 交叉淡化背景渲染。
+在设置中指定背景服务程序（INI 的 `[BgService] exe_path`）后，ModStudio 托管所启动的服务进程，使用协议默认管道 `\\.\pipe\smart-background` 连接。更换路径时重连，清空路径后停止托管并使用暖白底色。
 
 ## 数据目录说明
 
@@ -46,3 +50,4 @@ release.cmd
 - 运行日志：`~/.ntemm/logs/NteModManager.log`（设置 `NTEMM_USER_DATA` 时自动隔离至 `<NTEMM_USER_DATA>/logs/`）。
 - 窗口状态、项目本地绑定与有道 DPAPI 凭据：`~/.ntemm/modstudio/`（支持环境变量 `NTEMM_USER_DATA` 隔离）。
 - 磁盘缓存：`~/.ntemm/cache/`。
+- 社区临时下载：`~/.mod_studio/.downloading/`。按任务隔离，完成后复制到最新备份目录并导入。成功后清理下载文件，导入失败时保留完整压缩包。

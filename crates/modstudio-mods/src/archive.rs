@@ -29,9 +29,26 @@ pub fn find_7zip_executable() -> Option<PathBuf> {
         }
     }
 
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
+    let roots = modstudio_core::paths::resource_roots().into_iter();
+    let bundled = modstudio_core::paths::tool_dirs().map(|p| p.join("7zip"));
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let system = ["ProgramFiles", "ProgramFiles(x86)"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(|dir| PathBuf::from(dir).join("7-Zip"));
+    for dir in roots
+        .chain(bundled)
+        .chain(std::env::split_paths(&path))
+        .chain(system)
+        .chain(
+            std::env::var("SystemDrive")
+                .ok()
+                .map(|d| PathBuf::from(format!(r"{d}\7-Zip"))),
+        )
     {
+        if !dir.is_absolute() {
+            continue;
+        }
         for name in ["7z.exe", "7zz.exe"] {
             let candidate = dir.join(name);
             if candidate.is_file() {
@@ -39,29 +56,6 @@ pub fn find_7zip_executable() -> Option<PathBuf> {
             }
         }
     }
-
-    if let Ok(path_var) = std::env::var("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            for name in ["7z.exe", "7zz.exe"] {
-                let candidate = dir.join(name);
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
-        }
-    }
-
-    for fixed in [
-        r"C:\7-Zip\7z.exe",
-        r"C:\Program Files\7-Zip\7z.exe",
-        r"C:\Program Files (x86)\7-Zip\7z.exe",
-    ] {
-        let candidate = PathBuf::from(fixed);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-
     None
 }
 

@@ -11,14 +11,17 @@ use smallvec::smallvec;
 /// 角色头像内存缓存。
 #[derive(Default)]
 pub struct AvatarCache {
-    base_dir: Option<PathBuf>,
+    base_dirs: Vec<PathBuf>,
     entries: HashMap<String, Option<Arc<RenderImage>>>,
 }
 
 impl AvatarCache {
     pub fn new() -> Self {
         Self {
-            base_dir: locate_category_bg_dir(),
+            base_dirs: modstudio_core::paths::asset_dirs()
+                .flat_map(|dir| [dir.join("category-bg"), dir.join("img/bg")])
+                .filter(|dir| dir.is_dir())
+                .collect(),
             entries: HashMap::new(),
         }
     }
@@ -28,29 +31,12 @@ impl AvatarCache {
             return cached.clone();
         }
         let loaded = self
-            .base_dir
-            .as_ref()
-            .and_then(|dir| load_avatar_render_image(&dir.join(format!("{category}.png"))));
+            .base_dirs
+            .iter()
+            .find_map(|dir| load_avatar_render_image(&dir.join(format!("{category}.png"))));
         self.entries.insert(category.to_string(), loaded.clone());
         loaded
     }
-}
-
-fn locate_category_bg_dir() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(exe_dir) = exe.parent()
-    {
-        candidates.push(exe_dir.join("assets").join("category-bg"));
-        candidates.push(exe_dir.join("resources").join("category-bg"));
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("assets").join("category-bg"));
-        candidates.push(cwd.join("..").join("ModManager").join("img").join("bg"));
-    }
-    candidates.push(PathBuf::from(r"E:\Projects\ModManager\img\bg"));
-
-    candidates.into_iter().find(|path| path.is_dir())
 }
 
 fn load_avatar_render_image(path: &Path) -> Option<Arc<RenderImage>> {
