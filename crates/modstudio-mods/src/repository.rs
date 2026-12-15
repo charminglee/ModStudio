@@ -257,7 +257,8 @@ fn copy_dir_raw(source: &Path, target: &Path) -> OperationResult {
             return OperationResult::err(format!("无法读取目录：{}：{error}", source.display()));
         }
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = try_operation!(entry);
         let src_path = entry.path();
         let dst_path = target.join(entry.file_name());
         if src_path.is_dir() {
@@ -288,7 +289,8 @@ fn merge_directory(source: &Path, target: &Path) -> OperationResult {
             return OperationResult::err(format!("无法读取目录：{}：{error}", source.display()));
         }
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = try_operation!(entry);
         let src_path = entry.path();
         let dst_path = target.join(entry.file_name());
         if src_path.is_dir() {
@@ -1031,10 +1033,16 @@ fn extract_to_staging(
         return Err(OperationResult::err(format!("{error:#}")));
     }
 
-    let entries: Vec<PathBuf> = fs::read_dir(&staging_path)
-        .ok()
-        .map(|rd| rd.flatten().map(|e| e.path()).collect())
-        .unwrap_or_default();
+    let entries = match fs::read_dir(&staging_path).and_then(|rd| {
+        rd.map(|e| e.map(|e| e.path()))
+            .collect::<std::io::Result<Vec<_>>>()
+    }) {
+        Ok(entries) => entries,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&staging_path);
+            return Err(OperationResult::err(format!("无法读取解压结果：{error}")));
+        }
+    };
     if entries.is_empty() {
         let _ = fs::remove_dir_all(&staging_path);
         return Err(OperationResult::err("压缩包中没有可导入的文件。"));
@@ -1154,6 +1162,81 @@ pub fn import_folder(
 }
 
 /// 从压缩包向现有模组增量合并文件（若已安装则同步重铺）。
+fn switch_source(paths: &RepoPaths, mod_info: &ModInfo, next: &Path) -> OperationResult {
+    let source = Path::new(&mod_info.source_path);
+    let manifest = try_operation!(load_manifest(&paths.backups_dir));
+    let disabled = manifest
+        .mods
+        .get(&mod_info.name)
+        .map(|m| m.disabled_sub_mods.as_slice())
+        .unwrap_or_default();
+    let (entries, _) = try_operation!(read_directory_entries(next));
+    try_operation!(InstallPlan::from_entries(&entries, disabled));
+    let previous_path = paths
+        .backups_dir
+        .join(format!(".replace-old-{}", Uuid::new_v4()));
+    let stash_old = move_directory_with_retry(source, &previous_path);
+    if !stash_old.success {
+        return OperationResult::err(format!("无法移走原模组源文件夹：{}", stash_old.message));
+    }
+
+    let moved_new = move_directory_with_retry(next, source);
+
+    if !moved_new.success {
+        let rb = move_directory_with_retry(&previous_path, source);
+        if rb.success {
+            return moved_new;
+        }
+        return OperationResult::err(format!(
+            "替换失败且旧文件夹回滚失败，原内容保留在：{}",
+            previous_path.display()
+        ));
+    }
+    if mod_info.installed {
+        let installed = install(paths, mod_info, |_| {});
+        if !installed.success {
+            let failed = paths
+                .backups_dir
+                .join(format!(".replace-failed-{}", Uuid::new_v4()));
+            if !move_directory_with_retry(source, &failed).success
+                || !move_directory_with_retry(&previous_path, source).success
+            {
+                return OperationResult::err(format!(
+                    "{}，旧源文件保留在 {}",
+                    installed.message,
+                    previous_path.display()
+                ));
+            }
+            let _ = fs::remove_dir_all(failed);
+            return installed;
+        }
+    }
+    let _ = fs::remove_dir_all(&previous_path);
+    OperationResult::ok("")
+}
+
+fn update_source(
+    paths: &RepoPaths,
+    item: &ModInfo,
+    edit: impl FnOnce(&Path) -> OperationResult,
+) -> OperationResult {
+    let stage = try_operation!(
+        tempfile::Builder::new()
+            .prefix(".update-")
+            .tempdir_in(&paths.backups_dir)
+    );
+    let next = stage.path().join("new");
+    let copy = copy_dir_raw(Path::new(&item.source_path), &next);
+    if !copy.success {
+        return copy;
+    }
+    let result = edit(&next);
+    if !result.success {
+        return result;
+    }
+    switch_source(paths, item, &next)
+}
+
 pub fn add_from_archive(
     paths: &RepoPaths,
     mod_info: &ModInfo,
@@ -1173,17 +1256,12 @@ pub fn add_from_archive(
             Ok(s) => s,
             Err(err) => return err,
         };
-        let merged = merge_directory(&staging.extracted_root, source);
+        let merged = update_source(paths, mod_info, |next| {
+            merge_directory(&staging.extracted_root, next)
+        });
         let _ = fs::remove_dir_all(&staging.staging_path);
         if !merged.success {
             return merged;
-        }
-
-        if mod_info.installed {
-            let installed = install(paths, mod_info, |_| {});
-            if !installed.success {
-                return installed;
-            }
         }
         if !keep_archive {
             let _ = fs::remove_file(archive_path);
@@ -1214,49 +1292,11 @@ pub fn replace_from_archive(
             Err(err) => return err,
         };
 
-        let previous_path = paths
-            .backups_dir
-            .join(format!(".replace-old-{}", Uuid::new_v4()));
-        let stash_old = move_directory_with_retry(source, &previous_path);
-        if !stash_old.success {
-            let _ = fs::remove_dir_all(&staging.staging_path);
-            return OperationResult::err(format!("无法移走原模组源文件夹：{}", stash_old.message));
+        let result = switch_source(paths, mod_info, &staging.extracted_root);
+        let _ = fs::remove_dir_all(&staging.staging_path);
+        if !result.success {
+            return result;
         }
-
-        let moved_new = move_directory_with_retry(&staging.extracted_root, source);
-        if staging.extracted_root != staging.staging_path {
-            let _ = fs::remove_dir_all(&staging.staging_path);
-        }
-        if !moved_new.success {
-            let rb = move_directory_with_retry(&previous_path, source);
-            if rb.success {
-                return moved_new;
-            }
-            return OperationResult::err(format!(
-                "替换失败且旧文件夹回滚失败，原内容保留在：{}",
-                previous_path.display()
-            ));
-        }
-        if mod_info.installed {
-            let installed = install(paths, mod_info, |_| {});
-            if !installed.success {
-                let failed = paths
-                    .backups_dir
-                    .join(format!(".replace-failed-{}", Uuid::new_v4()));
-                if !move_directory_with_retry(source, &failed).success
-                    || !move_directory_with_retry(&previous_path, source).success
-                {
-                    return OperationResult::err(format!(
-                        "{}，旧源文件保留在 {}",
-                        installed.message,
-                        previous_path.display()
-                    ));
-                }
-                let _ = fs::remove_dir_all(failed);
-                return installed;
-            }
-        }
-        let _ = fs::remove_dir_all(&previous_path);
         if !keep_archive {
             let _ = fs::remove_file(archive_path);
         }
@@ -1345,23 +1385,22 @@ pub fn import_packaged_mod(
 }
 
 /// 使用新打包的三件套原子替换现有模组源目录中的 `.pak`/`.ucas`/`.utoc`。
-pub fn replace_packaged_mod(mod_info: &ModInfo, package_dir: &Path) -> OperationResult {
+pub fn replace_packaged_mod(
+    paths: &RepoPaths,
+    mod_info: &ModInfo,
+    package_dir: &Path,
+) -> OperationResult {
     let res = (|| {
         let source = Path::new(&mod_info.source_path);
         if !source.is_dir() {
             return OperationResult::err(format!("模组源文件夹不存在：{}", mod_info.source_path));
         }
-        let entries: Vec<String> = match fs::read_dir(source) {
-            Ok(rd) => rd
-                .flatten()
-                .filter(|e| e.path().is_file())
-                .map(|e| e.file_name().to_string_lossy().to_string())
-                .collect(),
-            Err(error) => {
-                return OperationResult::err(format!("无法读取模组源文件夹：{error}"));
-            }
-        };
-
+        let entries: Vec<_> = try_operation!(read_directory_entries(source))
+            .0
+            .into_iter()
+            .filter(|e| !e.directory)
+            .map(|e| e.name)
+            .collect();
         let mut targets = Vec::with_capacity(3);
         for ext in PACKAGE_EXTENSIONS {
             let matches: Vec<&String> = entries.iter().filter(|n| extension_of(n) == ext).collect();
@@ -1376,25 +1415,19 @@ pub fn replace_packaged_mod(mod_info: &ModInfo, package_dir: &Path) -> Operation
             targets.push(matches[0].clone());
         }
 
-        for (idx, pkg_file) in PACKAGED_MOD_FILES.iter().enumerate() {
-            let src = package_dir.join(pkg_file);
-            if !src.is_file() {
-                return OperationResult::err(format!("找不到打包产物：{}", src.display()));
+        for file in PACKAGED_MOD_FILES {
+            if !package_dir.join(file).is_file() {
+                return OperationResult::err(format!("找不到打包产物：{file}"));
             }
-            let dst = source.join(&targets[idx]);
-            let tmp = source.join(format!("{}.repack.tmp", targets[idx]));
-            let _ = fs::remove_file(&tmp);
-            if let Err(error) = fs::copy(&src, &tmp) {
-                let _ = fs::remove_file(&tmp);
-                return OperationResult::err(format!("无法写入临时替换文件 {pkg_file}：{error}"));
+        }
+        let updated = update_source(paths, mod_info, |next| {
+            for (name, target) in PACKAGED_MOD_FILES.iter().zip(targets) {
+                try_operation!(fs::copy(package_dir.join(name), next.join(target)));
             }
-            if dst.exists() {
-                let _ = fs::remove_file(&dst);
-            }
-            if let Err(error) = fs::rename(&tmp, &dst) {
-                let _ = fs::remove_file(&tmp);
-                return OperationResult::err(format!("无法替换源文件 {pkg_file}：{error}"));
-            }
+            OperationResult::ok("")
+        });
+        if !updated.success {
+            return updated;
         }
         OperationResult::ok(format!("已重新打包并替换 {} 的源文件", mod_info.name))
     })();
@@ -1456,6 +1489,43 @@ mod tests {
         assert!(!install(&paths, &item, |_| {}).success);
         assert_eq!(fs::read(dst.join("A_P.pak")).unwrap(), b"old");
         assert_eq!(fs::read_dir(&paths.mods_dir).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn failed_repack_keeps_source_and_installed_triplet() {
+        let (tmp, p) = setup_repo();
+        let dir = p.backups_dir.join("M");
+        write_triplet(&dir, "A_P", "old");
+        fs::write(dir.join("info.txt"), "doc").unwrap();
+        let scan = || {
+            scan_mod_library(&p.backups_dir, &p.mods_dir)
+                .unwrap()
+                .remove(0)
+        };
+        assert!(install(&p, &scan(), |_| {}).success);
+        for file in PACKAGED_MOD_FILES {
+            assert!(!replace_packaged_mod(&p, &scan(), tmp.path()).success);
+            assert_eq!(fs::read(dir.join("A_P.pak")).unwrap(), b"old");
+            fs::write(tmp.path().join(file), "new").unwrap();
+        }
+        let item = scan();
+        let manifest = p.backups_dir.join(crate::logic::MANIFEST_FILE_NAME);
+
+        use std::os::windows::fs::OpenOptionsExt;
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(manifest)
+            .unwrap();
+        assert!(!replace_packaged_mod(&p, &item, tmp.path()).success);
+        drop(lock);
+        assert_eq!(scan().installation, Some(Installation::HardLink));
+        for ext in PACKAGE_EXTENSIONS {
+            assert_eq!(fs::read(dir.join(format!("A_P.{ext}"))).unwrap(), b"old");
+        }
+        assert!(replace_packaged_mod(&p, &item, tmp.path()).success);
+        assert_eq!(fs::read(dir.join("info.txt")).unwrap(), b"doc");
+        assert_eq!(fs::read(p.mods_dir.join("M/A_P.pak")).unwrap(), b"new");
     }
 
     fn setup_repo() -> (tempfile::TempDir, RepoPaths) {

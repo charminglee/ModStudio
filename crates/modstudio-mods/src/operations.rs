@@ -305,19 +305,9 @@ where
     };
 
     report("正在替换模组源文件……", 80);
-    let replaced = repository::replace_packaged_mod(mod_info, &packaged.output_dir);
+    let replaced = repository::replace_packaged_mod(&paths, mod_info, &packaged.output_dir);
     if !replaced.success {
         return replaced;
-    }
-
-    if mod_info.installed {
-        report("正在重新安装更新后的模组……", 88);
-        let i = repository::install(&paths, mod_info, |pct| {
-            report("正在重新安装更新后的模组……", 88 + (pct / 9).min(12));
-        });
-        if !i.success {
-            return i;
-        }
     }
 
     report("重新打包完成", 100);
