@@ -1,0 +1,218 @@
+use crate::views::community::render_download_drawer;
+use crate::views::mod_library::{
+    render_batch_menu_overlay, render_mod_context_menu_overlay, render_mod_detail_overlay,
+    render_more_menu_overlay,
+};
+use crate::views::modals::render_active_modal;
+use crate::views::settings::{SettingsSection, render_group_picker};
+use crate::{AppPage, ModStudioApp};
+use gpui::base::FocusTrapElement as _;
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, Context, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
+};
+use smallvec::SmallVec;
+use std::time::Instant;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Overlay {
+    ModDetail,
+    MoreMenu,
+    BatchMenu,
+    ContextMenu,
+    GroupPicker,
+    Downloads,
+    Drag,
+    Modal,
+}
+
+impl ModStudioApp {
+    fn sync_overlay_focus(
+        &mut self,
+        top: Option<Overlay>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.top_overlay.is_none() && top.is_some() {
+            self.return_focus = window.focused(cx);
+            window.release_pointer();
+        }
+        if let Some(layer) = top {
+            if self.top_overlay != top || !self.overlay_focus.contains_focused(window, cx) {
+                if layer == Overlay::Modal && self.modal.is_open() && self.modal.has_text_input() {
+                    window.focus(&self.modal.text_input.focus_handle(cx), cx);
+                } else {
+                    window.focus(&self.overlay_focus, cx);
+                }
+            }
+        } else if self.top_overlay.is_some() {
+            window.focus(
+                self.return_focus
+                    .take()
+                    .as_ref()
+                    .unwrap_or(&self.focus_handle),
+                cx,
+            );
+        }
+        self.top_overlay = top;
+    }
+
+    fn dismiss_overlay(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let reduced = self.reduced_motion;
+        match self.top_overlay {
+            Some(Overlay::Modal) => self.close_modal(cx),
+            Some(Overlay::Downloads) => {
+                self.community.close_drawer(now, reduced);
+                self.sync_webview_airspace(cx);
+            }
+            Some(Overlay::GroupPicker) => self.settings.group_picker_open = false,
+            Some(Overlay::ContextMenu) => self.mod_lib.close_context_menu(now, reduced),
+            Some(Overlay::BatchMenu) => self.mod_lib.close_batch_invalid_menu(now, reduced),
+            Some(Overlay::MoreMenu) => self.mod_lib.close_detail_more(now, reduced),
+            Some(Overlay::ModDetail) => self.mod_lib.close_detail(now, reduced),
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    pub(super) fn capture_overlay_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key != "escape" {
+            return;
+        }
+        self.dismiss_overlay(cx);
+        window.prevent_default();
+        cx.stop_propagation();
+    }
+
+    pub(super) fn render_overlays(
+        &mut self,
+        drag_overlay: Option<impl IntoElement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (SmallVec<[AnyElement; 4]>, bool) {
+        // 以实际挂载的绘制顺序决定输入归属。退场快照也独占命中区域，直到完全卸载。
+        let mut layers = SmallVec::<[(Overlay, bool, AnyElement); 4]>::new();
+        if !self.chrome_hidden && self.active_page == AppPage::Mods {
+            if let Some(detail) = render_mod_detail_overlay(self, cx) {
+                layers.push((
+                    Overlay::ModDetail,
+                    !self.mod_lib.is_detail_open(),
+                    detail.into_any_element(),
+                ));
+            }
+            if let Some(menu) = render_more_menu_overlay(self, cx) {
+                layers.push((
+                    Overlay::MoreMenu,
+                    !self.mod_lib.is_detail_more_open(),
+                    menu.into_any_element(),
+                ));
+            }
+            if let Some(menu) = render_batch_menu_overlay(self, cx) {
+                layers.push((
+                    Overlay::BatchMenu,
+                    !self.mod_lib.is_batch_invalid_menu_open(),
+                    menu.into_any_element(),
+                ));
+            }
+            if let Some(menu) = render_mod_context_menu_overlay(self, cx) {
+                layers.push((
+                    Overlay::ContextMenu,
+                    !self.mod_lib.is_context_menu_open(),
+                    menu.into_any_element(),
+                ));
+            }
+        }
+        if !self.chrome_hidden
+            && matches!(self.active_page, AppPage::GameBanana | AppPage::AyakaMods)
+            && let Some(drawer) = render_download_drawer(self, cx)
+        {
+            layers.push((
+                Overlay::Downloads,
+                !self.community.is_drawer_open(),
+                drawer.into_any_element(),
+            ));
+        }
+        if !self.chrome_hidden
+            && self.active_page == AppPage::Settings
+            && self.settings.section == SettingsSection::Preferences
+            && self.settings.group_picker_open
+        {
+            layers.push((
+                Overlay::GroupPicker,
+                false,
+                render_group_picker(self, cx).into_any_element(),
+            ));
+        }
+        if let Some(drag) = drag_overlay {
+            layers.push((
+                Overlay::Drag,
+                !self.drag_overlay.is_open(),
+                drag.into_any_element(),
+            ));
+        }
+        if let Some(modal) = render_active_modal(self, cx) {
+            layers.push((
+                Overlay::Modal,
+                !self.modal.is_open(),
+                modal.into_any_element(),
+            ));
+        }
+        let top = layers.last().map(|(kind, _, _)| *kind);
+        let exiting = layers.last().is_some_and(|(_, exiting, _)| *exiting);
+        self.sync_overlay_focus(top, window, cx);
+        let overlays = layers
+            .into_iter()
+            .map(|(kind, _, content)| {
+                let layer = div()
+                    .id(("overlay", kind as usize))
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .when(
+                        matches!(
+                            kind,
+                            Overlay::MoreMenu
+                                | Overlay::BatchMenu
+                                | Overlay::ContextMenu
+                                | Overlay::GroupPicker
+                        ),
+                        |layer| {
+                            layer
+                                .on_click(cx.listener(|this, _, _, cx| this.dismiss_overlay(cx)))
+                                .on_aux_click(
+                                    cx.listener(|this, _, _, cx| this.dismiss_overlay(cx)),
+                                )
+                        },
+                    )
+                    .child(content);
+                if Some(kind) != top {
+                    return layer.into_any_element();
+                }
+                if kind == Overlay::Modal {
+                    return gpui::base::Dialog::new(cx)
+                        .focus_handle(self.overlay_focus.clone())
+                        .close_on_escape(false)
+                        .close_on_backdrop_press(false)
+                        .popup(
+                            layer
+                                .when(exiting, |el| el.child(div().absolute().inset_0().occlude())),
+                        )
+                        .into_any_element();
+                }
+                layer
+                    .tab_group()
+                    .focus_trap("modstudio-overlay", &self.overlay_focus)
+                    .into_any_element()
+            })
+            .collect::<SmallVec<[_; 4]>>();
+
+        (overlays, exiting)
+    }
+}

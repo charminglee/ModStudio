@@ -16,6 +16,7 @@ pub mod graphics;
 pub mod hosted_webview;
 pub mod mod_actions;
 pub mod motion;
+mod overlays;
 pub mod theme;
 pub mod views;
 
@@ -27,7 +28,6 @@ use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::base::FocusTrapElement as _;
 use gpui::component::StyledExt as _;
 use gpui::component::TitleBar;
 use gpui::component::input::InputEvent;
@@ -48,7 +48,8 @@ use modstudio_core::logger::AppLogger;
 use modstudio_core::window_state::{
     MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, SavedWindowState, load_window_state, save_window_state,
 };
-use smallvec::SmallVec;
+use overlays::Overlay;
+
 use smart_background_protocol::ViewportSize;
 use tracing::warn;
 
@@ -66,18 +67,11 @@ use crate::motion::{
     MOTION_TOAST, MOTION_TOAST_ICON, MOTION_TOOLTIP_IN, MOTION_TOOLTIP_OUT, MotionCurve,
     NavHighlightState, OneShotTransition, PresenceTransition, ScalarTransition, clamp_opacity,
 };
-use crate::views::community::{
-    CommunityState, render_ayakamods_page, render_download_drawer, render_gamebanana_page,
-};
+use crate::views::community::{CommunityState, render_ayakamods_page, render_gamebanana_page};
 use crate::views::logs::{LogViewState, render_logs_view};
-use crate::views::mod_library::{
-    ModLibraryState, render_batch_menu_overlay, render_mod_context_menu_overlay,
-    render_mod_detail_overlay, render_mod_library_view, render_more_menu_overlay,
-};
-use crate::views::modals::{ActiveModal, ModalState, render_active_modal};
-use crate::views::settings::{
-    SettingsSection, SettingsViewState, render_group_picker, render_settings_view,
-};
+use crate::views::mod_library::{ModLibraryState, render_mod_library_view};
+use crate::views::modals::{ActiveModal, ModalState};
+use crate::views::settings::{SettingsSection, SettingsViewState, render_settings_view};
 use crate::views::workbench::{WorkbenchState, WorkbenchSubTab, render_workbench_page};
 
 /// 供 Win32 单实例锁唤醒定位使用的主窗口标题。
@@ -141,18 +135,6 @@ impl NavBoundsCollector {
             None
         }
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Overlay {
-    ModDetail,
-    MoreMenu,
-    BatchMenu,
-    ContextMenu,
-    GroupPicker,
-    Downloads,
-    Drag,
-    Modal,
 }
 
 /// ModStudio 应用根视图。
@@ -1452,69 +1434,6 @@ impl ModStudioApp {
         open_path_detached(path);
     }
 
-    fn sync_overlay_focus(
-        &mut self,
-        top: Option<Overlay>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.top_overlay.is_none() && top.is_some() {
-            self.return_focus = window.focused(cx);
-            window.release_pointer();
-        }
-        if let Some(layer) = top {
-            if self.top_overlay != top || !self.overlay_focus.contains_focused(window, cx) {
-                if layer == Overlay::Modal && self.modal.is_open() && self.modal.has_text_input() {
-                    window.focus(&self.modal.text_input.focus_handle(cx), cx);
-                } else {
-                    window.focus(&self.overlay_focus, cx);
-                }
-            }
-        } else if self.top_overlay.is_some() {
-            window.focus(
-                self.return_focus
-                    .take()
-                    .as_ref()
-                    .unwrap_or(&self.focus_handle),
-                cx,
-            );
-        }
-        self.top_overlay = top;
-    }
-
-    fn dismiss_overlay(&mut self, cx: &mut Context<Self>) {
-        let now = Instant::now();
-        let reduced = self.reduced_motion;
-        match self.top_overlay {
-            Some(Overlay::Modal) => self.close_modal(cx),
-            Some(Overlay::Downloads) => {
-                self.community.close_drawer(now, reduced);
-                self.sync_webview_airspace(cx);
-            }
-            Some(Overlay::GroupPicker) => self.settings.group_picker_open = false,
-            Some(Overlay::ContextMenu) => self.mod_lib.close_context_menu(now, reduced),
-            Some(Overlay::BatchMenu) => self.mod_lib.close_batch_invalid_menu(now, reduced),
-            Some(Overlay::MoreMenu) => self.mod_lib.close_detail_more(now, reduced),
-            Some(Overlay::ModDetail) => self.mod_lib.close_detail(now, reduced),
-            _ => return,
-        }
-        cx.notify();
-    }
-
-    fn capture_overlay_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if event.keystroke.key != "escape" {
-            return;
-        }
-        self.dismiss_overlay(cx);
-        window.prevent_default();
-        cx.stop_propagation();
-    }
-
     fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -2376,101 +2295,8 @@ impl Render for ModStudioApp {
             AppPage::Settings => render_settings_view(self, window, cx).into_any_element(),
         });
 
-        // 以实际挂载的绘制顺序决定输入归属。退场快照也独占命中区域，直到完全卸载。
-        let mut layers = SmallVec::<[(Overlay, gpui::AnyElement); 4]>::new();
-        if !self.chrome_hidden && self.active_page == AppPage::Mods {
-            if let Some(detail) = render_mod_detail_overlay(self, cx) {
-                layers.push((Overlay::ModDetail, detail.into_any_element()));
-            }
-            if let Some(menu) = render_more_menu_overlay(self, cx) {
-                layers.push((Overlay::MoreMenu, menu.into_any_element()));
-            }
-            if let Some(menu) = render_batch_menu_overlay(self, cx) {
-                layers.push((Overlay::BatchMenu, menu.into_any_element()));
-            }
-            if let Some(menu) = render_mod_context_menu_overlay(self, cx) {
-                layers.push((Overlay::ContextMenu, menu.into_any_element()));
-            }
-        }
-        if !self.chrome_hidden
-            && matches!(self.active_page, AppPage::GameBanana | AppPage::AyakaMods)
-            && let Some(drawer) = render_download_drawer(self, cx)
-        {
-            layers.push((Overlay::Downloads, drawer.into_any_element()));
-        }
-        if !self.chrome_hidden
-            && self.active_page == AppPage::Settings
-            && self.settings.section == SettingsSection::Preferences
-            && self.settings.group_picker_open
-        {
-            layers.push((
-                Overlay::GroupPicker,
-                render_group_picker(self, cx).into_any_element(),
-            ));
-        }
-        if let Some(drag) = drag_overlay {
-            layers.push((Overlay::Drag, drag.into_any_element()));
-        }
-        if let Some(modal) = render_active_modal(self, cx) {
-            layers.push((Overlay::Modal, modal.into_any_element()));
-        }
-        let top = layers.last().map(|(kind, _)| *kind);
-        self.sync_overlay_focus(top, window, cx);
-        let exiting = match top {
-            Some(Overlay::ModDetail) => !self.mod_lib.is_detail_open(),
-            Some(Overlay::MoreMenu) => !self.mod_lib.is_detail_more_open(),
-            Some(Overlay::BatchMenu) => !self.mod_lib.is_batch_invalid_menu_open(),
-            Some(Overlay::ContextMenu) => !self.mod_lib.is_context_menu_open(),
-            Some(Overlay::Downloads) => !self.community.is_drawer_open(),
-            Some(Overlay::Modal) => !self.modal.is_open(),
-            Some(Overlay::Drag) => !self.drag_overlay.is_open(),
-            Some(Overlay::GroupPicker) | None => false,
-        };
-        let overlays = layers
-            .into_iter()
-            .map(|(kind, content)| {
-                let layer = div()
-                    .id(("overlay", kind as usize))
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .when(
-                        matches!(
-                            kind,
-                            Overlay::MoreMenu
-                                | Overlay::BatchMenu
-                                | Overlay::ContextMenu
-                                | Overlay::GroupPicker
-                        ),
-                        |layer| {
-                            layer
-                                .on_click(cx.listener(|this, _, _, cx| this.dismiss_overlay(cx)))
-                                .on_aux_click(
-                                    cx.listener(|this, _, _, cx| this.dismiss_overlay(cx)),
-                                )
-                        },
-                    )
-                    .child(content);
-                if Some(kind) != top {
-                    return layer.into_any_element();
-                }
-                if kind == Overlay::Modal {
-                    return gpui::base::Dialog::new(cx)
-                        .focus_handle(self.overlay_focus.clone())
-                        .close_on_escape(false)
-                        .close_on_backdrop_press(false)
-                        .popup(
-                            layer
-                                .when(exiting, |el| el.child(div().absolute().inset_0().occlude())),
-                        )
-                        .into_any_element();
-                }
-                layer
-                    .tab_group()
-                    .focus_trap("modstudio-overlay", &self.overlay_focus)
-                    .into_any_element()
-            })
-            .collect::<SmallVec<[_; 4]>>();
+        let (overlays, exiting) = self.render_overlays(drag_overlay, window, cx);
+        let top = self.top_overlay;
 
         // 汇总本帧视图构建期间新启动的过渡（例如顶栏／侧栏滑块、同分类筛选 FLIP 补间、交互悬停／按压）。
         need_fast_frame |= self.interactions.is_active(now, self.reduced_motion);
