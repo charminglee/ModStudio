@@ -190,7 +190,7 @@ pub struct ModStudioApp {
     last_viewport: (u32, u32),
     pub(crate) ayakamods_webview: Option<HostedWebView>,
     ayaka_download_tx: tokio::sync::mpsc::UnboundedSender<InterceptedDownload>,
-    pending_ayaka_download: Option<InterceptedDownload>,
+    pending_ayaka_downloads: VecDeque<InterceptedDownload>,
     pub(crate) model_webview: Option<HostedWebView>,
     webview_building: bool,
     file_dialog_open: bool,
@@ -479,7 +479,7 @@ impl ModStudioApp {
         cx.spawn(async move |this, cx| {
             while let Some(download) = ayaka_download_rx.recv().await {
                 let updated = this.update(cx, |view, cx| {
-                    view.pending_ayaka_download = Some(download);
+                    view.pending_ayaka_downloads.push_back(download);
                     cx.notify();
                 });
                 if updated.is_err() {
@@ -543,7 +543,7 @@ impl ModStudioApp {
             last_viewport: (init_w, init_h),
             ayakamods_webview: None,
             ayaka_download_tx,
-            pending_ayaka_download: None,
+            pending_ayaka_downloads: VecDeque::new(),
             model_webview: None,
             webview_building: false,
             file_dialog_open: false,
@@ -2066,7 +2066,24 @@ impl Render for ModStudioApp {
         self.frame_now = now;
         self.reduced_motion = cx.reduce_motion();
 
-        if let Some(dl) = self.pending_ayaka_download.take() {
+        if self.workbench.assets.pending_glb.is_some() {
+            if let Some(hosted) = &self.model_webview {
+                if let Some((name, bytes)) = self.workbench.assets.pending_glb.take() {
+                    hosted.load_glb_bytes(&name, bytes, cx);
+                }
+            } else {
+                self.ensure_active_webview(window, cx);
+            }
+        }
+        self.sync_window_metrics(window, cx);
+        self.sync_mask_opacity_target(now);
+
+        // 推进本帧全部短期／交互过渡动画，并在动画完成时释放退场快照。
+        let mut need_fast_frame = self.advance_fast_motion(now);
+        if !self.modal.is_mounted()
+            && !self.drag_overlay.is_mounted()
+            && let Some(dl) = self.pending_ayaka_downloads.pop_front()
+        {
             let stem = std::path::Path::new(&dl.suggested_file_name)
                 .file_stem()
                 .map(|s| s.to_string_lossy().to_string())
@@ -2086,20 +2103,6 @@ impl Render for ModStudioApp {
                 cx,
             );
         }
-        if self.workbench.assets.pending_glb.is_some() {
-            if let Some(hosted) = &self.model_webview {
-                if let Some((name, bytes)) = self.workbench.assets.pending_glb.take() {
-                    hosted.load_glb_bytes(&name, bytes, cx);
-                }
-            } else {
-                self.ensure_active_webview(window, cx);
-            }
-        }
-        self.sync_window_metrics(window, cx);
-        self.sync_mask_opacity_target(now);
-
-        // 推进本帧全部短期／交互过渡动画，并在动画完成时释放退场快照。
-        let mut need_fast_frame = self.advance_fast_motion(now);
         self.sync_webview_airspace(cx);
 
         let fps = self.record_fps(now);

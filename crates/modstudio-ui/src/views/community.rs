@@ -66,7 +66,9 @@ pub struct CommunityState {
     pub updates: Vec<GameBananaUpdate>,
     pub comments: Vec<GameBananaComment>,
     pub comments_next_page: Option<u32>,
-    pub loading_extra: bool,
+    detail_generation: u64,
+    loading_updates: bool,
+    loading_comments: Option<u32>,
     pub translated_html: Option<String>,
     pub show_translated: bool,
     pub translating: bool,
@@ -99,7 +101,9 @@ impl CommunityState {
             updates: Vec::new(),
             comments: Vec::new(),
             comments_next_page: None,
-            loading_extra: false,
+            detail_generation: 0,
+            loading_updates: false,
+            loading_comments: None,
             translated_html: None,
             show_translated: false,
             translating: false,
@@ -277,6 +281,12 @@ impl ModStudioApp {
 
     /// 打开单个 GameBanana 模组详情页（并发拉取 ProfilePage）。
     pub(crate) fn open_gamebanana_detail(&mut self, mod_id: u64, cx: &mut Context<Self>) {
+        self.community.detail_generation = self.community.detail_generation.wrapping_add(1);
+        let generation = self.community.detail_generation;
+        self.community.selected_detail = None;
+        self.community.loading_updates = false;
+        self.community.loading_comments = None;
+        self.community.translating = false;
         self.community.loading_detail = true;
         self.community.detail_error = None;
         self.community.detail_tab = GameBananaDetailTab::Overview;
@@ -294,6 +304,9 @@ impl ModStudioApp {
         cx.spawn(async move |this, cx| {
             let result = runtime.spawn(async move { get_mod(mod_id).await }).await;
             let _ = this.update(cx, |view, cx| {
+                if view.community.detail_generation != generation {
+                    return;
+                }
                 view.community.loading_detail = false;
                 match result {
                     Ok(Ok(detail)) => {
@@ -323,10 +336,11 @@ impl ModStudioApp {
 
     /// 按需拉取当前模组的更新日志。
     pub(crate) fn load_gamebanana_updates(&mut self, mod_id: u64, cx: &mut Context<Self>) {
-        if self.community.loading_extra {
+        let generation = self.community.detail_generation;
+        if self.community.loading_updates {
             return;
         }
-        self.community.loading_extra = true;
+        self.community.loading_updates = true;
         cx.notify();
 
         let runtime = self.runtime.clone();
@@ -335,7 +349,12 @@ impl ModStudioApp {
                 .spawn(async move { get_mod_updates(mod_id).await })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                view.community.loading_extra = false;
+                if view.community.detail_generation != generation
+                    || view.community.selected_detail.as_ref().map(|d| d.id) != Some(mod_id)
+                {
+                    return;
+                }
+                view.community.loading_updates = false;
                 if let Ok(Ok(updates)) = result {
                     view.community.updates = updates;
                 }
@@ -353,10 +372,11 @@ impl ModStudioApp {
         append: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.community.loading_extra {
+        let generation = self.community.detail_generation;
+        if self.community.loading_comments.is_some() {
             return;
         }
-        self.community.loading_extra = true;
+        self.community.loading_comments = Some(page);
         cx.notify();
 
         let runtime = self.runtime.clone();
@@ -365,7 +385,13 @@ impl ModStudioApp {
                 .spawn(async move { get_mod_comments(mod_id, page).await })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                view.community.loading_extra = false;
+                if view.community.detail_generation != generation
+                    || view.community.loading_comments != Some(page)
+                    || view.community.selected_detail.as_ref().map(|d| d.id) != Some(mod_id)
+                {
+                    return;
+                }
+                view.community.loading_comments = None;
                 if let Ok(Ok(page_res)) = result {
                     if append {
                         view.community.comments.extend(page_res.comments);
@@ -397,6 +423,7 @@ impl ModStudioApp {
             return;
         }
 
+        let generation = self.community.detail_generation;
         self.community.translating = true;
         self.community.translate_error = None;
         cx.notify();
@@ -409,6 +436,11 @@ impl ModStudioApp {
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
+                if view.community.detail_generation != generation
+                    || view.community.selected_detail.as_ref().map(|d| d.id) != Some(mod_id)
+                {
+                    return;
+                }
                 view.community.translating = false;
                 match res {
                     Ok(Ok(translated)) => {
@@ -1273,6 +1305,7 @@ fn render_gamebanana_detail(
         .xsmall()
         .label("关闭")
         .on_click(cx.listener(|this, _, _, cx| {
+            this.community.detail_generation = this.community.detail_generation.wrapping_add(1);
             this.community.selected_detail = None;
             this.community
                 .detail_presence
@@ -1566,7 +1599,7 @@ fn render_gamebanana_detail(
             body = body.child(files_box);
         }
         GameBananaDetailTab::Updates => {
-            if app.community.loading_extra {
+            if app.community.loading_updates {
                 body = body.child(
                     div()
                         .text_xs()
@@ -1623,7 +1656,7 @@ fn render_gamebanana_detail(
             }
         }
         GameBananaDetailTab::Comments => {
-            if app.community.loading_extra && app.community.comments.is_empty() {
+            if app.community.loading_comments.is_some() && app.community.comments.is_empty() {
                 body = body.child(
                     div()
                         .text_xs()

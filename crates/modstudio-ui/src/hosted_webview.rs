@@ -124,7 +124,6 @@ enum PendingKind {
 pub struct PendingWebView {
     parent: ParentHwnd,
     kind: PendingKind,
-    downloads: Arc<Mutex<Vec<InterceptedDownload>>>,
     glb_store: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     latest_model: Arc<Mutex<Option<(String, String)>>>,
 }
@@ -133,7 +132,6 @@ pub struct PendingWebView {
 pub struct BuiltWebView {
     raw: wry::WebView,
     web_context: wry::WebContext,
-    downloads: Arc<Mutex<Vec<InterceptedDownload>>>,
     glb_store: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     latest_model: Arc<Mutex<Option<(String, String)>>>,
 }
@@ -156,7 +154,6 @@ impl PendingWebView {
 
         let build_result = match self.kind {
             PendingKind::AyakaMods { download_tx } => {
-                let downloads_for_hook = Arc::clone(&self.downloads);
                 wry::WebViewBuilder::new_with_web_context(&mut web_context)
                     .with_visible(false)
                     .with_url(AYAKA_MODS_URL)
@@ -195,9 +192,6 @@ impl PendingWebView {
                                     url,
                                     suggested_file_name: name,
                                 };
-                                if let Ok(mut list) = downloads_for_hook.lock() {
-                                    list.push(record.clone());
-                                }
                                 let _ = download_tx.send(record);
                             } else {
                                 AppLogger::global().warning(format!(
@@ -295,7 +289,6 @@ impl PendingWebView {
         Ok(BuiltWebView {
             raw,
             web_context,
-            downloads: self.downloads,
             glb_store: self.glb_store,
             latest_model: self.latest_model,
         })
@@ -310,7 +303,6 @@ impl BuiltWebView {
         HostedWebView {
             entity,
             _web_context: self.web_context,
-            downloads: self.downloads,
             glb_store: self.glb_store,
             latest_model: self.latest_model,
         }
@@ -321,7 +313,6 @@ impl BuiltWebView {
 pub struct HostedWebView {
     entity: Entity<WebView>,
     _web_context: wry::WebContext,
-    downloads: Arc<Mutex<Vec<InterceptedDownload>>>,
     glb_store: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     latest_model: Arc<Mutex<Option<(String, String)>>>,
 }
@@ -336,7 +327,6 @@ impl HostedWebView {
         Ok(PendingWebView {
             parent,
             kind: PendingKind::AyakaMods { download_tx },
-            downloads: Arc::new(Mutex::new(Vec::new())),
             glb_store: Arc::new(Mutex::new(HashMap::new())),
             latest_model: Arc::new(Mutex::new(None)),
         })
@@ -348,7 +338,6 @@ impl HostedWebView {
         Ok(PendingWebView {
             parent,
             kind: PendingKind::OfflineModelViewer,
-            downloads: Arc::new(Mutex::new(Vec::new())),
             glb_store: Arc::new(Mutex::new(HashMap::new())),
             latest_model: Arc::new(Mutex::new(None)),
         })
@@ -396,13 +385,6 @@ impl HostedWebView {
         self.entity.update(cx, |webview, _| {
             let _ = webview.raw().evaluate_script("location.reload();");
         });
-    }
-
-    pub fn intercepted_downloads(&self) -> Vec<InterceptedDownload> {
-        self.downloads
-            .lock()
-            .map(|list| list.clone())
-            .unwrap_or_default()
     }
 }
 
