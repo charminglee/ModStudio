@@ -6,6 +6,7 @@ use std::io::Write as _;
 use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
 use modstudio_core::config::AppConfigData;
@@ -380,13 +381,17 @@ pub fn compute_effective_assets(rows: &[AssetEntry]) -> HashMap<String, AssetEnt
     map
 }
 
+struct Baseline {
+    path: PathBuf,
+    entries: Arc<HashMap<String, AssetEntry>>,
+}
+
 /// 内存索引状态：承载全部索引条目、去重生效集合与缓存基线快照。
 #[derive(Default)]
 pub struct AssetIndexCache {
     pub rows: Vec<AssetEntry>,
     pub effective: Vec<AssetEntry>,
-    baseline_name: String,
-    baseline_map: HashMap<String, AssetEntry>,
+    baseline: Mutex<Option<Baseline>>,
 }
 
 impl AssetIndexCache {
@@ -452,32 +457,46 @@ impl AssetIndexCache {
         Ok(file_name)
     }
 
-    fn ensure_baseline(&mut self, config: &AppConfigData, snapshot: &str) -> Result<()> {
+    fn baseline(
+        &self,
+        config: &AppConfigData,
+        snapshot: &str,
+    ) -> Result<Arc<HashMap<String, AssetEntry>>> {
         if snapshot.trim().is_empty() {
             bail!("请先选择一个对比快照。");
         }
         if snapshot.contains('/') || snapshot.contains('\\') || snapshot.contains("..") {
             bail!("快照文件名无效。");
         }
-        if self.baseline_name == snapshot {
-            return Ok(());
-        }
         let file = asset_cache_root(config).join(snapshot);
+        if let Some(baseline) = self
+            .baseline
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            && baseline.path == file
+        {
+            return Ok(baseline.entries.clone());
+        }
         let raw = fs::read_to_string(&file)
             .with_context(|| format!("读取对比快照失败：{}", file.display()))?;
         let entries: Vec<AssetEntry> = serde_json::from_str(&raw).context("解析对比快照失败")?;
-        self.baseline_map = compute_effective_assets(&entries);
-        self.baseline_name = snapshot.to_string();
-        Ok(())
+        let entries = Arc::new(compute_effective_assets(&entries));
+        *self.baseline.lock().unwrap_or_else(|e| e.into_inner()) = Some(Baseline {
+            path: file,
+            entries: entries.clone(),
+        });
+        Ok(entries)
     }
 
     /// 按目录、包体、关键词与快照差异查询当前目录层级的子目录与文件。
-    pub fn query(&mut self, config: &AppConfigData, query: &AssetQuery) -> Result<AssetDirectory> {
+    pub fn query(&self, config: &AppConfigData, query: &AssetQuery) -> Result<AssetDirectory> {
         let mode = query.mode.unwrap_or(AssetMode::Effective);
-        if matches!(mode, AssetMode::New | AssetMode::Modified) {
-            self.ensure_baseline(config, &query.snapshot)?;
-        }
-
+        let baseline = if matches!(mode, AssetMode::New | AssetMode::Modified) {
+            self.baseline(config, &query.snapshot)?
+        } else {
+            Arc::default()
+        };
         let source: &[AssetEntry] = match mode {
             AssetMode::All => &self.rows,
             AssetMode::Effective | AssetMode::New | AssetMode::Modified => &self.effective,
@@ -512,15 +531,12 @@ impl AssetIndexCache {
             }
             match mode {
                 AssetMode::New => {
-                    if self
-                        .baseline_map
-                        .contains_key(&row.path.to_ascii_lowercase())
-                    {
+                    if baseline.contains_key(&row.path.to_ascii_lowercase()) {
                         continue;
                     }
                 }
                 AssetMode::Modified => {
-                    let Some(old) = self.baseline_map.get(&row.path.to_ascii_lowercase()) else {
+                    let Some(old) = baseline.get(&row.path.to_ascii_lowercase()) else {
                         continue;
                     };
                     if old.size == row.size && old.encrypted == row.encrypted {

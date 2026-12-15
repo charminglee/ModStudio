@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::Sizable as _;
@@ -52,7 +52,8 @@ pub enum RenderedAssetPreview {
 }
 
 pub struct AssetBrowserState {
-    pub index_cache: Arc<Mutex<AssetIndexCache>>,
+    index_cache: Arc<AssetIndexCache>,
+    query_generation: u64,
     pub total_count: usize,
     pub effective_count: usize,
     pub snapshots: Vec<String>,
@@ -84,7 +85,8 @@ impl AssetBrowserState {
         let code_find_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("在预览文本中查找……"));
         Self {
-            index_cache: Arc::new(Mutex::new(AssetIndexCache::default())),
+            index_cache: Arc::default(),
+            query_generation: 0,
             total_count: 0,
             effective_count: 0,
             snapshots: Vec::new(),
@@ -170,16 +172,13 @@ impl ModStudioApp {
         cx.notify();
 
         let cfg = self.config.clone();
-        let cache = Arc::clone(&self.workbench.assets.index_cache);
-        let original = cache.clone();
+        let original = Arc::clone(&self.workbench.assets.index_cache);
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let res = runtime
                 .spawn_blocking(move || {
-                    let mut guard = cache
-                        .lock()
-                        .map_err(|_| anyhow::anyhow!("资源索引缓存锁异常"))?;
-                    guard.rebuild(&cfg)
+                    let mut next = AssetIndexCache::default();
+                    next.rebuild(&cfg).map(|summary| (Arc::new(next), summary))
                 })
                 .await;
 
@@ -190,7 +189,9 @@ impl ModStudioApp {
                     return;
                 }
                 match res {
-                    Ok(Ok(summary)) => {
+                    Ok(Ok((next, summary))) => {
+                        view.workbench.assets.invalidate_index();
+                        view.workbench.assets.index_cache = next;
                         view.workbench.assets.total_count = summary.total_count;
                         view.workbench.assets.effective_count = summary.effective_count;
                         view.workbench.assets.snapshots = summary.snapshots;
@@ -222,24 +223,34 @@ impl ModStudioApp {
     /// 保存当前生效索引为历史对比快照。
     pub(crate) fn wb_save_snapshot(&mut self, cx: &mut Context<Self>) {
         let cfg = self.config.clone();
-        let result = self
-            .workbench
-            .assets
-            .index_cache
-            .lock()
-            .map_err(|_| anyhow::anyhow!("缓存锁异常"))
-            .and_then(|guard| guard.save_snapshot(&cfg));
-        match result {
-            Ok(name) => {
-                self.workbench.assets.snapshots = list_snapshots(&self.config);
-                self.workbench.assets.selected_snapshot_idx = 0;
-                self.workbench.assets.status_notice = Some(format!("已保存快照：{name}"));
-            }
-            Err(error) => {
-                self.workbench.assets.status_notice = Some(format!("保存快照失败：{error:#}"));
-            }
-        }
-        cx.notify();
+        let original = self.workbench.assets.index_cache.clone();
+        let index = original.clone();
+        let job = self.runtime.spawn_blocking(move || {
+            index
+                .save_snapshot(&cfg)
+                .map(|name| (name, list_snapshots(&cfg)))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await.map_err(anyhow::Error::from).and_then(|r| r);
+            let _ = this.update(cx, |view, cx| {
+                let state = &mut view.workbench.assets;
+                if !Arc::ptr_eq(&original, &state.index_cache) {
+                    return;
+                }
+                match result {
+                    Ok((name, snapshots)) => {
+                        state.snapshots = snapshots;
+                        state.selected_snapshot_idx =
+                            state.snapshots.iter().position(|s| s == &name).unwrap_or(0);
+                        state.status_notice = Some(format!("已保存快照：{name}"));
+                        view.wb_refresh_asset_query(cx);
+                    }
+                    Err(error) => state.status_notice = Some(format!("保存快照失败：{error:#}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// 按当前筛选条件刷新内存目录树视图（毫秒级本地查询）。
@@ -267,26 +278,49 @@ impl ModStudioApp {
             only_ht_content: self.workbench.assets.only_ht_content,
         };
         let cfg = self.config.clone();
-        let res = self
-            .workbench
-            .assets
-            .index_cache
-            .lock()
-            .map_err(|_| anyhow::anyhow!("索引锁异常"))
-            .and_then(|mut guard| guard.query(&cfg, &query));
-        match res {
-            Ok(dir) => {
-                self.workbench.assets.directory_view = dir;
-                self.workbench.assets.visible_limit = PAGE_LIMIT;
-                self.workbench
-                    .assets
-                    .trigger_list_enter(Instant::now(), self.reduced_motion);
+        let state = &mut self.workbench.assets;
+        state.query_generation = state.query_generation.wrapping_add(1);
+        let generation = state.query_generation;
+        let original = state.index_cache.clone();
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(60))
+                .await;
+            if !this
+                .read_with(cx, |view, _| {
+                    view.workbench.assets.query_generation == generation
+                        && Arc::ptr_eq(&view.workbench.assets.index_cache, &original)
+                })
+                .unwrap_or(false)
+            {
+                return;
             }
-            Err(error) => {
-                self.workbench.assets.status_notice = Some(format!("查询失败：{error:#}"));
-            }
-        }
-        cx.notify();
+            let index = original.clone();
+            let result = runtime
+                .spawn_blocking(move || index.query(&cfg, &query))
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|r| r);
+            let _ = this.update(cx, |view, cx| {
+                let state = &mut view.workbench.assets;
+                if generation != state.query_generation
+                    || !Arc::ptr_eq(&original, &state.index_cache)
+                {
+                    return;
+                }
+                match result {
+                    Ok(dir) => {
+                        state.directory_view = dir;
+                        state.visible_limit = PAGE_LIMIT;
+                        state.trigger_list_enter(Instant::now(), view.reduced_motion);
+                    }
+                    Err(error) => state.status_notice = Some(format!("查询失败：{error:#}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// 预览选中的游戏资源（贴图／离线 3D GLB／JSON／蓝图伪代码）。

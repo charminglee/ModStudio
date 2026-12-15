@@ -412,6 +412,7 @@ impl ModStudioApp {
             &workbench.assets.search_input,
             |this, _, event: &InputEvent, cx| match event {
                 InputEvent::Change => {
+                    this.wb_refresh_asset_query(cx);
                     cx.notify();
                 }
                 InputEvent::Focus | InputEvent::Blur => {
