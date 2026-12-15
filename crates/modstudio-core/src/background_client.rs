@@ -91,7 +91,7 @@ pub fn spawn_background_client(
                 Ok(client) => {
                     backoff = Duration::from_millis(400);
                     info!("已连接到 SmartBackground 命名管道：{pipe}");
-                    let (mut reader, mut writer) = tokio::io::split(client);
+                    let (reader, mut writer) = tokio::io::split(client);
 
                     if let Err(error) = write_frame(
                         &mut writer,
@@ -115,13 +115,16 @@ pub fn spawn_background_client(
                                 .await;
                     }
 
-                    let mut last_path: Option<PathBuf> = None;
-                    let mut last_decoded: Option<(u32, u32, Vec<u8>)> = None;
-
+                    let incoming = receive_frames(reader, &event_tx);
+                    tokio::pin!(incoming);
                     loop {
                         tokio::select! {
-                            maybe_cmd = cmd_rx.recv() => {
-                                let Some(cmd) = maybe_cmd else { return };
+                            result=&mut incoming=>{
+                                if let Err(error)=result {warn!("读取背景事件失败：{error:#}");}
+                                break;
+                            }
+                            maybe_cmd=cmd_rx.recv()=>{
+                                let Some(cmd)=maybe_cmd else{return};
                                 match &cmd {
                                     ClientMsg::UpdateViewport(size) => viewport = size.normalized(),
                                     ClientMsg::SetDebugOverlay { enabled } => debug_enabled = *enabled,
@@ -131,75 +134,6 @@ pub fn spawn_background_client(
                                 if let Err(error) = write_frame(&mut writer, &cmd).await {
                                     debug!("发送背景控制指令失败：{error}");
                                     break;
-                                }
-                            }
-                            frame = read_frame::<_, ServerEvent>(&mut reader) => {
-                                match frame {
-                                    Ok(Some(ServerEvent::Welcome { protocol_version, model_ready, image_count })) => {
-                                        if protocol_version != PROTOCOL_VERSION {
-                                            warn!("SmartBackground 协议版本不匹配：{protocol_version}");
-                                            break;
-                                        }
-                                        let _ = event_tx.send(BackgroundClientEvent::Connected { model_ready, image_count }).await;
-                                    }
-                                    Ok(Some(ServerEvent::BackgroundUpdated {
-                                        generation,
-                                        path,
-                                        image_size: _,
-                                        crop,
-                                        debug_overlay_png,
-                                        debug_status,
-                                    })) => {
-                                        let decoded = if last_path.as_ref() == Some(&path) {
-                                            last_decoded.clone()
-                                        } else {
-                                            let path_clone = path.clone();
-                                            match tokio::task::spawn_blocking(move || decode_oriented_bgra(&path_clone)).await {
-                                                Ok(Ok(result)) => {
-                                                    last_path = Some(path.clone());
-                                                    last_decoded = Some(result.clone());
-                                                    Some(result)
-                                                }
-                                                Ok(Err(error)) => {
-                                                    warn!("本地解码背景图失败：{}：{error:#}", path.display());
-                                                    None
-                                                }
-                                                Err(error) => {
-                                                    warn!("背景解码任务失败：{error}");
-                                                    None
-                                                }
-                                            }
-                                        };
-                                        if let Some((width, height, bgra_pixels)) = decoded {
-                                            let _ = event_tx.send(BackgroundClientEvent::Frame(DecodedBackgroundFrame {
-                                                generation,
-                                                path,
-                                                width,
-                                                height,
-                                                crop,
-                                                bgra_pixels,
-                                                debug_overlay_png,
-                                                debug_status,
-                                            })).await;
-                                        }
-                                    }
-                                    Ok(Some(ServerEvent::Cleared)) => {
-                                        last_path = None;
-                                        last_decoded = None;
-                                        let _ = event_tx.send(BackgroundClientEvent::Cleared).await;
-                                    }
-                                    Ok(Some(ServerEvent::Error { message })) => {
-                                        warn!("SmartBackground 返回错误：{message}");
-                                        break;
-                                    }
-                                    Ok(None) => {
-                                        debug!("SmartBackground 命名管道已关闭");
-                                        break;
-                                    }
-                                    Err(error) => {
-                                        debug!("读取 SmartBackground 事件失败：{error}");
-                                        break;
-                                    }
                                 }
                             }
                         }
@@ -252,4 +186,140 @@ pub fn decode_oriented_bgra(path: &Path) -> Result<(u32, u32, Vec<u8>)> {
         pixel.swap(0, 2);
     }
     Ok((width, height, bgra))
+}
+
+async fn receive_frames(
+    mut reader: impl tokio::io::AsyncRead + Unpin,
+    events: &mpsc::Sender<BackgroundClientEvent>,
+) -> Result<()> {
+    let mut decoding = tokio::task::JoinSet::new();
+    let mut pending: Option<DecodedBackgroundFrame> = None;
+    let mut cache: Option<DecodedBackgroundFrame> = None;
+    let mut ticket = 0u64;
+    loop {
+        let frame = read_frame::<_, ServerEvent>(&mut reader);
+        tokio::pin!(frame);
+        let message = loop {
+            if decoding.is_empty()
+                && let Some(update) = &pending
+            {
+                let path = update.path.clone();
+                decoding.spawn_blocking(move || (ticket, decode_oriented_bgra(&path)));
+            }
+            tokio::select! {
+                message = &mut frame => break message?,
+                Some(result) = decoding.join_next(), if !decoding.is_empty() => {
+                    let (id, decoded) = result?;
+                    if id == ticket && let Some(mut update) = pending.take() {
+                        match decoded {
+                            Ok((width, height, pixels)) => {
+                                update.width = width;
+                                update.height = height;
+                                update.bgra_pixels = pixels;
+                                cache = Some(update.clone());
+                                events.send(BackgroundClientEvent::Frame(update)).await?;
+                            }
+                            Err(error) => warn!("解码背景图失败：{error:#}"),
+                        }
+                    }
+                }
+            }
+        };
+        match message {
+            Some(ServerEvent::Welcome {
+                protocol_version,
+                model_ready,
+                image_count,
+            }) => {
+                anyhow::ensure!(
+                    protocol_version == PROTOCOL_VERSION,
+                    "背景协议版本不匹配：{protocol_version}"
+                );
+                events
+                    .send(BackgroundClientEvent::Connected {
+                        model_ready,
+                        image_count,
+                    })
+                    .await?;
+            }
+            Some(ServerEvent::BackgroundUpdated {
+                generation,
+                path,
+                crop,
+                debug_overlay_png,
+                debug_status,
+                ..
+            }) => {
+                let mut update = DecodedBackgroundFrame {
+                    generation,
+                    path,
+                    crop,
+                    debug_overlay_png,
+                    debug_status,
+                    width: 0,
+                    height: 0,
+                    bgra_pixels: Vec::new(),
+                };
+                if let Some(last) = &cache
+                    && last.generation == generation
+                    && last.path == update.path
+                {
+                    update.width = last.width;
+                    update.height = last.height;
+                    update.bgra_pixels = last.bgra_pixels.clone();
+                    pending = None;
+                    events.send(BackgroundClientEvent::Frame(update)).await?;
+                } else {
+                    if pending.as_ref().is_none_or(|last| {
+                        last.generation != generation || last.path != update.path
+                    }) {
+                        ticket = ticket.wrapping_add(1);
+                    }
+                    pending = Some(update);
+                }
+            }
+            Some(ServerEvent::Cleared) => {
+                pending = None;
+                cache = None;
+                ticket = ticket.wrapping_add(1);
+                events.send(BackgroundClientEvent::Cleared).await?;
+            }
+            Some(ServerEvent::Error { message }) => anyhow::bail!(message),
+            None => return Ok(()),
+        }
+    }
+}
+
+#[tokio::test]
+async fn control_messages_preserve_partial_frames() {
+    use tokio::io::AsyncWriteExt;
+    let bytes = smart_background_protocol::encode_frame(&ServerEvent::Welcome {
+        protocol_version: PROTOCOL_VERSION,
+        model_ready: true,
+        image_count: 27,
+    })
+    .unwrap();
+    for split in 1..bytes.len() {
+        let (reader, mut writer) = tokio::io::duplex(256);
+        let (tx, mut rx) = mpsc::channel(4);
+        let incoming = receive_frames(reader, &tx);
+        tokio::pin!(incoming);
+        writer.write_all(&bytes[..split]).await.unwrap();
+        tokio::select! {biased; _=&mut incoming=>panic!("提前结束"),_=std::future::ready(())=>{}}
+        writer.write_all(&bytes[split..]).await.unwrap();
+        write_frame(&mut writer, &ServerEvent::Cleared)
+            .await
+            .unwrap();
+        drop(writer);
+        incoming.await.unwrap();
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(BackgroundClientEvent::Connected {
+                image_count: 27,
+                ..
+            })
+        ));
+        assert!(matches!(rx.try_recv(), Ok(BackgroundClientEvent::Cleared)));
+        assert!(rx.try_recv().is_err());
+    }
 }
