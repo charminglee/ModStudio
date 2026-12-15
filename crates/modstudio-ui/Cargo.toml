@@ -23,3 +23,6 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 windows = { workspace = true }
 wry = { workspace = true }
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }

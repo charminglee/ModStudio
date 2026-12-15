@@ -6,6 +6,9 @@
 
 extern crate gpui_kit as gpui;
 
+#[cfg(test)]
+mod overlay_tests;
+
 pub mod assets;
 pub mod avatar_cache;
 pub mod background;
@@ -591,19 +594,26 @@ impl ModStudioApp {
             fps_display: None,
         };
 
-        app.refresh_mod_library(None, cx);
-        app.reconnect_background(cx);
-        if initial_page == AppPage::GameBanana && std::env::var("MODSTUDIO_SMOKE_OFFLINE").is_err()
-        {
-            app.load_gamebanana_page(1, cx);
-        }
-        if initial_page == AppPage::AyakaMods {
-            app.ensure_active_webview(window, cx);
-        }
-        if initial_page == AppPage::Settings {
-            app.refresh_cache_sizes(cx);
+        if !cfg!(test) {
+            app.start_services(window, cx);
         }
         app
+    }
+
+    fn start_services(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let initial_page = self.active_page;
+        self.refresh_mod_library(None, cx);
+        self.reconnect_background(cx);
+        if initial_page == AppPage::GameBanana && std::env::var("MODSTUDIO_SMOKE_OFFLINE").is_err()
+        {
+            self.load_gamebanana_page(1, cx);
+        }
+        if initial_page == AppPage::AyakaMods {
+            self.ensure_active_webview(window, cx);
+        }
+        if initial_page == AppPage::Settings {
+            self.refresh_cache_sizes(cx);
+        }
     }
 
     /// 角色 4 色边框 6 秒呼吸循环相位 `[0.0, 1.0)`。
