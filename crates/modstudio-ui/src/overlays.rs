@@ -437,6 +437,7 @@ mod tests {
         let outside = point(px(32.), px(540.));
         window.edit(cx, |a, _, _| {
             a.mod_lib.backups_unavailable = false;
+            a.config.exclusive_install_exempt_groups.clear();
             a.active_page = AppPage::Settings;
             a.settings.section = SettingsSection::Preferences;
         });
