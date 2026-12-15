@@ -571,7 +571,7 @@ pub fn preview_asset(
         None,
     )?;
 
-    let files = collect_files_recursive(stage.path());
+    let files = collect_files_recursive(stage.path())?;
     for (ext, format) in [
         (".glb", AssetPreviewFormat::Model),
         (".png", AssetPreviewFormat::Texture),
@@ -617,7 +617,7 @@ pub fn decode_game_texture(config: &AppConfigData, asset_path: &str) -> Result<V
         None,
     )?;
 
-    let files = collect_files_recursive(stage.path());
+    let files = collect_files_recursive(stage.path())?;
     let Some(png) = files.iter().find(|p| {
         p.extension()
             .and_then(|e| e.to_str())
@@ -703,7 +703,7 @@ pub fn export_assets(
             if !wrapper.is_dir() {
                 continue;
             }
-            for file in collect_files_recursive(&wrapper) {
+            for file in collect_files_recursive(&wrapper)? {
                 if let Ok(rel) = file.strip_prefix(&wrapper) {
                     let dst = dest_base.join(rel);
                     if let Some(p) = dst.parent() {
@@ -732,77 +732,132 @@ pub fn export_assets(
 }
 
 fn publish_export_transaction(organized: &Path, root: &Path) -> Result<()> {
-    let files = collect_files_recursive(organized);
+    let files = collect_files_recursive(organized)?;
     let backup = tempfile::Builder::new()
         .prefix(".ntemm-backup-")
         .tempdir_in(root)?;
     let mut published: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
 
-    for source in files {
-        let rel = source
-            .strip_prefix(organized)
-            .context("计算导出相对路径失败")?;
-        let target = root.join(rel);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        if target.is_dir() {
-            rollback_export(&published);
-            bail!("导出目标已被同名目录占用：{}", target.display());
-        }
-        let prev_backup = if target.exists() {
-            let bak = backup.path().join(format!("{}", published.len()));
-            if let Err(error) = fs::copy(&target, &bak) {
-                rollback_export(&published);
-                bail!("备份原有导出文件失败：{error}");
+    let result = (|| -> Result<()> {
+        for source in files {
+            let rel = source
+                .strip_prefix(organized)
+                .context("计算导出相对路径失败")?;
+            let target = root.join(rel);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)?;
             }
-            Some(bak)
-        } else {
-            None
-        };
-        if target.exists() {
-            let _ = fs::remove_file(&target);
+            if target.is_dir() {
+                bail!("导出目标已被同名目录占用：{}", target.display());
+            }
+            let prev_backup = if target.try_exists()? {
+                let bak = backup.path().join(format!("{}", published.len()));
+                fs::rename(&target, &bak).context("备份原有导出文件失败")?;
+                Some(bak)
+            } else {
+                None
+            };
+            let moved = fs::rename(&source, &target);
+            if moved.is_ok() || prev_backup.is_some() {
+                published.push((target.clone(), prev_backup));
+            }
+            moved.with_context(|| format!("发布导出文件失败：{}", target.display()))?;
         }
-        if let Err(error) = fs::rename(&source, &target) {
-            rollback_export(&published);
-            bail!("发布导出文件失败（已回滚）：{error}");
+        Ok(())
+    })();
+    if let Err(error) = result {
+        if let Err(restore) = rollback_export(&published) {
+            let message = format!(
+                "{error:#}，恢复失败：{restore:#}，备份目录：{}",
+                backup.keep().display()
+            );
+            AppLogger::global().error(&message);
+            bail!(message);
         }
-        published.push((target, prev_backup));
+        bail!("{error:#}（已回滚）");
     }
     Ok(())
 }
 
-fn rollback_export(published: &[(PathBuf, Option<PathBuf>)]) {
+fn rollback_export(published: &[(PathBuf, Option<PathBuf>)]) -> Result<()> {
+    let mut errors = Vec::new();
     for (target, backup) in published.iter().rev() {
-        let _ = fs::remove_file(target);
-        if let Some(bak) = backup {
-            let _ = fs::rename(bak, target);
+        let result = if let Some(bak) = backup {
+            fs::rename(bak, target)
+        } else {
+            fs::remove_file(target)
+        };
+        if let Err(error) = result
+            && !(backup.is_none() && error.kind() == std::io::ErrorKind::NotFound)
+        {
+            errors.push(format!("{}（{error}）", target.display()));
         }
     }
+    anyhow::ensure!(errors.is_empty(), "{}", errors.join("、"));
+    Ok(())
 }
 
-fn collect_files_recursive(dir: &Path) -> Vec<PathBuf> {
+fn collect_files_recursive(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(cur) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&cur) else {
-            continue;
-        };
-        for entry in entries.flatten() {
+        for entry in fs::read_dir(&cur)? {
+            let entry = entry?;
             let p = entry.path();
-            if p.is_dir() {
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
                 stack.push(p);
-            } else if p.is_file() {
+            } else if kind.is_file() {
                 out.push(p);
             }
         }
     }
-    out
+    out.sort();
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_failure_restores_current_and_previous_files() {
+        use std::os::windows::fs::OpenOptionsExt;
+        for locked in ["a", "c", "d"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let src = root.join("organized");
+            fs::create_dir_all(src.join("d")).unwrap();
+            for file in ["a", "b", "c", "d/file"] {
+                fs::write(src.join(file), "new").unwrap();
+            }
+            for file in ["a", "c", "d"] {
+                fs::write(root.join(file), "old").unwrap();
+            }
+            let _lock = (locked != "d").then(|| {
+                fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(1)
+                    .open(src.join(locked))
+                    .unwrap()
+            });
+            let error = publish_export_transaction(&src, root).unwrap_err();
+            assert!(error.to_string().contains("已回滚"));
+            for file in ["a", "c", "d"] {
+                assert_eq!(fs::read(root.join(file)).unwrap(), b"old");
+            }
+            assert!(!root.join("b").exists());
+        }
+    }
+
+    #[test]
+    fn failed_restore_keeps_backup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let backup = tmp.path().join("backup");
+        fs::write(&backup, "old").unwrap();
+        assert!(rollback_export(&[(tmp.path().to_owned(), Some(backup.clone()))]).is_err());
+        assert_eq!(fs::read(backup).unwrap(), b"old");
+    }
 
     #[test]
     fn redacts_64_hex_aes_keys_in_errors() {
