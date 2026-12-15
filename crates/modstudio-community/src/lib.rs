@@ -1,5 +1,6 @@
 //! 双社区核心服务层：GameBanana API v11、本地图片缓存、安全 HTML 白名单 AST、有道大模型 SSE 翻译与 Win32 DPAPI 凭据。
 
+pub mod download_marks;
 pub mod gamebanana;
 pub mod image_cache;
 pub mod rich_html;
