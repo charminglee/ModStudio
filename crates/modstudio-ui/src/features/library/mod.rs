@@ -133,7 +133,6 @@ pub(crate) struct LibraryPage {
     interactions: InteractionMotionBank,
     _search_events: Subscription,
     frame_now: Instant,
-    reduced_motion: bool,
     visible: bool,
     sidebar_enter: OneShotTransition,
     pub selected_category: String,
@@ -209,7 +208,11 @@ impl LibraryPage {
                             return true;
                         }
                         view.scanning = false;
-                        view.apply_scan(Session::config(cx), result);
+                        view.apply_scan(
+                            Session::config(cx),
+                            result,
+                            cx.background_executor().now(),
+                        );
                         view.open_first_on_scan = false;
                         view.pending_selection = None;
                         cx.emit(LibraryEvent::Scanned);
@@ -234,9 +237,10 @@ impl LibraryPage {
         self.selected_mod_name = None;
         self.expanded_dirs.clear();
         self.dir_reveal.clear();
-        self.close_context_menu(Instant::now(), true);
-        self.clear_batch_selection(true);
-        self.close_detail(Instant::now(), true);
+        self.context_menu.dismiss();
+        self.selected_batch.clear();
+        self.reset_batch();
+        self.dismiss_detail();
         self.mark_filter_changed();
         cx.emit(LibraryEvent::Scanned);
         self.refresh_mod_library(None, cx);
@@ -260,9 +264,9 @@ impl LibraryPage {
         )
     }
 
-    pub(crate) fn show(&mut self, now: Instant, reduced_motion: bool) {
+    pub(crate) fn show(&mut self, now: Instant) {
         self.visible = true;
-        self.trigger_entry_motion(now, reduced_motion);
+        self.trigger_entry_motion(now);
         self.sidebar_enter = self.header_enter;
     }
 
@@ -271,15 +275,13 @@ impl LibraryPage {
         self.avatars.pending = None;
         self.interactions = InteractionMotionBank::default();
         self.ripple = None;
-        let now = Instant::now();
-        self.close_context_menu(now, true);
-        self.close_batch_invalid_menu(now, true);
-        self.close_detail_more(now, true);
+        self.context_menu.dismiss();
+        self.batch_invalid_menu.dismiss();
+        self.detail_more_presence.dismiss();
     }
 
     fn interaction_sample(&self, key: &str) -> InteractionSample {
-        self.interactions
-            .sample(key, self.frame_now, self.reduced_motion)
+        self.interactions.sample(key, self.frame_now)
     }
 
     pub(crate) fn new(
@@ -287,7 +289,7 @@ impl LibraryPage {
         window: &mut Window,
         cx: &mut Context<LibraryPage>,
     ) -> Self {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("搜索当前分类的模组"));
         let selected_category = if config.restore_last_category && !config.last_category.is_empty()
@@ -310,7 +312,6 @@ impl LibraryPage {
             interactions: InteractionMotionBank::default(),
             _search_events: search_events,
             frame_now: now,
-            reduced_motion: cx.reduce_motion(),
             visible: false,
             sidebar_enter: OneShotTransition::settled(),
             selected_category,
@@ -381,9 +382,14 @@ impl LibraryPage {
         }
     }
 
-    fn apply_scan(&mut self, config: &AppConfigData, result: anyhow::Result<LibraryScan>) {
+    fn apply_scan(
+        &mut self,
+        config: &AppConfigData,
+        result: anyhow::Result<LibraryScan>,
+        now: Instant,
+    ) {
         self.data_epoch = self.data_epoch.wrapping_add(1);
-        self.close_context_menu(Instant::now(), true);
+        self.context_menu.dismiss();
         self.cache.valid = false;
         match result {
             Ok(LibraryScan {
@@ -401,7 +407,7 @@ impl LibraryPage {
                 if self.open_first_on_scan
                     && let Some(item) = self.mods.first()
                 {
-                    self.open_detail(item.name.clone(), Instant::now(), true);
+                    self.open_detail(item.name.clone(), now);
                 }
                 self.open_first_on_scan = false;
                 if let Some(name) = self.pending_selection.take() {
@@ -414,14 +420,13 @@ impl LibraryPage {
                             ModStatusKind::from_flags(m.installed, m.invalid),
                         )
                     }),
-                    Instant::now(),
-                    false,
+                    now,
                 );
                 self.backups_unavailable = false;
                 let existing: HashSet<&str> = self.mods.iter().map(|m| m.name.as_str()).collect();
                 self.selected_batch
                     .retain(|name| existing.contains(name.as_str()));
-                self.sync_batch_presence(Instant::now(), !self.visible || self.reduced_motion);
+                self.sync_batch_presence(now);
                 if let Some(selected) = &self.selected_mod_name {
                     if let Some(updated) = self.mods.iter().find(|m| m.name == *selected).cloned() {
                         if let Some(slot) = self.detail_presence.active_mut() {
@@ -429,7 +434,7 @@ impl LibraryPage {
                         }
                     } else {
                         self.selected_mod_name = None;
-                        self.close_detail(Instant::now(), true);
+                        self.dismiss_detail();
                     }
                 }
                 AppLogger::global().info(format!(
@@ -438,11 +443,11 @@ impl LibraryPage {
                 ));
             }
             Err(error) => {
-                self.close_detail(Instant::now(), true);
+                self.dismiss_detail();
                 self.scan_warning = Some(format!("{error:#}"));
                 self.mods.clear();
                 self.selected_batch.clear();
-                self.sync_batch_presence(Instant::now(), true);
+                self.reset_batch();
                 self.backups_unavailable = true;
                 self.selected_mod_name = None;
                 AppLogger::global().warning(format!(
@@ -454,13 +459,7 @@ impl LibraryPage {
     }
 
     /// 触发页面／分类切入时的标题与列表错峰入场动画。
-    pub fn trigger_entry_motion(&mut self, now: Instant, reduced_motion: bool) {
-        if reduced_motion {
-            self.header_enter = OneShotTransition::settled();
-            self.list_enter = OneShotTransition::settled();
-            self.empty_enter = OneShotTransition::settled();
-            return;
-        }
+    pub fn trigger_entry_motion(&mut self, now: Instant) {
         self.header_enter = OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut);
         self.list_enter = OneShotTransition::start_staggered(
             now,
@@ -491,99 +490,108 @@ impl LibraryPage {
         self.batch_invalid_menu.is_open()
     }
 
-    pub fn open_context_menu(
-        &mut self,
-        mod_name: String,
-        x: f32,
-        y: f32,
-        now: Instant,
-        reduced_motion: bool,
-    ) {
-        self.batch_invalid_menu.close(now, reduced_motion);
+    pub fn open_context_menu(&mut self, mod_name: String, x: f32, y: f32, now: Instant) {
+        self.batch_invalid_menu.close(now);
         self.context_menu
-            .reopen(ModContextMenu { mod_name, x, y }, now, reduced_motion);
+            .reopen(ModContextMenu { mod_name, x, y }, now);
     }
 
-    pub(crate) fn close_context_menu(&mut self, now: Instant, reduced_motion: bool) {
-        self.context_menu.close(now, reduced_motion);
+    pub(crate) fn close_context_menu(&mut self, now: Instant) {
+        self.context_menu.close(now);
     }
 
-    pub fn toggle_batch_invalid_menu(&mut self, now: Instant, reduced_motion: bool) {
+    pub fn toggle_batch_invalid_menu(&mut self, now: Instant) {
         if self.batch_invalid_menu.is_open() {
-            self.batch_invalid_menu.close(now, reduced_motion);
+            self.batch_invalid_menu.close(now);
         } else {
-            self.context_menu.close(now, reduced_motion);
-            self.batch_invalid_menu.open((), now, reduced_motion);
+            self.context_menu.close(now);
+            self.batch_invalid_menu.open((), now);
         }
     }
 
-    pub(crate) fn close_batch_invalid_menu(&mut self, now: Instant, reduced_motion: bool) {
-        self.batch_invalid_menu.close(now, reduced_motion);
+    pub(crate) fn close_batch_invalid_menu(&mut self, now: Instant) {
+        self.batch_invalid_menu.close(now);
     }
 
-    pub fn trigger_rescan_spin(&mut self, now: Instant, reduced_motion: bool) {
-        if !reduced_motion {
-            self.rescan_spin_until = Some(now + RESCAN_SPIN_DURATION);
-        }
+    pub fn trigger_rescan_spin(&mut self, now: Instant) {
+        self.rescan_spin_until = Some(now + RESCAN_SPIN_DURATION);
     }
 
-    pub fn is_rescan_spinning(&self, now: Instant, reduced_motion: bool) -> bool {
-        !reduced_motion && self.rescan_spin_until.is_some_and(|until| now < until)
+    pub fn is_rescan_spinning(&self, now: Instant) -> bool {
+        self.rescan_spin_until.is_some_and(|until| now < until)
     }
 
-    pub fn open_detail(&mut self, mod_name: String, now: Instant, reduced_motion: bool) {
+    pub fn open_detail(&mut self, mod_name: String, now: Instant) {
         let Some(item) = self.mods.iter().find(|m| m.name == mod_name).cloned() else {
             return;
         };
         let switched_mod = self.selected_mod_name.as_deref() != Some(mod_name.as_str());
         self.selected_mod_name = Some(mod_name);
-        self.context_menu.close(now, reduced_motion);
-        self.batch_invalid_menu.close(now, reduced_motion);
-        self.detail_more_presence.close(now, reduced_motion);
+        self.context_menu.close(now);
+        self.batch_invalid_menu.close(now);
+        self.detail_more_presence.close(now);
         if !self.detail_presence.is_open() || switched_mod {
-            self.detail_content_enter = if reduced_motion {
-                OneShotTransition::settled()
-            } else {
-                OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut)
-            };
+            self.detail_content_enter =
+                OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut);
         }
-        self.detail_presence.open(item, now, reduced_motion);
+        self.detail_presence.open(item, now);
     }
 
-    pub(crate) fn close_detail(&mut self, now: Instant, reduced_motion: bool) {
-        self.detail_presence.close(now, reduced_motion);
-        self.detail_more_presence.close(now, reduced_motion);
+    fn dismiss_detail(&mut self) {
+        self.detail_presence.dismiss();
+        self.detail_more_presence.dismiss();
     }
 
-    pub fn toggle_detail_more(&mut self, now: Instant, reduced_motion: bool) {
+    pub(crate) fn close_detail(&mut self, now: Instant) {
+        self.detail_presence.close(now);
+        self.detail_more_presence.close(now);
+    }
+
+    pub fn toggle_detail_more(&mut self, now: Instant) {
         if self.detail_more_presence.is_open() {
-            self.detail_more_presence.close(now, reduced_motion);
+            self.detail_more_presence.close(now);
         } else {
-            self.detail_more_presence.open((), now, reduced_motion);
+            self.detail_more_presence.open((), now);
         }
     }
 
-    pub(crate) fn close_detail_more(&mut self, now: Instant, reduced_motion: bool) {
-        self.detail_more_presence.close(now, reduced_motion);
+    pub(crate) fn close_detail_more(&mut self, now: Instant) {
+        self.detail_more_presence.close(now);
     }
 
-    pub fn sync_batch_presence(&mut self, now: Instant, reduced_motion: bool) {
+    fn reset_batch(&mut self) {
+        self.batch_mode = false;
+        self.batch_bar_presence.dismiss();
+        self.batch_invalid_menu.dismiss();
+    }
+
+    pub fn sync_batch_presence(&mut self, now: Instant) {
+        if !self.visible {
+            if self.selected_batch.is_empty() {
+                self.reset_batch();
+            } else {
+                self.batch_mode = true;
+                self.batch_bar_presence
+                    .snap_present(self.selected_batch.iter().cloned().collect());
+            }
+            return;
+        }
         self.batch_mode = !self.selected_batch.is_empty();
         if self.selected_batch.is_empty() {
-            self.batch_bar_presence.close(now, reduced_motion);
-            self.batch_invalid_menu.close(now, reduced_motion);
+            self.batch_bar_presence.close(now);
+            self.batch_invalid_menu.close(now);
         } else {
             let snapshot: Rc<[String]> = self.selected_batch.iter().cloned().collect();
-            self.batch_bar_presence.open(snapshot, now, reduced_motion);
+            self.batch_bar_presence.open(snapshot, now);
         }
     }
 
-    pub(crate) fn clear_batch_selection(&mut self, reduced_motion: bool) {
+    pub(crate) fn clear_batch_selection(&mut self, now: Instant) {
         self.selected_batch.clear();
-        self.sync_batch_presence(Instant::now(), reduced_motion);
+        self.sync_batch_presence(now);
     }
 
-    pub fn toggle_dir_expanded(&mut self, key: String, now: Instant, reduced_motion: bool) {
+    pub fn toggle_dir_expanded(&mut self, key: String, now: Instant) {
         let now_open = if self.expanded_dirs.remove(&key) {
             false
         } else {
@@ -596,55 +604,48 @@ impl LibraryPage {
             .dir_reveal
             .entry(key)
             .or_insert_with(|| ScalarTransition::new(initial));
-        entry.set_target(
-            target,
-            MOTION_NORMAL,
-            MotionCurve::MotionOut,
-            now,
-            reduced_motion,
-        );
+        entry.set_target(target, MOTION_NORMAL, MotionCurve::MotionOut, now);
     }
 
-    pub fn has_pending_motion(&self, now: Instant, reduced_motion: bool) -> bool {
-        self.interactions.is_active(now, reduced_motion)
-            || self.flip_tracker.is_active(now, reduced_motion)
-            || self.status_tracker.is_active(now, reduced_motion)
-            || self.sidebar_motion.is_active(now, reduced_motion)
-            || self.empty_enter.is_active(now, reduced_motion)
-            || self.list_enter.is_active(now, reduced_motion)
-            || self.context_menu.is_animating(now, reduced_motion)
-            || self.batch_invalid_menu.is_animating(now, reduced_motion)
-            || self.is_rescan_spinning(now, reduced_motion)
+    pub fn has_pending_motion(&self, now: Instant) -> bool {
+        self.interactions.is_active(now)
+            || self.flip_tracker.is_active(now)
+            || self.status_tracker.is_active(now)
+            || self.sidebar_motion.is_active(now)
+            || self.empty_enter.is_active(now)
+            || self.list_enter.is_active(now)
+            || self.context_menu.is_animating(now)
+            || self.batch_invalid_menu.is_animating(now)
+            || self.is_rescan_spinning(now)
     }
 
     /// 推进模组库全部短期／交互过渡动画，返回是否仍需要下一帧 vsync 刷新。
-    pub(crate) fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
+    pub(crate) fn advance_motion(&mut self, now: Instant) -> bool {
         self.frame_now = now;
-        self.reduced_motion = reduced_motion;
-        let mut active = self.interactions.advance(now, reduced_motion);
-        active |= self.sidebar_enter.advance(now, reduced_motion);
+        let mut active = self.interactions.advance(now);
+        active |= self.sidebar_enter.advance(now);
         if let Some(until) = self.rescan_spin_until {
-            if reduced_motion || now >= until {
+            if now >= until {
                 self.rescan_spin_until = None;
             } else {
                 active = true;
             }
         }
-        active |= self.sidebar_motion.advance(now, reduced_motion);
-        active |= self.header_enter.advance(now, reduced_motion);
-        active |= self.list_enter.advance(now, reduced_motion);
-        active |= self.empty_enter.advance(now, reduced_motion);
-        active |= self.flip_tracker.advance(now, reduced_motion);
-        active |= self.status_tracker.advance(now, reduced_motion);
-        active |= self.batch_bar_presence.advance(now, reduced_motion);
-        active |= self.batch_invalid_menu.advance(now, reduced_motion);
-        active |= self.context_menu.advance(now, reduced_motion);
-        active |= self.detail_presence.advance(now, reduced_motion);
-        active |= self.detail_content_enter.advance(now, reduced_motion);
-        active |= self.detail_more_presence.advance(now, reduced_motion);
+        active |= self.sidebar_motion.advance(now);
+        active |= self.header_enter.advance(now);
+        active |= self.list_enter.advance(now);
+        active |= self.empty_enter.advance(now);
+        active |= self.flip_tracker.advance(now);
+        active |= self.status_tracker.advance(now);
+        active |= self.batch_bar_presence.advance(now);
+        active |= self.batch_invalid_menu.advance(now);
+        active |= self.context_menu.advance(now);
+        active |= self.detail_presence.advance(now);
+        active |= self.detail_content_enter.advance(now);
+        active |= self.detail_more_presence.advance(now);
 
         self.dir_reveal.retain(|key, anim| {
-            let running = anim.advance(now, reduced_motion);
+            let running = anim.advance(now);
             if running {
                 active = true;
                 true
@@ -662,7 +663,6 @@ impl LibraryPage {
         theme: &ResolvedTheme,
         search_lower: &str,
         now: Instant,
-        reduced_motion: bool,
     ) {
         let up_to_date = self.cache.valid
             && self.cache.theme_id == Some(theme.id)
@@ -771,9 +771,9 @@ impl LibraryPage {
             && (self.cache.status_filter != Some(self.status_filter)
                 || self.cache.search_lower != search_lower);
         let now_empty = rows.is_empty();
-        if now_empty && (!self.was_empty || filter_switched) && !reduced_motion {
+        if now_empty && (!self.was_empty || filter_switched) {
             self.empty_enter = OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut);
-        } else if !now_empty && filter_switched && !reduced_motion {
+        } else if !now_empty && filter_switched {
             // 同分类筛选变化时，留存且移动的项播 260ms FLIP，新进入前 6 项播错峰入场
             self.list_enter = OneShotTransition::start_staggered(
                 now,
@@ -785,7 +785,7 @@ impl LibraryPage {
         self.was_empty = now_empty;
 
         self.flip_tracker
-            .sync_positions(category, flip_positions, now, reduced_motion);
+            .sync_positions(category, flip_positions, now);
 
         let mut offset = self.row_list.logical_scroll_top();
         // 未测量的行也要占用滚动范围，首个长滚轮事件才不会被预绘距离截断。

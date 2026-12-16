@@ -875,8 +875,8 @@ impl ModStudioApp {
                     Ok(Err(request)) => view.install_batch(request, cx),
                     Ok(Ok(result)) => {
                         if result.success {
-                            view.pages.library.update(cx, |page, _| {
-                                page.clear_batch_selection(view.reduced_motion)
+                            view.pages.library.update(cx, |page, cx| {
+                                page.clear_batch_selection(cx.background_executor().now())
                             });
                         }
                         view.refresh_mod_library(None, cx);
@@ -909,8 +909,8 @@ impl ModStudioApp {
             return;
         }
         let cfg = Session::config(cx).clone();
-        self.pages.library.update(cx, |page, _| {
-            page.clear_batch_selection(self.reduced_motion)
+        self.pages.library.update(cx, |page, cx| {
+            page.clear_batch_selection(cx.background_executor().now())
         });
         self.run_mod_task(
             format!("正在批量{}（{} 个模组）……", action.label(), names.len()),

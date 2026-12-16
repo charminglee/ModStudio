@@ -102,7 +102,7 @@ impl LogsPage {
             cache_valid: false,
             was_empty: false,
             empty_enter: OneShotTransition::start(
-                Instant::now(),
+                cx.background_executor().now(),
                 MOTION_NORMAL,
                 MotionCurve::MotionOut,
             ),
@@ -112,7 +112,11 @@ impl LogsPage {
 
     pub(crate) fn show(&mut self, cx: &mut Context<Self>) {
         self.cache_valid = false;
-        self.entry = OneShotTransition::start(Instant::now(), MOTION_SLOW, MotionCurve::MotionOut);
+        self.entry = OneShotTransition::start(
+            cx.background_executor().now(),
+            MOTION_SLOW,
+            MotionCurve::MotionOut,
+        );
         self.changes = Some(cx.observe(&self.history, |page, _, cx| {
             page.cache_valid = false;
             cx.notify();
@@ -125,20 +129,18 @@ impl LogsPage {
         self.refresh_spin_until = None;
     }
 
-    fn trigger_refresh_spin(&mut self, now: Instant, reduced_motion: bool) {
-        if !reduced_motion {
-            self.refresh_spin_until = Some(now + LOG_REFRESH_SPIN);
-        }
+    fn trigger_refresh_spin(&mut self, now: Instant) {
+        self.refresh_spin_until = Some(now + LOG_REFRESH_SPIN);
     }
 
-    fn is_refresh_spinning(&self, now: Instant, reduced_motion: bool) -> bool {
-        !reduced_motion && self.refresh_spin_until.is_some_and(|u| now < u)
+    fn is_refresh_spinning(&self, now: Instant) -> bool {
+        self.refresh_spin_until.is_some_and(|u| now < u)
     }
 
-    fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
-        let mut active = self.empty_enter.advance(now, reduced_motion);
+    fn advance_motion(&mut self, now: Instant) -> bool {
+        let mut active = self.empty_enter.advance(now);
         if let Some(until) = self.refresh_spin_until {
-            if reduced_motion || now >= until {
+            if now >= until {
                 self.refresh_spin_until = None;
             } else {
                 active = true;
@@ -147,13 +149,7 @@ impl LogsPage {
         active
     }
 
-    fn ensure_visible_cache(
-        &mut self,
-        query: &str,
-        now: Instant,
-        reduced_motion: bool,
-        cx: &gpui::App,
-    ) {
+    fn ensure_visible_cache(&mut self, query: &str, now: Instant, cx: &gpui::App) {
         if self.cache_valid && self.cached_filter == self.filter && self.cached_query == query {
             return;
         }
@@ -197,7 +193,7 @@ impl LogsPage {
         }
         self.cached_visible = visible;
         let now_empty = self.cached_visible.is_empty();
-        if now_empty && !self.was_empty && !reduced_motion {
+        if now_empty && !self.was_empty {
             self.empty_enter = OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut);
         }
         self.was_empty = now_empty;
@@ -213,15 +209,10 @@ impl Render for LogsPage {
         let c = theme.colors;
         let d = theme.dimensions;
         let ty = theme.typography;
-        let now = Instant::now();
-        let reduced = cx.reduce_motion();
-        let page_p = self.entry.sample(now, Duration::ZERO, reduced).0;
+        let now = cx.background_executor().now();
+        let page_p = self.entry.sample(now, Duration::ZERO).0;
         let page_alpha = clamp_opacity(page_p);
-        let page_offset_y = if reduced {
-            0.0
-        } else {
-            content_in_offset_y(page_p)
-        };
+        let page_offset_y = content_in_offset_y(page_p);
         let filter = self.filter;
         let follow = self.follow;
         let query = self
@@ -231,8 +222,8 @@ impl Render for LogsPage {
             .trim()
             .to_ascii_lowercase();
         if self.changes.is_some() {
-            self.ensure_visible_cache(&query, now, reduced, cx);
-            if self.entry.advance(now, reduced) | self.advance_motion(now, reduced) {
+            self.ensure_visible_cache(&query, now, cx);
+            if self.entry.advance(now) | self.advance_motion(now) {
                 window.request_animation_frame();
             }
         }
@@ -264,9 +255,9 @@ impl Render for LogsPage {
             }));
         let refresh_btn = Button::new("log-refresh")
             .icon_only("icons/refresh-cw.svg", "刷新日志")
-            .spin_icon(self.is_refresh_spinning(now, reduced))
+            .spin_icon(self.is_refresh_spinning(now))
             .on_click(cx.listener(|page, _, _, cx| {
-                page.trigger_refresh_spin(Instant::now(), cx.reduce_motion());
+                page.trigger_refresh_spin(cx.background_executor().now());
                 page.history.update(cx, LogHistory::reload);
             }));
         let table_head = div()
@@ -291,12 +282,8 @@ impl Render for LogsPage {
             .overflow_hidden();
 
         if self.cached_visible.is_empty() {
-            let empty_p = self.empty_enter.sample(now, Duration::ZERO, reduced).0;
-            let empty_offset = if reduced {
-                0.0
-            } else {
-                content_in_offset_y(empty_p)
-            };
+            let empty_p = self.empty_enter.sample(now, Duration::ZERO).0;
+            let empty_offset = content_in_offset_y(empty_p);
             let empty_text = if !query.is_empty() || filter != LogFilter::All {
                 "没有匹配的日志"
             } else {

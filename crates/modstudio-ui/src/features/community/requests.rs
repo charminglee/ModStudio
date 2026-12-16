@@ -11,7 +11,6 @@ use modstudio_community::translation_cache::translate_section;
 use modstudio_core::logger::AppLogger;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::time::Instant;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum ReadKey {
@@ -169,12 +168,11 @@ impl CommunityPage {
         initial: GameBananaMod,
         cx: &mut Context<Self>,
     ) {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         self.reset_detail_content();
         self.detail_comments_next_page = Some(1);
-        self.lightbox_presence.close(now, true);
-        self.detail_dialog_presence
-            .reopen(initial, now, self.reduced_motion);
+        self.lightbox_presence.dismiss();
+        self.detail_dialog_presence.reopen(initial, now);
         cx.notify();
 
         self.retry_gamebanana_profile(cx);
@@ -200,10 +198,10 @@ impl CommunityPage {
 
     /// 关闭 GameBanana 模组详情弹窗（若灯箱打开也会同步关闭）。
     pub(crate) fn close_gamebanana_detail(&mut self, cx: &mut Context<Self>) {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         self.lightbox_original_size = false;
-        self.lightbox_presence.close(now, self.reduced_motion);
-        self.detail_dialog_presence.close(now, self.reduced_motion);
+        self.lightbox_presence.close(now);
+        self.detail_dialog_presence.close(now);
         if self.is_detail_mounted() {
             self.release_detail(true);
         } else {
@@ -394,15 +392,14 @@ impl CommunityPage {
     pub(crate) fn open_gamebanana_lightbox(&mut self, index: usize, cx: &mut Context<Self>) {
         self.lightbox_original_size = false;
         self.lightbox_presence
-            .reopen(index, Instant::now(), self.reduced_motion);
+            .reopen(index, cx.background_executor().now());
         cx.notify();
     }
 
     /// 关闭截图预览灯箱（不关闭底层的模组详情弹窗）。
     pub(crate) fn close_gamebanana_lightbox(&mut self, cx: &mut Context<Self>) {
         self.lightbox_original_size = false;
-        self.lightbox_presence
-            .close(Instant::now(), self.reduced_motion);
+        self.lightbox_presence.close(cx.background_executor().now());
         cx.notify();
     }
 

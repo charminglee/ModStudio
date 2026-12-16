@@ -15,7 +15,6 @@ use gpui::{
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use smallvec::SmallVec;
-use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Overlay {
@@ -63,13 +62,12 @@ impl ModStudioApp {
     }
 
     fn dismiss_overlay(&mut self, cx: &mut Context<Self>) {
-        let now = Instant::now();
-        let reduced = self.reduced_motion;
+        let now = cx.background_executor().now();
         match self.top_overlay {
             Some(Overlay::Modal) => self.close_modal(cx),
             Some(Overlay::Downloads) => {
                 if let Some(page) = &self.pages.community {
-                    page.update(cx, |page, _| page.close_drawer(now, reduced));
+                    page.update(cx, |page, _| page.close_drawer(now));
                 }
                 self.sync_webview_airspace(cx);
             }
@@ -88,7 +86,7 @@ impl ModStudioApp {
             Some(Overlay::GroupPicker) => {
                 if let Some(page) = &self.pages.settings {
                     page.update(cx, |page, cx| {
-                        page.group_picker.close(now, reduced);
+                        page.group_picker.close(now);
                         cx.notify();
                     });
                 }
@@ -96,19 +94,19 @@ impl ModStudioApp {
             Some(Overlay::ContextMenu) => self
                 .pages
                 .library
-                .update(cx, |page, _| page.close_context_menu(now, reduced)),
+                .update(cx, |page, _| page.close_context_menu(now)),
             Some(Overlay::BatchMenu) => self
                 .pages
                 .library
-                .update(cx, |page, _| page.close_batch_invalid_menu(now, reduced)),
+                .update(cx, |page, _| page.close_batch_invalid_menu(now)),
             Some(Overlay::MoreMenu) => self
                 .pages
                 .library
-                .update(cx, |page, _| page.close_detail_more(now, reduced)),
+                .update(cx, |page, _| page.close_detail_more(now)),
             Some(Overlay::ModDetail) => self
                 .pages
                 .library
-                .update(cx, |page, _| page.close_detail(now, reduced)),
+                .update(cx, |page, _| page.close_detail(now)),
             _ => return,
         }
         cx.notify();

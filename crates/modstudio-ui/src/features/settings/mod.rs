@@ -134,7 +134,6 @@ pub(crate) struct SettingsPage {
     visible: bool,
     groups: Option<Vec<String>>,
     frame_now: Instant,
-    reduced_motion: bool,
     _subscriptions: Vec<Subscription>,
     sidebar_motion: SidebarMotionState,
     sidebar_enter: OneShotTransition,
@@ -194,7 +193,7 @@ impl SettingsPage {
         let ini_highlighting = ini_editor.update(cx, |editor, cx| {
             editor.create_decorations_collection(Vec::new(), cx)
         });
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let mut on_commit = |input: &Entity<InputState>, section| {
             cx.subscribe_in(
                 input,
@@ -265,7 +264,6 @@ impl SettingsPage {
             visible: false,
             groups: None,
             frame_now: now,
-            reduced_motion: cx.reduce_motion(),
             _subscriptions: subscriptions,
             sidebar_motion: SidebarMotionState::new(),
             sidebar_enter: OneShotTransition::settled(),
@@ -274,12 +272,7 @@ impl SettingsPage {
         }
     }
 
-    fn trigger_entry_motion(&mut self, now: Instant, reduced_motion: bool) {
-        if reduced_motion {
-            self.heading_enter = OneShotTransition::settled();
-            self.items_enter = OneShotTransition::settled();
-            return;
-        }
+    fn trigger_entry_motion(&mut self, now: Instant) {
         self.heading_enter = OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut);
         self.items_enter = OneShotTransition::start_staggered(
             now,
@@ -289,28 +282,27 @@ impl SettingsPage {
         );
     }
 
-    fn has_pending_motion(&self, now: Instant, reduced_motion: bool) -> bool {
-        self.sidebar_motion.is_active(now, reduced_motion)
-            || self.group_picker.is_animating(now, reduced_motion)
+    fn has_pending_motion(&self, now: Instant) -> bool {
+        self.sidebar_motion.is_active(now) || self.group_picker.is_animating(now)
     }
 
-    fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
+    fn advance_motion(&mut self, now: Instant) -> bool {
         let mut active = false;
-        active |= self.sidebar_motion.advance(now, reduced_motion);
-        active |= self.sidebar_enter.advance(now, reduced_motion);
-        active |= self.heading_enter.advance(now, reduced_motion);
-        active |= self.items_enter.advance(now, reduced_motion);
-        active |= self.group_picker.advance(now, reduced_motion);
+        active |= self.sidebar_motion.advance(now);
+        active |= self.sidebar_enter.advance(now);
+        active |= self.heading_enter.advance(now);
+        active |= self.items_enter.advance(now);
+        active |= self.group_picker.advance(now);
         if let Some(items) = self.group_picker.value_mut() {
-            active |= items.advance(now, reduced_motion);
+            active |= items.advance(now);
         }
         active
     }
 
     pub(crate) fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.visible = true;
-        let now = Instant::now();
-        self.trigger_entry_motion(now, cx.reduce_motion());
+        let now = cx.background_executor().now();
+        self.trigger_entry_motion(now);
         self.sidebar_enter = self.heading_enter;
         self.refresh_section(window, cx);
     }

@@ -134,9 +134,9 @@ impl ModalState {
         matches!(self.presence.value(), Some(ActiveModal::ClearCache { .. }))
     }
 
-    pub fn open(&mut self, modal: ActiveModal, now: Instant, reduced_motion: bool) {
-        self.presence.open(modal, now, reduced_motion);
-        self.overlay_presence.open((), now, reduced_motion);
+    pub fn open(&mut self, modal: ActiveModal, now: Instant) {
+        self.presence.open(modal, now);
+        self.overlay_presence.open((), now);
     }
 
     pub fn open_with_text(
@@ -144,25 +144,24 @@ impl ModalState {
         modal: ActiveModal,
         initial_text: impl Into<String>,
         now: Instant,
-        reduced_motion: bool,
         window: &mut Window,
         cx: &mut Context<ModStudioApp>,
     ) {
         let text = initial_text.into();
         self.text_input
             .update(cx, |state, cx| state.set_value(text, window, cx));
-        self.presence.open(modal, now, reduced_motion);
-        self.overlay_presence.open((), now, reduced_motion);
+        self.presence.open(modal, now);
+        self.overlay_presence.open((), now);
     }
 
-    pub fn close(&mut self, now: Instant, reduced_motion: bool) {
-        self.presence.close(now, reduced_motion);
-        self.overlay_presence.close(now, reduced_motion);
+    pub fn close(&mut self, now: Instant) {
+        self.presence.close(now);
+        self.overlay_presence.close(now);
     }
 
-    pub fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
-        let a = self.presence.advance(now, reduced_motion);
-        let b = self.overlay_presence.advance(now, reduced_motion);
+    pub fn advance_motion(&mut self, now: Instant) -> bool {
+        let a = self.presence.advance(now);
+        let b = self.overlay_presence.advance(now);
         a || b
     }
 }
@@ -172,8 +171,7 @@ pub fn render_active_modal(
     cx: &mut Context<ModStudioApp>,
 ) -> Option<impl IntoElement + use<>> {
     let now = app.frame_now;
-    let reduced = app.reduced_motion;
-    let frame = app.modal.presence.sample(now, reduced)?;
+    let frame = app.modal.presence.sample(now)?;
     let modal = frame.value.clone();
     let interactive = !frame.exiting;
     let busy_notice = cx
@@ -192,16 +190,16 @@ pub fn render_active_modal(
     let overlay_progress = app
         .modal
         .overlay_presence
-        .sample(now, reduced)
+        .sample(now)
         .map(|f| clamp_opacity(f.progress))
         .unwrap_or(progress);
     let overlay_bg = colors.overlay.opacity(overlay_progress);
-    let panel_offset_y = if reduced || frame.exiting {
+    let panel_offset_y = if frame.exiting {
         0.0
     } else {
         (1.0 - progress) * 8.0
     };
-    let panel_width = if reduced || frame.exiting {
+    let panel_width = if frame.exiting {
         500.0
     } else {
         500.0 * (0.985 + 0.015 * progress)

@@ -10,7 +10,6 @@ use gpui::{
 };
 use modstudio_mods::BatchModAction;
 use modstudio_ui_kit::theme::ThemeManager;
-use std::time::Instant;
 
 /// 渲染原版 `.menu-item`（140ms 平滑悬停淡入浅桃红高亮或危险红高亮）。
 #[allow(clippy::too_many_arguments)]
@@ -72,8 +71,7 @@ pub(crate) fn render_mod_context_menu_overlay(
 ) -> Option<impl IntoElement + use<>> {
     let now = app.frame_now;
     let colors = ThemeManager::current(cx).colors;
-    let reduced = app.reduced_motion;
-    let frame = app.context_menu.sample(now, reduced)?;
+    let frame = app.context_menu.sample(now)?;
     let ctx = frame.value.clone();
     let item = app.mods.iter().find(|m| m.name == ctx.mod_name)?;
     let interactive = !frame.exiting;
@@ -106,9 +104,9 @@ pub(crate) fn render_mod_context_menu_overlay(
             interactive,
             app.interaction_sample("ctx-detail"),
             cx.listener(move |this, _, _, cx| {
-                let t = Instant::now();
-                this.close_context_menu(t, this.reduced_motion);
-                this.open_detail(n_detail.clone(), t, this.reduced_motion);
+                let t = cx.background_executor().now();
+                this.close_context_menu(t);
+                this.open_detail(n_detail.clone(), t);
                 cx.notify();
             }),
             cx,
@@ -125,12 +123,12 @@ pub(crate) fn render_mod_context_menu_overlay(
             interactive,
             app.interaction_sample("ctx-select"),
             cx.listener(move |this, _, _, cx| {
-                let t = Instant::now();
-                this.close_context_menu(t, this.reduced_motion);
+                let t = cx.background_executor().now();
+                this.close_context_menu(t);
                 if !this.selected_batch.remove(&n_select) {
                     this.selected_batch.insert(n_select.clone());
                 }
-                this.sync_batch_presence(t, this.reduced_motion);
+                this.sync_batch_presence(t);
                 cx.notify();
             }),
             cx,
@@ -150,7 +148,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             interactive,
             app.interaction_sample("ctx-install"),
             cx.listener(move |this, _, _, cx| {
-                this.close_context_menu(Instant::now(), this.reduced_motion);
+                this.close_context_menu(cx.background_executor().now());
                 if installed {
                     cx.emit(LibraryEvent::Uninstall(n_toggle.clone()));
                 } else {
@@ -169,7 +167,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             interactive,
             app.interaction_sample("ctx-reinstall"),
             cx.listener(move |this, _, _, cx| {
-                this.close_context_menu(Instant::now(), this.reduced_motion);
+                this.close_context_menu(cx.background_executor().now());
                 cx.emit(LibraryEvent::Reinstall(n_reins.clone()));
             }),
             cx,
@@ -186,7 +184,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             interactive,
             app.interaction_sample("ctx-rename"),
             cx.listener(move |this, _, _, cx| {
-                this.close_context_menu(Instant::now(), this.reduced_motion);
+                this.close_context_menu(cx.background_executor().now());
                 cx.emit(LibraryEvent::Modal(
                     Box::new(ActiveModal::RenameMod {
                         mod_name: n_rename.clone(),
@@ -204,7 +202,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             interactive,
             app.interaction_sample("ctx-repack"),
             cx.listener(move |this, _, _, cx| {
-                this.close_context_menu(Instant::now(), this.reduced_motion);
+                this.close_context_menu(cx.background_executor().now());
                 cx.emit(LibraryEvent::Repackage(n_repack.clone()));
             }),
             cx,
@@ -217,7 +215,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             interactive,
             app.interaction_sample("ctx-add"),
             cx.listener(move |this, _, _, cx| {
-                this.close_context_menu(Instant::now(), this.reduced_motion);
+                this.close_context_menu(cx.background_executor().now());
                 cx.emit(LibraryEvent::AddArchive(n_add.clone()));
             }),
             cx,
@@ -230,7 +228,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             interactive,
             app.interaction_sample("ctx-replace"),
             cx.listener(move |this, _, _, cx| {
-                this.close_context_menu(Instant::now(), this.reduced_motion);
+                this.close_context_menu(cx.background_executor().now());
                 cx.emit(LibraryEvent::ReplaceArchive(n_rep.clone()));
             }),
             cx,
@@ -243,7 +241,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             interactive,
             app.interaction_sample("ctx-export"),
             cx.listener(move |this, _, _, cx| {
-                this.close_context_menu(Instant::now(), this.reduced_motion);
+                this.close_context_menu(cx.background_executor().now());
                 cx.emit(LibraryEvent::ExportZip(n_exp.clone()));
             }),
             cx,
@@ -257,7 +255,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             interactive,
             app.interaction_sample("ctx-open-src"),
             cx.listener(move |this, _, _, cx| {
-                this.close_context_menu(Instant::now(), this.reduced_motion);
+                this.close_context_menu(cx.background_executor().now());
                 crate::open_path_detached(src_open.clone());
                 cx.notify();
             }),
@@ -273,7 +271,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             interactive,
             app.interaction_sample("ctx-open-ins"),
             cx.listener(move |this, _, _, cx| {
-                this.close_context_menu(Instant::now(), this.reduced_motion);
+                this.close_context_menu(cx.background_executor().now());
                 crate::open_path_detached(ins_open.clone());
                 cx.notify();
             }),
@@ -295,7 +293,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             interactive,
             app.interaction_sample("ctx-invalid"),
             cx.listener(move |this, _, _, cx| {
-                this.close_context_menu(Instant::now(), this.reduced_motion);
+                this.close_context_menu(cx.background_executor().now());
                 cx.emit(LibraryEvent::ToggleInvalid(n_inv.clone(), !invalid));
             }),
             cx,
@@ -309,7 +307,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             interactive,
             app.interaction_sample("ctx-delete"),
             cx.listener(move |this, _, _, cx| {
-                this.close_context_menu(Instant::now(), this.reduced_motion);
+                this.close_context_menu(cx.background_executor().now());
                 cx.emit(LibraryEvent::Modal(
                     Box::new(ActiveModal::ConfirmDeleteMod {
                         mod_name: n_del.clone(),
@@ -329,7 +327,6 @@ pub(crate) fn render_mod_context_menu_overlay(
                 196.0,
                 frame.progress,
                 frame.exiting,
-                reduced,
                 menu_items,
             )),
     )
@@ -340,8 +337,7 @@ pub(crate) fn render_batch_menu_overlay(
     cx: &mut Context<LibraryPage>,
 ) -> Option<impl IntoElement + use<>> {
     let colors = ThemeManager::current(cx).colors;
-    let reduced = app.reduced_motion;
-    let frame = app.batch_invalid_menu.sample(app.frame_now, reduced)?;
+    let frame = app.batch_invalid_menu.sample(app.frame_now)?;
     let names = app.batch_bar_presence.value()?;
     let names_mark_inv = names.clone();
     let names_unmark_inv = names.clone();
@@ -354,7 +350,7 @@ pub(crate) fn render_batch_menu_overlay(
         interactive,
         app.interaction_sample("batch-menu-mark-inv"),
         cx.listener(move |this, _, _, cx| {
-            this.close_batch_invalid_menu(Instant::now(), this.reduced_motion);
+            this.close_batch_invalid_menu(cx.background_executor().now());
             cx.emit(LibraryEvent::Batch(
                 BatchModAction::MarkInvalid,
                 names_mark_inv.to_vec(),
@@ -370,7 +366,7 @@ pub(crate) fn render_batch_menu_overlay(
         interactive,
         app.interaction_sample("batch-menu-unmark-inv"),
         cx.listener(move |this, _, _, cx| {
-            this.close_batch_invalid_menu(Instant::now(), this.reduced_motion);
+            this.close_batch_invalid_menu(cx.background_executor().now());
             cx.emit(LibraryEvent::Batch(
                 BatchModAction::UnmarkInvalid,
                 names_unmark_inv.to_vec(),
@@ -389,7 +385,6 @@ pub(crate) fn render_batch_menu_overlay(
                 150.0,
                 frame.progress,
                 frame.exiting,
-                reduced,
                 div().flex().flex_col().child(item_mark).child(item_unmark),
             )),
     )
@@ -400,8 +395,7 @@ pub(crate) fn render_more_menu_overlay(
     cx: &mut Context<LibraryPage>,
 ) -> Option<impl IntoElement + use<>> {
     let colors = ThemeManager::current(cx).colors;
-    let reduced = app.reduced_motion;
-    let frame = app.detail_more_presence.sample(app.frame_now, reduced)?;
+    let frame = app.detail_more_presence.sample(app.frame_now)?;
     let item = app.detail_presence.value()?;
     let invalid = item.invalid;
     let interactive = !frame.exiting && app.is_detail_open();
@@ -420,7 +414,7 @@ pub(crate) fn render_more_menu_overlay(
             interactive,
             app.interaction_sample("d-more-replace"),
             cx.listener(move |this, _, _, cx| {
-                this.close_detail_more(Instant::now(), this.reduced_motion);
+                this.close_detail_more(cx.background_executor().now());
                 cx.emit(LibraryEvent::ReplaceArchive(n_rep.clone()));
             }),
             cx,
@@ -433,7 +427,7 @@ pub(crate) fn render_more_menu_overlay(
             interactive,
             app.interaction_sample("d-more-export"),
             cx.listener(move |this, _, _, cx| {
-                this.close_detail_more(Instant::now(), this.reduced_motion);
+                this.close_detail_more(cx.background_executor().now());
                 cx.emit(LibraryEvent::ExportZip(n_exp.clone()));
             }),
             cx,
@@ -451,7 +445,7 @@ pub(crate) fn render_more_menu_overlay(
             interactive,
             app.interaction_sample("d-more-invalid"),
             cx.listener(move |this, _, _, cx| {
-                this.close_detail_more(Instant::now(), this.reduced_motion);
+                this.close_detail_more(cx.background_executor().now());
                 cx.emit(LibraryEvent::ToggleInvalid(n_inv.clone(), !invalid));
             }),
             cx,
@@ -465,7 +459,7 @@ pub(crate) fn render_more_menu_overlay(
             interactive,
             app.interaction_sample("d-more-delete"),
             cx.listener(move |this, _, _, cx| {
-                this.close_detail_more(Instant::now(), this.reduced_motion);
+                this.close_detail_more(cx.background_executor().now());
                 cx.emit(LibraryEvent::Modal(
                     Box::new(ActiveModal::ConfirmDeleteMod {
                         mod_name: n_del.clone(),
@@ -486,7 +480,6 @@ pub(crate) fn render_more_menu_overlay(
                 188.0,
                 frame.progress,
                 frame.exiting,
-                reduced,
                 menu_list,
             )),
     )

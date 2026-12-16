@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::component::StyledExt as _;
 use gpui::component::input::{Editor, GutterStyle, TextDecoration};
@@ -29,12 +29,11 @@ use crate::motion::{
 
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         self.frame_now = now;
-        self.reduced_motion = cx.reduce_motion();
-        let active = self.visible && self.advance_motion(now, self.reduced_motion);
+        let active = self.visible && self.advance_motion(now);
         let body = render_settings_view(self, window, cx);
-        if self.visible && (active || self.has_pending_motion(now, self.reduced_motion)) {
+        if self.visible && (active || self.has_pending_motion(now)) {
             window.request_animation_frame();
         }
         body
@@ -49,15 +48,10 @@ fn render_settings_view(
     let colors = ThemeManager::current(cx).colors;
     let active_section = app.section;
     let now = app.frame_now;
-    let reduced = app.reduced_motion;
-    let sidebar_enter = app.sidebar_enter.sample(now, Duration::ZERO, reduced).0;
-    let heading_p = app.heading_enter.sample(now, Duration::ZERO, reduced).0;
+    let sidebar_enter = app.sidebar_enter.sample(now, Duration::ZERO).0;
+    let heading_p = app.heading_enter.sample(now, Duration::ZERO).0;
     let heading_alpha = clamp_opacity(heading_p);
-    let heading_offset_y = if reduced {
-        0.0
-    } else {
-        content_in_offset_y(heading_p)
-    };
+    let heading_offset_y = content_in_offset_y(heading_p);
 
     let defs = [
         (
@@ -100,7 +94,7 @@ fn render_settings_view(
                     this.commit_section(window, cx);
                     this.cache_query = None;
                     this.section = target;
-                    this.trigger_entry_motion(Instant::now(), this.reduced_motion);
+                    this.trigger_entry_motion(cx.background_executor().now());
                 }
                 this.refresh_section(window, cx);
                 cx.notify();
@@ -118,7 +112,6 @@ fn render_settings_view(
         Vec::new(),
         None,
         sidebar_enter,
-        reduced,
         now,
         &mut app.sidebar_motion,
         cx,
@@ -371,8 +364,7 @@ fn render_preferences_section(
         .on_click(cx.listener(|this, _, _, cx| {
             this.group_picker.open(
                 InteractionMotionBank::default(),
-                Instant::now(),
-                this.reduced_motion,
+                cx.background_executor().now(),
             );
             cx.notify();
         }));
@@ -453,7 +445,8 @@ pub(crate) fn render_group_picker(
     cx: &mut Context<SettingsPage>,
 ) -> Option<impl IntoElement + use<>> {
     let colors = ThemeManager::current(cx).colors;
-    let frame = app.group_picker.sample(app.frame_now, app.reduced_motion)?;
+    let now = cx.background_executor().now();
+    let frame = app.group_picker.sample(now)?;
     let anchor = app.group_anchor.get();
     let gap = px(4.0);
     let margin = px(8.0);
@@ -462,10 +455,7 @@ pub(crate) fn render_group_picker(
         .max(window.viewport_size().height - anchor.bottom());
     let groups = app.groups.as_deref().unwrap_or_default();
     let menu_item = |id: String, checked: Option<bool>, cx: &mut Context<SettingsPage>| {
-        let t = frame
-            .value
-            .sample(&id, app.frame_now, app.reduced_motion)
-            .hover_fast;
+        let t = frame.value.sample(&id, now).hover_fast;
         let fg = mix_color(colors.text, colors.on_highlight, t);
         div()
             .id(SharedString::from(id.clone()))
@@ -485,12 +475,7 @@ pub(crate) fn render_group_picker(
                 el.tab_index(0)
                     .on_hover(cx.listener(move |this, &hovered: &bool, _, cx| {
                         if let Some(items) = this.group_picker.active_mut() {
-                            items.set_hover(
-                                id.clone(),
-                                hovered,
-                                Instant::now(),
-                                this.reduced_motion,
-                            );
+                            items.set_hover(id.clone(), hovered, cx.background_executor().now());
                             cx.notify();
                         }
                     }))
@@ -517,7 +502,7 @@ pub(crate) fn render_group_picker(
         .child("清除")
         .on_click(cx.listener(|this, _, _, cx| {
             cx.stop_propagation();
-            this.group_picker.close(Instant::now(), this.reduced_motion);
+            this.group_picker.close(cx.background_executor().now());
             this.save_exempt_groups(Vec::new(), cx);
             cx.notify();
         }));
@@ -563,7 +548,6 @@ pub(crate) fn render_group_picker(
                 128.0,
                 frame.progress,
                 frame.exiting,
-                app.reduced_motion,
                 options,
             )),
     )
@@ -658,11 +642,7 @@ fn render_advanced_section(
 
     let ini_panel_progress = app
         .items_enter
-        .sample(
-            app.frame_now,
-            stagger_delay(1).unwrap_or(MAX_STAGGER_DELAY),
-            app.reduced_motion,
-        )
+        .sample(app.frame_now, stagger_delay(1).unwrap_or(MAX_STAGGER_DELAY))
         .0;
     let ini_panel_opacity = clamp_opacity(ini_panel_progress);
 
@@ -850,10 +830,9 @@ fn stagger_settings_item(
     index: usize,
     child: impl IntoElement,
 ) -> impl IntoElement {
-    let reduced = app.reduced_motion;
     let delay = stagger_delay(index).unwrap_or(MAX_STAGGER_DELAY);
-    let p = app.items_enter.sample(app.frame_now, delay, reduced).0;
-    let offset_y = if reduced { 0.0 } else { content_in_offset_y(p) };
+    let p = app.items_enter.sample(app.frame_now, delay).0;
+    let offset_y = content_in_offset_y(p);
     div()
         .relative()
         .top(px(offset_y))

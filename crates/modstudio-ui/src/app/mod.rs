@@ -104,7 +104,6 @@ pub struct ModStudioApp {
     last_viewport: (u32, u32),
     pub(crate) ayakamods_webview: WebViewSlot,
     webview_building: bool,
-    pub(crate) reduced_motion: bool,
     pub(crate) frame_now: Instant,
     pub(crate) interactions: InteractionMotionBank,
     anim_started_at: Instant,
@@ -141,11 +140,9 @@ impl ModStudioApp {
         initial_window_state: SavedWindowState,
     ) -> Self {
         window.set_window_title(WINDOW_TITLE);
-        gpui::base::apply_system_reduce_motion(cx);
-        let reduced_motion = cx.reduce_motion();
 
         let config = Session::config(cx).clone();
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let focus_handle = cx.focus_handle();
         let brand_images = BrandImages::load();
         let mut pages = PageCache::new(&config, window, cx);
@@ -188,7 +185,7 @@ impl ModStudioApp {
             }
         }
 
-        // 订阅窗口可见性与激活状态，确保最小化／隐藏时零刷新且恢复时同步系统减少动态效果设置。
+        // 订阅窗口可见性与激活状态，确保最小化／隐藏时零刷新。
         let mut subscriptions = Vec::with_capacity(8);
         subscriptions.push(
             cx.observe_window_visibility(window, |this, visibility, window, cx| {
@@ -205,8 +202,6 @@ impl ModStudioApp {
                         handle.set_suspended(true);
                     }
                 } else {
-                    gpui::base::apply_system_reduce_motion(cx);
-                    this.reduced_motion = cx.reduce_motion();
                     if this.bg_suspended {
                         this.bg_suspended = false;
                         if let Some(handle) = &this.bg_handle {
@@ -221,8 +216,6 @@ impl ModStudioApp {
             let active = window.is_window_active();
             this.window_active = active;
             if active && this.window_visible {
-                gpui::base::apply_system_reduce_motion(cx);
-                this.reduced_motion = cx.reduce_motion();
                 if this.bg_suspended {
                     this.bg_suspended = false;
                     if let Some(handle) = &this.bg_handle {
@@ -298,7 +291,6 @@ impl ModStudioApp {
             last_viewport: (init_w, init_h),
             ayakamods_webview: WebViewSlot::Empty,
             webview_building: false,
-            reduced_motion,
             frame_now: now,
             interactions: InteractionMotionBank::default(),
             anim_started_at: now,
@@ -359,8 +351,7 @@ impl ModStudioApp {
 
     /// 采样指定交互控件的悬停／按压动画进度。
     pub(crate) fn interaction_sample(&self, key: &str) -> InteractionSample {
-        self.interactions
-            .sample(key, self.frame_now, self.reduced_motion)
+        self.interactions.sample(key, self.frame_now)
     }
 
     /// 打开清除缓存选择对话框（默认仅勾选图片缓存，并刷新各分项大小）。

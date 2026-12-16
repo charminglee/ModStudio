@@ -78,7 +78,6 @@ pub(crate) struct CommunityPage {
     brand_images: BrandImages,
     interactions: InteractionMotionBank,
     frame_now: Instant,
-    reduced_motion: bool,
     entry_progress: f32,
     _search_events: Subscription,
     pub search_input: Entity<InputState>,
@@ -143,8 +142,7 @@ impl CommunityPage {
             visible: None,
             brand_images,
             interactions: InteractionMotionBank::default(),
-            frame_now: Instant::now(),
-            reduced_motion: false,
+            frame_now: cx.background_executor().now(),
             entry_progress: 1.,
             _search_events: search_events,
             search_input,
@@ -232,8 +230,17 @@ impl CommunityPage {
     }
 
     pub(crate) fn hide(&mut self) {
+        if !self.drawer_presence.is_open() {
+            self.drawer_presence.dismiss();
+        }
         if self.visible == Some(AppPage::GameBanana) {
-            self.advance_motion(Instant::now(), true, 1.);
+            if self.detail_dialog_presence.is_mounted() && !self.detail_dialog_presence.is_open() {
+                self.detail_dialog_presence.dismiss();
+                self.reset_detail_content();
+            }
+            if !self.lightbox_presence.is_open() {
+                self.lightbox_presence.dismiss();
+            }
         }
         self.visible = None;
         self.pending
@@ -242,8 +249,7 @@ impl CommunityPage {
     }
 
     fn interaction_sample(&self, key: &str) -> InteractionSample {
-        self.interactions
-            .sample(key, self.frame_now, self.reduced_motion)
+        self.interactions.sample(key, self.frame_now)
     }
 
     pub fn is_drawer_open(&self) -> bool {
@@ -254,19 +260,19 @@ impl CommunityPage {
         self.drawer_presence.is_mounted()
     }
 
-    pub fn open_drawer(&mut self, now: Instant, reduced_motion: bool) {
-        self.drawer_presence.open((), now, reduced_motion);
+    pub fn open_drawer(&mut self, now: Instant) {
+        self.drawer_presence.open((), now);
     }
 
-    pub fn close_drawer(&mut self, now: Instant, reduced_motion: bool) {
-        self.drawer_presence.close(now, reduced_motion);
+    pub fn close_drawer(&mut self, now: Instant) {
+        self.drawer_presence.close(now);
     }
 
-    pub fn toggle_drawer(&mut self, now: Instant, reduced_motion: bool) {
+    pub fn toggle_drawer(&mut self, now: Instant) {
         if self.drawer_presence.is_open() {
-            self.drawer_presence.close(now, reduced_motion);
+            self.drawer_presence.close(now);
         } else {
-            self.drawer_presence.open((), now, reduced_motion);
+            self.drawer_presence.open((), now);
         }
     }
 
@@ -296,15 +302,9 @@ impl CommunityPage {
             .unwrap_or(default_open)
     }
 
-    pub fn collapsible_progress(
-        &self,
-        key: &str,
-        default_open: bool,
-        now: Instant,
-        reduced_motion: bool,
-    ) -> f32 {
+    pub fn collapsible_progress(&self, key: &str, default_open: bool, now: Instant) -> f32 {
         if let Some(anim) = self.detail_collapsible_anim.get(key) {
-            anim.value(now, reduced_motion).clamp(0.0, 1.0)
+            anim.value(now).clamp(0.0, 1.0)
         } else if self.is_collapsible_open(key, default_open) {
             1.0
         } else {
@@ -312,13 +312,7 @@ impl CommunityPage {
         }
     }
 
-    pub fn toggle_collapsible(
-        &mut self,
-        key: String,
-        default_open: bool,
-        now: Instant,
-        reduced_motion: bool,
-    ) {
+    pub fn toggle_collapsible(&mut self, key: String, default_open: bool, now: Instant) {
         let was_open = self.is_collapsible_open(&key, default_open);
         let next_open = !was_open;
         self.detail_collapsible_open.insert(key.clone(), next_open);
@@ -331,58 +325,44 @@ impl CommunityPage {
             MOTION_NORMAL,
             MotionCurve::MotionOut,
             now,
-            reduced_motion,
         );
     }
 
-    pub fn advance_motion(
-        &mut self,
-        now: Instant,
-        reduced_motion: bool,
-        entry_progress: f32,
-    ) -> bool {
+    pub fn advance_motion(&mut self, now: Instant, entry_progress: f32) -> bool {
         self.frame_now = now;
-        self.reduced_motion = reduced_motion;
         self.entry_progress = entry_progress;
         let show_detail = self.visible == Some(AppPage::GameBanana);
-        let mut active = self.drawer_presence.advance(now, reduced_motion);
+        let mut active = self.drawer_presence.advance(now);
         if !show_detail {
             return active;
         }
-        active |= self.interactions.advance(now, reduced_motion);
+        active |= self.interactions.advance(now);
         let mounted = self.is_detail_mounted();
-        active |= self.detail_dialog_presence.advance(now, reduced_motion);
+        active |= self.detail_dialog_presence.advance(now);
         if mounted && !self.is_detail_mounted() {
             self.reset_detail_content();
         }
-        active |= self.lightbox_presence.advance(now, reduced_motion);
+        active |= self.lightbox_presence.advance(now);
         for anim in self.detail_collapsible_anim.values_mut() {
-            active |= anim.advance(now, reduced_motion);
+            active |= anim.advance(now);
         }
         active
     }
 
-    pub fn has_pending_motion(
-        &self,
-        now: Instant,
-        reduced_motion: bool,
-        show_detail: bool,
-    ) -> bool {
-        if self.drawer_presence.is_animating(now, reduced_motion) {
+    pub fn has_pending_motion(&self, now: Instant, show_detail: bool) -> bool {
+        if self.drawer_presence.is_animating(now) {
             return true;
         }
         if !show_detail {
             return false;
         }
-        self.interactions.is_active(now, reduced_motion)
-            || self
-                .detail_dialog_presence
-                .is_animating(now, reduced_motion)
-            || self.lightbox_presence.is_animating(now, reduced_motion)
+        self.interactions.is_active(now)
+            || self.detail_dialog_presence.is_animating(now)
+            || self.lightbox_presence.is_animating(now)
             || self
                 .detail_collapsible_anim
                 .values()
-                .any(|anim| anim.is_active(now, reduced_motion))
+                .any(|anim| anim.is_active(now))
     }
 
     pub fn clear_image_cache(&mut self) {

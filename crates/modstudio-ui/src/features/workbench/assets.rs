@@ -155,31 +155,22 @@ impl AssetBrowserState {
         self.status_notice = Some("资源配置已更改，请重新建立索引。".into());
     }
 
-    pub fn trigger_list_enter(&mut self, now: Instant, reduced_motion: bool) {
-        self.list_enter = if reduced_motion {
-            OneShotTransition::settled()
-        } else {
-            OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut)
-        };
+    pub fn trigger_list_enter(&mut self, now: Instant) {
+        self.list_enter = OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut);
     }
 
-    pub fn trigger_preview_enter(&mut self, now: Instant, reduced_motion: bool) {
-        self.preview_enter = if reduced_motion {
-            OneShotTransition::settled()
-        } else {
-            OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut)
-        };
+    pub fn trigger_preview_enter(&mut self, now: Instant) {
+        self.preview_enter = OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut);
     }
 
-    pub fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
-        let a = self.list_enter.advance(now, reduced_motion);
-        let b = self.preview_enter.advance(now, reduced_motion);
+    pub fn advance_motion(&mut self, now: Instant) -> bool {
+        let a = self.list_enter.advance(now);
+        let b = self.preview_enter.advance(now);
         a || b
     }
 
-    pub fn has_pending_motion(&self, now: Instant, reduced_motion: bool) -> bool {
-        self.list_enter.is_active(now, reduced_motion)
-            || self.preview_enter.is_active(now, reduced_motion)
+    pub fn has_pending_motion(&self, now: Instant) -> bool {
+        self.list_enter.is_active(now) || self.preview_enter.is_active(now)
     }
 
     pub fn is_showing_3d_model(&self) -> bool {
@@ -376,7 +367,7 @@ impl WorkbenchPage {
                         state
                             .tree_scroll
                             .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
-                        state.trigger_list_enter(Instant::now(), view.reduced_motion);
+                        state.trigger_list_enter(cx.background_executor().now());
                     }
                     Err(error) => {
                         let message = format!("查询失败：{error:#}");
@@ -459,7 +450,7 @@ impl WorkbenchPage {
             AppLogger::global().warning(&reason);
             RenderedAssetPreview::Failed(reason)
         });
-        state.trigger_preview_enter(Instant::now(), self.reduced_motion);
+        state.trigger_preview_enter(cx.background_executor().now());
         self.refresh_find(cx);
         cx.emit(super::WorkbenchEvent::ModelChanged);
         cx.notify();
@@ -712,15 +703,8 @@ fn render_preview_pane(
         );
     }
 
-    let preview_p = st
-        .preview_enter
-        .sample(app.frame_now, Duration::ZERO, app.reduced_motion)
-        .0;
-    let preview_dy = if app.reduced_motion {
-        0.0
-    } else {
-        content_in_offset_y(preview_p)
-    };
+    let preview_p = st.preview_enter.sample(app.frame_now, Duration::ZERO).0;
+    let preview_dy = content_in_offset_y(preview_p);
     pane.child(
         div()
             .relative()

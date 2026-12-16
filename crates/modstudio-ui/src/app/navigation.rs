@@ -3,7 +3,6 @@ use crate::motion::{MOTION_FAST, MOTION_NORMAL, MOTION_SLOW, MotionCurve, OneSho
 use crate::open_path_detached;
 use gpui::{Context, KeyDownEvent, Window};
 use modstudio_core::logger::AppLogger;
-use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppPage {
@@ -91,21 +90,19 @@ impl ModStudioApp {
         if self.chrome_hidden == hidden {
             return;
         }
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         self.chrome_hidden = hidden;
         self.shell_opacity.set_target(
             if hidden { 0.0 } else { 1.0 },
             MOTION_NORMAL,
             MotionCurve::Ease,
             now,
-            self.reduced_motion,
         );
         self.mask_visibility.set_target(
             if hidden { 0.0 } else { 1.0 },
             MOTION_SLOW,
             MotionCurve::Ease,
             now,
-            self.reduced_motion,
         );
         self.sync_webview_airspace(cx);
         cx.notify();
@@ -132,28 +129,18 @@ impl ModStudioApp {
         if self.active_page == AppPage::Settings {
             self.flush_current_settings_section(window, cx);
         }
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         window.focus(&self.focus_handle, cx);
         self.active_page = page;
         self.page_enter = OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut);
         if page == AppPage::Mods {
-            self.header_mod_actions.open((), now, self.reduced_motion);
-            self.header_mod_actions_width.set_target(
-                1.0,
-                MOTION_FAST,
-                MotionCurve::MotionOut,
-                now,
-                self.reduced_motion,
-            );
+            self.header_mod_actions.open((), now);
+            self.header_mod_actions_width
+                .set_target(1.0, MOTION_FAST, MotionCurve::MotionOut, now);
         } else {
-            self.header_mod_actions.close(now, self.reduced_motion);
-            self.header_mod_actions_width.set_target(
-                0.0,
-                MOTION_FAST,
-                MotionCurve::MotionOut,
-                now,
-                self.reduced_motion,
-            );
+            self.header_mod_actions.close(now);
+            self.header_mod_actions_width
+                .set_target(0.0, MOTION_FAST, MotionCurve::MotionOut, now);
         }
         match page {
             AppPage::AyakaMods => self.ayakamods_webview.retry(),

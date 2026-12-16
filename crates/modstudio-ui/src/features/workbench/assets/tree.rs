@@ -205,15 +205,8 @@ pub(crate) fn render_assets_view(
             }))
     });
 
-    let list_p = st
-        .list_enter
-        .sample(app.frame_now, Duration::ZERO, app.reduced_motion)
-        .0;
-    let list_dy = if app.reduced_motion {
-        0.0
-    } else {
-        content_in_offset_y(list_p)
-    };
+    let list_p = st.list_enter.sample(app.frame_now, Duration::ZERO).0;
+    let list_dy = content_in_offset_y(list_p);
     let count = st.directory_view.folders.len() + st.directory_view.rows.len();
     let mut tree_list = div()
         .relative()

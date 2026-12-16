@@ -110,7 +110,7 @@ pub fn svg_icon_transformed(
         .with_transformation(transformation)
 }
 
-/// 渲染 GPUI Scene 级零重绘旋转矢量图标（自动遵守 `App::reduce_motion`）。
+/// 渲染 GPUI Scene 级零重绘旋转矢量图标。
 pub fn spinning_icon(
     path: &'static str,
     size_px: f32,
@@ -133,7 +133,7 @@ pub fn spinning_icon(
     }
 }
 
-/// 渲染 GPUI Scene 级零重绘旋转加载图标（自动遵守 `App::reduce_motion`）。
+/// 渲染 GPUI Scene 级零重绘旋转加载图标。
 pub fn spinning_loader_icon(size_px: f32, color: Hsla, animate: bool) -> impl IntoElement + use<> {
     spinning_icon("icons/loader-circle.svg", size_px, color, animate)
 }

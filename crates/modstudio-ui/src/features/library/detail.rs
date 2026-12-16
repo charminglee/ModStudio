@@ -44,30 +44,18 @@ fn render_mod_detail_drawer(
 ) -> Option<impl IntoElement + use<>> {
     let colors = ThemeManager::current(cx).colors;
     let now = app.frame_now;
-    let reduced = app.reduced_motion;
-    let frame = app.detail_presence.sample(now, reduced)?;
+    let frame = app.detail_presence.sample(now)?;
     let item = frame.value;
     let interactive = !frame.exiting;
     let busy = cx.global::<Session>().busy_activity.is_some();
 
     let drawer_progress = clamp_opacity(frame.progress);
-    let slide_offset = if reduced {
-        0.0
-    } else {
-        (1.0 - drawer_progress) * 440.0
-    };
+    let slide_offset = (1.0 - drawer_progress) * 440.0;
     let overlay_bg = colors.drawer_overlay.opacity(drawer_progress);
 
-    let content_p = app
-        .detail_content_enter
-        .sample(now, Duration::ZERO, reduced)
-        .0;
+    let content_p = app.detail_content_enter.sample(now, Duration::ZERO).0;
     let content_alpha = clamp_opacity(content_p);
-    let content_offset_y = if reduced {
-        0.0
-    } else {
-        content_in_offset_y(content_p)
-    };
+    let content_offset_y = content_in_offset_y(content_p);
 
     let (status_icon, status_text, status_color) = if item.invalid {
         ("icons/triangle-alert.svg", "已失效", colors.warning)
@@ -247,7 +235,6 @@ fn render_mod_detail_drawer(
             &app.expanded_dirs,
             &app.dir_reveal,
             now,
-            reduced,
             interactive,
             &mut idx_counter,
             cx,
@@ -346,7 +333,7 @@ fn render_mod_detail_drawer(
         .label("更多操作")
         .disabled(!interactive)
         .on_click(cx.listener(|this, _, _, cx| {
-            this.toggle_detail_more(Instant::now(), this.reduced_motion);
+            this.toggle_detail_more(cx.background_executor().now());
             cx.notify();
         }));
 
@@ -386,7 +373,7 @@ fn render_mod_detail_drawer(
                     .bg(overlay_bg)
                     .when(interactive, |b| {
                         b.on_click(cx.listener(|this, _, _, cx| {
-                            this.close_detail(Instant::now(), this.reduced_motion);
+                            this.close_detail(cx.background_executor().now());
                             cx.notify();
                         }))
                     }),
@@ -571,7 +558,6 @@ fn build_file_tree_elements(
     expanded: &HashSet<String>,
     dir_reveal: &HashMap<String, ScalarTransition>,
     now: Instant,
-    reduced_motion: bool,
     interactive: bool,
     counter: &mut usize,
     cx: &mut Context<LibraryPage>,
@@ -592,7 +578,7 @@ fn build_file_tree_elements(
             let is_open = expanded.contains(&key);
             let reveal_progress = dir_reveal
                 .get(&key)
-                .map(|anim| anim.value(now, reduced_motion).clamp(0.0, 1.0))
+                .map(|anim| anim.value(now).clamp(0.0, 1.0))
                 .unwrap_or(if is_open { 1.0 } else { 0.0 });
             let k_click = key.clone();
 
@@ -615,8 +601,7 @@ fn build_file_tree_elements(
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.toggle_dir_expanded(
                                 k_click.clone(),
-                                Instant::now(),
-                                this.reduced_motion,
+                                cx.background_executor().now(),
                             );
                             cx.notify();
                         }))
@@ -653,7 +638,6 @@ fn build_file_tree_elements(
                         expanded,
                         dir_reveal,
                         now,
-                        reduced_motion,
                         interactive && is_open,
                         counter,
                         cx,

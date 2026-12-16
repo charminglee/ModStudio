@@ -1,5 +1,5 @@
 //! 统一 UI 动效引擎：沿用原版 `motion.css`、`motion-presence.tsx`、`use-mod-list-motion.ts`
-//! 与 `nav-selection-highlight.tsx` 的时长、延迟卸载、错峰入场与减少动态效果规则。
+//! 与 `nav-selection-highlight.tsx` 的时长、延迟卸载、错峰入场规则。
 
 use gpui::{App, Context, Window};
 use std::collections::HashMap;
@@ -16,7 +16,7 @@ pub(crate) trait InteractionHost: Sized + 'static {
         let key = key.into();
         cx.listener(move |this, &hovered: &bool, _, cx| {
             this.interactions()
-                .set_hover(key.clone(), hovered, Instant::now(), cx.reduce_motion());
+                .set_hover(key.clone(), hovered, cx.background_executor().now());
             cx.notify();
         })
     }
@@ -29,7 +29,7 @@ pub(crate) trait InteractionHost: Sized + 'static {
         let key = key.into();
         cx.listener(move |this, _: &gpui::MouseDownEvent, _, cx| {
             this.interactions()
-                .set_press(key.clone(), true, Instant::now(), cx.reduce_motion());
+                .set_press(key.clone(), true, cx.background_executor().now());
             cx.notify();
         })
     }
@@ -42,7 +42,7 @@ pub(crate) trait InteractionHost: Sized + 'static {
         let key = key.into();
         cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| {
             this.interactions()
-                .set_press(key.clone(), false, Instant::now(), cx.reduce_motion());
+                .set_press(key.clone(), false, cx.background_executor().now());
             cx.notify();
         })
     }
@@ -265,8 +265,8 @@ impl OneShotTransition {
     }
 
     /// 按可选延迟采样当前缓动值。返回 `(eased, is_still_running)`。
-    pub fn sample(&self, now: Instant, delay: Duration, reduced_motion: bool) -> (f32, bool) {
-        if reduced_motion || self.finished || self.duration.is_zero() {
+    pub fn sample(&self, now: Instant, delay: Duration) -> (f32, bool) {
+        if self.finished || self.duration.is_zero() {
             return (1.0, false);
         }
         let elapsed = now.saturating_duration_since(self.started_at);
@@ -283,9 +283,8 @@ impl OneShotTransition {
     }
 
     /// 推进并检查整组动画是否仍在运行。
-    pub fn advance(&mut self, now: Instant, reduced_motion: bool) -> bool {
-        if reduced_motion || self.finished {
-            self.finished = true;
+    pub fn advance(&mut self, now: Instant) -> bool {
+        if self.finished {
             return false;
         }
         if now.saturating_duration_since(self.started_at) >= self.duration + self.max_delay {
@@ -296,8 +295,8 @@ impl OneShotTransition {
         }
     }
 
-    pub fn is_active(&self, now: Instant, reduced_motion: bool) -> bool {
-        if reduced_motion || self.finished {
+    pub fn is_active(&self, now: Instant) -> bool {
+        if self.finished {
             return false;
         }
         now.saturating_duration_since(self.started_at) < self.duration + self.max_delay
@@ -338,23 +337,15 @@ impl ScalarTransition {
         self.active = false;
     }
 
-    pub fn set_target(
-        &mut self,
-        next: f32,
-        duration: Duration,
-        curve: MotionCurve,
-        now: Instant,
-        reduced_motion: bool,
-    ) {
-        if (self.target - next).abs() < 1e-4 && (!self.active || reduced_motion) {
+    pub fn set_target(&mut self, next: f32, duration: Duration, curve: MotionCurve, now: Instant) {
+        if (self.target - next).abs() < 1e-4 && !duration.is_zero() {
+            return;
+        }
+        if duration.is_zero() {
             self.snap(next);
             return;
         }
-        if reduced_motion || duration.is_zero() {
-            self.snap(next);
-            return;
-        }
-        let current = self.value(now, false);
+        let current = self.value(now);
         if (current - next).abs() < 1e-4 {
             self.snap(next);
             return;
@@ -367,8 +358,8 @@ impl ScalarTransition {
         self.active = true;
     }
 
-    pub fn value(&self, now: Instant, reduced_motion: bool) -> f32 {
-        if reduced_motion || !self.active || self.duration.is_zero() {
+    pub fn value(&self, now: Instant) -> f32 {
+        if !self.active || self.duration.is_zero() {
             return self.target;
         }
         let elapsed = now.saturating_duration_since(self.started_at);
@@ -380,10 +371,8 @@ impl ScalarTransition {
         self.from + (self.target - self.from) * eased
     }
 
-    pub fn advance(&mut self, now: Instant, reduced_motion: bool) -> bool {
-        if reduced_motion || !self.active {
-            self.from = self.target;
-            self.active = false;
+    pub fn advance(&mut self, now: Instant) -> bool {
+        if !self.active {
             return false;
         }
         if now.saturating_duration_since(self.started_at) >= self.duration {
@@ -395,8 +384,8 @@ impl ScalarTransition {
         }
     }
 
-    pub fn is_active(&self, now: Instant, reduced_motion: bool) -> bool {
-        if reduced_motion || !self.active {
+    pub fn is_active(&self, now: Instant) -> bool {
+        if !self.active {
             return false;
         }
         now.saturating_duration_since(self.started_at) < self.duration
@@ -497,12 +486,12 @@ impl<T> PresenceTransition<T> {
     }
 
     /// 打开或更新内容；若当前正处于退场，直接从当前进度无缝反向弹回。
-    pub fn open(&mut self, value: T, now: Instant, reduced_motion: bool) {
-        if reduced_motion || self.enter_duration.is_zero() {
+    pub fn open(&mut self, value: T, now: Instant) {
+        if self.enter_duration.is_zero() {
             self.state = PresenceInner::Present(value);
             return;
         }
-        let current = self.raw_progress(now, false);
+        let current = self.raw_progress(now);
         match &self.state {
             PresenceInner::Present(_) => {
                 self.state = PresenceInner::Present(value);
@@ -534,8 +523,8 @@ impl<T> PresenceTransition<T> {
     }
 
     /// 强制重新播放入场动画（例如连续切换不同模组详情或新 Toast 到达）。
-    pub fn reopen(&mut self, value: T, now: Instant, reduced_motion: bool) {
-        if reduced_motion || self.enter_duration.is_zero() {
+    pub fn reopen(&mut self, value: T, now: Instant) {
+        if self.enter_duration.is_zero() {
             self.state = PresenceInner::Present(value);
             return;
         }
@@ -547,13 +536,13 @@ impl<T> PresenceTransition<T> {
         };
     }
 
-    /// 关闭并保留当前内容播放退场动画；开启减少动态效果时立即卸载。
-    pub fn close(&mut self, now: Instant, reduced_motion: bool) {
-        if reduced_motion || self.exit_duration.is_zero() {
+    /// 关闭并保留当前内容播放退场动画。
+    pub fn close(&mut self, now: Instant) {
+        if self.exit_duration.is_zero() {
             self.state = PresenceInner::Absent;
             return;
         }
-        let current = self.raw_progress(now, false);
+        let current = self.raw_progress(now);
         let prev = std::mem::replace(&mut self.state, PresenceInner::Absent);
         match prev {
             PresenceInner::Absent => {}
@@ -588,19 +577,13 @@ impl<T> PresenceTransition<T> {
         self.state = PresenceInner::Present(value);
     }
 
+    /// 数据失效或页面隐藏时立即释放当前内容和退场快照。
+    pub fn dismiss(&mut self) {
+        self.state = PresenceInner::Absent;
+    }
+
     /// 推进过渡并在完成时切换为稳态（释放已退场快照）。返回是否仍在动画中。
-    pub fn advance(&mut self, now: Instant, reduced_motion: bool) -> bool {
-        if reduced_motion {
-            match std::mem::replace(&mut self.state, PresenceInner::Absent) {
-                PresenceInner::Entering { value, .. } | PresenceInner::Present(value) => {
-                    self.state = PresenceInner::Present(value);
-                }
-                PresenceInner::Absent | PresenceInner::Exiting { .. } => {
-                    self.state = PresenceInner::Absent;
-                }
-            }
-            return false;
-        }
+    pub fn advance(&mut self, now: Instant) -> bool {
         match &self.state {
             PresenceInner::Absent | PresenceInner::Present(_) => false,
             PresenceInner::Entering {
@@ -634,10 +617,7 @@ impl<T> PresenceTransition<T> {
         }
     }
 
-    pub fn is_animating(&self, now: Instant, reduced_motion: bool) -> bool {
-        if reduced_motion {
-            return false;
-        }
+    pub fn is_animating(&self, now: Instant) -> bool {
         match &self.state {
             PresenceInner::Absent | PresenceInner::Present(_) => false,
             PresenceInner::Entering {
@@ -653,7 +633,7 @@ impl<T> PresenceTransition<T> {
         }
     }
 
-    pub fn sample(&self, now: Instant, reduced_motion: bool) -> Option<PresenceFrame<'_, T>> {
+    pub fn sample(&self, now: Instant) -> Option<PresenceFrame<'_, T>> {
         match &self.state {
             PresenceInner::Absent => None,
             PresenceInner::Present(value) => Some(PresenceFrame {
@@ -668,7 +648,7 @@ impl<T> PresenceTransition<T> {
                 started_at,
                 duration,
             } => {
-                if reduced_motion || duration.is_zero() {
+                if duration.is_zero() {
                     return Some(PresenceFrame {
                         value,
                         progress: 1.0,
@@ -694,7 +674,7 @@ impl<T> PresenceTransition<T> {
                 started_at,
                 duration,
             } => {
-                if reduced_motion || duration.is_zero() {
+                if duration.is_zero() {
                     return None;
                 }
                 let t = (now.saturating_duration_since(*started_at).as_secs_f32()
@@ -715,8 +695,8 @@ impl<T> PresenceTransition<T> {
         }
     }
 
-    fn raw_progress(&self, now: Instant, reduced_motion: bool) -> f32 {
-        self.sample(now, reduced_motion)
+    fn raw_progress(&self, now: Instant) -> f32 {
+        self.sample(now)
             .map(|f| f.progress.clamp(0.0, 1.0))
             .unwrap_or(0.0)
     }
@@ -732,20 +712,7 @@ pub struct ModListFlipTracker {
 
 impl ModListFlipTracker {
     /// 提交新一批可见模组的 `(mod_name, estimated_top_px)`，并在同分类内生成 FLIP 位移补间。
-    pub fn sync_positions(
-        &mut self,
-        category: &str,
-        positions: Vec<(String, f32)>,
-        now: Instant,
-        reduced_motion: bool,
-    ) {
-        if reduced_motion {
-            self.last_category = category.to_string();
-            self.last_positions = positions.into_iter().collect();
-            self.active_offsets.clear();
-            return;
-        }
-
+    pub fn sync_positions(&mut self, category: &str, positions: Vec<(String, f32)>, now: Instant) {
         let same_category = self.last_category == category;
         let mut next_positions = HashMap::with_capacity(positions.len());
         let mut next_offsets = HashMap::new();
@@ -781,10 +748,7 @@ impl ModListFlipTracker {
     }
 
     /// 采样指定模组行的当前 `(translate_y_px, opacity)` 补间值。
-    pub fn sample(&self, mod_name: &str, now: Instant, reduced_motion: bool) -> Option<(f32, f32)> {
-        if reduced_motion {
-            return None;
-        }
+    pub fn sample(&self, mod_name: &str, now: Instant) -> Option<(f32, f32)> {
         let &(travel, started) = self.active_offsets.get(mod_name)?;
         let elapsed = now.saturating_duration_since(started);
         if elapsed >= MOTION_LIST_FLIP {
@@ -797,20 +761,13 @@ impl ModListFlipTracker {
         Some((offset_y, clamp_opacity(opacity)))
     }
 
-    pub fn is_active(&self, now: Instant, reduced_motion: bool) -> bool {
-        if reduced_motion {
-            return false;
-        }
+    pub fn is_active(&self, now: Instant) -> bool {
         self.active_offsets
             .values()
             .any(|(_, started)| now.saturating_duration_since(*started) < MOTION_LIST_FLIP)
     }
 
-    pub fn advance(&mut self, now: Instant, reduced_motion: bool) -> bool {
-        if reduced_motion {
-            self.active_offsets.clear();
-            return false;
-        }
+    pub fn advance(&mut self, now: Instant) -> bool {
         self.active_offsets
             .retain(|_, (_, started)| now.saturating_duration_since(*started) < MOTION_LIST_FLIP);
         !self.active_offsets.is_empty()
@@ -852,7 +809,6 @@ impl NavHighlightState {
         key: Option<&str>,
         rect: Option<(f32, f32, f32, f32)>,
         now: Instant,
-        reduced_motion: bool,
     ) {
         let (Some(key), Some((tx, ty, tw, th))) = (key, rect) else {
             self.active_key = None;
@@ -861,7 +817,7 @@ impl NavHighlightState {
         };
 
         let switched = self.active_key.as_deref() != Some(key);
-        if !self.initialized || reduced_motion {
+        if !self.initialized {
             self.x.snap(tx);
             self.y.snap(ty);
             self.w.snap(tw);
@@ -870,15 +826,15 @@ impl NavHighlightState {
             self.active_key = Some(key.to_string());
         } else if switched {
             self.x
-                .set_target(tx, MOTION_NORMAL, MotionCurve::MotionOut, now, false);
+                .set_target(tx, MOTION_NORMAL, MotionCurve::MotionOut, now);
             self.y
-                .set_target(ty, MOTION_NORMAL, MotionCurve::MotionOut, now, false);
+                .set_target(ty, MOTION_NORMAL, MotionCurve::MotionOut, now);
             self.w
-                .set_target(tw, MOTION_NORMAL, MotionCurve::MotionOut, now, false);
+                .set_target(tw, MOTION_NORMAL, MotionCurve::MotionOut, now);
             self.h
-                .set_target(th, MOTION_NORMAL, MotionCurve::MotionOut, now, false);
+                .set_target(th, MOTION_NORMAL, MotionCurve::MotionOut, now);
             self.active_key = Some(key.to_string());
-        } else if !self.is_active(now, false) {
+        } else if !self.is_active(now) {
             // 仅尺寸或滚动同步时直接对齐，不产生多余动画
             self.x.snap(tx);
             self.y.snap(ty);
@@ -887,31 +843,31 @@ impl NavHighlightState {
         }
     }
 
-    pub fn sample(&self, now: Instant, reduced_motion: bool) -> Option<(f32, f32, f32, f32)> {
+    pub fn sample(&self, now: Instant) -> Option<(f32, f32, f32, f32)> {
         if !self.initialized {
             return None;
         }
         Some((
-            self.x.value(now, reduced_motion),
-            self.y.value(now, reduced_motion),
-            self.w.value(now, reduced_motion),
-            self.h.value(now, reduced_motion),
+            self.x.value(now),
+            self.y.value(now),
+            self.w.value(now),
+            self.h.value(now),
         ))
     }
 
-    pub fn advance(&mut self, now: Instant, reduced_motion: bool) -> bool {
-        let a = self.x.advance(now, reduced_motion);
-        let b = self.y.advance(now, reduced_motion);
-        let c = self.w.advance(now, reduced_motion);
-        let d = self.h.advance(now, reduced_motion);
+    pub fn advance(&mut self, now: Instant) -> bool {
+        let a = self.x.advance(now);
+        let b = self.y.advance(now);
+        let c = self.w.advance(now);
+        let d = self.h.advance(now);
         a || b || c || d
     }
 
-    pub fn is_active(&self, now: Instant, reduced_motion: bool) -> bool {
-        self.x.is_active(now, reduced_motion)
-            || self.y.is_active(now, reduced_motion)
-            || self.w.is_active(now, reduced_motion)
-            || self.h.is_active(now, reduced_motion)
+    pub fn is_active(&self, now: Instant) -> bool {
+        self.x.is_active(now)
+            || self.y.is_active(now)
+            || self.w.is_active(now)
+            || self.h.is_active(now)
     }
 }
 
@@ -927,24 +883,16 @@ pub struct InteractionSample {
 }
 
 impl InteractionSample {
-    /// 按原版 `scale: 0.975` 计算按下时的图标缩放比例（减少动态效果时固定为 `1.0`）。
+    /// 按原版 `scale: 0.975` 计算按下时的图标缩放比例。
     #[inline]
-    pub fn press_scale(self, reduced_motion: bool) -> f32 {
-        if reduced_motion {
-            1.0
-        } else {
-            1.0 - 0.025 * self.press.clamp(0.0, 1.0)
-        }
+    pub fn press_scale(self) -> f32 {
+        1.0 - 0.025 * self.press.clamp(0.0, 1.0)
     }
 
     /// 计算按下时按钮内缩视觉边距（约 `0.0..=1.1px`，不改变外层布局占位，零连锁抖动）。
     #[inline]
-    pub fn press_inset(self, reduced_motion: bool) -> f32 {
-        if reduced_motion {
-            0.0
-        } else {
-            1.1 * self.press.clamp(0.0, 1.0)
-        }
+    pub fn press_inset(self) -> f32 {
+        1.1 * self.press.clamp(0.0, 1.0)
     }
 }
 
@@ -968,12 +916,12 @@ impl InteractionSlot {
         }
     }
 
-    fn is_idle_zero(&self, now: Instant, reduced_motion: bool) -> bool {
+    fn is_idle_zero(&self, now: Instant) -> bool {
         !self.hovered
             && !self.pressed
-            && !self.hover_fast.is_active(now, reduced_motion)
-            && !self.hover_normal.is_active(now, reduced_motion)
-            && !self.press.is_active(now, reduced_motion)
+            && !self.hover_fast.is_active(now)
+            && !self.hover_normal.is_active(now)
+            && !self.press.is_active(now)
             && self.hover_fast.target().abs() < 1e-4
             && self.hover_normal.target().abs() < 1e-4
             && self.press.target().abs() < 1e-4
@@ -988,13 +936,7 @@ pub struct InteractionMotionBank {
 
 impl InteractionMotionBank {
     /// 设置元素的悬停状态，使用原版标准三通道曲线（`140ms ease-out` / `240ms --motion-out` / `240ms --motion-settle`）。
-    pub fn set_hover(
-        &mut self,
-        key: impl Into<String>,
-        hovered: bool,
-        now: Instant,
-        reduced_motion: bool,
-    ) {
+    pub fn set_hover(&mut self, key: impl Into<String>, hovered: bool, now: Instant) {
         self.set_hover_custom(
             key,
             hovered,
@@ -1003,7 +945,6 @@ impl InteractionMotionBank {
             MOTION_NORMAL,
             MotionCurve::MotionOut,
             now,
-            reduced_motion,
         );
     }
 
@@ -1018,7 +959,6 @@ impl InteractionMotionBank {
         normal_dur: Duration,
         normal_curve: MotionCurve,
         now: Instant,
-        reduced_motion: bool,
     ) {
         let key = key.into();
         if !hovered && !self.slots.contains_key(&key) {
@@ -1031,19 +971,13 @@ impl InteractionMotionBank {
         slot.hovered = hovered;
         let target = if hovered { 1.0 } else { 0.0 };
         slot.hover_fast
-            .set_target(target, fast_dur, fast_curve, now, reduced_motion);
+            .set_target(target, fast_dur, fast_curve, now);
         slot.hover_normal
-            .set_target(target, normal_dur, normal_curve, now, reduced_motion);
+            .set_target(target, normal_dur, normal_curve, now);
     }
 
     /// 设置元素按压状态（按下 `70ms ease-out`，松开 `140ms ease-out` 柔和弹回）。
-    pub fn set_press(
-        &mut self,
-        key: impl Into<String>,
-        pressed: bool,
-        now: Instant,
-        reduced_motion: bool,
-    ) {
+    pub fn set_press(&mut self, key: impl Into<String>, pressed: bool, now: Instant) {
         let key = key.into();
         if !pressed && !self.slots.contains_key(&key) {
             return;
@@ -1059,17 +993,17 @@ impl InteractionMotionBank {
             (0.0, MOTION_FAST)
         };
         slot.press
-            .set_target(target, dur, MotionCurve::EaseOut, now, reduced_motion);
+            .set_target(target, dur, MotionCurve::EaseOut, now);
     }
 
     /// 窗口级鼠标抬起兜底，释放所有仍处于按下态的按钮（防止拖出元素后松手卡住）。
-    pub fn release_all_press(&mut self, now: Instant, reduced_motion: bool) -> bool {
+    pub fn release_all_press(&mut self, now: Instant) -> bool {
         let mut changed = false;
         for slot in self.slots.values_mut() {
             if slot.pressed {
                 slot.pressed = false;
                 slot.press
-                    .set_target(0.0, MOTION_FAST, MotionCurve::EaseOut, now, reduced_motion);
+                    .set_target(0.0, MOTION_FAST, MotionCurve::EaseOut, now);
                 changed = true;
             }
         }
@@ -1077,13 +1011,7 @@ impl InteractionMotionBank {
     }
 
     /// 设置输入框聚焦高亮状态（`140ms ease-out` 过渡边框高亮，复用 `hover_fast` 通道）。
-    pub fn set_focus(
-        &mut self,
-        key: impl Into<String>,
-        focused: bool,
-        now: Instant,
-        reduced_motion: bool,
-    ) {
+    pub fn set_focus(&mut self, key: impl Into<String>, focused: bool, now: Instant) {
         let key = key.into();
         if !focused && !self.slots.contains_key(&key) {
             return;
@@ -1094,50 +1022,45 @@ impl InteractionMotionBank {
         }
         slot.hovered = focused;
         let target = if focused { 1.0 } else { 0.0 };
-        slot.hover_fast.set_target(
-            target,
-            MOTION_FAST,
-            MotionCurve::EaseOut,
-            now,
-            reduced_motion,
-        );
+        slot.hover_fast
+            .set_target(target, MOTION_FAST, MotionCurve::EaseOut, now);
     }
 
     /// 采样指定元素的交互动画进度（未命中时零分配返回全 0）。
-    pub fn sample(&self, key: &str, now: Instant, reduced_motion: bool) -> InteractionSample {
+    pub fn sample(&self, key: &str, now: Instant) -> InteractionSample {
         let Some(slot) = self.slots.get(key) else {
             return InteractionSample::default();
         };
         InteractionSample {
-            hover_fast: slot.hover_fast.value(now, reduced_motion).clamp(0.0, 1.0),
-            hover_normal: slot.hover_normal.value(now, reduced_motion).clamp(0.0, 1.0),
-            press: slot.press.value(now, reduced_motion).clamp(0.0, 1.0),
+            hover_fast: slot.hover_fast.value(now).clamp(0.0, 1.0),
+            hover_normal: slot.hover_normal.value(now).clamp(0.0, 1.0),
+            press: slot.press.value(now).clamp(0.0, 1.0),
         }
     }
 
     /// 推进所有活跃交互过渡，并自动清理已归零的闲置槽位。
-    pub fn advance(&mut self, now: Instant, reduced_motion: bool) -> bool {
+    pub fn advance(&mut self, now: Instant) -> bool {
         let mut active = false;
         self.slots.retain(|_, slot| {
             let mut running = false;
-            running |= slot.hover_fast.advance(now, reduced_motion);
-            running |= slot.hover_normal.advance(now, reduced_motion);
-            running |= slot.press.advance(now, reduced_motion);
+            running |= slot.hover_fast.advance(now);
+            running |= slot.hover_normal.advance(now);
+            running |= slot.press.advance(now);
             if running {
                 active = true;
                 true
             } else {
-                !slot.is_idle_zero(now, reduced_motion)
+                !slot.is_idle_zero(now)
             }
         });
         active
     }
 
-    pub fn is_active(&self, now: Instant, reduced_motion: bool) -> bool {
+    pub fn is_active(&self, now: Instant) -> bool {
         self.slots.values().any(|slot| {
-            slot.hover_fast.is_active(now, reduced_motion)
-                || slot.hover_normal.is_active(now, reduced_motion)
-                || slot.press.is_active(now, reduced_motion)
+            slot.hover_fast.is_active(now)
+                || slot.hover_normal.is_active(now)
+                || slot.press.is_active(now)
         })
     }
 }
@@ -1174,12 +1097,10 @@ impl ModStatusTransitionTracker {
         &mut self,
         mods: impl IntoIterator<Item = (String, ModStatusKind)>,
         now: Instant,
-        reduced_motion: bool,
     ) {
         let mut next_states = HashMap::new();
         for (name, kind) in mods {
-            if !reduced_motion
-                && let Some(&prev) = self.last_states.get(&name)
+            if let Some(&prev) = self.last_states.get(&name)
                 && prev != kind
             {
                 self.active_fades.insert(name.clone(), (prev, now));
@@ -1187,21 +1108,10 @@ impl ModStatusTransitionTracker {
             next_states.insert(name, kind);
         }
         self.last_states = next_states;
-        if reduced_motion {
-            self.active_fades.clear();
-        }
     }
 
     /// 采样指定模组的状态过渡：返回 `(previous_kind, color_t_140ms, fade_alpha_240ms)`。
-    pub fn sample(
-        &self,
-        mod_name: &str,
-        now: Instant,
-        reduced_motion: bool,
-    ) -> Option<(ModStatusKind, f32, f32)> {
-        if reduced_motion {
-            return None;
-        }
+    pub fn sample(&self, mod_name: &str, now: Instant) -> Option<(ModStatusKind, f32, f32)> {
         let &(prev_kind, started) = self.active_fades.get(mod_name)?;
         let elapsed = now.saturating_duration_since(started);
         if elapsed >= MOTION_NORMAL {
@@ -1215,20 +1125,13 @@ impl ModStatusTransitionTracker {
         Some((prev_kind, color_t.clamp(0.0, 1.0), alpha))
     }
 
-    pub fn advance(&mut self, now: Instant, reduced_motion: bool) -> bool {
-        if reduced_motion {
-            self.active_fades.clear();
-            return false;
-        }
+    pub fn advance(&mut self, now: Instant) -> bool {
         self.active_fades
             .retain(|_, (_, started)| now.saturating_duration_since(*started) < MOTION_NORMAL);
         !self.active_fades.is_empty()
     }
 
-    pub fn is_active(&self, now: Instant, reduced_motion: bool) -> bool {
-        if reduced_motion {
-            return false;
-        }
+    pub fn is_active(&self, now: Instant) -> bool {
         self.active_fades
             .values()
             .any(|(_, started)| now.saturating_duration_since(*started) < MOTION_NORMAL)
@@ -1261,30 +1164,34 @@ mod tests {
     }
 
     #[test]
-    fn scalar_and_nav_highlight_transitions_respect_reduced_motion() {
+    fn scalar_targets_keep_their_deadline_and_navigation_tracks_the_new_rect() {
         let t0 = Instant::now();
         let mut s = ScalarTransition::new(0.0);
-        s.set_target(1.0, MOTION_NORMAL, MotionCurve::MotionOut, t0, false);
-        assert!(s.is_active(t0 + Duration::from_millis(60), false));
-        let mid = s.value(t0 + Duration::from_millis(60), false);
+        s.set_target(1.0, MOTION_NORMAL, MotionCurve::MotionOut, t0);
+        assert!(s.is_active(t0 + Duration::from_millis(60)));
+        let mid = s.value(t0 + Duration::from_millis(60));
         assert!(mid > 0.3 && mid < 1.0, "mid={mid}");
 
-        // 减少动态效果时立刻落定目标值且不保持活跃
-        assert!(!s.advance(t0 + Duration::from_millis(60), true));
-        assert_eq!(s.value(t0 + Duration::from_millis(60), true), 1.0);
+        s.set_target(
+            1.0,
+            MOTION_NORMAL,
+            MotionCurve::MotionOut,
+            t0 + Duration::from_millis(60),
+        );
+        assert!(!s.advance(t0 + MOTION_NORMAL));
+        assert_eq!(s.value(t0 + MOTION_NORMAL), 1.0);
 
         // NavHighlightState 首次直接吸附，切换目标才滑动
         let mut nav = NavHighlightState::new();
-        nav.sync_target(Some("mods"), Some((0.0, 0.0, 100.0, 40.0)), t0, false);
-        assert!(!nav.is_active(t0, false));
+        nav.sync_target(Some("mods"), Some((0.0, 0.0, 100.0, 40.0)), t0);
+        assert!(!nav.is_active(t0));
         nav.sync_target(
             Some("settings"),
             Some((200.0, 0.0, 90.0, 40.0)),
             t0 + Duration::from_millis(10),
-            false,
         );
-        assert!(nav.is_active(t0 + Duration::from_millis(50), false));
-        let (x, _, w, _) = nav.sample(t0 + Duration::from_millis(50), false).unwrap();
+        assert!(nav.is_active(t0 + Duration::from_millis(50)));
+        let (x, _, w, _) = nav.sample(t0 + Duration::from_millis(50)).unwrap();
         assert!(x > 0.0 && x < 200.0, "x={x}");
         assert!(w < 100.0 && w > 90.0, "w={w}");
     }
@@ -1299,36 +1206,33 @@ mod tests {
             MotionCurve::EaseIn,
         );
 
-        p.open("panel", t0, false);
+        p.open("panel", t0);
         assert!(p.is_open());
-        let f_mid = p.sample(t0 + Duration::from_millis(100), false).unwrap();
+        let f_mid = p.sample(t0 + Duration::from_millis(100)).unwrap();
         assert!(f_mid.entering && f_mid.progress > 0.5 && f_mid.progress < 1.0);
 
         // 进场完成转为稳态
-        assert!(!p.advance(t0 + Duration::from_millis(210), false));
-        let f_done = p.sample(t0 + Duration::from_millis(210), false).unwrap();
+        assert!(!p.advance(t0 + Duration::from_millis(210)));
+        let f_done = p.sample(t0 + Duration::from_millis(210)).unwrap();
         assert!(!f_done.entering && !f_done.exiting && (f_done.progress - 1.0).abs() < 1e-4);
 
         // 退场期间保留快照
         let t_close = t0 + Duration::from_millis(250);
-        p.close(t_close, false);
+        p.close(t_close);
         assert!(!p.is_open());
         assert!(p.is_mounted());
-        let f_exit = p
-            .sample(t_close + Duration::from_millis(80), false)
-            .unwrap();
+        let f_exit = p.sample(t_close + Duration::from_millis(80)).unwrap();
         assert!(f_exit.exiting && f_exit.progress > 0.0 && f_exit.progress < 1.0);
         let exit_progress = f_exit.progress;
 
         // 退场中途重新打开应从当前进度无缝反向弹回，而不是归零闪烁
         let t_reopen = t_close + Duration::from_millis(80);
-        p.open("panel", t_reopen, false);
-        let f_reopen = p.sample(t_reopen, false).unwrap();
+        p.open("panel", t_reopen);
+        let f_reopen = p.sample(t_reopen).unwrap();
         assert!(f_reopen.entering);
         assert!((f_reopen.progress - exit_progress).abs() < 0.02);
 
-        // 开启减少动态效果时关闭应立即卸载
-        p.close(t_reopen + Duration::from_millis(10), true);
+        p.dismiss();
         assert!(!p.is_mounted());
     }
 
@@ -1337,27 +1241,22 @@ mod tests {
         let t0 = Instant::now();
         let mut flip = ModListFlipTracker::default();
 
-        flip.sync_positions(
-            "娜娜莉",
-            vec![("a".into(), 0.0), ("b".into(), 120.0)],
-            t0,
-            false,
-        );
+        flip.sync_positions("娜娜莉", vec![("a".into(), 0.0), ("b".into(), 120.0)], t0);
         // 同分类内 b 从 120 上移至 20，位移差 +100 应被限幅到 +32px
         let t1 = t0 + Duration::from_millis(20);
-        flip.sync_positions("娜娜莉", vec![("b".into(), 20.0)], t1, false);
-        let (dy, op) = flip.sample("b", t1, false).expect("b should animate");
+        flip.sync_positions("娜娜莉", vec![("b".into(), 20.0)], t1);
+        let (dy, op) = flip.sample("b", t1).expect("b should animate");
         assert!((dy - 32.0).abs() < 0.01);
         assert!((op - 0.72).abs() < 0.01);
 
         // 动画结束后自动清理
-        assert!(!flip.advance(t1 + MOTION_LIST_FLIP + Duration::from_millis(1), false));
-        assert!(flip.sample("b", t1 + MOTION_LIST_FLIP, false).is_none());
+        assert!(!flip.advance(t1 + MOTION_LIST_FLIP + Duration::from_millis(1)));
+        assert!(flip.sample("b", t1 + MOTION_LIST_FLIP).is_none());
 
         // 跨分类切换不应触发 FLIP
         let t2 = t1 + Duration::from_millis(400);
-        flip.sync_positions("薄荷", vec![("b".into(), 200.0)], t2, false);
-        assert!(flip.sample("b", t2, false).is_none());
+        flip.sync_positions("薄荷", vec![("b".into(), 200.0)], t2);
+        assert!(flip.sample("b", t2).is_none());
     }
 
     #[test]
@@ -1375,23 +1274,23 @@ mod tests {
         let t0 = Instant::now();
         let mut bank = InteractionMotionBank::default();
 
-        bank.set_hover("btn-a", true, t0, false);
-        bank.set_press("btn-a", true, t0, false);
-        assert!(bank.is_active(t0 + Duration::from_millis(35), false));
-        let mid = bank.sample("btn-a", t0 + Duration::from_millis(35), false);
+        bank.set_hover("btn-a", true, t0);
+        bank.set_press("btn-a", true, t0);
+        assert!(bank.is_active(t0 + Duration::from_millis(35)));
+        let mid = bank.sample("btn-a", t0 + Duration::from_millis(35));
         assert!(mid.hover_fast > 0.1 && mid.hover_fast < 1.0);
         assert!(mid.press > 0.3 && mid.press <= 1.0);
-        assert!(mid.press_scale(false) < 1.0 && mid.press_scale(false) >= 0.975);
-        assert_eq!(mid.press_scale(true), 1.0);
+        assert!(mid.press_scale() < 1.0 && mid.press_scale() >= 0.975);
+        assert_eq!(bank.sample("other", t0).press_scale(), 1.0);
 
         let t1 = t0 + Duration::from_millis(300);
-        assert!(!bank.advance(t1, false));
+        assert!(!bank.advance(t1));
         // 离开并释放按压后，等待过渡完成应自动清理槽位
-        bank.set_hover("btn-a", false, t1, false);
-        bank.release_all_press(t1, false);
-        assert!(bank.is_active(t1 + Duration::from_millis(50), false));
+        bank.set_hover("btn-a", false, t1);
+        bank.release_all_press(t1);
+        assert!(bank.is_active(t1 + Duration::from_millis(50)));
         let t2 = t1 + Duration::from_millis(300);
-        assert!(!bank.advance(t2, false));
+        assert!(!bank.advance(t2));
         assert!(bank.slots.is_empty());
     }
 
@@ -1399,19 +1298,19 @@ mod tests {
     fn mod_status_tracker_triggers_only_on_status_change() {
         let t0 = Instant::now();
         let mut tracker = ModStatusTransitionTracker::default();
-        tracker.sync_mods(vec![("m1".into(), ModStatusKind::Uninstalled)], t0, false);
-        assert!(tracker.sample("m1", t0, false).is_none());
+        tracker.sync_mods(vec![("m1".into(), ModStatusKind::Uninstalled)], t0);
+        assert!(tracker.sample("m1", t0).is_none());
 
         let t1 = t0 + Duration::from_millis(50);
-        tracker.sync_mods(vec![("m1".into(), ModStatusKind::Installed)], t1, false);
+        tracker.sync_mods(vec![("m1".into(), ModStatusKind::Installed)], t1);
         let (prev, color_t, alpha) = tracker
-            .sample("m1", t1 + Duration::from_millis(70), false)
+            .sample("m1", t1 + Duration::from_millis(70))
             .expect("status change should animate");
         assert_eq!(prev, ModStatusKind::Uninstalled);
         assert!(color_t > 0.3 && color_t < 1.0);
         assert!(alpha > 0.4 && alpha < 1.0);
 
-        assert!(!tracker.advance(t1 + MOTION_NORMAL + Duration::from_millis(1), false));
-        assert!(tracker.sample("m1", t1 + MOTION_NORMAL, false).is_none());
+        assert!(!tracker.advance(t1 + MOTION_NORMAL + Duration::from_millis(1)));
+        assert!(tracker.sample("m1", t1 + MOTION_NORMAL).is_none());
     }
 }

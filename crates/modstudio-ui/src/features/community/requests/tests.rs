@@ -21,7 +21,6 @@ fn obsolete_reads_cannot_repopulate_a_detail_or_cleared_cache(cx: &mut TestAppCo
             page.request(ReadKey::Profile, async { Ok(1) }, cx, |_, _| {
                 panic!("已关闭的详情仍返回结果")
             });
-            page.reduced_motion = true;
             page.close_gamebanana_detail(cx);
             assert!(page.pending.is_empty());
             page.request(ReadKey::Profile, async { Ok(2) }, cx, |_, _| {

@@ -28,9 +28,6 @@ mod tests;
 impl ModStudioApp {
     /// 顶栏不定进度条 1.4 秒扫光相位 `[0.0, 1.0)`。
     fn progress_sweep_phase(&self) -> f32 {
-        if self.reduced_motion {
-            return 0.0;
-        }
         (self
             .frame_now
             .saturating_duration_since(self.anim_started_at)
@@ -41,9 +38,7 @@ impl ModStudioApp {
 
     /// 主页面切入进度（`0.0..=1.0`，用于 360ms 内容区与侧栏入场动效）。
     pub(crate) fn page_enter_progress(&self) -> f32 {
-        self.page_enter
-            .sample(self.frame_now, Duration::ZERO, self.reduced_motion)
-            .0
+        self.page_enter.sample(self.frame_now, Duration::ZERO).0
     }
 
     /// 显示右下角 Toast 通知（360ms 滑入＋280ms 图标弹入，4.2s 后自动柔和退场）。
@@ -53,12 +48,12 @@ impl ModStudioApp {
         message: impl Into<String>,
         cx: &mut Context<Self>,
     ) {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let banner = ActionBanner {
             success,
             message: message.into(),
         };
-        self.toast_presence.reopen(banner, now, self.reduced_motion);
+        self.toast_presence.reopen(banner, now);
         self.toast_icon_enter =
             OneShotTransition::start(now, MOTION_TOAST_ICON, MotionCurve::MotionSettle);
         self.toast_dismiss_task = Some(cx.spawn(async move |this, cx| {
@@ -73,8 +68,7 @@ impl ModStudioApp {
     /// 柔和关闭当前 Toast 通知。
     pub(crate) fn dismiss_toast(&mut self, cx: &mut Context<Self>) {
         self.toast_dismiss_task = None;
-        self.toast_presence
-            .close(Instant::now(), self.reduced_motion);
+        self.toast_presence.close(cx.background_executor().now());
         cx.notify();
     }
 
@@ -84,7 +78,7 @@ impl ModStudioApp {
         activity: Option<BusyActivity>,
         cx: &mut Context<Self>,
     ) {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         match activity {
             Some(act) => {
                 if let Some(pct) = act.percent {
@@ -103,16 +97,15 @@ impl ModStudioApp {
                             MOTION_FAST,
                             MotionCurve::Linear,
                             now,
-                            self.reduced_motion,
                         );
                     }
                 }
                 cx.global_mut::<Session>().busy_activity = Some(act.clone());
-                self.progress_presence.open(act, now, self.reduced_motion);
+                self.progress_presence.open(act, now);
             }
             None => {
                 cx.global_mut::<Session>().busy_activity = None;
-                self.progress_presence.close(now, self.reduced_motion);
+                self.progress_presence.close(now);
             }
         }
         cx.notify();
@@ -120,7 +113,7 @@ impl ModStudioApp {
 
     /// 打开无需预设文本的模态对话框（触发 280ms 弹入动画）。
     pub(crate) fn open_modal(&mut self, modal: ActiveModal, cx: &mut Context<Self>) {
-        self.modal.open(modal, Instant::now(), self.reduced_motion);
+        self.modal.open(modal, cx.background_executor().now());
         self.sync_webview_airspace(cx);
         cx.notify();
     }
@@ -136,8 +129,7 @@ impl ModStudioApp {
         self.modal.open_with_text(
             modal,
             initial_text,
-            Instant::now(),
-            self.reduced_motion,
+            cx.background_executor().now(),
             window,
             cx,
         );
@@ -151,7 +143,7 @@ impl ModStudioApp {
             return;
         }
         let was_clear_cache = self.modal.is_clear_cache_open();
-        self.modal.close(Instant::now(), self.reduced_motion);
+        self.modal.close(cx.background_executor().now());
         self.sync_webview_airspace(cx);
         if was_clear_cache && self.active_page == AppPage::Settings {
             self.refresh_cache_sizes(cx);
@@ -193,17 +185,13 @@ impl ModStudioApp {
     }
 
     fn release_presses(&mut self, _: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let page_press = self.visible_page() == Some(AppPage::Mods)
-            && self.pages.library.update(cx, |page, _| {
-                page.interactions()
-                    .release_all_press(now, self.reduced_motion)
-            });
-        if self
-            .interactions
-            .release_all_press(now, self.reduced_motion)
-            || page_press
-        {
+            && self
+                .pages
+                .library
+                .update(cx, |page, _| page.interactions().release_all_press(now));
+        if self.interactions.release_all_press(now) || page_press {
             cx.notify();
         }
     }
@@ -218,7 +206,7 @@ impl ModStudioApp {
             return;
         }
         if self.drag_overlay.is_open() {
-            self.drag_overlay.close(Instant::now(), self.reduced_motion);
+            self.drag_overlay.close(cx.background_executor().now());
             self.sync_webview_airspace(cx);
             cx.notify();
         }
@@ -254,43 +242,39 @@ impl ModStudioApp {
 
     /// 推进全部瞬态／交互过渡动画，返回是否需要下一帧 vsync 刷新（全部完成后自动返回 `false` 停止调度）。
     fn advance_fast_motion(&mut self, now: Instant, cx: &mut Context<Self>) -> bool {
-        let reduced = self.reduced_motion;
         let mut active = false;
         active |= self.bg_layer.tick_fade(now);
-        active |= self.shell_enter.advance(now, reduced);
-        active |= self.shell_opacity.advance(now, reduced);
-        active |= self.mask_visibility.advance(now, reduced);
-        active |= self.page_enter.advance(now, reduced);
-        active |= self.interactions.advance(now, reduced);
-        active |= self.header_nav_highlight.advance(now, reduced);
-        active |= self.header_mod_actions.advance(now, reduced);
-        active |= self.header_mod_actions_width.advance(now, reduced);
-        active |= self.titlebar_tooltip.advance(now, reduced);
-        active |= self.progress_presence.advance(now, reduced);
-        active |= self.progress_percent_anim.advance(now, reduced);
-        active |= self.toast_presence.advance(now, reduced);
-        active |= self.toast_icon_enter.advance(now, reduced);
-        active |= self.drag_overlay.advance(now, reduced);
-        active |= self.modal.advance_motion(now, reduced);
+        active |= self.shell_enter.advance(now);
+        active |= self.shell_opacity.advance(now);
+        active |= self.mask_visibility.advance(now);
+        active |= self.page_enter.advance(now);
+        active |= self.interactions.advance(now);
+        active |= self.header_nav_highlight.advance(now);
+        active |= self.header_mod_actions.advance(now);
+        active |= self.header_mod_actions_width.advance(now);
+        active |= self.titlebar_tooltip.advance(now);
+        active |= self.progress_presence.advance(now);
+        active |= self.progress_percent_anim.advance(now);
+        active |= self.toast_presence.advance(now);
+        active |= self.toast_icon_enter.advance(now);
+        active |= self.drag_overlay.advance(now);
+        active |= self.modal.advance_motion(now);
         active |= match self.visible_page() {
             Some(AppPage::Mods) => self
                 .pages
                 .library
-                .update(cx, |page, _| page.advance_motion(now, reduced)),
+                .update(cx, |page, _| page.advance_motion(now)),
             Some(AppPage::GameBanana | AppPage::AyakaMods) => {
                 let entry_progress = self.page_enter_progress();
                 self.pages.community.as_ref().is_some_and(|page| {
-                    page.update(cx, |page, _| {
-                        page.advance_motion(now, reduced, entry_progress)
-                    })
+                    page.update(cx, |page, _| page.advance_motion(now, entry_progress))
                 })
             }
             Some(AppPage::Logs | AppPage::Settings | AppPage::Workbench) | None => false,
         };
 
-        // 不定进度条扫光仅在实际显示且非减少动态效果时推进。
-        if !reduced
-            && self.window_visible
+        // 不定进度条扫光仅在实际显示时推进。
+        if self.window_visible
             && !self.chrome_hidden
             && self
                 .progress_presence
@@ -311,9 +295,8 @@ impl Focusable for ModStudioApp {
 
 impl Render for ModStudioApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         self.frame_now = now;
-        self.reduced_motion = cx.reduce_motion();
         self.sync_pages(window, cx);
 
         if !cfg!(test) {
@@ -332,12 +315,9 @@ impl Render for ModStudioApp {
         let vw = f32::from(vp.width);
         let vh = f32::from(vp.height);
         let bg_element = self.bg_layer.render(vw, vh, now);
-        let mask_opacity = self.mask_visibility.value(now, self.reduced_motion);
-        let shell_enter_alpha = self
-            .shell_enter
-            .sample(now, Duration::ZERO, self.reduced_motion)
-            .0;
-        let shell_vis_alpha = self.shell_opacity.value(now, self.reduced_motion);
+        let mask_opacity = self.mask_visibility.value(now);
+        let shell_enter_alpha = self.shell_enter.sample(now, Duration::ZERO).0;
+        let shell_vis_alpha = self.shell_opacity.value(now);
         let shell_opacity = clamp_opacity(shell_enter_alpha * shell_vis_alpha);
         let show_shell = self.window_visible && (!self.chrome_hidden || shell_vis_alpha > 0.01);
 
@@ -345,7 +325,6 @@ impl Render for ModStudioApp {
         let window_controls_overlay = (!window.is_fullscreen()).then(|| {
             let is_maximized = window.is_maximized();
             let chrome_hidden = self.chrome_hidden;
-            let reduced = self.reduced_motion;
             div()
                 .absolute()
                 .top_0()
@@ -369,7 +348,6 @@ impl Render for ModStudioApp {
                     220.0,
                     false,
                     self.interaction_sample("win-toggle-chrome"),
-                    reduced,
                     cx.listener(|this, _, window, cx| {
                         this.dispatch(AppIntent::ToggleChrome, window, cx);
                     }),
@@ -382,7 +360,6 @@ impl Render for ModStudioApp {
                     166.0,
                     false,
                     self.interaction_sample("win-open-bg"),
-                    reduced,
                     cx.listener(|this, _, window, cx| {
                         this.dispatch(AppIntent::OpenBackground, window, cx);
                     }),
@@ -395,7 +372,6 @@ impl Render for ModStudioApp {
                     130.0,
                     false,
                     self.interaction_sample("win-fullscreen"),
-                    reduced,
                     cx.listener(|this, _, window, cx| {
                         this.dispatch(AppIntent::ToggleFullscreen, window, cx);
                     }),
@@ -408,7 +384,6 @@ impl Render for ModStudioApp {
                     94.0,
                     false,
                     self.interaction_sample("win-minimize"),
-                    reduced,
                     cx.listener(|this, _, window, _| {
                         this.bg_suspended = true;
                         if let Some(handle) = &this.bg_handle {
@@ -429,7 +404,6 @@ impl Render for ModStudioApp {
                     48.0,
                     false,
                     self.interaction_sample("win-maximize"),
-                    reduced,
                     cx.listener(|_, _, window, _| {
                         window.zoom_window();
                     }),
@@ -442,7 +416,6 @@ impl Render for ModStudioApp {
                     8.0,
                     true,
                     self.interaction_sample("win-close"),
-                    reduced,
                     cx.listener(|this, _, window, cx| {
                         if this.active_page == AppPage::Settings {
                             this.flush_current_settings_section(window, cx);
@@ -454,7 +427,7 @@ impl Render for ModStudioApp {
                 ))
         });
         let titlebar_tooltip_overlay = (!window.is_fullscreen())
-            .then(|| self.titlebar_tooltip.sample(now, self.reduced_motion))
+            .then(|| self.titlebar_tooltip.sample(now))
             .flatten()
             .map(|frame| {
                 titlebar_tooltip_bubble(
@@ -462,7 +435,6 @@ impl Render for ModStudioApp {
                     frame.value.right_offset,
                     frame.progress,
                     frame.exiting,
-                    self.reduced_motion,
                 )
             });
 
@@ -471,99 +443,82 @@ impl Render for ModStudioApp {
             .progress_presence
             .value()
             .and_then(|act| act.percent)
-            .map(|_| self.progress_percent_anim.value(now, self.reduced_motion));
-        let progress_overlay =
-            self.progress_presence
-                .sample(now, self.reduced_motion)
-                .map(|frame| {
-                    operation_progress_bar(
-                        frame.value.message.clone(),
-                        frame.value.percent,
-                        smooth_pct,
-                        sweep,
-                        frame.progress,
-                        self.reduced_motion,
-                    )
+            .map(|_| self.progress_percent_anim.value(now));
+        let progress_overlay = self.progress_presence.sample(now).map(|frame| {
+            operation_progress_bar(
+                frame.value.message.clone(),
+                frame.value.percent,
+                smooth_pct,
+                sweep,
+                frame.progress,
+            )
+        });
+
+        let toast_icon_progress = self.toast_icon_enter.sample(now, Duration::ZERO).0;
+        let toast_overlay = self.toast_presence.sample(now).map(|frame| {
+            let banner = frame.value;
+            let (kind, icon) = if banner.success {
+                (ToastKind::Success, "icons/circle-check.svg")
+            } else {
+                (ToastKind::Error, "icons/circle-x.svg")
+            };
+            let toast = Toast::new("toast-dismiss", kind, banner.message.clone())
+                .icon(icon)
+                .when(true, |toast| {
+                    toast.transition(frame.progress, toast_icon_progress)
+                })
+                .when(!frame.exiting, |toast| {
+                    toast.on_dismiss(cx.listener(|this, _, _, cx| this.dismiss_toast(cx)))
                 });
+            div()
+                .absolute()
+                .right(px(20.0))
+                .bottom(px(20.0))
+                .child(toast)
+        });
 
-        let toast_icon_progress = self
-            .toast_icon_enter
-            .sample(now, Duration::ZERO, self.reduced_motion)
-            .0;
-        let toast_overlay = self
-            .toast_presence
-            .sample(now, self.reduced_motion)
-            .map(|frame| {
-                let banner = frame.value;
-                let (kind, icon) = if banner.success {
-                    (ToastKind::Success, "icons/circle-check.svg")
-                } else {
-                    (ToastKind::Error, "icons/circle-x.svg")
-                };
-                let toast = Toast::new("toast-dismiss", kind, banner.message.clone())
-                    .icon(icon)
-                    .when(!self.reduced_motion, |toast| {
-                        toast.transition(frame.progress, toast_icon_progress)
-                    })
-                    .when(!frame.exiting, |toast| {
-                        toast.on_dismiss(cx.listener(|this, _, _, cx| this.dismiss_toast(cx)))
-                    });
-                div()
-                    .absolute()
-                    .right(px(20.0))
-                    .bottom(px(20.0))
-                    .child(toast)
-            });
-
-        let drag_overlay = self
-            .drag_overlay
-            .sample(now, self.reduced_motion)
-            .map(|frame| {
-                let backdrop_alpha = clamp_opacity(frame.progress);
-                let card_offset = if self.reduced_motion {
-                    0.0
-                } else {
-                    (1.0 - frame.progress) * 10.0
-                };
-                div()
-                    .absolute()
-                    .inset_0()
-                    .on_drop(cx.listener(Self::handle_file_drop))
-                    .bg(theme::rgb_with_alpha(0x11100e, 0.72 * backdrop_alpha))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .relative()
-                            .top(px(card_offset))
-                            .opacity(backdrop_alpha)
-                            .px(px(40.0))
-                            .py(px(30.0))
-                            .rounded(px(12.0))
-                            .bg(theme::dark_panel())
-                            .border_2()
-                            .border_color(theme::vermilion())
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(svg_icon("icons/package.svg", 42.0, theme::vermilion()))
-                            .child(
-                                div()
-                                    .text_size(px(20.0))
-                                    .font_extrabold()
-                                    .text_color(theme::paper())
-                                    .child("松开以导入模组"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .text_color(theme::ink_muted())
-                                    .child("支持 ZIP、RAR、7Z 压缩包或模组文件夹"),
-                            ),
-                    )
-            });
+        let drag_overlay = self.drag_overlay.sample(now).map(|frame| {
+            let backdrop_alpha = clamp_opacity(frame.progress);
+            let card_offset = (1.0 - frame.progress) * 10.0;
+            div()
+                .absolute()
+                .inset_0()
+                .on_drop(cx.listener(Self::handle_file_drop))
+                .bg(theme::rgb_with_alpha(0x11100e, 0.72 * backdrop_alpha))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .relative()
+                        .top(px(card_offset))
+                        .opacity(backdrop_alpha)
+                        .px(px(40.0))
+                        .py(px(30.0))
+                        .rounded(px(12.0))
+                        .bg(theme::dark_panel())
+                        .border_2()
+                        .border_color(theme::vermilion())
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(svg_icon("icons/package.svg", 42.0, theme::vermilion()))
+                        .child(
+                            div()
+                                .text_size(px(20.0))
+                                .font_extrabold()
+                                .text_color(theme::paper())
+                                .child("松开以导入模组"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .text_color(theme::ink_muted())
+                                .child("支持 ZIP、RAR、7Z 压缩包或模组文件夹"),
+                        ),
+                )
+        });
 
         let content_area = show_shell.then(|| match self.active_page {
             AppPage::Mods => self.pages.library.clone().into_any_element(),
@@ -590,22 +545,15 @@ impl Render for ModStudioApp {
         let top = self.top_overlay;
 
         // 汇总本帧视图构建期间新启动的过渡（例如顶栏／侧栏滑块、同分类筛选 FLIP 补间、交互悬停／按压）。
-        need_fast_frame |= self.interactions.is_active(now, self.reduced_motion);
-        need_fast_frame |= self
-            .header_nav_highlight
-            .is_active(now, self.reduced_motion);
-        need_fast_frame |= self
-            .header_mod_actions_width
-            .is_active(now, self.reduced_motion);
-        need_fast_frame |= self.titlebar_tooltip.is_animating(now, self.reduced_motion);
+        need_fast_frame |= self.interactions.is_active(now);
+        need_fast_frame |= self.header_nav_highlight.is_active(now);
+        need_fast_frame |= self.header_mod_actions_width.is_active(now);
+        need_fast_frame |= self.titlebar_tooltip.is_animating(now);
         need_fast_frame |= match self.visible_page() {
             Some(AppPage::GameBanana | AppPage::AyakaMods) => {
                 self.pages.community.as_ref().is_some_and(|page| {
-                    page.read(cx).has_pending_motion(
-                        now,
-                        self.reduced_motion,
-                        self.active_page == AppPage::GameBanana,
-                    )
+                    page.read(cx)
+                        .has_pending_motion(now, self.active_page == AppPage::GameBanana)
                 })
             }
             Some(AppPage::Mods | AppPage::Logs | AppPage::Settings | AppPage::Workbench) | None => {
@@ -643,8 +591,7 @@ impl Render for ModStudioApp {
                         && this.top_overlay.is_none()
                         && !this.drag_overlay.is_open()
                     {
-                        this.drag_overlay
-                            .open((), Instant::now(), this.reduced_motion);
+                        this.drag_overlay.open((), cx.background_executor().now());
                         this.sync_webview_airspace(cx);
                         cx.notify();
                     }
@@ -652,7 +599,7 @@ impl Render for ModStudioApp {
             )
             .on_file_drop_exit(cx.listener(|this, _, _, cx| {
                 if this.drag_overlay.is_open() {
-                    this.drag_overlay.close(Instant::now(), this.reduced_motion);
+                    this.drag_overlay.close(cx.background_executor().now());
                     this.sync_webview_airspace(cx);
                     cx.notify();
                 }

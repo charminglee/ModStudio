@@ -14,7 +14,6 @@ use gpui::{
     WindowControlArea, canvas, div, img, px, size,
 };
 use std::rc::Rc;
-use std::time::Instant;
 
 impl ModStudioApp {
     pub(super) fn render_app_header(
@@ -28,20 +27,15 @@ impl ModStudioApp {
         let busy = cx.global::<Session>().busy_activity.is_some();
         let has_game_path = !Session::config(cx).game_directory.trim().is_empty();
         let now = self.frame_now;
-        let reduced = self.reduced_motion;
 
         // 将测得的顶栏导航按钮几何同步到 240ms 滑块状态机。
         let active_rect = self
             .header_nav_bounds
             .borrow()
             .relative_rect(active_page.nav_key());
-        self.header_nav_highlight.sync_target(
-            Some(active_page.nav_key()),
-            active_rect,
-            now,
-            reduced,
-        );
-        let nav_highlight_rect = self.header_nav_highlight.sample(now, reduced);
+        self.header_nav_highlight
+            .sync_target(Some(active_page.nav_key()), active_rect, now);
+        let nav_highlight_rect = self.header_nav_highlight.sample(now);
         let has_highlight_slider = nav_highlight_rect.is_some();
 
         // 顶层 35px 品牌条（全屏隐藏；右侧预留 276px 供顶层悬浮 6 键窗口控制栏占位）
@@ -82,11 +76,8 @@ impl ModStudioApp {
 
         let import_sample = self.interaction_sample("hdr-import-mod");
         let package_sample = self.interaction_sample("hdr-package-mod");
-        let actions_width_t = self
-            .header_mod_actions_width
-            .value(now, reduced)
-            .clamp(0.0, 1.0);
-        let mod_actions_group = self.header_mod_actions.sample(now, reduced).map(|frame| {
+        let actions_width_t = self.header_mod_actions_width.value(now).clamp(0.0, 1.0);
+        let mod_actions_group = self.header_mod_actions.sample(now).map(|frame| {
             let alpha = clamp_opacity(frame.progress);
             let interactive = !frame.exiting;
             let container_w = 204.0 * actions_width_t;
@@ -95,15 +86,15 @@ impl ModStudioApp {
                 theme::vermilion_hover(),
                 import_sample.hover_fast,
             );
-            let import_inset = import_sample.press_inset(reduced);
-            let import_scale = import_sample.press_scale(reduced);
+            let import_inset = import_sample.press_inset();
+            let import_scale = import_sample.press_scale();
             let pkg_bg = theme::lerp_hsla(
                 theme::cream(),
                 theme::sand_pill(),
                 package_sample.hover_fast,
             );
-            let pkg_inset = package_sample.press_inset(reduced);
-            let pkg_scale = package_sample.press_scale(reduced);
+            let pkg_inset = package_sample.press_inset();
+            let pkg_scale = package_sample.press_scale();
 
             div()
                 .w(px(container_w))
@@ -215,8 +206,7 @@ impl ModStudioApp {
                 )
         });
 
-        let animate_city =
-            self.window_visible && self.window_active && !self.chrome_hidden && !reduced;
+        let animate_city = self.window_visible && self.window_active && !self.chrome_hidden;
         let launch_disabled = busy || !has_game_path;
         let launch_sample = self.interaction_sample("hdr-launch-game");
         let launch_bg = theme::lerp_hsla(
@@ -231,12 +221,12 @@ impl ModStudioApp {
         let launch_inset = if launch_disabled {
             0.0
         } else {
-            launch_sample.press_inset(reduced)
+            launch_sample.press_inset()
         };
         let launch_scale = if launch_disabled {
             1.0
         } else {
-            launch_sample.press_scale(reduced)
+            launch_sample.press_scale()
         };
         let launch_btn = div()
             .id("hdr-launch-game")
@@ -368,10 +358,9 @@ impl ModStudioApp {
     ) -> impl IntoElement + use<> {
         let id = target.nav_key();
         let active = self.active_page;
-        let reduced_motion = self.reduced_motion;
         let sample = self.interaction_sample(id);
         let bounds_collector = Rc::clone(&self.header_nav_bounds);
-        let scale = sample.press_scale(reduced_motion);
+        let scale = sample.press_scale();
         let svg_icon = |path| {
             svg_icon_transformed(
                 path,
@@ -416,13 +405,9 @@ impl ModStudioApp {
         } else {
             theme::nav_hover().opacity(sample.hover_fast)
         };
-        let press_inset = sample.press_inset(reduced_motion);
+        let press_inset = sample.press_inset();
 
-        let press_shift_y = if reduced_motion {
-            0.0
-        } else {
-            sample.press * 0.6
-        };
+        let press_shift_y = sample.press * 0.6;
 
         div()
             .debug_selector(move || id.into())
@@ -493,7 +478,6 @@ pub(super) fn window_control_btn(
     tooltip_right_offset: f32,
     is_close: bool,
     sample: InteractionSample,
-    reduced_motion: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement {
@@ -503,7 +487,7 @@ pub(super) fn window_control_btn(
         theme::window_control_hover()
     };
     let bg = theme::lerp_hsla(gpui::transparent_black(), target_bg, sample.hover_fast);
-    let icon_scale = sample.press_scale(reduced_motion);
+    let icon_scale = sample.press_scale();
 
     div()
         .debug_selector(move || id.into())
@@ -516,9 +500,8 @@ pub(super) fn window_control_btn(
         .justify_center()
         .cursor_pointer()
         .on_hover(cx.listener(move |this, &hovered: &bool, _, cx| {
-            let now = Instant::now();
-            this.interactions
-                .set_hover(id, hovered, now, this.reduced_motion);
+            let now = cx.background_executor().now();
+            this.interactions.set_hover(id, hovered, now);
             if hovered {
                 this.titlebar_tooltip.open(
                     TitlebarTooltip {
@@ -527,10 +510,9 @@ pub(super) fn window_control_btn(
                         right_offset: tooltip_right_offset,
                     },
                     now,
-                    this.reduced_motion,
                 );
             } else if this.titlebar_tooltip.value().is_some_and(|t| t.key == id) {
-                this.titlebar_tooltip.close(now, this.reduced_motion);
+                this.titlebar_tooltip.close(now);
             }
             cx.notify();
         }))

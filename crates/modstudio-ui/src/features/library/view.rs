@@ -21,12 +21,12 @@ use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
 use modstudio_ui_kit::theme::ThemeManager;
 use modstudio_ui_kit::tokens::CategoryPaint;
 use modstudio_ui_kit::tokens::Colors;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 impl Render for LibraryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = render_mod_library_view(self, cx);
-        if self.visible && self.has_pending_motion(self.frame_now, self.reduced_motion) {
+        if self.visible && self.has_pending_motion(self.frame_now) {
             window.request_animation_frame();
         }
         body
@@ -38,13 +38,11 @@ fn render_mod_library_view(
 ) -> impl IntoElement + use<> {
     let search_lower = app.search_input.read(cx).value().trim().to_lowercase();
     let now = app.frame_now;
-    let reduced = app.reduced_motion;
     app.ensure_derived_cache(
         Session::config(cx),
         ThemeManager::current(cx),
         &search_lower,
         now,
-        reduced,
     );
 
     let sidebar = render_category_sidebar(app, cx);
@@ -64,8 +62,7 @@ fn render_category_sidebar(
     cx: &mut Context<LibraryPage>,
 ) -> impl IntoElement + use<> {
     let now = app.frame_now;
-    let reduced = app.reduced_motion;
-    let enter_progress = app.sidebar_enter.sample(now, Duration::ZERO, reduced).0;
+    let enter_progress = app.sidebar_enter.sample(now, Duration::ZERO).0;
     let selected = app.selected_category.as_str();
     let cache = &app.cache;
     if app.visible {
@@ -81,15 +78,15 @@ fn render_category_sidebar(
     let entry = |id, name: &str, label: &str, icon, paint: Option<CategoryPaint>| {
         let target = name.to_owned();
         let on_select = cx.listener(move |this, &origin: &gpui::Point<Pixels>, _, cx| {
-            let now = Instant::now();
+            let now = cx.background_executor().now();
             let changed = this.selected_category != target;
             this.selected_category.clone_from(&target);
             this.status_filter = StatusFilter::All;
-            this.close_detail(now, this.reduced_motion);
-            this.clear_batch_selection(this.reduced_motion);
+            this.close_detail(now);
+            this.clear_batch_selection(now);
             this.mark_filter_changed();
             if changed {
-                this.trigger_entry_motion(now, this.reduced_motion);
+                this.trigger_entry_motion(now);
             }
             this.ripple = paint.map(|_| (target.clone(), Ripple { origin, start: now }));
             cx.emit(LibraryEvent::SelectCategory(target.clone()));
@@ -139,7 +136,6 @@ fn render_category_sidebar(
         footer_items,
         Some("暂无角色分类"),
         enter_progress,
-        reduced,
         now,
         &mut app.sidebar_motion,
         cx,
@@ -152,7 +148,6 @@ fn render_mod_list(
     cx: &mut Context<LibraryPage>,
 ) -> impl IntoElement + use<> {
     let now = app.frame_now;
-    let reduced = app.reduced_motion;
     let colors = ThemeManager::current(cx).colors;
     let category = app.selected_category.clone();
     let heading_title = if category == ALL_CATEGORY {
@@ -173,13 +168,9 @@ fn render_mod_list(
     let all_visible_selected =
         !visible_names.is_empty() && visible_names.iter().all(|n| selected_batch.contains(n));
 
-    let header_p = app.header_enter.sample(now, Duration::ZERO, reduced).0;
+    let header_p = app.header_enter.sample(now, Duration::ZERO).0;
     let header_opacity = clamp_opacity(header_p);
-    let header_offset_y = if reduced {
-        0.0
-    } else {
-        content_in_offset_y(header_p)
-    };
+    let header_offset_y = content_in_offset_y(header_p);
 
     let busy = cx.global::<Session>().busy_activity.is_some();
     let install_all_btn = Button::new("mod-install-all")
@@ -193,9 +184,9 @@ fn render_mod_list(
         .on_click(cx.listener(|_, _, _, cx| cx.emit(LibraryEvent::SetCategoryInstalled(false))));
     let refresh_btn = Button::new("mod-rescan")
         .icon_only("icons/refresh-cw.svg", "重新扫描模组库")
-        .spin_icon(app.is_rescan_spinning(now, reduced))
+        .spin_icon(app.is_rescan_spinning(now))
         .on_click(cx.listener(|this, _, _, cx| {
-            this.trigger_rescan_spin(Instant::now(), this.reduced_motion);
+            this.trigger_rescan_spin(cx.background_executor().now());
             this.refresh_mod_library(None, cx);
             cx.notify();
         }));
@@ -228,7 +219,7 @@ fn render_mod_list(
                 sample.hover_fast,
             )
         };
-        let press_inset = sample.press_inset(reduced);
+        let press_inset = sample.press_inset();
         div()
             .id(id)
             .relative()
@@ -244,7 +235,7 @@ fn render_mod_list(
                     return;
                 }
                 this.status_filter = target;
-                this.clear_batch_selection(this.reduced_motion);
+                this.clear_batch_selection(cx.background_executor().now());
                 this.mark_filter_changed();
                 cx.notify();
             }))
@@ -315,7 +306,7 @@ fn render_mod_list(
         .flex()
         .flex_col();
 
-    let empty_p = app.empty_enter.sample(now, Duration::ZERO, reduced).0;
+    let empty_p = app.empty_enter.sample(now, Duration::ZERO).0;
 
     if let Some(warning) = &app.scan_warning {
         scroll = scroll.child(
@@ -334,7 +325,6 @@ fn render_mod_list(
             "",
             None,
             empty_p,
-            reduced,
         ));
     } else if app.backups_unavailable {
         scroll = scroll.child(render_empty_library_state(
@@ -343,7 +333,6 @@ fn render_mod_list(
             "请检查备份路径、访问权限及状态清单后重新扫描。",
             None,
             empty_p,
-            reduced,
         ));
     } else if app.mods.is_empty() && app.scan_warning.is_some() {
         scroll = scroll.child(render_empty_library_state(
@@ -352,7 +341,6 @@ fn render_mod_list(
             "请查看上方的读取错误。",
             None,
             empty_p,
-            reduced,
         ));
     } else if cache.rows.is_empty() {
         let filtered = !search.is_empty() || status_filter != StatusFilter::All;
@@ -389,7 +377,6 @@ fn render_mod_list(
             },
             Some(action_btn),
             empty_p,
-            reduced,
         ));
     } else {
         let state = app.row_list.clone();
@@ -415,12 +402,12 @@ fn render_mod_list(
     }
 
     // 底部居中悬浮暗墨批量操作胶囊（对齐 `.batch-surface`＋`MotionPresence` 300ms 回弹入场／160ms 淡出退场＋「标记失效」下拉菜单）
-    let batch_bar = app.batch_bar_presence.sample(now, reduced).map(|frame| {
+    let batch_bar = app.batch_bar_presence.sample(now).map(|frame| {
         let names = frame.value.clone();
         let count = names.len();
         let interactive = !frame.exiting;
         let bar_alpha = clamp_opacity(frame.progress);
-        let bar_offset_y = if reduced || frame.exiting {
+        let bar_offset_y = if frame.exiting {
             0.0
         } else {
             content_in_offset_y(frame.progress)
@@ -437,7 +424,7 @@ fn render_mod_list(
         let batch = |id, icon, label, action| {
             let targets = names.clone();
             button(id, icon, label).on_click(cx.listener(move |this, _, _, cx| {
-                this.close_batch_invalid_menu(Instant::now(), this.reduced_motion);
+                this.close_batch_invalid_menu(cx.background_executor().now());
                 cx.emit(LibraryEvent::Batch(action, targets.to_vec()));
             }))
         };
@@ -449,7 +436,7 @@ fn render_mod_list(
                 } else {
                     this.selected_batch.extend(visible_for_all.iter().cloned());
                 }
-                this.sync_batch_presence(Instant::now(), this.reduced_motion);
+                this.sync_batch_presence(cx.background_executor().now());
                 cx.notify();
             }));
         let b_ins = batch(
@@ -476,7 +463,7 @@ fn render_mod_list(
                 button("batch-inv-trigger", "icons/triangle-alert.svg", "标记失效")
                     .disclosure("批量标记失效", app.is_batch_invalid_menu_open())
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.toggle_batch_invalid_menu(Instant::now(), this.reduced_motion);
+                        this.toggle_batch_invalid_menu(cx.background_executor().now());
                         cx.notify();
                     })),
             )
@@ -484,7 +471,7 @@ fn render_mod_list(
         let b_del = button("batch-del", "icons/trash.svg", "删除")
             .variant(ButtonVariant::Danger)
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.close_batch_invalid_menu(Instant::now(), this.reduced_motion);
+                this.close_batch_invalid_menu(cx.background_executor().now());
                 cx.emit(LibraryEvent::Modal(
                     Box::new(ActiveModal::ConfirmBatchDelete {
                         mod_names: names.to_vec(),
@@ -495,7 +482,7 @@ fn render_mod_list(
         let b_cancel = button("batch-cancel", "icons/x.svg", "取消")
             .disabled(!interactive)
             .on_click(cx.listener(|this, _, _, cx| {
-                this.clear_batch_selection(this.reduced_motion);
+                this.clear_batch_selection(cx.background_executor().now());
                 cx.notify();
             }));
 
@@ -624,13 +611,12 @@ fn render_mod_row(
         return div().into_any_element();
     };
     let now = app.frame_now;
-    let reduced = app.reduced_motion;
     let selected_batch = &app.selected_batch;
     let selected_mod = app.selected_mod_name.clone();
     let detail_open = app.is_detail_open();
     let busy = cx.global::<Session>().busy_activity.is_some();
     let group_alpha = stagger_delay(item.group)
-        .map(|delay| clamp_opacity(app.list_enter.sample(now, delay, reduced).0))
+        .map(|delay| clamp_opacity(app.list_enter.sample(now, delay).0))
         .unwrap_or(1.0);
     let is_last = item.last;
     let is_active = detail_open && selected_mod.as_deref() == Some(item.name.as_str());
@@ -641,11 +627,11 @@ fn render_mod_row(
 
     // 列表错峰入场与同分类 FLIP 位移补间（FLIP 优先，避免叠加跳动）
     let (row_offset_y, row_alpha) =
-        if let Some((flip_dy, flip_op)) = app.flip_tracker.sample(&item.name, now, reduced) {
+        if let Some((flip_dy, flip_op)) = app.flip_tracker.sample(&item.name, now) {
             (flip_dy, flip_op)
         } else if let Some(delay) = stagger_delay(item.position) {
-            let p = app.list_enter.sample(now, delay, reduced).0;
-            let dy = if reduced { 0.0 } else { content_in_offset_y(p) };
+            let p = app.list_enter.sample(now, delay).0;
+            let dy = content_in_offset_y(p);
             (dy, clamp_opacity(p))
         } else {
             (0.0, 1.0)
@@ -662,7 +648,7 @@ fn render_mod_row(
     let status_kind = ModStatusKind::from_flags(item.installed, item.invalid);
     let (status_icon, status_text, target_status_color) = status_visual(&colors, status_kind);
     let (status_color, status_alpha) = if let Some((prev_kind, color_t, fade_alpha)) =
-        app.status_tracker.sample(&item.name, now, reduced)
+        app.status_tracker.sample(&item.name, now)
     {
         let (_, _, prev_color) = status_visual(&colors, prev_kind);
         (
@@ -725,16 +711,12 @@ fn render_mod_row(
         } else {
             this.selected_batch.remove(&name_for_check);
         }
-        this.sync_batch_presence(Instant::now(), this.reduced_motion);
+        this.sync_batch_presence(cx.background_executor().now());
         cx.notify();
     }));
 
     // 原版 `.mod-package-icon`（37×40px 框线包裹／整合包图标，悬停行 240ms --motion-out 上浮 -1px）
-    let pkg_icon_shift_y = if reduced {
-        0.0
-    } else {
-        -row_sample.hover_normal
-    };
+    let pkg_icon_shift_y = -row_sample.hover_normal;
     let pkg_icon_path = if item.bundle_badge.is_some() {
         "icons/layers.svg"
     } else {
@@ -782,26 +764,20 @@ fn render_mod_row(
                 let max_y = (f32::from(vp.height) - 390.0).max(40.0);
                 let x = f32::from(ev.position.x).clamp(8.0, max_x);
                 let y = f32::from(ev.position.y).clamp(40.0, max_y);
-                this.open_context_menu(
-                    name_for_ctx.clone(),
-                    x,
-                    y,
-                    Instant::now(),
-                    this.reduced_motion,
-                );
+                this.open_context_menu(name_for_ctx.clone(), x, y, cx.background_executor().now());
                 cx.notify();
             }),
         )
         .on_click(cx.listener(move |this, _, _, cx| {
-            let click_now = Instant::now();
-            this.close_context_menu(click_now, this.reduced_motion);
+            let click_now = cx.background_executor().now();
+            this.close_context_menu(click_now);
             if !this.selected_batch.is_empty() {
                 if !this.selected_batch.remove(&name_for_open) {
                     this.selected_batch.insert(name_for_open.clone());
                 }
-                this.sync_batch_presence(click_now, this.reduced_motion);
+                this.sync_batch_presence(click_now);
             } else {
-                this.open_detail(name_for_open.clone(), click_now, this.reduced_motion);
+                this.open_detail(name_for_open.clone(), click_now);
             }
             cx.notify();
         }))
@@ -902,14 +878,9 @@ fn render_empty_library_state(
     description: &'static str,
     action: Option<Button>,
     enter_progress: f32,
-    reduced_motion: bool,
 ) -> impl IntoElement + use<> {
     let opacity = clamp_opacity(enter_progress);
-    let offset_y = if reduced_motion {
-        0.0
-    } else {
-        content_in_offset_y(enter_progress)
-    };
+    let offset_y = content_in_offset_y(enter_progress);
     div()
         .relative()
         .top(px(offset_y))

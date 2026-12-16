@@ -177,7 +177,7 @@ impl CommunityPage {
         };
         let (progress, mut updates) = watch::channel(task.clone());
         self.download_tasks.insert(0, task);
-        self.open_drawer(Instant::now(), self.reduced_motion);
+        self.open_drawer(cx.background_executor().now());
         cx.notify();
 
         let mark = file.gamebanana_mark.clone();
@@ -238,15 +238,10 @@ pub fn render_download_drawer(
 ) -> Option<impl IntoElement + use<>> {
     let colors = ThemeManager::current(cx).colors;
     let now = app.frame_now;
-    let reduced = app.reduced_motion;
-    let frame = app.drawer_presence.sample(now, reduced)?;
+    let frame = app.drawer_presence.sample(now)?;
     let interactive = !frame.exiting;
     let progress = clamp_opacity(frame.progress);
-    let slide_offset = if reduced {
-        0.0
-    } else {
-        (1.0 - progress) * 440.0
-    };
+    let slide_offset = (1.0 - progress) * 440.0;
     let overlay_bg = colors.drawer_overlay.opacity(progress);
 
     let tasks = &app.download_tasks;
@@ -271,7 +266,7 @@ pub fn render_download_drawer(
         .label("收起")
         .disabled(!interactive)
         .on_click(cx.listener(|this, _, _, cx| {
-            this.close_drawer(Instant::now(), this.reduced_motion);
+            this.close_drawer(cx.background_executor().now());
             cx.notify();
         }));
 
@@ -403,7 +398,7 @@ pub fn render_download_drawer(
                     .bg(overlay_bg)
                     .when(interactive, |b| {
                         b.on_click(cx.listener(|this, _, _, cx| {
-                            this.close_drawer(Instant::now(), this.reduced_motion);
+                            this.close_drawer(cx.background_executor().now());
                             cx.notify();
                         }))
                     }),

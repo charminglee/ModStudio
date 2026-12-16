@@ -13,7 +13,8 @@ fn scan_reconciles_batch_items_and_discards_stale_popups(cx: &mut TestAppContext
     let config = AppConfigData::default();
     let (page, cx) = cx.add_window_view(|w, c| LibraryPage::new(&config, w, c));
     cx.update(|_, cx| {
-        page.update(cx, |page, _| {
+        page.update(cx, |page, cx| {
+            let now = cx.background_executor().now();
             let scan = |names: &[&str]| {
                 Ok(LibraryScan {
                     items: names
@@ -33,17 +34,17 @@ fn scan_reconciles_batch_items_and_discards_stale_popups(cx: &mut TestAppContext
                     warnings: Vec::new(),
                 })
             };
-            page.apply_scan(&config, scan(&["保留", "过期"]));
+            page.apply_scan(&config, scan(&["保留", "过期"]), now);
             page.selected_batch.extend(["保留".into(), "过期".into()]);
-            page.sync_batch_presence(Instant::now(), true);
-            page.open_context_menu("过期".into(), 0., 0., Instant::now(), true);
-            page.apply_scan(&config, scan(&["保留"]));
+            page.sync_batch_presence(now);
+            page.open_context_menu("过期".into(), 0., 0., now);
+            page.apply_scan(&config, scan(&["保留"]), now);
             assert!(!page.is_context_menu_open());
             assert_eq!(page.batch_bar_presence.value().unwrap().as_ref(), ["保留"]);
-            page.toggle_batch_invalid_menu(Instant::now(), true);
-            page.open_detail("保留".into(), Instant::now(), true);
-            page.toggle_detail_more(Instant::now(), true);
-            page.apply_scan(&config, Err(anyhow::anyhow!("模拟目录不可读")));
+            page.toggle_batch_invalid_menu(now);
+            page.open_detail("保留".into(), now);
+            page.toggle_detail_more(now);
+            page.apply_scan(&config, Err(anyhow::anyhow!("模拟目录不可读")), now);
             assert!(page.backups_unavailable);
             assert!(page.selected_batch.is_empty());
             assert!(page.batch_bar_presence.value().is_none());

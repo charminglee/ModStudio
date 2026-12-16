@@ -5,7 +5,6 @@ use std::collections::hash_map::DefaultHasher;
 use std::f32::consts::FRAC_PI_2;
 use std::hash::{Hash as _, Hasher as _};
 use std::rc::Rc;
-use std::time::Instant;
 
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -99,13 +98,12 @@ pub fn render_gamebanana_detail_overlay(
 ) -> Option<impl IntoElement + use<>> {
     let colors = ThemeManager::current(cx).colors;
     let now = app.frame_now;
-    let reduced = app.reduced_motion;
-    let frame = app.detail_dialog_presence.sample(now, reduced)?;
+    let frame = app.detail_dialog_presence.sample(now)?;
     let initial = frame.value;
     let interactive = !frame.exiting;
     let progress = clamp_opacity(frame.progress);
     let overlay_bg = colors.overlay.opacity(progress);
-    let panel_offset_y = if reduced || frame.exiting {
+    let panel_offset_y = if frame.exiting {
         0.0
     } else {
         (1.0 - progress) * 8.0
@@ -220,7 +218,7 @@ pub fn render_gamebanana_detail_overlay(
             .gap(px(12.0))
             .text_size(px(14.0))
             .text_color(colors.inverse_body)
-            .child(spinning_loader_icon(26.0, colors.inverse_body, !reduced))
+            .child(spinning_loader_icon(26.0, colors.inverse_body, true))
             .child("正在加载模组资料……")
             .into_any_element(),
         DetailRequest::Error(message) => {
@@ -649,7 +647,7 @@ fn render_screenshots_section(
                     if interactive { shot_t } else { 0.0 },
                 );
                 // 原版 `.gamebanana-screenshots button:hover img { transform: scale(1.025); }`（180ms ease）
-                let img_scale = if app.reduced_motion || !interactive {
+                let img_scale = if !interactive {
                     1.0
                 } else {
                     1.0 + 0.025 * shot_t
@@ -674,8 +672,7 @@ fn render_screenshots_section(
                                     MotionCurve::Ease,
                                     MOTION_SHOT_HOVER,
                                     MotionCurve::Ease,
-                                    Instant::now(),
-                                    this.reduced_motion,
+                                    cx.background_executor().now(),
                                 );
                                 cx.notify();
                             }))
@@ -695,10 +692,8 @@ fn render_screenshots_section(
                             .justify_center()
                             .child(img(img_data).size_full().object_fit(ObjectFit::Contain))
                             .into_any_element(),
-                        None => {
-                            spinning_loader_icon(20.0, colors.inverse_border, !app.reduced_motion)
-                                .into_any_element()
-                        }
+                        None => spinning_loader_icon(20.0, colors.inverse_border, true)
+                            .into_any_element(),
                     });
                 row = row.child(tile);
             }
@@ -1183,11 +1178,7 @@ fn render_comments_section(
                         }))
                 })
                 .when(loading, |el| {
-                    el.child(spinning_loader_icon(
-                        14.0,
-                        colors.inverse_text_muted,
-                        !app.reduced_motion,
-                    ))
+                    el.child(spinning_loader_icon(14.0, colors.inverse_text_muted, true))
                 })
                 .child(status_label),
         );
@@ -1326,12 +1317,7 @@ fn render_collapsible(
 ) -> impl IntoElement + use<> {
     let colors = ThemeManager::current(cx).colors;
     let is_open = app.is_collapsible_open(collapse_key, default_open);
-    let progress = app.collapsible_progress(
-        collapse_key,
-        default_open,
-        app.frame_now,
-        app.reduced_motion,
-    );
+    let progress = app.collapsible_progress(collapse_key, default_open, app.frame_now);
     let chevron = svg_icon_transformed(
         "icons/chevron-right.svg",
         15.0,
@@ -1353,8 +1339,7 @@ fn render_collapsible(
                     this.toggle_collapsible(
                         key_for_click.clone(),
                         default_open,
-                        Instant::now(),
-                        this.reduced_motion,
+                        cx.background_executor().now(),
                     );
                     cx.notify();
                 }))
@@ -1454,7 +1439,7 @@ fn render_translation_button(
             } else {
                 colors.inverse_emphasis
             },
-            !app.reduced_motion,
+            true,
         )
         .into_any_element()
     } else {
@@ -1716,8 +1701,7 @@ pub fn render_gamebanana_lightbox_overlay(
 ) -> Option<impl IntoElement + use<>> {
     let colors = ThemeManager::current(cx).colors;
     let now = app.frame_now;
-    let reduced = app.reduced_motion;
-    let frame = app.lightbox_presence.sample(now, reduced)?;
+    let frame = app.lightbox_presence.sample(now)?;
     let DetailRequest::Ready(detail) = app.detail_profile.clone() else {
         return None;
     };
@@ -1731,7 +1715,7 @@ pub fn render_gamebanana_lightbox_overlay(
     let interactive = !frame.exiting;
     let progress = clamp_opacity(frame.progress);
     let overlay_bg = colors.overlay.opacity(progress);
-    let panel_offset_y = if reduced || frame.exiting {
+    let panel_offset_y = if frame.exiting {
         0.0
     } else {
         (1.0 - progress) * 8.0
@@ -1796,11 +1780,7 @@ pub fn render_gamebanana_lightbox_overlay(
             .gap(px(10.0))
             .text_size(px(13.0))
             .text_color(colors.inverse_text_muted)
-            .child(spinning_loader_icon(
-                24.0,
-                colors.inverse_text_muted,
-                !reduced,
-            ))
+            .child(spinning_loader_icon(24.0, colors.inverse_text_muted, true))
             .child("正在加载高清截图……")
             .into_any_element(),
     };

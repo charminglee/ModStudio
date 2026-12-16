@@ -11,7 +11,7 @@ use gpui::{
     Window, div,
 };
 use modstudio_core::window_state::SavedWindowState;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 struct Fixture {
     app: Entity<ModStudioApp>,
@@ -81,6 +81,12 @@ impl TestWindow {
         cx.run_until_parked();
     }
 
+    fn settle(&self, cx: &mut VisualTestContext) {
+        cx.update(|_, c| c.background_executor().clone())
+            .advance_clock(Duration::from_secs(1));
+        self.edit(cx, |_, _, _| {});
+    }
+
     fn take_hits(&self, cx: &mut VisualTestContext) -> usize {
         cx.update(|_, c| self.fixture.update(c, |a, _| std::mem::take(&mut a.hits)))
     }
@@ -91,14 +97,16 @@ fn background_mask_tracks_theme_and_chrome_visibility(cx: &mut gpui::TestAppCont
     let (window, cx) = TestWindow::open(cx);
     for (hidden, expected) in [(false, 0.5), (true, 0.0), (false, 0.5)] {
         window.edit(cx, |a, _, c| {
-            a.reduced_motion = true;
             a.set_chrome_hidden(hidden, c);
             let mask = modstudio_ui_kit::theme::ThemeManager::current(c)
                 .colors
                 .background_mask;
             assert_eq!(
-                mask.opacity(a.mask_visibility.value(Instant::now(), true))
-                    .a,
+                mask.opacity(
+                    a.mask_visibility
+                        .value(c.background_executor().now() + Duration::from_secs(1))
+                )
+                .a,
                 expected
             );
         });
@@ -263,8 +271,7 @@ fn logs_are_cached_and_observed_only_while_visible(cx: &mut gpui::TestAppContext
 fn hidden_pages_and_inactive_workbench_tabs_do_not_schedule_frames(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
     window.edit(cx, |a, _, c| {
-        a.reduced_motion = false;
-        let now = Instant::now() + Duration::from_secs(5);
+        let now = c.background_executor().now() + Duration::from_secs(5);
         for page in [
             AppPage::Mods,
             AppPage::Workbench,
@@ -277,7 +284,7 @@ fn hidden_pages_and_inactive_workbench_tabs_do_not_schedule_frames(cx: &mut gpui
         assert!(!a.advance_fast_motion(now, c));
         a.pages
             .library
-            .update(c, |page, _| page.trigger_rescan_spin(now, false));
+            .update(c, |page, _| page.trigger_rescan_spin(now));
         assert!(!a.advance_fast_motion(now, c));
         a.active_page = AppPage::Mods;
         assert!(a.advance_fast_motion(now, c));
@@ -376,7 +383,7 @@ fn rename_traps_input_and_restores_focus(cx: &mut gpui::TestAppContext) {
     assert_eq!(window.take_hits(cx), 0);
     cx.simulate_keystrokes("escape");
     cx.update(|_, c| assert!(!window.app.read(c).modal.is_open()));
-    window.edit(cx, |a, _, _| a.modal.close(Instant::now(), true));
+    window.settle(cx);
     cx.update(|w, c| {
         assert!(
             window
@@ -396,7 +403,6 @@ fn rename_traps_input_and_restores_focus(cx: &mut gpui::TestAppContext) {
 fn import_switch_inverts_keep_archive_and_preserves_the_name(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
     window.edit(cx, |a, w, c| {
-        a.reduced_motion = true;
         a.open_modal_with_text(
             ActiveModal::ImportItem {
                 source: "sample.zip".into(),
@@ -433,15 +439,13 @@ fn import_switch_inverts_keep_archive_and_preserves_the_name(cx: &mut gpui::Test
 #[gpui::test]
 fn cache_check_and_label_each_toggle_once_until_locked(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
-    window.edit(cx, |a, _, _| {
-        a.reduced_motion = true;
+    window.edit(cx, |a, _, c| {
         a.modal.open(
             ActiveModal::ClearCache {
                 selection: vec![],
                 clearing: false,
             },
-            Instant::now(),
-            true,
+            c.background_executor().now(),
         );
     });
     let check = cx.debug_bounds("modal-cache-check-0").unwrap().center();
@@ -467,21 +471,20 @@ fn cache_check_and_label_each_toggle_once_until_locked(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn locked_and_exiting_dialogs_block_input(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
-    window.edit(cx, |a, _, _| {
+    window.edit(cx, |a, _, c| {
         a.modal.open(
             ActiveModal::ClearCache {
                 selection: vec![],
                 clearing: true,
             },
-            Instant::now(),
-            true,
+            c.background_executor().now(),
         )
     });
     cx.simulate_keystrokes("escape");
     simulate_pointer_input(cx);
     assert_eq!(window.take_hits(cx), 0);
     cx.update(|_, c| assert!(window.app.read(c).modal.is_open()));
-    window.edit(cx, |a, _, _| a.modal.close(Instant::now(), false));
+    window.edit(cx, |a, _, c| a.modal.close(c.background_executor().now()));
     simulate_pointer_input(cx);
     assert_eq!(window.take_hits(cx), 0);
 }
@@ -534,7 +537,7 @@ fn settings_picker_consumes_outside_clicks_and_scroll(cx: &mut gpui::TestAppCont
     window.edit(cx, |a, w, c| {
         a.settings_page(w, c).update(c, |page, cx| {
             page.group_picker
-                .open(Default::default(), Instant::now(), cx.reduce_motion());
+                .open(Default::default(), cx.background_executor().now());
             cx.notify();
         });
     });
@@ -563,7 +566,7 @@ fn settings_picker_consumes_outside_clicks_and_scroll(cx: &mut gpui::TestAppCont
     window.edit(cx, |a, w, c| {
         a.settings_page(w, c).update(c, |page, cx| {
             page.group_picker
-                .open(Default::default(), Instant::now(), cx.reduce_motion());
+                .open(Default::default(), cx.background_executor().now());
             cx.notify();
         });
     });
@@ -612,7 +615,6 @@ fn populate_library(window: &TestWindow, cx: &mut VisualTestContext) {
 #[gpui::test]
 fn settings_picker_aligns_and_scrolls(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
-    cx.update(|_, c| c.set_reduce_motion(true));
     cx.simulate_resize(size(px(1280.), px(1080.)));
     populate_library(&window, cx);
     window.edit(cx, |a, w, c| {
@@ -624,10 +626,13 @@ fn settings_picker_aligns_and_scrolls(cx: &mut gpui::TestAppContext) {
         a.settings_page(w, c)
             .update(c, |page, _| page.section = SettingsSection::Preferences);
     });
+    window.settle(cx);
     let button = cx.debug_bounds("set-exempt-groups-trigger").unwrap();
     cx.simulate_click(button.center(), Modifiers::default());
-    cx.run_until_parked();
+    let entering = cx.debug_bounds("set-exempt-groups-options").unwrap();
+    window.settle(cx);
     let list = cx.debug_bounds("set-exempt-groups-options").unwrap();
+    assert!(entering.size.width < list.size.width);
     let clear = cx.debug_bounds("set-exempt-groups-clear").unwrap();
     let first = cx.debug_bounds("set-exempt-group::组000").unwrap();
     assert_eq!(button.size.height, px(36.));
@@ -657,7 +662,6 @@ fn settings_picker_aligns_and_scrolls(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn batch_check_does_not_trigger_row_or_open_details(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
-    window.edit(cx, |a, _, _| a.reduced_motion = true);
     populate_library(&window, cx);
     for expected in [true, false] {
         let check = cx.debug_bounds("mod-check-角色-组000-A").unwrap();
@@ -676,7 +680,6 @@ fn batch_check_does_not_trigger_row_or_open_details(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn batch_buttons_stay_in_bounds_and_cancel_without_opening_a_row(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
-    cx.update(|_, c| c.set_reduce_motion(true));
     cx.simulate_resize(size(px(940.), px(660.)));
     populate_library(&window, cx);
     let click = |id: &'static str, cx: &mut VisualTestContext| {
@@ -699,7 +702,7 @@ fn batch_buttons_stay_in_bounds_and_cancel_without_opening_a_row(cx: &mut gpui::
         assert!(app.top_overlay == Some(Overlay::BatchMenu));
     });
     cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    window.settle(cx);
     click("batch-cancel", cx);
     cx.update(|_, c| {
         let app = window.app.read(c);
@@ -712,7 +715,6 @@ fn batch_buttons_stay_in_bounds_and_cancel_without_opening_a_row(cx: &mut gpui::
 #[gpui::test]
 fn library_keeps_query_selection_and_scroll_when_revisited(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
-    window.edit(cx, |a, _, _| a.reduced_motion = true);
     populate_library(&window, cx);
     let library = cx.update(|_, c| window.app.read(c).pages.library.clone());
     window.edit(cx, |_, w, c| {
@@ -777,7 +779,6 @@ fn virtual_list_scrolls_and_filters(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn large_single_group_virtualizes_rows_and_preserves_rescan_anchor(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
-    cx.update(|_, c| c.set_reduce_motion(true));
     cx.simulate_resize(size(px(1152.), px(800.)));
     populate_library(&window, cx);
     window.edit(cx, |app, _, c| {
@@ -792,6 +793,7 @@ fn large_single_group_virtualizes_rows_and_preserves_rescan_anchor(cx: &mut gpui
             page.mark_filter_changed();
         });
     });
+    window.settle(cx);
     let first = cx.debug_bounds("mod-row-角色-同组-0000").unwrap();
     for id in ["mod-row-角色-同组-0100", "mod-row-角色-同组-4999"] {
         assert!(cx.debug_bounds(id).is_none());
@@ -813,6 +815,7 @@ fn large_single_group_virtualizes_rows_and_preserves_rescan_anchor(cx: &mut gpui
             page.mark_filter_changed();
         });
     });
+    window.settle(cx);
     assert_eq!(cx.debug_bounds(id).unwrap().top(), before.top());
 }
 
@@ -856,8 +859,13 @@ fn context_menu_blocks_input_and_escape_closes_one_layer(cx: &mut gpui::TestAppC
     });
     assert_eq!(window.take_hits(cx), 0);
     window.edit(cx, |a, _, c| {
-        a.pages.library.update(c, |page, _| {
-            page.open_context_menu("角色-组000-A".into(), 200., 160., Instant::now(), true)
+        a.pages.library.update(c, |page, c| {
+            page.open_context_menu(
+                "角色-组000-A".into(),
+                200.,
+                160.,
+                c.background_executor().now(),
+            )
         })
     });
     cx.simulate_click(point(px(240.), px(178.)), Modifiers::default());
@@ -874,11 +882,7 @@ fn context_menu_blocks_input_and_escape_closes_one_layer(cx: &mut gpui::TestAppC
             Some("角色-组000-A")
         )
     });
-    window.edit(cx, |a, _, c| {
-        a.pages.library.update(c, |page, _| {
-            page.advance_motion(Instant::now(), true);
-        });
-    });
+    window.settle(cx);
     let more = cx.debug_bounds("d-act-more").unwrap();
     let source = cx.debug_bounds("d-act-open-ins").unwrap();
     let primary = cx.debug_bounds("d-act-primary").unwrap();
@@ -1033,7 +1037,7 @@ fn both_communities_reuse_the_same_drawer_and_search_state(cx: &mut gpui::TestAp
             .search_input
             .clone()
             .update(c, |input, c| input.set_value("示例作者", w, c));
-        original.update(c, |page, _| page.open_drawer(Instant::now(), true));
+        original.update(c, |page, c| page.open_drawer(c.background_executor().now()));
     });
     for page in [AppPage::Logs, AppPage::AyakaMods, AppPage::GameBanana] {
         window.edit(cx, |a, w, c| {
@@ -1063,8 +1067,8 @@ fn clearing_download_history_preserves_active_tasks(cx: &mut gpui::TestAppContex
     let (window, cx) = TestWindow::open(cx);
     window.edit(cx, |a, w, c| {
         a.active_page = AppPage::GameBanana;
-        a.community_page(w, c).update(c, |page, _| {
-            page.open_drawer(Instant::now(), true);
+        a.community_page(w, c).update(c, |page, c| {
+            page.open_drawer(c.background_executor().now());
             page.download_tasks = [
                 Queued,
                 Downloading,
@@ -1089,6 +1093,7 @@ fn clearing_download_history_preserves_active_tasks(cx: &mut gpui::TestAppContex
             .collect();
         });
     });
+    window.settle(cx);
     let clear = cx.debug_bounds("drawer-clear-done").unwrap();
     cx.simulate_click(clear.center(), Modifiers::default());
     cx.update(|_, c| {
@@ -1130,7 +1135,7 @@ fn queued_downloads_prompt_in_order_with_focus(cx: &mut gpui::TestAppContext) {
             })
         });
         cx.simulate_keystrokes("escape");
-        window.edit(cx, |a, _, _| a.modal.close(Instant::now(), true));
+        window.settle(cx);
     }
     cx.update(|_, c| assert!(!window.app.read(c).modal.is_open()));
 }
@@ -1141,7 +1146,6 @@ fn gamebanana_detail_and_lightbox_stack_and_handle_keys(cx: &mut gpui::TestAppCo
     use modstudio_community::{GameBananaAuthor, GameBananaMod, GameBananaScreenshot};
 
     let (window, cx) = TestWindow::open(cx);
-    cx.update(|_, c| c.set_reduce_motion(true));
 
     let sample = GameBananaMod {
         id: 654321,
@@ -1178,8 +1182,7 @@ fn gamebanana_detail_and_lightbox_stack_and_handle_keys(cx: &mut gpui::TestAppCo
             page.detail_profile = DetailRequest::Ready(sample.clone().into());
             page.detail_updates = DetailRequest::Ready(Vec::new().into());
             page.detail_comments_next_page = None;
-            page.detail_dialog_presence
-                .reopen(sample, Instant::now(), true);
+            page.detail_dialog_presence.snap_present(sample);
         });
     });
 
@@ -1255,6 +1258,7 @@ fn gamebanana_detail_and_lightbox_stack_and_handle_keys(cx: &mut gpui::TestAppCo
 
     // 第一次 Escape 仅关闭灯箱，保留底层详情弹窗；第二次 Escape 关闭详情弹窗。
     cx.simulate_keystrokes("escape");
+    window.settle(cx);
     cx.update(|_, c| {
         let app = window.app.read(c);
         assert!(
@@ -1277,6 +1281,7 @@ fn gamebanana_detail_and_lightbox_stack_and_handle_keys(cx: &mut gpui::TestAppCo
     });
 
     cx.simulate_keystrokes("escape");
+    window.settle(cx);
     cx.update(|_, c| {
         let app = window.app.read(c);
         assert!(

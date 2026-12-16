@@ -9,7 +9,6 @@ use std::os::windows::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::time::Instant;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -211,7 +210,7 @@ impl ModStudioApp {
                 return self.bg_layer.apply_frame(
                     frame,
                     overlay,
-                    Instant::now(),
+                    cx.background_executor().now(),
                     ThemeManager::current(cx).motion.background,
                 );
             }

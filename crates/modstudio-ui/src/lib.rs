@@ -37,7 +37,6 @@ pub fn run_app(runtime: tokio::runtime::Handle) {
         .with_assets(ModStudioAssets)
         .run(move |cx| {
             gpui::init(cx);
-            gpui::base::apply_system_reduce_motion(cx);
             app::Session::start(runtime, cx);
 
             let bounds = if saved_state.maximized {

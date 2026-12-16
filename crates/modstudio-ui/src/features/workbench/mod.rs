@@ -58,7 +58,6 @@ pub(crate) struct WorkbenchPage {
     pub(crate) model_webview: WebViewSlot,
     visible: bool,
     frame_now: Instant,
-    reduced_motion: bool,
     sidebar_motion: SidebarMotionState,
     sidebar_enter: OneShotTransition,
     content_enter: OneShotTransition,
@@ -90,8 +89,7 @@ impl WorkbenchPage {
             spine: SpineEditorState::new(window, cx),
             model_webview: WebViewSlot::Empty,
             visible: false,
-            frame_now: Instant::now(),
-            reduced_motion: cx.reduce_motion(),
+            frame_now: cx.background_executor().now(),
             sidebar_motion: SidebarMotionState::new(),
             sidebar_enter: OneShotTransition::settled(),
             content_enter: OneShotTransition::settled(),
@@ -102,7 +100,7 @@ impl WorkbenchPage {
 
     pub(crate) fn show(&mut self, cx: &mut Context<Self>) {
         self.visible = true;
-        self.trigger_entry_motion(Instant::now(), cx.reduce_motion());
+        self.trigger_entry_motion(cx.background_executor().now());
         self.sidebar_enter = self.content_enter;
         self.resume_tab(cx);
         cx.notify();
@@ -124,7 +122,7 @@ impl WorkbenchPage {
         }
         self.pause_tab();
         self.tab = tab;
-        self.trigger_entry_motion(Instant::now(), cx.reduce_motion());
+        self.trigger_entry_motion(cx.background_executor().now());
         self.resume_tab(cx);
         cx.emit(WorkbenchEvent::ModelChanged);
         cx.notify();
@@ -172,29 +170,22 @@ impl WorkbenchPage {
         cx.notify();
     }
 
-    fn trigger_entry_motion(&mut self, now: Instant, reduced_motion: bool) {
-        self.content_enter = if reduced_motion {
-            OneShotTransition::settled()
-        } else {
-            OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut)
-        };
+    fn trigger_entry_motion(&mut self, now: Instant) {
+        self.content_enter = OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut);
     }
 
-    fn has_pending_motion(&self, now: Instant, reduced_motion: bool) -> bool {
-        self.sidebar_motion.is_active(now, reduced_motion)
-            || (self.tab == WorkbenchSubTab::Assets
-                && self.assets.has_pending_motion(now, reduced_motion))
+    fn has_pending_motion(&self, now: Instant) -> bool {
+        self.sidebar_motion.is_active(now)
+            || (self.tab == WorkbenchSubTab::Assets && self.assets.has_pending_motion(now))
     }
 
-    fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
+    fn advance_motion(&mut self, now: Instant) -> bool {
         if !self.visible {
             return false;
         }
-        let a = self.sidebar_motion.advance(now, reduced_motion)
-            | self.sidebar_enter.advance(now, reduced_motion);
-        let b = self.content_enter.advance(now, reduced_motion);
-        let c =
-            self.tab == WorkbenchSubTab::Assets && self.assets.advance_motion(now, reduced_motion);
+        let a = self.sidebar_motion.advance(now) | self.sidebar_enter.advance(now);
+        let b = self.content_enter.advance(now);
+        let c = self.tab == WorkbenchSubTab::Assets && self.assets.advance_motion(now);
         a || b || c
     }
 
@@ -206,12 +197,11 @@ impl WorkbenchPage {
 
 impl Render for WorkbenchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         self.frame_now = now;
-        self.reduced_motion = cx.reduce_motion();
-        let active = self.advance_motion(now, self.reduced_motion);
+        let active = self.advance_motion(now);
         let body = render_workbench_page(self, cx);
-        if self.visible && (active || self.has_pending_motion(now, self.reduced_motion)) {
+        if self.visible && (active || self.has_pending_motion(now)) {
             window.request_animation_frame();
         }
         body
@@ -225,15 +215,10 @@ fn render_workbench_page(
     let colors = ThemeManager::current(cx).colors;
     let active = app.tab;
     let now = app.frame_now;
-    let reduced = app.reduced_motion;
-    let sidebar_enter = app.sidebar_enter.sample(now, Duration::ZERO, reduced).0;
-    let content_p = app.content_enter.sample(now, Duration::ZERO, reduced).0;
+    let sidebar_enter = app.sidebar_enter.sample(now, Duration::ZERO).0;
+    let content_p = app.content_enter.sample(now, Duration::ZERO).0;
     let content_alpha = clamp_opacity(content_p);
-    let content_offset_y = if reduced {
-        0.0
-    } else {
-        content_in_offset_y(content_p)
-    };
+    let content_offset_y = content_in_offset_y(content_p);
 
     let defs = [
         (
@@ -273,7 +258,6 @@ fn render_workbench_page(
         Vec::new(),
         None,
         sidebar_enter,
-        reduced,
         now,
         &mut app.sidebar_motion,
         cx,
@@ -367,16 +351,16 @@ mod tests {
             page.update(cx, |page, cx| {
                 assert!(page.spine.renderer.is_none());
                 page.show(cx);
-                let now = Instant::now() + Duration::from_secs(5);
-                assert!(!page.advance_motion(now, false));
-                page.assets.trigger_preview_enter(now, false);
-                assert!(!page.advance_motion(now, false));
+                let now = cx.background_executor().now() + Duration::from_secs(5);
+                assert!(!page.advance_motion(now));
+                page.assets.trigger_preview_enter(now);
+                assert!(!page.advance_motion(now));
                 page.tab = WorkbenchSubTab::Assets;
-                assert!(page.advance_motion(now, false));
+                assert!(page.advance_motion(now));
                 page.hide();
-                assert!(!page.advance_motion(now, false));
+                assert!(!page.advance_motion(now));
                 page.show(cx);
-                assert!(!page.advance_motion(now + Duration::from_secs(1), false));
+                assert!(!page.advance_motion(now + Duration::from_secs(1)));
                 assert!(page.spine.renderer.is_none());
             })
         });

@@ -148,7 +148,7 @@ pub fn trapezoid_group_heading(label: String, colors: &Colors) -> impl IntoEleme
 }
 
 /// 启动游戏按钮内部 40 秒横向无限卷动的原版城市天际线剪影（基于 GPUI Scene 级 `TimedTransformation`，
-/// 推进时不触发任何视图重绘或布局重算，并原生遵循 `App::reduce_motion`）。
+/// 推进时不触发任何视图重绘或布局重算）。
 pub fn launch_city_svg(animate: bool) -> impl IntoElement + use<> {
     let color = theme::rgb_with_alpha(0x8b8376, 0.28);
     // 按钮高度 38px，viewBox 1440×100：整幅宽 547.2px，单周期 720 单位对应 273.6px。
@@ -218,18 +218,13 @@ pub fn operation_progress_bar(
     smooth_percent: Option<f32>,
     sweep_phase: f32,
     presence_progress: f32,
-    reduced_motion: bool,
 ) -> impl IntoElement + use<> {
     let vermilion = theme::vermilion();
     let cream = theme::cream();
     let ink = theme::ink();
     let track_bg = theme::rgb_with_alpha(0xfffcf6, 0.26);
     let opacity = clamp_opacity(presence_progress);
-    let offset_y = if reduced_motion {
-        0.0
-    } else {
-        (1.0 - presence_progress) * 8.0
-    };
+    let offset_y = (1.0 - presence_progress) * 8.0;
     let is_indeterminate = percent.is_none();
 
     div()
@@ -248,7 +243,7 @@ pub fn operation_progress_bar(
         .justify_between()
         .gap(px(10.0))
         .when(is_indeterminate, |bar| {
-            bar.child(spinning_loader_icon(15.0, cream, !reduced_motion))
+            bar.child(spinning_loader_icon(15.0, cream, true))
         })
         .child(
             div()
@@ -284,8 +279,6 @@ pub fn operation_progress_bar(
                                 (ox, w * (p.clamp(0.0, 100.0) / 100.0))
                             } else if let Some(p) = percent {
                                 (ox, w * (p.min(100) as f32 / 100.0))
-                            } else if reduced_motion {
-                                (ox, w * 0.28)
                             } else {
                                 let seg_w = w * 0.28;
                                 let t = sweep_phase.rem_euclid(1.0);
@@ -312,21 +305,14 @@ pub fn titlebar_tooltip_bubble(
     right_offset_px: f32,
     progress: f32,
     exiting: bool,
-    reduced_motion: bool,
 ) -> impl IntoElement + use<> {
     let alpha = clamp_opacity(progress);
-    let shift_y = if reduced_motion {
-        0.0
-    } else if exiting {
+    let shift_y = if exiting {
         (1.0 - alpha) * -3.0
     } else {
         (1.0 - alpha) * -4.0
     };
-    let pad_scale = if reduced_motion {
-        0.0
-    } else {
-        (1.0 - alpha) * 2.0
-    };
+    let pad_scale = (1.0 - alpha) * 2.0;
 
     div()
         .absolute()
@@ -351,20 +337,15 @@ pub fn popup_menu_surface<T: IntoElement>(
     min_width_px: f32,
     progress: f32,
     exiting: bool,
-    reduced_motion: bool,
     content: T,
 ) -> impl IntoElement + use<T> {
     let alpha = clamp_opacity(progress);
-    let inset_scale = if reduced_motion {
-        0.0
-    } else if exiting {
+    let inset_scale = if exiting {
         (1.0 - alpha) * 2.5
     } else {
         (1.0 - alpha) * 4.5
     };
-    let shift_y = if reduced_motion {
-        0.0
-    } else if exiting {
+    let shift_y = if exiting {
         (1.0 - alpha) * -2.0
     } else {
         (1.0 - alpha) * -4.0

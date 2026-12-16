@@ -69,24 +69,22 @@ impl SidebarMotionState {
         }
     }
 
-    pub fn advance(&mut self, now: Instant, reduced_motion: bool) -> bool {
-        self.highlight.advance(now, reduced_motion)
+    pub fn advance(&mut self, now: Instant) -> bool {
+        self.highlight.advance(now)
     }
 
-    pub fn is_active(&self, now: Instant, reduced_motion: bool) -> bool {
-        self.highlight.is_active(now, reduced_motion)
+    pub fn is_active(&self, now: Instant) -> bool {
+        self.highlight.is_active(now)
     }
 
     fn sync_and_sample(
         &mut self,
         active_plain_id: Option<&str>,
         now: Instant,
-        reduced_motion: bool,
     ) -> Option<(f32, f32, f32, f32)> {
         let rect = active_plain_id.and_then(|id| self.bounds.borrow().relative_rect(id));
-        self.highlight
-            .sync_target(active_plain_id, rect, now, reduced_motion);
-        self.highlight.sample(now, reduced_motion)
+        self.highlight.sync_target(active_plain_id, rect, now);
+        self.highlight.sample(now)
     }
 }
 
@@ -98,7 +96,6 @@ pub fn render_sidebar<T: 'static>(
     footer_items: Vec<NavigationItem>,
     empty_message: Option<&'static str>,
     enter_progress: f32,
-    reduced_motion: bool,
     now: Instant,
     motion_state: &mut SidebarMotionState,
     cx: &mut Context<T>,
@@ -110,22 +107,14 @@ pub fn render_sidebar<T: 'static>(
         .iter()
         .chain(footer_items.iter())
         .find_map(NavigationItem::standard_selection);
-    let highlight_rect = motion_state.sync_and_sample(active_plain_id, now, reduced_motion);
+    let highlight_rect = motion_state.sync_and_sample(active_plain_id, now);
     let has_slider = highlight_rect.is_some();
 
     let bounds_container = Rc::clone(&motion_state.bounds);
     let bounds_scroll = Rc::clone(&motion_state.bounds);
 
-    let enter_alpha = if reduced_motion {
-        1.0
-    } else {
-        clamp_opacity(enter_progress)
-    };
-    let enter_offset_x = if reduced_motion {
-        0.0
-    } else {
-        sidebar_in_offset_x(enter_progress)
-    };
+    let enter_alpha = clamp_opacity(enter_progress);
+    let enter_offset_x = sidebar_in_offset_x(enter_progress);
 
     let row = |item: NavigationItem, in_scroll| {
         let collector = motion_state.bounds.clone();

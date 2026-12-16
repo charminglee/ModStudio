@@ -14,8 +14,6 @@ use modstudio_ui_kit::button::{Button, ButtonSize};
 use modstudio_ui_kit::form::TextInput;
 use modstudio_ui_kit::theme::ThemeManager;
 
-use std::time::Instant;
-
 impl Render for CommunityPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         render_gamebanana_page(self, cx)
@@ -39,7 +37,7 @@ pub fn render_gamebanana_page(
     let drawer_btn = Button::new("gb-open-drawer")
         .icon_only("icons/download.svg", "下载任务")
         .on_click(cx.listener(|this, _, _, cx| {
-            this.toggle_drawer(Instant::now(), this.reduced_motion);
+            this.toggle_drawer(cx.background_executor().now());
             cx.notify();
         }));
 
@@ -73,11 +71,7 @@ pub fn render_gamebanana_page(
     let list_view = render_gamebanana_list(app, cx);
     let page_p = app.entry_progress;
     let page_alpha = clamp_opacity(page_p);
-    let page_offset_y = if app.reduced_motion {
-        0.0
-    } else {
-        content_in_offset_y(page_p)
-    };
+    let page_offset_y = content_in_offset_y(page_p);
 
     div()
         .relative()
@@ -138,8 +132,8 @@ pub fn render_ayakamods_page(
         .icon_only("icons/download.svg", "下载任务")
         .on_click(cx.listener(|this, _, _, cx| {
             if let Some(page) = &this.pages.community {
-                page.update(cx, |page, _| {
-                    page.toggle_drawer(Instant::now(), this.reduced_motion)
+                page.update(cx, |page, cx| {
+                    page.toggle_drawer(cx.background_executor().now())
                 });
             }
             this.sync_webview_airspace(cx);
@@ -159,11 +153,7 @@ pub fn render_ayakamods_page(
 
     let page_p = app.page_enter_progress();
     let page_alpha = clamp_opacity(page_p);
-    let page_offset_y = if app.reduced_motion {
-        0.0
-    } else {
-        content_in_offset_y(page_p)
-    };
+    let page_offset_y = content_in_offset_y(page_p);
 
     let body = if let Some(hosted) = app.ayakamods_webview.ready() {
         div()
@@ -341,11 +331,7 @@ fn render_gamebanana_list(
                 .gap(px(10.0))
                 .text_size(px(12.0))
                 .text_color(colors.text_muted)
-                .child(spinning_loader_icon(
-                    34.0,
-                    colors.text_muted,
-                    !app.reduced_motion,
-                ))
+                .child(spinning_loader_icon(34.0, colors.text_muted, true))
                 .child("正在读取 GameBanana 模组……"),
         );
     } else if let Some(err) = error {
