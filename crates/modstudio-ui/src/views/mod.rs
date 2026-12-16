@@ -2,7 +2,6 @@
 
 pub mod community;
 pub mod gamebanana_detail;
-pub mod logs;
 pub mod mod_library;
 pub mod modals;
 pub mod rich_text;

@@ -10,7 +10,6 @@ use crate::motion::{
 };
 use crate::theme;
 use crate::views::community::{render_ayakamods_page, render_gamebanana_page};
-use crate::views::logs::render_logs_view;
 use crate::views::mod_library::render_mod_library_view;
 use crate::views::modals::ActiveModal;
 use crate::views::settings::{SettingsSection, render_settings_view};
@@ -278,8 +277,7 @@ impl ModStudioApp {
             }
             Some(AppPage::Settings) => self.settings.advance_motion(now, reduced),
             Some(AppPage::Workbench) => self.workbench.advance_motion(now, reduced),
-            Some(AppPage::Logs) => self.log_state.advance_motion(now, reduced),
-            None => false,
+            Some(AppPage::Logs) | None => false,
         };
 
         // 不定进度条扫光仅在实际显示且非减少动态效果时推进。
@@ -308,6 +306,7 @@ impl Render for ModStudioApp {
         let now = Instant::now();
         self.frame_now = now;
         self.reduced_motion = cx.reduce_motion();
+        self.pages.sync(self.visible_page(), window, cx);
 
         if !cfg!(test) {
             self.sync_window_metrics(window, cx);
@@ -577,7 +576,10 @@ impl Render for ModStudioApp {
             AppPage::Workbench => render_workbench_page(self, cx).into_any_element(),
             AppPage::GameBanana => render_gamebanana_page(self, cx).into_any_element(),
             AppPage::AyakaMods => render_ayakamods_page(self, cx).into_any_element(),
-            AppPage::Logs => render_logs_view(self, cx).into_any_element(),
+            AppPage::Logs => div()
+                .size_full()
+                .children(self.pages.logs.clone())
+                .into_any_element(),
             AppPage::Settings => render_settings_view(self, window, cx).into_any_element(),
         });
 

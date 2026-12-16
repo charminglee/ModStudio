@@ -183,6 +183,82 @@ fn navigation_returns_focus_and_uses_shared_window_actions(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn logs_are_cached_and_observed_only_while_visible(cx: &mut gpui::TestAppContext) {
+    use crate::features::logs::LogFilter;
+    use modstudio_core::logger::{LogEntry, LogLevel};
+    use std::{cell::Cell, rc::Rc};
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(1440.), px(850.)));
+    let history = cx.update(|_, cx| {
+        let shell = window.app.read(cx);
+        assert!(shell.pages.logs.is_none());
+        shell.pages.history.clone()
+    });
+    let record = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            history.update(cx, |h, cx| {
+                h.push(
+                    LogEntry {
+                        level: LogLevel::Debug,
+                        message: "缓存验证".into(),
+                        timestamp: "00:00:01".into(),
+                    },
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+    };
+    record(cx);
+    let navigate = |page: AppPage, cx: &mut VisualTestContext| {
+        let item = cx.debug_bounds(page.nav_key()).unwrap();
+        cx.simulate_click(item.center(), Modifiers::default());
+        cx.run_until_parked();
+    };
+    navigate(AppPage::Logs, cx);
+    let logs = cx.update(|_, cx| window.app.read(cx).pages.logs.clone().unwrap());
+    for id in ["log-follow-toggle", "log-level-cycle"] {
+        let item = cx.debug_bounds(id).unwrap();
+        cx.simulate_click(item.center(), Modifiers::default());
+        cx.run_until_parked();
+    }
+    let input = cx.update(|_, cx| logs.read(cx).search_input.clone());
+    cx.update(|window, cx| input.update(cx, |input, cx| input.set_value("缓存", window, cx)));
+    cx.run_until_parked();
+    let changes = Rc::new(Cell::new(0));
+    let _watch = cx.update(|_, cx| {
+        cx.observe(&logs, {
+            let changes = Rc::clone(&changes);
+            move |_, _| changes.set(changes.get() + 1)
+        })
+    });
+    for _ in 0..3 {
+        navigate(AppPage::Mods, cx);
+        changes.set(0);
+        record(cx);
+        assert_eq!(changes.get(), 0);
+        navigate(AppPage::Logs, cx);
+        changes.set(0);
+        record(cx);
+        assert_eq!(changes.get(), 1);
+        cx.update(|_, cx| {
+            let cached = window.app.read(cx).pages.logs.as_ref().unwrap();
+            assert_eq!(cached.entity_id(), logs.entity_id());
+            let state = cached.read(cx);
+            assert!(!state.follow);
+            assert_eq!(state.filter, LogFilter::Debug);
+            assert_eq!(state.search_input.entity_id(), input.entity_id());
+            assert_eq!(state.search_input.read(cx).value().as_ref(), "缓存");
+        });
+    }
+    cx.simulate_keystrokes("f9");
+    cx.run_until_parked();
+    changes.set(0);
+    record(cx);
+    assert_eq!(changes.get(), 0);
+}
+
+#[gpui::test]
 fn hidden_pages_and_inactive_workbench_tabs_do_not_schedule_frames(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
     window.edit(cx, |a, _, _| {

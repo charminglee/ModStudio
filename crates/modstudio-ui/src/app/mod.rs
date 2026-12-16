@@ -3,6 +3,7 @@
 mod header;
 mod navigation;
 mod overlays;
+mod pages;
 mod session;
 mod shell;
 pub(crate) use session::Session;
@@ -43,11 +44,11 @@ use crate::motion::{
     OneShotTransition, PresenceTransition, ScalarTransition,
 };
 use crate::views::community::CommunityState;
-use crate::views::logs::LogViewState;
 use crate::views::mod_library::ModLibraryState;
 use crate::views::modals::{ActiveModal, ModalState};
 use crate::views::settings::{SettingsSection, SettingsViewState};
 use crate::views::workbench::{WorkbenchState, WorkbenchSubTab};
+use pages::PageCache;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const TOAST_AUTO_DISMISS: Duration = Duration::from_millis(4200);
@@ -94,7 +95,7 @@ pub struct ModStudioApp {
     pub(crate) brand_images: BrandImages,
     pub(crate) avatars: AvatarCache,
     pub(crate) mod_lib: Box<ModLibraryState>,
-    pub(crate) log_state: LogViewState,
+    pages: PageCache,
     pub(crate) settings: Box<SettingsViewState>,
     pub(crate) community: Box<CommunityState>,
     pub(crate) workbench: Box<WorkbenchState>,
@@ -164,7 +165,7 @@ impl ModStudioApp {
         let brand_images = BrandImages::load();
         let avatars = AvatarCache::new();
         let mut mod_lib = ModLibraryState::new(&config, window, cx);
-        let log_state = LogViewState::new(window, cx);
+        let pages = PageCache::new(cx);
         let settings = SettingsViewState::new(&config, window, cx);
         let community = CommunityState::new(window, cx);
         let mut workbench = WorkbenchState::new(window, cx);
@@ -213,12 +214,13 @@ impl ModStudioApp {
         // 订阅窗口可见性与激活状态，确保最小化／隐藏时零刷新且恢复时同步系统减少动态效果设置。
         let mut subscriptions = Vec::with_capacity(8);
         subscriptions.push(
-            cx.observe_window_visibility(window, |this, visibility, _, cx| {
+            cx.observe_window_visibility(window, |this, visibility, window, cx| {
                 let visible = matches!(visibility, WindowVisibility::Visible);
                 if this.window_visible == visible {
                     return;
                 }
                 this.window_visible = visible;
+                this.pages.sync(this.visible_page(), window, cx);
                 this.sync_webview_airspace(cx);
                 if !visible {
                     this.bg_suspended = true;
@@ -286,25 +288,6 @@ impl ModStudioApp {
             },
         ));
         subscriptions.push(cx.subscribe(
-            &log_state.search_input,
-            |this, _, event: &InputEvent, cx| match event {
-                InputEvent::Change => {
-                    this.log_state.invalidate_cache();
-                    cx.notify();
-                }
-                InputEvent::Focus | InputEvent::Blur => {
-                    this.interactions.set_focus(
-                        "input-log-search",
-                        matches!(event, InputEvent::Focus),
-                        Instant::now(),
-                        this.reduced_motion,
-                    );
-                    cx.notify();
-                }
-                _ => {}
-            },
-        ));
-        subscriptions.push(cx.subscribe(
             &community.search_input,
             |this, _, event: &InputEvent, cx| match event {
                 InputEvent::Change => {
@@ -349,28 +332,6 @@ impl ModStudioApp {
                 }
             },
         ));
-        // 订阅全局日志总线，实时刷新日志页面。
-        let mut log_rx = AppLogger::global().subscribe();
-        cx.spawn(async move |this, cx| {
-            loop {
-                match log_rx.recv().await {
-                    Ok(entry) => {
-                        let updated = this.update(cx, |view, cx| {
-                            view.log_state.push(entry);
-                            if view.active_page == AppPage::Logs {
-                                cx.notify();
-                            }
-                        });
-                        if updated.is_err() {
-                            break;
-                        }
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                }
-            }
-        })
-        .detach();
 
         let init_w = initial_window_state.width.round().max(1.0) as u32;
         let init_h = initial_window_state.height.round().max(1.0) as u32;
@@ -399,7 +360,7 @@ impl ModStudioApp {
             brand_images,
             avatars,
             mod_lib: Box::new(mod_lib),
-            log_state,
+            pages,
             settings: Box::new(settings),
             community: Box::new(community),
             workbench: Box::new(workbench),

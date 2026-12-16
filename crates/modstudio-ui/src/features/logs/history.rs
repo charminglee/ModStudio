@@ -1,0 +1,59 @@
+use gpui::{Context, Task};
+use modstudio_core::logger::{AppLogger, LogEntry};
+use std::collections::VecDeque;
+use tokio::sync::broadcast::error::RecvError;
+
+const MAX_ENTRIES: usize = 4000;
+
+pub(crate) struct LogHistory {
+    pub(super) entries: VecDeque<LogEntry>,
+    _receiver: Task<()>,
+}
+
+impl LogHistory {
+    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+        let logger = AppLogger::global();
+        let mut rx = logger.subscribe();
+        let receiver = cx.spawn(async move |history, cx| {
+            loop {
+                let entry = match rx.recv().await {
+                    Ok(entry) => Some(entry),
+                    Err(RecvError::Lagged(_)) => {
+                        rx = logger.subscribe();
+                        None
+                    }
+                    Err(RecvError::Closed) => break,
+                };
+                if history
+                    .update(cx, |state, cx| {
+                        if let Some(entry) = entry {
+                            state.push(entry, cx);
+                        } else {
+                            state.reload(cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        Self {
+            entries: logger.snapshot().into(),
+            _receiver: receiver,
+        }
+    }
+
+    pub(crate) fn push(&mut self, entry: LogEntry, cx: &mut Context<Self>) {
+        if self.entries.len() >= MAX_ENTRIES {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(entry);
+        cx.notify();
+    }
+
+    pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
+        self.entries = AppLogger::global().snapshot().into();
+        cx.notify();
+    }
+}

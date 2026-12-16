@@ -6,6 +6,7 @@ mod app;
 pub mod assets;
 pub mod avatar_cache;
 pub mod background;
+mod features;
 pub mod graphics;
 pub mod hosted_webview;
 pub mod mod_actions;
