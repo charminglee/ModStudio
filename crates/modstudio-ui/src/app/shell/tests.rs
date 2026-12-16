@@ -1178,9 +1178,9 @@ fn gamebanana_detail_and_lightbox_stack_and_handle_keys(cx: &mut gpui::TestAppCo
         author: GameBananaAuthor {
             name: "也许".into(),
             avatar_url: String::new(),
-            profile_url: "https://gamebanana.com/members/1".into(),
+            profile_url: String::new(),
         },
-        profile_url: "https://gamebanana.com/mods/654321".into(),
+        profile_url: String::new(),
         description: "<p>Sample description</p>".into(),
         screenshots: vec![
             GameBananaScreenshot {
@@ -1192,6 +1192,12 @@ fn gamebanana_detail_and_lightbox_stack_and_handle_keys(cx: &mut gpui::TestAppCo
             GameBananaScreenshot {
                 url: "https://images.gamebanana.com/img/ss/mods/b.jpg".into(),
                 thumbnail_url: "https://images.gamebanana.com/img/ss/mods/b_220.jpg".into(),
+                width: 1280,
+                height: 720,
+            },
+            GameBananaScreenshot {
+                url: "https://images.gamebanana.com/img/ss/mods/c.jpg".into(),
+                thumbnail_url: "https://images.gamebanana.com/img/ss/mods/c_220.jpg".into(),
                 width: 1280,
                 height: 720,
             },
@@ -1280,7 +1286,58 @@ fn gamebanana_detail_and_lightbox_stack_and_handle_keys(cx: &mut gpui::TestAppCo
         );
     });
 
-    // 第一次 Escape 仅关闭灯箱，保留底层详情弹窗；第二次 Escape 关闭详情弹窗。
+    window.settle(cx);
+    let index = |cx: &mut VisualTestContext| {
+        cx.update(|_, c| {
+            *window
+                .app
+                .read(c)
+                .pages
+                .community
+                .as_ref()
+                .unwrap()
+                .read(c)
+                .lightbox_presence
+                .value()
+                .unwrap()
+        })
+    };
+    for expected in [2, 0] {
+        cx.simulate_keystrokes("tab enter");
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        });
+        assert_eq!(index(cx), expected);
+    }
+    window.edit(cx, |a, _, c| {
+        a.pages.community.as_ref().unwrap().update(c, |page, c| {
+            if let DetailRequest::Ready(detail) = &mut page.detail_profile {
+                std::rc::Rc::make_mut(detail).screenshots.truncate(1);
+            }
+            page.lightbox_original_size = true;
+            c.notify();
+        });
+    });
+    for id in ["gb-lightbox-prev", "gb-lightbox-next"] {
+        let bounds = cx.debug_bounds(id).unwrap();
+        cx.simulate_click(bounds.center(), Default::default());
+        assert_eq!(index(cx), 0);
+        cx.update(|_, c| {
+            assert!(
+                window
+                    .app
+                    .read(c)
+                    .pages
+                    .community
+                    .as_ref()
+                    .unwrap()
+                    .read(c)
+                    .lightbox_original_size
+            )
+        });
+    }
+
+    // 第一次 Escape 仅关闭灯箱，保留底层详情弹窗。第二次 Escape 关闭详情弹窗。
     cx.simulate_keystrokes("escape");
     window.settle(cx);
     cx.update(|_, c| {

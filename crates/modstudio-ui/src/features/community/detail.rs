@@ -136,35 +136,12 @@ pub fn render_gamebanana_detail_overlay(
 
     let source_btn = ready_mod.as_ref().map(|m| {
         let profile_url = m.profile_url.clone();
-        div()
-            .id("gb-detail-source-btn")
-            .h(px(36.0))
-            .px(if narrow { px(10.0) } else { px(16.0) })
-            .rounded(d.control_radius)
-            .border(d.border)
-            .border_color(colors.inverse_border)
-            .bg(gpui_kit::transparent_black())
-            .flex_shrink_0()
-            .when(interactive, |el| {
-                el.cursor_pointer()
-                    .hover(|s| s.bg(colors.surface.opacity(0.08)))
-                    .active(|s| s.opacity(0.9))
-                    .on_click(move |_, _, _| {
-                        open_external_url(&profile_url);
-                    })
-            })
-            .flex()
-            .items_center()
-            .gap(d.gap)
-            .text_size(ty.body)
-            .font_weight(ty.semibold)
-            .text_color(colors.inverse_heading)
-            .child(svg_icon(
-                "icons/external-link.svg",
-                15.0,
-                colors.inverse_heading,
-            ))
-            .child("查看原页面")
+        Button::new("gb-detail-source-btn")
+            .variant(ButtonVariant::Inverse)
+            .icon("icons/external-link.svg")
+            .label("查看原页面")
+            .disabled(!interactive)
+            .on_click(move |_, _, _| open_external_url(&profile_url))
     });
 
     let header = div()
@@ -178,7 +155,7 @@ pub fn render_gamebanana_detail_overlay(
         .flex()
         .items_center()
         .justify_between()
-        .gap(if narrow { px(8.0) } else { px(16.0) })
+        .gap(if narrow { d.gap } else { d.gap * 2. })
         .child(
             div()
                 .flex_1()
@@ -198,8 +175,16 @@ pub fn render_gamebanana_detail_overlay(
                         .min_w_0()
                         .mt(px(5.0))
                         .mb(px(1.0))
-                        .text_size(if narrow { px(22.0) } else { px(28.0) })
-                        .line_height(if narrow { px(29.0) } else { px(36.0) })
+                        .text_size(if narrow {
+                            ty.article_heading
+                        } else {
+                            ty.heading
+                        })
+                        .line_height(if narrow {
+                            ty.compact_detail_heading_line
+                        } else {
+                            ty.detail_heading_line
+                        })
                         .font_weight(ty.semibold)
                         .text_color(colors.canvas)
                         .child(title_text),
@@ -442,8 +427,12 @@ fn render_overview_section(
             )
             .child(
                 div()
-                    .text_size(if narrow { px(20.0) } else { px(25.0) })
-                    .line_height(if narrow { px(26.0) } else { px(32.0) })
+                    .text_size(if narrow { ty.compact_metric } else { ty.metric })
+                    .line_height(if narrow {
+                        ty.compact_metric_line
+                    } else {
+                        ty.metric_line
+                    })
                     .font_weight(ty.semibold)
                     .text_color(colors.canvas)
                     .child(format_number_zh(value)),
@@ -1047,8 +1036,8 @@ fn render_file_list(
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap_x(px(8.0))
-                    .gap_y(px(4.0))
+                    .gap_x(d.gap)
+                    .gap_y(d.compact_gap)
                     .child(
                         div()
                             .text_size(ty.body)
@@ -1263,8 +1252,8 @@ fn render_comment_thread(
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_x(px(14.0))
-            .gap_y(px(6.0))
+            .gap_x(d.padding)
+            .gap_y(d.small_gap)
             .text_size(ty.badge)
             .text_color(colors.inverse_text_subtle)
             .child(format!(
@@ -1297,8 +1286,8 @@ fn render_comment_thread(
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap_x(px(20.0))
-                    .gap_y(px(10.0))
+                    .gap_x(d.control_gap * 2.)
+                    .gap_y(d.control_gap)
                     .child(author_el)
                     .child(dates_row)
                     .when_some(trans_btn, |hdr, btn| {
@@ -1365,6 +1354,9 @@ fn render_collapsible(
     let key_for_click = collapse_key.to_string();
     let toggle_btn = div()
         .id(ElementId::from(format!("gb-collapse-{collapse_key}")))
+        .role(gpui::Role::Button)
+        .aria_label(title.clone())
+        .aria_expanded(is_open)
         .flex_1()
         .min_w_0()
         .py(px(15.0))
@@ -1372,6 +1364,9 @@ fn render_collapsible(
         .pr(if action.is_some() { px(8.0) } else { px(16.0) })
         .when(interactive, |el| {
             el.cursor_pointer()
+                .focusable()
+                .tab_stop(true)
+                .focus_visible(|style| style.shadow(d.focus_ring(colors.canvas)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.toggle_collapsible(key_for_click.clone(), default_open, cx);
                     cx.notify();
@@ -1392,7 +1387,7 @@ fn render_collapsible(
                 .gap(d.inline_gap)
                 .child(
                     div()
-                        .text_size(if large_title { px(15.0) } else { px(14.0) })
+                        .text_size(if large_title { ty.emphasis } else { ty.body })
                         .font_weight(ty.semibold)
                         .text_color(colors.canvas)
                         .child(title),
@@ -1493,6 +1488,14 @@ fn render_translation_button(
     Some(
         div()
             .id(ElementId::from(format!("gb-trans-{section_key}")))
+            .role(gpui::Role::Button)
+            .aria_label(if loading {
+                "正在翻译"
+            } else if is_translated {
+                "显示原文"
+            } else {
+                "翻译"
+            })
             .w(px(28.0))
             .h(px(28.0))
             .flex_shrink_0()
@@ -1508,9 +1511,12 @@ fn render_translation_button(
             } else {
                 gpui_kit::transparent_black()
             })
-            .when(loading, |el| el.opacity(0.6))
+            .when(loading, |el| el.opacity(theme.elevation.busy_opacity))
             .when(interactive && !loading, |el| {
                 el.cursor_pointer()
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(|style| style.shadow(d.focus_ring(colors.canvas)))
                     .hover(move |s| {
                         if is_translated {
                             s.bg(colors.accent_hover)
@@ -1837,55 +1843,15 @@ pub fn render_gamebanana_lightbox_overlay(
             .into_any_element(),
     };
 
-    let nav_enabled = interactive && total >= 2;
-    let prev_btn = div()
-        .id("gb-lightbox-prev")
-        .h(px(36.0))
-        .px(px(16.0))
-        .rounded(d.control_radius)
-        .border(d.border)
-        .border_color(colors.inverse_border)
-        .bg(gpui_kit::transparent_black())
-        .opacity(if total < 2 { 0.45 } else { 1.0 })
-        .when(nav_enabled, |el| {
-            el.cursor_pointer()
-                .hover(|s| s.bg(colors.surface.opacity(0.08)))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.step_gamebanana_lightbox(-1, cx);
-                }))
-        })
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(ty.body)
-        .font_weight(ty.semibold)
-        .text_color(colors.inverse_heading)
-        .child("上一张");
-
-    let next_btn = div()
-        .id("gb-lightbox-next")
-        .h(px(36.0))
-        .px(px(16.0))
-        .rounded(d.control_radius)
-        .border(d.border)
-        .border_color(colors.inverse_border)
-        .bg(gpui_kit::transparent_black())
-        .opacity(if total < 2 { 0.45 } else { 1.0 })
-        .when(nav_enabled, |el| {
-            el.cursor_pointer()
-                .hover(|s| s.bg(colors.surface.opacity(0.08)))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.step_gamebanana_lightbox(1, cx);
-                }))
-        })
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(ty.body)
-        .font_weight(ty.semibold)
-        .text_color(colors.inverse_heading)
-        .child("下一张");
-
+    let navigate = |id: &'static str, label: &'static str, delta| {
+        Button::new(id)
+            .variant(ButtonVariant::Inverse)
+            .label(label)
+            .disabled(!interactive || total < 2)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.step_gamebanana_lightbox(delta, cx);
+            }))
+    };
     Some(
         div()
             .id("gb-lightbox-overlay")
@@ -1965,10 +1931,10 @@ pub fn render_gamebanana_lightbox_overlay(
                             .items_center()
                             .justify_between()
                             .gap(d.dialog_padding * 0.5)
-                            .child(prev_btn)
+                            .child(navigate("gb-lightbox-prev", "上一张", -1))
                             .child(
                                 div()
-                                    .text_size(if narrow { px(10.0) } else { px(12.0) })
+                                    .text_size(if narrow { ty.badge } else { ty.caption })
                                     .text_color(colors.inverse_text_muted)
                                     .child(if original_size {
                                         "原始尺寸"
@@ -1976,7 +1942,7 @@ pub fn render_gamebanana_lightbox_overlay(
                                         "适应窗口"
                                     }),
                             )
-                            .child(next_btn),
+                            .child(navigate("gb-lightbox-next", "下一张", 1)),
                     ),
             ),
     )

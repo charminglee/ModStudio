@@ -679,7 +679,7 @@ pub fn render_active_modal(
                             .border_color(colors.inverse_rule)
                     })
                     .when(idx + 1 < CacheKind::ALL.len(), |r| r.pb(px(12.0)))
-                    .when(clearing, |r| r.opacity(0.6))
+                    .when(clearing, |r| r.opacity(theme.elevation.busy_opacity))
                     .when(row_interactive, |r| {
                         r.cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
