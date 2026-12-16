@@ -3,9 +3,8 @@ mod tests;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, ClickEvent, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div,
+    App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 use crate::motion::{Interaction, mix_color};
@@ -206,7 +205,7 @@ impl RenderOnce for Button {
             .border_color(border)
             .bg(mix_color(base.background, over, progress))
             .text_color(base.foreground)
-            .font_weight(FontWeight::SEMIBOLD)
+            .font_weight(ty.semibold)
             .text_size(font)
             .when(blocked, |el| el.opacity(theme.elevation.disabled_opacity))
             .when_some(hover, |el, state| {

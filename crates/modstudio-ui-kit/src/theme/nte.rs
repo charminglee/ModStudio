@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui::{px, rgb, rgba};
+use gpui::{BoxShadow, FontWeight, hsla, px, rgb, rgba};
 
 use super::{ThemeDefinition, ThemeId};
 use crate::motion::{Easing, Motion, PresenceMotion, Stagger};
@@ -132,11 +132,48 @@ pub fn nte() -> ThemeDefinition {
             caption: px(3.0 * UNIT),
             heading: px(7.0 * UNIT),
             dialog_heading: px(6.0 * UNIT),
+            badge: px(2.5 * UNIT),
+            hint: px(11.),
+            label: px(13.),
+            emphasis: px(15.),
+            subtitle: px(17.),
+            section_heading: px(4.5 * UNIT),
+            empty_heading: px(19.),
+            article_heading: px(5.5 * UNIT),
+            preview_heading: px(6.5 * UNIT),
+            wordmark: px(7.5 * UNIT),
+            display: px(10. * UNIT),
+            hint_line: px(17.),
+            caption_line: px(4.5 * UNIT),
+            label_line: px(21.),
+            empty_line: px(5.5 * UNIT),
+            subheading_line: px(23.),
+            section_line: px(6. * UNIT),
+            body_line: px(25.),
+            article_subtitle_line: px(27.),
+            article_heading_line: px(31.),
+            heading_line: px(34.),
+            display_line: px(11. * UNIT),
+            medium: FontWeight::MEDIUM,
+            semibold: FontWeight::SEMIBOLD,
+            bold: FontWeight::BOLD,
+            extrabold: FontWeight::EXTRA_BOLD,
+            black: FontWeight::BLACK,
             mono: px(13.0),
             line_height: px(5.0 * UNIT),
         },
         dimensions: Dimensions {
             gap: px(MEDIUM),
+            compact_gap: px(UNIT),
+            small_gap: px(SMALL),
+            inline_gap: px(9.),
+            control_gap: px(2.5 * UNIT),
+            block_gap: px(3. * UNIT),
+            section_gap: px(4.5 * UNIT),
+            group_gap: px(5.5 * UNIT),
+            field_gap: px(27.),
+            badge_radius: px(UNIT),
+            row_radius: px(5.),
             padding: px(LARGE),
             control_height: px(9.0 * UNIT),
             navigation_height: px(12.0 * UNIT),
@@ -158,9 +195,15 @@ pub fn nte() -> ThemeDefinition {
         },
         elevation: Elevation {
             disabled_opacity: 0.5,
-            shadow_color: rgba((INK << 8) | 0x26).into(),
-            shadow_offset: px(UNIT),
-            shadow_blur: px(4.0 * UNIT),
+            menu_shadow: gpui::Hsla::from(rgb(INK)).opacity(0.135),
+            overlay_shadow: [
+                BoxShadow::new(px(0.), px(20.), hsla(0., 0., 0., 0.1))
+                    .blur_radius(px(25.))
+                    .spread_radius(px(-5.)),
+                BoxShadow::new(px(0.), px(8.), hsla(0., 0., 0., 0.1))
+                    .blur_radius(px(10.))
+                    .spread_radius(px(-6.)),
+            ],
         },
         motion: {
             let exit = Motion::new(160, Easing::EaseIn);

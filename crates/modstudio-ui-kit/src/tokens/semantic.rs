@@ -1,5 +1,5 @@
 use crate::motion::{Motion, PresenceMotion, Stagger, mix, mix_color};
-use gpui::{Hsla, Pixels};
+use gpui::{BoxShadow, FontWeight, Hsla, Pixels};
 use std::time::Duration;
 
 // 新增语义色时同步纳入过渡，避免遗漏某个通道。
@@ -107,6 +107,33 @@ pub struct Typography {
     pub caption: Pixels,
     pub heading: Pixels,
     pub dialog_heading: Pixels,
+    pub badge: Pixels,
+    pub hint: Pixels,
+    pub label: Pixels,
+    pub emphasis: Pixels,
+    pub subtitle: Pixels,
+    pub section_heading: Pixels,
+    pub empty_heading: Pixels,
+    pub article_heading: Pixels,
+    pub preview_heading: Pixels,
+    pub wordmark: Pixels,
+    pub display: Pixels,
+    pub hint_line: Pixels,
+    pub caption_line: Pixels,
+    pub label_line: Pixels,
+    pub empty_line: Pixels,
+    pub subheading_line: Pixels,
+    pub section_line: Pixels,
+    pub body_line: Pixels,
+    pub article_subtitle_line: Pixels,
+    pub article_heading_line: Pixels,
+    pub heading_line: Pixels,
+    pub display_line: Pixels,
+    pub medium: FontWeight,
+    pub semibold: FontWeight,
+    pub bold: FontWeight,
+    pub extrabold: FontWeight,
+    pub black: FontWeight,
     pub mono: Pixels,
     pub line_height: Pixels,
 }
@@ -114,6 +141,16 @@ pub struct Typography {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Dimensions {
     pub gap: Pixels,
+    pub compact_gap: Pixels,
+    pub small_gap: Pixels,
+    pub inline_gap: Pixels,
+    pub control_gap: Pixels,
+    pub block_gap: Pixels,
+    pub section_gap: Pixels,
+    pub group_gap: Pixels,
+    pub field_gap: Pixels,
+    pub badge_radius: Pixels,
+    pub row_radius: Pixels,
     pub padding: Pixels,
     pub control_height: Pixels,
     pub navigation_height: Pixels,
@@ -143,21 +180,33 @@ impl Dimensions {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Elevation {
     pub disabled_opacity: f32,
-    pub shadow_color: Hsla,
-    pub shadow_offset: Pixels,
-    pub shadow_blur: Pixels,
+    pub menu_shadow: Hsla,
+    pub overlay_shadow: [BoxShadow; 2],
 }
 
 impl Elevation {
-    pub(crate) fn blend(self, target: Self, t: f32) -> Self {
+    pub(crate) fn blend(&self, target: &Self, t: f32) -> Self {
         Self {
             disabled_opacity: mix(self.disabled_opacity, target.disabled_opacity, t),
-            shadow_color: mix_color(self.shadow_color, target.shadow_color, t),
-            shadow_offset: self.shadow_offset + (target.shadow_offset - self.shadow_offset) * t,
-            shadow_blur: self.shadow_blur + (target.shadow_blur - self.shadow_blur) * t,
+            menu_shadow: mix_color(self.menu_shadow, target.menu_shadow, t),
+            overlay_shadow: std::array::from_fn(|i| {
+                let from = &self.overlay_shadow[i];
+                let to = &target.overlay_shadow[i];
+                let lerp = |a: Pixels, b: Pixels| a + (b - a) * t;
+                BoxShadow {
+                    color: mix_color(from.color, to.color, t),
+                    offset: gpui::point(
+                        lerp(from.offset.x, to.offset.x),
+                        lerp(from.offset.y, to.offset.y),
+                    ),
+                    blur_radius: lerp(from.blur_radius, to.blur_radius),
+                    spread_radius: lerp(from.spread_radius, to.spread_radius),
+                    inset: from.inset,
+                }
+            }),
         }
     }
 }

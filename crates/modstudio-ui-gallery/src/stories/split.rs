@@ -3,7 +3,7 @@ use super::code;
 #[cfg(test)]
 mod tests;
 use crate::app::Gallery;
-use gpui::{Context, FontWeight, IntoElement, ParentElement as _, Pixels, Styled as _, div, px};
+use gpui::{Context, IntoElement, ParentElement as _, Pixels, Styled as _, div, px};
 use modstudio_ui_kit::button::Button;
 use modstudio_ui_kit::split::SplitPane;
 use modstudio_ui_kit::theme::ResolvedTheme;
@@ -37,7 +37,7 @@ impl SplitStory {
                 .rounded(d.panel_radius)
                 .border(d.border)
                 .border_color(c.rule)
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(div().font_weight(t.typography.semibold).child(title))
                 .child(
                     div()
                         .text_color(c.text_muted)

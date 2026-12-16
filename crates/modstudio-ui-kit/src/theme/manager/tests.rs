@@ -21,8 +21,8 @@ fn registry() -> ThemeRegistry {
     fixture.typography.base = px(18.0);
     fixture.dimensions.control_radius = px(2.0);
     fixture.elevation.disabled_opacity = 0.8;
-    fixture.elevation.shadow_blur = px(24.0);
-    fixture.elevation.shadow_color = fixture.colors.accent;
+    fixture.elevation.overlay_shadow[0].blur_radius = px(24.0);
+    fixture.elevation.menu_shadow = fixture.colors.accent;
     fixture.categories.clear();
     registry.register(fixture).unwrap();
     registry
@@ -90,6 +90,19 @@ fn registration_rejects_invalid_and_duplicate_definitions_without_replacement() 
         registry.register(invalid),
         Err(ThemeError::Invalid(ThemeId("invalid")))
     );
+    for i in 0..3 {
+        let mut theme = nte();
+        theme.id = ThemeId("invalid");
+        match i {
+            0 => theme.typography.bold = gpui::FontWeight(0.),
+            1 => theme.dimensions.badge_radius = px(-1.),
+            _ => theme.elevation.overlay_shadow[0].blur_radius = px(f32::NAN),
+        }
+        assert_eq!(
+            registry.register(theme),
+            Err(ThemeError::Invalid(ThemeId("invalid")))
+        );
+    }
     let mut duplicate = nte();
     duplicate.colors.canvas = duplicate.colors.text;
     assert_eq!(
@@ -184,15 +197,11 @@ fn shared_progress_reversal_discrete_boundary_and_idle(cx: &mut TestAppContext) 
         );
         assert_eq!(old.colors.background_mask.a, 0.5);
         assert!((mid.colors.background_mask.a - 0.35).abs() < 0.0001);
-        assert_eq!(mid.elevation.shadow_blur, px(20.0));
+        assert_eq!(mid.elevation.overlay_shadow[0].blur_radius, px(24.5));
         assert!((mid.elevation.disabled_opacity - 0.65).abs() < 0.0001);
         assert_eq!(
-            mid.elevation.shadow_color,
-            mix_color(
-                old.elevation.shadow_color,
-                target.elevation.shadow_color,
-                0.5
-            )
+            mid.elevation.menu_shadow,
+            mix_color(old.elevation.menu_shadow, target.elevation.menu_shadow, 0.5)
         );
         assert_eq!(mid.dimensions, old.dimensions);
         assert_eq!(mid.typography, old.typography);

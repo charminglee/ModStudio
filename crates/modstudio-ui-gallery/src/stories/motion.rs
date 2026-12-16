@@ -109,7 +109,7 @@ impl MotionStory {
                 "淡入",
                 div()
                     .text_color(c.accent)
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .font_weight(t.typography.bold)
                     .child("Mod Studio")
                     .opacity(opacity),
                 format!("{:.0}％", opacity * 100.),

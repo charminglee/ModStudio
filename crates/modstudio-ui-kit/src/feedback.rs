@@ -1,7 +1,7 @@
 use crate::theme::ThemeManager;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, Transformation, Window, div, size, svg,
 };
@@ -137,7 +137,7 @@ impl RenderOnce for Dialog {
             .child(
                 div()
                     .text_size(ty.dialog_heading)
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(ty.semibold)
                     .child(self.title.clone()),
             )
             .when_some(self.description, |el, text| {
@@ -322,8 +322,8 @@ impl RenderOnce for Toast {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(ty.body - d.border)
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(ty.label)
+                    .font_weight(ty.medium)
                     .child(self.message),
             )
     }

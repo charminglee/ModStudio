@@ -24,7 +24,7 @@ impl ThemeTransition {
         }
         let mut frame = self.from.clone();
         frame.colors = self.from.colors.blend(self.to.colors, progress);
-        frame.elevation = self.from.elevation.blend(self.to.elevation, progress);
+        frame.elevation = self.from.elevation.blend(&self.to.elevation, progress);
         frame.components.primary_button = self
             .from
             .components

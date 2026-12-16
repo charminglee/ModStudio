@@ -82,6 +82,28 @@ impl ThemeRegistry {
             ty.dialog_heading,
             ty.mono,
             ty.line_height,
+            ty.badge,
+            ty.hint,
+            ty.label,
+            ty.emphasis,
+            ty.subtitle,
+            ty.section_heading,
+            ty.empty_heading,
+            ty.article_heading,
+            ty.preview_heading,
+            ty.wordmark,
+            ty.display,
+            ty.hint_line,
+            ty.caption_line,
+            ty.label_line,
+            ty.empty_line,
+            ty.subheading_line,
+            ty.section_line,
+            ty.body_line,
+            ty.article_subtitle_line,
+            ty.article_heading_line,
+            ty.heading_line,
+            ty.display_line,
             d.control_height,
             d.navigation_height,
             d.navigation_icon,
@@ -103,7 +125,16 @@ impl ThemeRegistry {
             d.dialog_radius,
             d.dialog_padding,
             d.border,
-            theme.elevation.shadow_blur,
+            d.compact_gap,
+            d.small_gap,
+            d.inline_gap,
+            d.control_gap,
+            d.block_gap,
+            d.section_gap,
+            d.group_gap,
+            d.field_gap,
+            d.badge_radius,
+            d.row_radius,
         ];
         if id.0.trim().is_empty()
             || d.navigation_height < d.avatar
@@ -116,7 +147,20 @@ impl ThemeRegistry {
             || nonnegative
                 .into_iter()
                 .any(|x| !f32::from(x).is_finite() || f32::from(x) < 0.0)
-            || !f32::from(theme.elevation.shadow_offset).is_finite()
+            || [ty.medium, ty.semibold, ty.bold, ty.extrabold, ty.black]
+                .into_iter()
+                .any(|weight| !(1.0..=1000.0).contains(&weight.0))
+            || theme.elevation.overlay_shadow.iter().any(|shadow| {
+                [
+                    shadow.offset.x,
+                    shadow.offset.y,
+                    shadow.blur_radius,
+                    shadow.spread_radius,
+                ]
+                .into_iter()
+                .any(|p| !f32::from(p).is_finite())
+                    || shadow.blur_radius < gpui::px(0.)
+            })
             || theme.typography.family.trim().is_empty()
             || theme.typography.mono_family.trim().is_empty()
             || !(0.0..=1.0).contains(&theme.colors.background_mask.a)

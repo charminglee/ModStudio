@@ -4,9 +4,9 @@ use gpui::component::input::Input;
 pub use gpui::component::input::{InputEvent, InputState};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, Entity, Focusable, FontWeight, InteractiveElement as _,
+    AnyElement, App, ClickEvent, ElementId, Entity, Focusable, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Pixels, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 #[cfg(test)]
@@ -174,7 +174,7 @@ impl RenderOnce for Toggle {
                         .opacity(t)
                         .text_size(theme.typography.caption)
                         .line_height(d.check_size)
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(theme.typography.bold)
                         .text_color(c.on_accent)
                         .child("✓"),
                 );
@@ -362,15 +362,15 @@ impl RenderOnce for FormField {
                     .when(self.label_width.is_none(), |el| el.flex_1())
                     .child(
                         div()
-                            .text_size(ty.body + px(1.0))
-                            .font_weight(FontWeight::BOLD)
+                            .text_size(ty.emphasis)
+                            .font_weight(theme.typography.bold)
                             .text_color(c.text)
                             .child(self.title),
                     )
                     .when_some(self.error.or(self.help), |el, help| {
                         el.child(
                             div()
-                                .text_size(ty.caption - px(1.0))
+                                .text_size(ty.hint)
                                 .text_color(if invalid { c.danger } else { c.help })
                                 .child(help),
                         )

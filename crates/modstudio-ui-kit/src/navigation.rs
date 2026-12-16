@@ -4,10 +4,9 @@ use crate::theme::ThemeManager;
 use crate::tokens::CategoryPaint;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, Bounds, ClickEvent, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Point, RenderImage, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Transformation, Window, canvas, div, img, size,
-    svg,
+    App, Bounds, ClickEvent, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Pixels, Point, RenderImage, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Transformation, Window, canvas, div, img, size, svg,
 };
 use std::cell::Cell;
 use std::sync::Arc;
@@ -179,23 +178,15 @@ impl RenderOnce for NavigationItem {
                     .min_w_0()
                     .truncate()
                     .when(center, |el| el.text_center())
-                    .text_size(if numbered {
-                        ty.body
-                    } else {
-                        ty.body + d.border
-                    })
-                    .font_weight(if numbered {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::BOLD
-                    })
+                    .text_size(if numbered { ty.body } else { ty.emphasis })
+                    .font_weight(if numbered { ty.semibold } else { ty.bold })
                     .child(self.label.clone()),
             )
             .when_some(self.count, |el, count| {
                 el.child(
                     div()
                         .pr(d.border * 2.0)
-                        .text_size(ty.body - d.border)
+                        .text_size(ty.label)
                         .child(count.to_string()),
                 )
             });

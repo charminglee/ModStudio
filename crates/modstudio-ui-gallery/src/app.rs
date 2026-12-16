@@ -3,7 +3,7 @@ use crate::stories::{
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
@@ -135,13 +135,13 @@ impl Render for Gallery {
                         div()
                             .text_color(c.accent)
                             .text_size(ty.heading)
-                            .font_weight(FontWeight::BLACK)
+                            .font_weight(ty.black)
                             .child("／"),
                     )
                     .child(
                         div()
                             .text_size(px(22.0))
-                            .font_weight(FontWeight::EXTRA_BOLD)
+                            .font_weight(ty.extrabold)
                             .child("Mod Studio"),
                     ),
             )
@@ -212,7 +212,7 @@ impl Render for Gallery {
                                     .child(div().w(px(5.0)).h(ty.heading).bg(c.accent))
                                     .child(
                                         div()
-                                            .font_weight(FontWeight::BOLD)
+                                            .font_weight(ty.bold)
                                             .text_size(ty.heading)
                                             .child(self.story.title()),
                                     ),

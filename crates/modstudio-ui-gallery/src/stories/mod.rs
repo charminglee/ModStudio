@@ -12,7 +12,7 @@ pub use form::FormStory;
 pub use motion::MotionStory;
 pub use split::SplitStory;
 
-use gpui::{Div, FontWeight, Hsla, IntoElement, ParentElement as _, Styled as _, div, px};
+use gpui::{Div, Hsla, IntoElement, ParentElement as _, Styled as _, div, px};
 use modstudio_ui_kit::theme::ResolvedTheme;
 
 fn panel(theme: &ResolvedTheme, title: &'static str) -> Div {
@@ -28,7 +28,7 @@ fn panel(theme: &ResolvedTheme, title: &'static str) -> Div {
         .child(
             div()
                 .text_size(theme.typography.base)
-                .font_weight(FontWeight::BOLD)
+                .font_weight(theme.typography.bold)
                 .child(title),
         )
 }
@@ -90,7 +90,7 @@ pub fn foundation(t: &ResolvedTheme) -> impl IntoElement + use<> {
                             .justify_between()
                             .flex_wrap()
                             .gap(px(2.0))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
+                            .child(div().font_weight(ty.semibold).child(name))
                             .child(
                                 div()
                                     .font_family(ty.mono_family)
@@ -105,8 +105,11 @@ pub fn foundation(t: &ResolvedTheme) -> impl IntoElement + use<> {
         ("控件高度", d.control_height),
         ("图标", d.icon),
         ("间距", d.gap),
+        ("区块间距", d.block_gap),
+        ("标签圆角", d.badge_radius),
         ("控件圆角", d.control_radius),
         ("面板圆角", d.panel_radius),
+        ("对话框圆角", d.dialog_radius),
     ];
     let motion = [
         ("快速", t.motion.fast),
@@ -131,10 +134,23 @@ pub fn foundation(t: &ResolvedTheme) -> impl IntoElement + use<> {
                         .child(
                             div()
                                 .text_size(ty.heading)
-                                .font_weight(FontWeight::BOLD)
+                                .font_weight(ty.bold)
                                 .child("模组库"),
                         )
+                        .child(
+                            div()
+                                .text_size(ty.section_heading)
+                                .font_weight(ty.semibold)
+                                .child("已安装"),
+                        )
                         .child(div().text_size(ty.body).child("管理已安装的模组和资源。"))
+                        .child(
+                            div()
+                                .text_size(ty.label)
+                                .line_height(ty.label_line)
+                                .font_weight(ty.medium)
+                                .child("筛选与排序"),
+                        )
                         .child(
                             div()
                                 .text_size(ty.caption)
@@ -146,6 +162,16 @@ pub fn foundation(t: &ResolvedTheme) -> impl IntoElement + use<> {
                                 .font_family(ty.mono_family)
                                 .text_size(ty.mono)
                                 .child("Mod Studio  ／  NTE"),
+                        )
+                        .child(
+                            div()
+                                .text_size(ty.hint)
+                                .text_color(c.text_muted)
+                                .child(format!(
+                                    "正文　{} px　行高　{} px",
+                                    f32::from(ty.body),
+                                    f32::from(ty.body_line)
+                                )),
                         )
                         .child(div().text_size(ty.caption).text_color(c.text_muted).child(
                             format!("背景遮罩不透明度　{:.0}％", c.background_mask.a * 100.0),
@@ -184,7 +210,7 @@ pub fn foundation(t: &ResolvedTheme) -> impl IntoElement + use<> {
                         .child(
                             div()
                                 .font_family(ty.mono_family)
-                                .font_weight(FontWeight::BOLD)
+                                .font_weight(ty.bold)
                                 .child(format!("{} ms", motion.duration.as_millis())),
                         )
                 },

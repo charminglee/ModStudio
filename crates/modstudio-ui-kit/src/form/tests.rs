@@ -1,6 +1,6 @@
 use super::*;
 use crate::theme::{NTE, ThemeRegistry};
-use gpui::{AppContext as _, Context, KeyUpEvent, Keystroke, Render, TestAppContext, point};
+use gpui::{AppContext as _, Context, KeyUpEvent, Keystroke, Render, TestAppContext, point, px};
 
 struct Fixture {
     input: Entity<InputState>,
