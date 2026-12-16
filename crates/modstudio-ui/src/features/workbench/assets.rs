@@ -610,11 +610,21 @@ fn render_preview_pane(
                     .child(format!("贴图：{name}")),
             )
             .child(
-                div().flex_1().w_full().min_h_0().child(
-                    img(image.clone())
-                        .size_full()
-                        .object_fit(gpui::ObjectFit::Contain),
-                ),
+                div()
+                    .relative()
+                    .flex_1()
+                    .w_full()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(
+                        img(image.clone())
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .max_w(gpui::relative(1.))
+                            .max_h(gpui::relative(1.))
+                            .object_fit(gpui::ObjectFit::ScaleDown),
+                    ),
             )
             .into_any_element(),
         RenderedAssetPreview::Model { name, .. } => {
@@ -661,6 +671,7 @@ fn render_preview_pane(
                         .text_xs()
                         .font_semibold()
                         .truncate()
+                        .min_w_0()
                         .flex_1()
                         .child(title_text),
                 )

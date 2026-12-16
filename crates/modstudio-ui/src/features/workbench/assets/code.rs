@@ -241,5 +241,12 @@ pub(super) fn render_code(
         .size_full()
         .min_w_0()
         .child(toolbar)
-        .child(div().flex_1().min_h_0().min_w_0().child(rows))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .bg(colors.canvas)
+                .child(rows),
+        )
 }
