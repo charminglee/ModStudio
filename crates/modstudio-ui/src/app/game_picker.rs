@@ -10,8 +10,30 @@ use gpui::{
 };
 use modstudio_community::DownloadTaskStatus;
 use modstudio_core::{config::AppConfigData, logger::AppLogger};
-use modstudio_ui_kit::motion::{InteractionHost as _, mix_color};
+use modstudio_ui_kit::motion::{InteractionHost as _, InteractionMotionBank, mix_color};
 use modstudio_ui_kit::theme::ThemeManager;
+
+pub(super) struct GameMenu {
+    index: usize,
+    pub(super) items: InteractionMotionBank,
+}
+
+impl GameMenu {
+    fn highlight(&mut self, index: usize, active: bool, cx: &gpui::App) {
+        let games = &cx.global::<Session>().games;
+        let motion = &ThemeManager::current(cx).motion;
+        let now = cx.background_executor().now();
+        let mut set_hover = |i: usize, hovered| {
+            self.items
+                .set_hover(&games[i].rules.id, hovered, motion.hover, motion.slide, now);
+        };
+        if active && index != self.index {
+            set_hover(self.index, false);
+            self.index = index;
+        }
+        set_hover(index, active);
+    }
+}
 
 impl GameChoice {
     fn logo(&self, scale: f32, cx: &gpui::App) -> gpui::Div {
@@ -88,10 +110,17 @@ impl ModStudioApp {
                 MouseButton::Left,
                 Self::bind_press_up(cx, "hdr-switch-game"),
             )
-            .on_click(cx.listener(|this, _, window, cx| {
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
                 window.focus(&this.game_focus, cx);
                 let index = cx.global::<Session>().game;
-                this.game_picker.open(index, cx.background_executor().now());
+                let mut menu = GameMenu {
+                    index,
+                    items: InteractionMotionBank::default(),
+                };
+                if event.is_keyboard() {
+                    menu.highlight(index, true, cx);
+                }
+                this.game_picker.open(menu, cx.background_executor().now());
                 this.game_scroll.scroll_to_item(index);
                 this.sync_webview_airspace(cx);
                 cx.notify();
@@ -122,33 +151,39 @@ impl ModStudioApp {
             .aria_label("切换游戏")
             .flex()
             .flex_col()
-            .gap(d.gap)
-            .px(d.gap)
-            .py(d.compact_gap)
+            .px(d.compact_gap)
             .max_h(px(320.))
             .overflow_y_scroll()
             .track_scroll(&self.game_scroll)
             .children(session.games.iter().enumerate().map(|(index, game)| {
                 let checked = index == session.game;
-                let focused = index == *frame.value;
+                let hover = frame
+                    .value
+                    .items
+                    .sample(&game.rules.id, self.frame_now)
+                    .hover_fast;
                 div()
                     .id(("game-option", index))
                     .debug_selector(|| format!("game-{}", game.rules.id))
                     .role(Role::MenuItemRadio)
                     .aria_label(game.rules.name.clone())
                     .aria_toggled(checked.into())
-                    .h(px(44.))
+                    .h(px(44.) + d.compact_gap * 2.)
                     .w_full()
                     .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .pl(d.small_gap)
+                    .rounded(d.control_radius)
+                    .bg(colors.highlight.opacity(hover))
+                    .pl(d.control_gap)
+                    .pr(d.compact_gap)
+                    .py(d.compact_gap)
                     .gap(d.small_gap)
                     .child(div().w(d.check_size).flex_shrink_0().when(checked, |slot| {
                         slot.child(svg_icon(
                             "icons/check.svg",
                             d.check_size.into(),
-                            colors.text,
+                            mix_color(colors.text, colors.on_highlight, hover),
                         ))
                     }))
                     .child(
@@ -156,25 +191,16 @@ impl ModStudioApp {
                             .h_full()
                             .w_0()
                             .flex_1()
-                            .px(d.compact_gap)
+                            .px(d.small_gap)
+                            .py(d.border * 2.)
                             .rounded(d.control_radius)
-                            .border(d.border * 2.)
-                            .border_color(if focused {
-                                colors.focus
-                            } else {
-                                colors.inverse_panel
-                            })
-                            .bg(if focused {
-                                colors.inverse_hover
-                            } else {
-                                colors.inverse_panel
-                            }),
+                            .bg(colors.inverse_panel),
                     )
                     .when(!frame.exiting, |row| {
                         row.cursor_pointer()
                             .on_hover(cx.listener(move |this, &hovered: &bool, _, cx| {
-                                if hovered && let Some(current) = this.game_picker.active_mut() {
-                                    *current = index;
+                                if let Some(menu) = this.game_picker.active_mut() {
+                                    menu.highlight(index, hovered, cx);
                                     cx.notify();
                                 }
                             }))
@@ -213,23 +239,24 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(index) = self.game_picker.active_mut() else {
+        let Some(menu) = self.game_picker.active_mut() else {
             return false;
         };
         let count = cx.global::<Session>().games.len();
-        match key {
-            "down" => *index = (*index + 1) % count,
-            "up" => *index = (*index + count - 1) % count,
-            "home" => *index = 0,
-            "end" => *index = count - 1,
+        let index = match key {
+            "down" => (menu.index + 1) % count,
+            "up" => (menu.index + count - 1) % count,
+            "home" => 0,
+            "end" => count - 1,
             "enter" | "space" => {
-                let selected = *index;
+                let selected = menu.index;
                 self.choose_game(selected, window, cx);
                 return true;
             }
             _ => return false,
-        }
-        self.game_scroll.scroll_to_item(*index);
+        };
+        menu.highlight(index, true, cx);
+        self.game_scroll.scroll_to_item(index);
         cx.notify();
         true
     }

@@ -119,7 +119,7 @@ pub struct ModStudioApp {
     game_focus: FocusHandle,
     game_scroll: gpui::ScrollHandle,
     game_anchor: Rc<Cell<Bounds<Pixels>>>,
-    game_picker: PresenceTransition<usize>,
+    game_picker: PresenceTransition<game_picker::GameMenu>,
     communities: HashMap<String, gpui::Entity<crate::features::community::CommunityPage>>,
     header_nav_bounds: Rc<RefCell<NavBoundsCollector>>,
     header_nav_highlight: NavHighlightState,
