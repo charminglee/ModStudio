@@ -112,7 +112,7 @@ impl PendingWebView {
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             let allowed = is_ayakamods_url(&url);
                             if !allowed {
-                                warn!("已拦截 AyakaMods 外站导航并交由系统浏览器：{url}");
+                                warn!("已拦截 AyakaMods 站外导航。");
                                 if url.starts_with("https://") || url.starts_with("http://") {
                                     crate::spawn_explorer_detached(url.clone());
                                 }
@@ -136,14 +136,16 @@ impl PendingWebView {
                                 || lower.ends_with(".rar")
                                 || lower.ends_with(".7z")
                             {
-                                info!("已拦截 AyakaMods 压缩包下载：{name}（{url}）");
+                                info!("已拦截 AyakaMods 压缩包下载：{name}");
                                 AppLogger::global()
                                     .info(format!("已拦截 AyakaMods 模组下载：{name}"));
                                 let record = InterceptedDownload {
                                     url,
                                     suggested_file_name: name,
                                 };
-                                let _ = download_tx.send(record);
+                                if download_tx.send(record).is_err() {
+                                    AppLogger::global().warning("下载队列已关闭，本次请求已取消。");
+                                }
                             } else {
                                 AppLogger::global().warning(format!(
                                     "AyakaMods 下载已取消，文件格式不受支持：{name}"
@@ -352,12 +354,15 @@ fn is_ayakamods_url(url: &str) -> bool {
     if url.eq_ignore_ascii_case("about:blank") {
         return true;
     }
-    let Some(rest) = url.strip_prefix("https://") else {
-        return false;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = authority.split(':').next().unwrap_or_default();
-    host.eq_ignore_ascii_case("ayakamods.com") || host.eq_ignore_ascii_case("www.ayakamods.com")
+    url::Url::parse(url).is_ok_and(|address| {
+        address.scheme() == "https"
+            && address.username().is_empty()
+            && address.password().is_none()
+            && matches!(
+                address.host_str(),
+                Some("ayakamods.com" | "www.ayakamods.com")
+            )
+    })
 }
 
 #[cfg(test)]
@@ -375,6 +380,11 @@ mod tests {
         assert!(is_ayakamods_url("about:blank"));
         assert!(!is_ayakamods_url("https://evil-ayakamods.com/"));
         assert!(!is_ayakamods_url("https://ayakamods.com.evil.example/"));
+        assert!(!is_ayakamods_url(
+            "https://ayakamods.com:443@other.example/"
+        ));
+        assert!(!is_ayakamods_url("https://ayakamods.com:invalid/download"));
+        assert!(is_ayakamods_url("https://AYAKAMODS.COM/#updates"));
         assert!(!is_ayakamods_url("http://ayakamods.com/"));
     }
 }
