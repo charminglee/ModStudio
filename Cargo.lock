@@ -5180,6 +5180,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "modstudio-ui-kit"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+]
+
+[[package]]
 name = "modstudio-workbench"
 version = "0.1.0"
 dependencies = [

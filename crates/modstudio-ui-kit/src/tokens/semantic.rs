@@ -1,0 +1,102 @@
+use crate::motion::{Motion, mix, mix_color};
+use gpui::{Hsla, Pixels};
+use std::time::Duration;
+
+// 新增语义色时同步纳入过渡，避免遗漏某个通道。
+macro_rules! semantic_colors {
+    ($($name:ident),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        pub struct Colors {
+            $(pub $name: Hsla,)+
+        }
+
+        impl Colors {
+            pub(crate) fn blend(self, target: Self, t: f32) -> Self {
+                Self { $($name: mix_color(self.$name, target.$name, t),)+ }
+            }
+        }
+    };
+}
+
+semantic_colors!(
+    canvas,
+    surface,
+    inverse,
+    text,
+    text_muted,
+    rule,
+    border,
+    input,
+    focus,
+    accent,
+    accent_hover,
+    accent_pressed,
+    on_accent,
+    highlight,
+    on_highlight,
+    muted,
+    selection,
+    surface_hover,
+    surface_pressed,
+    danger,
+    danger_hover,
+    danger_pressed,
+    success,
+    warning,
+    switch_track,
+    switch_thumb,
+    overlay,
+);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Typography {
+    pub family: &'static str,
+    pub mono_family: &'static str,
+    pub base: Pixels,
+    pub body: Pixels,
+    pub caption: Pixels,
+    pub heading: Pixels,
+    pub mono: Pixels,
+    pub line_height: Pixels,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dimensions {
+    pub gap: Pixels,
+    pub padding: Pixels,
+    pub control_height: Pixels,
+    pub icon: Pixels,
+    pub control_radius: Pixels,
+    pub panel_radius: Pixels,
+    pub border: Pixels,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Elevation {
+    pub disabled_opacity: f32,
+    pub shadow_color: Hsla,
+    pub shadow_offset: Pixels,
+    pub shadow_blur: Pixels,
+}
+
+impl Elevation {
+    pub(crate) fn blend(self, target: Self, t: f32) -> Self {
+        Self {
+            disabled_opacity: mix(self.disabled_opacity, target.disabled_opacity, t),
+            shadow_color: mix_color(self.shadow_color, target.shadow_color, t),
+            shadow_offset: self.shadow_offset + (target.shadow_offset - self.shadow_offset) * t,
+            shadow_blur: self.shadow_blur + (target.shadow_blur - self.shadow_blur) * t,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MotionTokens {
+    pub fast: Motion,
+    pub normal: Motion,
+    pub slow: Motion,
+    pub theme: Motion,
+    pub background: Motion,
+    pub ripple: Motion,
+    pub cycle: Duration,
+}

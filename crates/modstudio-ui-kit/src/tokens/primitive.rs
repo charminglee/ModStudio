@@ -1,0 +1,25 @@
+pub const PAPER: u32 = 0xf3efe6;
+pub const CREAM: u32 = 0xfffcf6;
+pub const WHITE: u32 = 0xffffff;
+pub const INK: u32 = 0x20201e;
+pub const CHARCOAL: u32 = 0x3a3a37;
+pub const UMBER: u32 = 0x655c50;
+pub const SAND_100: u32 = 0xe7e2d8;
+pub const SAND_200: u32 = 0xe7dfd1;
+pub const SAND_300: u32 = 0xdad0bf;
+pub const SAND_400: u32 = 0xd4ccbf;
+pub const SAND_500: u32 = 0xbdb5a7;
+pub const PEACH: u32 = 0xf4e3de;
+pub const RED_500: u32 = 0xce3e35;
+pub const RED_600: u32 = 0xb93028;
+pub const RED_700: u32 = 0xb3322a;
+pub const RED_800: u32 = 0x9f2720;
+pub const RED_900: u32 = 0x9b2720;
+pub const JADE: u32 = 0x376552;
+pub const AMBER: u32 = 0x9b5c0b;
+
+pub const UNIT: f32 = 4.0;
+pub const HAIRLINE: f32 = 1.0;
+pub const SMALL: f32 = 6.0;
+pub const MEDIUM: f32 = 8.0;
+pub const LARGE: f32 = 14.0;
