@@ -466,7 +466,7 @@ fn render_card(
         .and_then(|url| app.request_image(&url, cx));
     let item = &app.mods[idx];
     let id = item.id;
-    let is_selected = app.detail_initial.as_ref().is_some_and(|m| m.id == id);
+    let is_selected = app.detail_id() == Some(id);
     let cover = match thumb {
         Some(image) => div()
             .w_full()

@@ -5,6 +5,7 @@ use crate::app::Session;
 use std::collections::hash_map::DefaultHasher;
 use std::f32::consts::FRAC_PI_2;
 use std::hash::{Hash as _, Hasher as _};
+use std::rc::Rc;
 use std::time::Instant;
 
 use gpui_kit::component::StyledExt as _;
@@ -101,7 +102,7 @@ pub fn render_gamebanana_detail_overlay(
     let now = app.frame_now;
     let reduced = app.reduced_motion;
     let frame = app.detail_dialog_presence.sample(now, reduced)?;
-    let initial = frame.value.clone();
+    let initial = frame.value;
     let interactive = !frame.exiting;
     let progress = clamp_opacity(frame.progress);
     let overlay_bg = colors.overlay.opacity(progress);
@@ -1559,17 +1560,17 @@ fn get_or_parse_section_blocks(
     app: &mut CommunityPage,
     section_key: &str,
     source_html: &str,
-) -> Vec<RichBlock> {
+) -> Rc<[RichBlock]> {
     let entry = app
         .detail_translations
         .entry(section_key.to_string())
         .or_default();
     if entry.show_translation
-        && let Some(trans_html) = entry.translated_html.clone()
+        && let Some(trans_html) = entry.translated_html.as_deref()
     {
-        let key = (trans_html.len(), hash_html(&trans_html));
+        let key = (trans_html.len(), hash_html(trans_html));
         if entry.cached_trans_key != Some(key) {
-            entry.cached_trans_blocks = parse_safe_html(&trans_html);
+            entry.cached_trans_blocks = parse_safe_html(trans_html).into();
             entry.cached_trans_key = Some(key);
         }
         return entry.cached_trans_blocks.clone();
@@ -1577,7 +1578,7 @@ fn get_or_parse_section_blocks(
 
     let key = (source_html.len(), hash_html(source_html));
     if entry.cached_orig_key != Some(key) {
-        entry.cached_orig_blocks = parse_safe_html(source_html);
+        entry.cached_orig_blocks = parse_safe_html(source_html).into();
         entry.cached_orig_key = Some(key);
     }
     entry.cached_orig_blocks.clone()

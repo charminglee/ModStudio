@@ -31,6 +31,7 @@ use requests::{PendingRead, ReadKey};
 use smallvec::smallvec;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::mpsc;
@@ -47,7 +48,7 @@ impl EventEmitter<CommunityEvent> for CommunityPage {}
 pub enum DetailRequest<T> {
     Loading,
     Error(String),
-    Ready(T),
+    Ready(Rc<T>),
 }
 
 /// 单个可翻译内容区块的翻译状态与富文本 AST 缓存（1:1 对齐原版 `GameBananaTranslation`）。
@@ -59,9 +60,9 @@ pub struct SectionTranslationState {
     pub error: Option<String>,
     pub unchanged_source_hash: Option<u64>,
     pub cached_orig_key: Option<(usize, u64)>,
-    pub cached_orig_blocks: Vec<RichBlock>,
+    pub cached_orig_blocks: Rc<[RichBlock]>,
     pub cached_trans_key: Option<(usize, u64)>,
-    pub cached_trans_blocks: Vec<RichBlock>,
+    pub cached_trans_blocks: Rc<[RichBlock]>,
 }
 
 /// 内存解码后的社区图片与原始像素尺寸（供灯箱原始尺寸展示使用）。
@@ -87,10 +88,9 @@ pub(crate) struct CommunityPage {
     pub loading_list: bool,
     pub list_error: Option<String>,
     pub download_marks: HashMap<u64, String>,
-    pub detail_initial: Option<GameBananaMod>,
     pub detail_profile: DetailRequest<GameBananaMod>,
     pub detail_updates: DetailRequest<Vec<GameBananaUpdate>>,
-    pub detail_comments: Vec<GameBananaComment>,
+    pub detail_comments: Rc<Vec<GameBananaComment>>,
     pub detail_comments_next_page: Option<u32>,
     pub detail_comments_loading: bool,
     pub detail_comments_error: Option<String>,
@@ -154,10 +154,9 @@ impl CommunityPage {
             loading_list: false,
             list_error: None,
             download_marks: HashMap::new(),
-            detail_initial: None,
             detail_profile: DetailRequest::Loading,
             detail_updates: DetailRequest::Loading,
-            detail_comments: Vec::new(),
+            detail_comments: Rc::default(),
             detail_comments_next_page: None,
             detail_comments_loading: false,
             detail_comments_error: None,
@@ -273,6 +272,13 @@ impl CommunityPage {
 
     pub fn is_detail_open(&self) -> bool {
         self.detail_dialog_presence.is_open()
+    }
+
+    fn detail_id(&self) -> Option<u64> {
+        self.detail_dialog_presence
+            .value()
+            .filter(|_| self.is_detail_open())
+            .map(|item| item.id)
     }
 
     pub fn is_detail_mounted(&self) -> bool {
@@ -395,7 +401,7 @@ impl CommunityPage {
             state.error = None;
             state.unchanged_source_hash = None;
             state.cached_trans_key = None;
-            state.cached_trans_blocks.clear();
+            state.cached_trans_blocks = Rc::default();
         }
     }
 

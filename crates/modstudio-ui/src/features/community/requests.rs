@@ -10,6 +10,7 @@ use modstudio_community::rich_html::extract_translatable_text;
 use modstudio_community::translation_cache::translate_section;
 use modstudio_core::logger::AppLogger;
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::time::Instant;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -169,7 +170,6 @@ impl CommunityPage {
         cx: &mut Context<Self>,
     ) {
         let now = Instant::now();
-        self.detail_initial = Some(initial.clone());
         self.reset_detail_content();
         self.detail_comments_next_page = Some(1);
         self.lightbox_presence.close(now, true);
@@ -186,7 +186,7 @@ impl CommunityPage {
         self.release_detail(false);
         self.detail_profile = DetailRequest::Loading;
         self.detail_updates = DetailRequest::Loading;
-        self.detail_comments.clear();
+        self.detail_comments = Rc::default();
         self.detail_comments_next_page = None;
         self.detail_comments_loading = false;
         self.detail_comments_error = None;
@@ -201,7 +201,6 @@ impl CommunityPage {
     /// 关闭 GameBanana 模组详情弹窗（若灯箱打开也会同步关闭）。
     pub(crate) fn close_gamebanana_detail(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
-        self.detail_initial = None;
         self.lightbox_original_size = false;
         self.lightbox_presence.close(now, self.reduced_motion);
         self.detail_dialog_presence.close(now, self.reduced_motion);
@@ -214,14 +213,14 @@ impl CommunityPage {
     }
 
     pub(crate) fn retry_gamebanana_profile(&mut self, cx: &mut Context<Self>) {
-        let Some(mod_id) = self.detail_initial.as_ref().map(|m| m.id) else {
+        let Some(mod_id) = self.detail_id() else {
             return;
         };
         self.detail_profile = DetailRequest::Loading;
         cx.notify();
         self.request(ReadKey::Profile, get_mod(mod_id), cx, |page, result| {
             page.detail_profile = match result {
-                Ok(detail) => DetailRequest::Ready(detail),
+                Ok(detail) => DetailRequest::Ready(Rc::new(detail)),
                 Err(error) => {
                     AppLogger::global().warning(format!("加载模组详情失败：{error:#}"));
                     DetailRequest::Error(format!("{error:#}"))
@@ -231,7 +230,7 @@ impl CommunityPage {
     }
 
     pub(crate) fn retry_gamebanana_updates(&mut self, cx: &mut Context<Self>) {
-        let Some(mod_id) = self.detail_initial.as_ref().map(|m| m.id) else {
+        let Some(mod_id) = self.detail_id() else {
             return;
         };
         self.detail_updates = DetailRequest::Loading;
@@ -242,7 +241,7 @@ impl CommunityPage {
             cx,
             |page, result| {
                 page.detail_updates = match result {
-                    Ok(updates) => DetailRequest::Ready(updates),
+                    Ok(updates) => DetailRequest::Ready(Rc::new(updates)),
                     Err(error) => {
                         AppLogger::global().warning(format!("加载模组更新信息失败：{error:#}"));
                         DetailRequest::Error(format!("{error:#}"))
@@ -259,7 +258,7 @@ impl CommunityPage {
         let Some(next) = self.detail_comments_next_page else {
             return;
         };
-        let Some(mod_id) = self.detail_initial.as_ref().map(|m| m.id) else {
+        let Some(mod_id) = self.detail_id() else {
             return;
         };
         self.detail_comments_loading = true;
@@ -275,7 +274,7 @@ impl CommunityPage {
                     Ok(comments) => {
                         let mut ids: HashSet<_> =
                             page.detail_comments.iter().map(|c| c.id.clone()).collect();
-                        page.detail_comments.extend(
+                        Rc::make_mut(&mut page.detail_comments).extend(
                             comments
                                 .comments
                                 .into_iter()

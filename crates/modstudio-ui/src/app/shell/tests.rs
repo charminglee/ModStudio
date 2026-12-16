@@ -1137,9 +1137,8 @@ fn gamebanana_detail_and_lightbox_stack_and_handle_keys(cx: &mut gpui::TestAppCo
         a.active_page = AppPage::GameBanana;
         a.community_page(w, c).update(c, |page, _| {
             page.loaded_once = true;
-            page.detail_initial = Some(sample.clone());
-            page.detail_profile = DetailRequest::Ready(sample.clone());
-            page.detail_updates = DetailRequest::Ready(Vec::new());
+            page.detail_profile = DetailRequest::Ready(sample.clone().into());
+            page.detail_updates = DetailRequest::Ready(Vec::new().into());
             page.detail_comments_next_page = None;
             page.detail_dialog_presence
                 .reopen(sample, Instant::now(), true);

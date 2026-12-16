@@ -28,10 +28,10 @@ fn obsolete_reads_cannot_repopulate_a_detail_or_cleared_cache(cx: &mut TestAppCo
                 panic!("旧请求覆盖重试")
             });
             page.request(ReadKey::Profile, async { Ok(3) }, cx, |page, id| {
-                page.detail_profile = DetailRequest::Ready(GameBananaMod {
+                page.detail_profile = DetailRequest::Ready(Rc::new(GameBananaMod {
                     id: id.unwrap(),
                     ..Default::default()
-                });
+                }));
             });
             page.request(
                 ReadKey::Translation("描述".into()),
