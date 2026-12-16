@@ -6,11 +6,11 @@
 
 | 提交 | 主要文件与职责 |
 |---|---|
-| `b2d4c1e` | 核心 `config.rs` 去除旧视觉选项。Kit 的 `tokens/semantic.rs`、`theme/mod.rs` 与 `theme/nte.rs` 解析遮罩颜色并参与过渡。Gallery `app.rs` 展示透明度，正式 UI 的 `lib.rs` 使用主题遮罩 |
-| `dbd94fc` | Kit 的 `lib.rs` 导出 `split.rs`，Gallery 的 `app.rs`、`stories/mod.rs` 和 `stories/split.rs` 提供水平与垂直嵌套、实时预览和重置示例。用法见[组件文档](components.md) |
-| `9e6e539`、`0dc9a9b` | 核心 `config/layout.rs` 与 `config.rs` 增加版本化的分栏状态、冲突保护与写入重试。正式 UI 的 `views/workbench.rs`、`workbench_assets.rs`、`workbench_spine.rs` 接入松手保存，`settings.rs` 增加恢复默认布局 |
-| `3e98673`、`300c2b2` | `lib.rs` 保留程序入口与 Windows 操作，`app/mod.rs` 创建主壳，`app/header.rs` 共用六项导航，`app/navigation.rs` 分派操作意图，原 `overlays.rs` 迁至 `app/overlays.rs`，`app/shell.rs` 负责合成与帧请求。`app/session.rs` 管理游戏、运行时及配置，`theme.rs` 交出启动映射。模组操作、模组库、社区及详情、设置、工作台三个子功能改从会话获取共享数据 |
-| `c0109c6`、`4db6f0e` | 主壳与工作台、社区按可见范围调度。新增 `app/pages.rs`、`features/mod.rs`，原 `views/logs.rs` 迁入 `features/logs/mod.rs` 与 `history.rs`，更新 `views/mod.rs`。生命周期见[状态管理](state-management.md) |
+| `7f9a893` | 核心 `config.rs` 去除旧视觉选项。Kit 的 `tokens/semantic.rs`、`theme/mod.rs` 与 `theme/nte.rs` 解析遮罩颜色并参与过渡。Gallery `app.rs` 展示透明度，正式 UI 的 `lib.rs` 使用主题遮罩 |
+| `e68b830` | Kit 的 `lib.rs` 导出 `split.rs`，Gallery 的 `app.rs`、`stories/mod.rs` 和 `stories/split.rs` 提供水平与垂直嵌套、实时预览和重置示例。用法见[组件文档](components.md) |
+| `e816bff`、`943f9d2` | 核心 `config/layout.rs` 与 `config.rs` 增加版本化的分栏状态、冲突保护与写入重试。正式 UI 的 `views/workbench.rs`、`workbench_assets.rs`、`workbench_spine.rs` 接入松手保存，`settings.rs` 增加恢复默认布局 |
+| `7a135e8`、`73a5d88` | `lib.rs` 保留程序入口与 Windows 操作，`app/mod.rs` 创建主壳，`app/header.rs` 共用六项导航，`app/navigation.rs` 分派操作意图，原 `overlays.rs` 迁至 `app/overlays.rs`，`app/shell.rs` 负责合成与帧请求。`app/session.rs` 管理游戏、运行时及配置，`theme.rs` 交出启动映射。模组操作、模组库、社区及详情、设置、工作台三个子功能改从会话获取共享数据 |
+| `42cf683`、`b3290e4` | 主壳与工作台、社区按可见范围调度。新增 `app/pages.rs`、`features/mod.rs`，原 `views/logs.rs` 迁入 `features/logs/mod.rs` 与 `history.rs`，更新 `views/mod.rs`。生命周期见[状态管理](state-management.md) |
 
 ## 配置与交互
 

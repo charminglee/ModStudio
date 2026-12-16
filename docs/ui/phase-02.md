@@ -6,10 +6,10 @@
 
 | 提交 | 本阶段改动 |
 |---|---|
-| `8285cc4`、`55f90b6` | Kit 的 `button.rs` 支持图标和读屏名称，`motion.rs` 共用交互过渡，`form.rs` 实现受控开关、复选框、输入与表单。Gallery 的 `main.rs` 加载完整图标集，`stories/form.rs` 展示表单 |
-| `b9ca869` | 正式 UI 的 `views/settings.rs`、`views/modals.rs` 与 `views/mod_library.rs` 复用表单控件。`lib.rs`、`graphics.rs` 清理旧焦点和开关绘制。`overlays.rs` 增加真实视图的回归用例 |
-| `4acf958`、`d24650e` | Kit 的 `feedback.rs` 和同名 Story 提供对话框与通知。正式 UI 的 `views/modals.rs` 迁移十类业务对话框，`lib.rs` 接入通知，`graphics.rs` 与 `theme.rs` 移除旧绘制和冗余色值 |
-| `3d1ecb1`、`22d6c7c` | Kit 的 `navigation.rs` 共用导航，`tokens/semantic.rs`、`theme/mod.rs` 与 `theme/nte.rs` 统一控件尺寸、颜色及焦点环。Gallery 的 `app.rs`、`stories/mod.rs` 和 `stories/category.rs` 使用真实导航。正式 UI 的 `views/sidebar.rs` 保留指示器、滚动和定位，模组库、工作台与设置负责业务选择。`motion.rs` 移除闲置交互状态 |
+| `0fb8201`、`808fd45` | Kit 的 `button.rs` 支持图标和读屏名称，`motion.rs` 共用交互过渡，`form.rs` 实现受控开关、复选框、输入与表单。Gallery 的 `main.rs` 加载完整图标集，`stories/form.rs` 展示表单 |
+| `afbd059` | 正式 UI 的 `views/settings.rs`、`views/modals.rs` 与 `views/mod_library.rs` 复用表单控件。`lib.rs`、`graphics.rs` 清理旧焦点和开关绘制。`overlays.rs` 增加真实视图的回归用例 |
+| `75fc5fd`、`dd3e77d` | Kit 的 `feedback.rs` 和同名 Story 提供对话框与通知。正式 UI 的 `views/modals.rs` 迁移十类业务对话框，`lib.rs` 接入通知，`graphics.rs` 与 `theme.rs` 移除旧绘制和冗余色值 |
+| `28bf05e`、`552d4a4` | Kit 的 `navigation.rs` 共用导航，`tokens/semantic.rs`、`theme/mod.rs` 与 `theme/nte.rs` 统一控件尺寸、颜色及焦点环。Gallery 的 `app.rs`、`stories/mod.rs` 和 `stories/category.rs` 使用真实导航。正式 UI 的 `views/sidebar.rs` 保留指示器、滚动和定位，模组库、工作台与设置负责业务选择。`motion.rs` 移除闲置交互状态 |
 
 ## 检查结果
 
