@@ -55,22 +55,22 @@ release.cmd
 | `~/.mod_studio/config.ini` | 全局设置，含 `[Preferences]` 下的 `last_game`、背景服务、通用偏好、帧率显示和分栏布局。所有游戏在高级设置中编辑同一份文件。 |
 | `~/.mod_studio/games/<id>/game.ini` | 该游戏的适配规则、本机路径、工作台密钥和分类设置。首次启动时补齐缺失的内置模板。 |
 
-切换游戏时，全局配置只更新 `last_game`。启动时，程序将旧的 `[Game.nte]`、`[Game.sp]` 等区段中的已知字段迁到对应的 `game.ini`。缺少有效游戏规则的区段暂时保留。游戏文件可能包含本机路径和密钥，分享规则时请使用仓库里的空白模板。
-
-首次启动时，如果还没有 `config.ini`，程序会从 `~/.ntemm/NteModManager.ini` 导入原配置，保留旧文件和模组库。环境变量 `NTEMM_CONFIG` 可指定全局配置文件，`NTEMM_USER_DATA` 可替代配置根目录。指定任一变量时跳过旧配置导入。
+切换游戏时，全局配置只更新 `last_game`。缺少 `config.ini` 时，程序直接创建默认配置。各款游戏的设置只从对应的 `game.ini` 读取。游戏文件可能包含本机路径和密钥，分享规则时请使用空白模板。
 
 要添加游戏，可参考[异环规则](assets/games/nte/game.ini)或[白银之城模板](assets/games/sp/game.ini)，在 `~/.mod_studio/games/` 下创建目录，放入 `game.ini` 和透明的 `logo.png` 后重启。目录名是游戏标识，可用小写英文字母、数字、连字符和下划线。规则用 UTF-8 编码，列表以英文逗号分隔。
 
 - `[Game]` 里填 `version=1`、名称和已注册的主题标识（`NTE` 或 `SP`）。名称供读屏和日志使用。
-- `[Paths]` 里的 `game_directory` 保存游戏安装根目录。启动器 `launcher`、模组目录 `mods` 和资源目录 `paks` 都只填相对路径，移动游戏后只需更新根目录。`backups_directory` 和 `workbench_mapping` 单独填写本机路径。加载时会自动合并能按规则还原的旧版绝对路径。
+- `[Paths]` 里的 `game_directory` 保存游戏安装根目录。启动器 `launcher`、模组目录 `mods` 和资源目录 `paks` 都只填相对路径，移动游戏后只需更新根目录。`backups_directory` 和 `workbench_mapping` 单独填写本机路径。
 - `[Mods]` 和 `[Process]` 定义模组格式、包文件后缀和运行进程。当前支持 `ue_iostore`。安装前需配置进程名或名称片段，并为游戏选择独立的备份目录。
-- `[Categories]` 中的 `names`、`mod_category_order`、`exclusive_install_exempt_groups` 和 `last_category` 分别保存分类、显示顺序、豁免组和上次选择。旧版 `order`、`exempt_groups` 仍可读取。
+- `[Categories]` 中的 `names`、`mod_category_order`、`exclusive_install_exempt_groups` 和 `last_category` 分别保存分类、显示顺序、豁免组和上次选择。
 - `[Community]` 分别使用 GameBanana 的游戏编号和 AyakaMods 的站内路径。任一留空只关闭对应入口。
 - `[Workbench]` 定义工程名、引擎、封包版本、修补方式和默认映射文件名。游戏密钥由 `aes_key` 单独保存。现有打包工具支持 `UE5_6`、`V11`，修补方式可选 `nte` 或 `none`。
 
 ## 数据目录说明
 
-- 运行日志：`~/.ntemm/logs/NteModManager.log`（设置 `NTEMM_USER_DATA` 时自动隔离至 `<NTEMM_USER_DATA>/logs/`）。
-- 窗口状态、异环项目本地绑定与有道 DPAPI 凭据：`~/.ntemm/modstudio/`（支持环境变量 `NTEMM_USER_DATA` 隔离）。
-- 磁盘缓存：`~/.ntemm/cache/`。
-- 社区临时下载：`~/.mod_studio/.downloading/`。按任务隔离，完成后复制到所属游戏的最新备份目录并导入。成功后清理下载文件，导入失败时保留完整压缩包。
+默认数据根目录为 `~/.mod_studio/`。需要隔离测试数据时，可通过 `MODSTUDIO_USER_DATA` 指定独立根目录，以下路径均相对于该目录。
+
+- 全局配置、窗口状态和加密的有道凭据分别保存在 `config.ini`、`window-state.json` 和 `youdao-translation.dpapi`。
+- 每款游戏的 `games/<id>/` 下保存 `game.ini`、工作台绑定目录 `workbench-projects/` 和下载标记 `gamebanana-download-marks.json`。
+- 日志保存在 `logs/ModStudio.log`，WebView2 用户数据保存在 `webview2/`，资源、图片和翻译缓存保存在 `cache/`。
+- 社区临时下载保存在 `.downloading/`。按任务隔离，完成后复制到所属游戏的最新备份目录并导入。成功后清理下载文件，导入失败时保留完整压缩包。
