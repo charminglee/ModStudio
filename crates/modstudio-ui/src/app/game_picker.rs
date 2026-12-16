@@ -1,6 +1,6 @@
 use super::{AppPage, ModStudioApp, PageCache, Session, session::GameChoice};
 use crate::assets::svg_icon;
-use crate::graphics::popup_menu_surface;
+use crate::graphics::{popup_menu_separator, popup_menu_surface};
 use crate::integrations::webview::WebViewSlot;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -109,11 +109,11 @@ impl ModStudioApp {
         let session = cx.global::<Session>();
         let title = div()
             .debug_selector(|| "game-menu-title".into())
-            .px(d.block_gap)
-            .py(d.compact_gap)
-            .text_size(theme.typography.caption)
-            .line_height(theme.typography.caption_line)
-            .font_weight(theme.typography.semibold)
+            .mx(d.compact_gap)
+            .px(d.gap)
+            .py(d.small_gap)
+            .text_size(theme.typography.body)
+            .line_height(theme.typography.line_height)
             .child("切换游戏");
         let options = div()
             .id("game-options")
@@ -124,7 +124,7 @@ impl ModStudioApp {
             .flex_col()
             .gap(d.gap)
             .px(d.gap)
-            .pb(d.compact_gap)
+            .py(d.compact_gap)
             .max_h(px(320.))
             .overflow_y_scroll()
             .track_scroll(&self.game_scroll)
@@ -201,6 +201,7 @@ impl ModStudioApp {
                         .flex_col()
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(title)
+                        .child(popup_menu_separator(&colors))
                         .child(options),
                 )),
         )
