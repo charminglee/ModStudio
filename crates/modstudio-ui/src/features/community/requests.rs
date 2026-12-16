@@ -272,15 +272,7 @@ impl CommunityPage {
                 page.detail_comments_loading = false;
                 match result {
                     Ok(comments) => {
-                        let mut ids: HashSet<_> =
-                            page.detail_comments.iter().map(|c| c.id.clone()).collect();
-                        Rc::make_mut(&mut page.detail_comments).extend(
-                            comments
-                                .comments
-                                .into_iter()
-                                .filter(|c| ids.insert(c.id.clone())),
-                        );
-                        page.detail_comments_next_page = comments.next_page.filter(|n| *n > next);
+                        page.append_comments(next, comments);
                     }
                     Err(error) => {
                         AppLogger::global().warning(format!("加载模组评论失败：{error:#}"));
@@ -289,6 +281,21 @@ impl CommunityPage {
                 }
             },
         );
+    }
+
+    fn append_comments(
+        &mut self,
+        next: u32,
+        comments: modstudio_community::GameBananaCommentsPage,
+    ) {
+        let mut ids: HashSet<_> = self.detail_comments.iter().map(|c| c.id.clone()).collect();
+        Rc::make_mut(&mut self.detail_comments).extend(
+            comments
+                .comments
+                .into_iter()
+                .filter(|c| ids.insert(c.id.clone())),
+        );
+        self.detail_comments_next_page = comments.next_page.filter(|n| *n > next);
     }
 
     pub(crate) fn retry_gamebanana_comments(&mut self, cx: &mut Context<Self>) {

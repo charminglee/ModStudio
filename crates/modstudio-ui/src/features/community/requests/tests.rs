@@ -66,3 +66,43 @@ fn obsolete_reads_cannot_repopulate_a_detail_or_cleared_cache(cx: &mut TestAppCo
         assert!(matches!(&page.detail_profile, DetailRequest::Ready(detail) if detail.id==3));
     });
 }
+
+#[gpui::test]
+fn comment_pages_skip_repeats_and_stop_when_paging_does_not_advance(cx: &mut TestAppContext) {
+    use modstudio_community::{GameBananaComment, GameBananaCommentsPage};
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    cx.update(|cx| {
+        gpui::init(cx);
+        Session::start(runtime.handle().clone(), cx);
+    });
+    let (entity, cx) = cx.add_window_view(|w, cx| CommunityPage::new(BrandImages::load(), w, cx));
+    cx.update(|_, cx| {
+        entity.update(cx, |page, _| {
+            for (n, ids) in [(1, ["a", "b", "a"]), (2, ["b", "c", "c"])] {
+                page.append_comments(
+                    n,
+                    GameBananaCommentsPage {
+                        comments: ids
+                            .into_iter()
+                            .map(|id| GameBananaComment {
+                                id: id.into(),
+                                ..Default::default()
+                            })
+                            .collect(),
+                        next_page: Some(2),
+                    },
+                );
+                assert_eq!(page.detail_comments_next_page, (n == 1).then_some(2));
+            }
+            assert_eq!(
+                page.detail_comments
+                    .iter()
+                    .map(|c| c.id.as_str())
+                    .collect::<Vec<_>>(),
+                ["a", "b", "c"]
+            );
+        })
+    });
+}
