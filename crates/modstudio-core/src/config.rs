@@ -19,6 +19,7 @@ pub use layout::{LayoutChange, SplitLayout};
 use storage::ConfigWrite;
 
 #[cfg(test)]
+#[path = "tests/config.rs"]
 mod tests;
 
 pub const DEFAULT_BACKUPS_DIRECTORY: &str = "E:/NteMod/Backups";
