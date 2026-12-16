@@ -1,16 +1,16 @@
 use std::collections::HashSet;
 
-use gpui::component::input::{Editor, GutterStyle, TextDecoration};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Anchor, Context, FontStyle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, UnderlineStyle, Window, anchored, div, point, px, relative,
+    Anchor, Context, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored,
+    div, point, px,
 };
 use modstudio_community::youdao::clear_credentials;
 use modstudio_core::config::{AppConfigPatch, SplitLayout};
 use modstudio_core::logger::AppLogger;
 use modstudio_ui_kit::button::Button;
+use modstudio_ui_kit::editor::{CodeEditor, Syntax};
 use modstudio_ui_kit::form::{FormField, TextInput, Toggle, ToggleKind};
 use modstudio_ui_kit::motion::mix_color;
 use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
@@ -636,7 +636,7 @@ fn render_translation_section(
 }
 
 fn render_advanced_section(
-    app: &SettingsPage,
+    app: &mut SettingsPage,
     window: &Window,
     cx: &mut Context<SettingsPage>,
 ) -> impl IntoElement + use<> {
@@ -648,11 +648,10 @@ fn render_advanced_section(
     let config_path = Session::config(cx).config_path.display().to_string();
 
     let loaded = app.ini_original.is_some();
-    let dirty = app.ini_dirty(cx);
     let conflict = app.ini_conflict;
     let editor_height = (f32::from(window.viewport_size().height) * 0.48).clamp(220.0, 460.0);
     let reload_ini = Button::new("set-ini-reload")
-        .label(if conflict && dirty {
+        .label(if conflict && app.ini_dirty(cx) {
             "放弃修改并重新加载"
         } else {
             "重新加载"
@@ -727,27 +726,8 @@ fn render_advanced_section(
                         ),
                 )
                 .children(loaded.then(|| {
-                    div()
-                        .rounded(d.panel_radius)
-                        .overflow_hidden()
-                        .bg(colors.surface)
-                        .border(d.border)
-                        .border_color(colors.rule)
-                        // 留出行号边距，避免矩形裁剪超出圆角。
-                        .p(d.compact_gap)
-                        .child(
-                            Editor::new(&app.ini_editor)
-                                .h(px(editor_height))
-                                .w_full()
-                                .appearance(false)
-                                .text_size(ty.label)
-                                .line_height(relative(1.65))
-                                .gutter_style(
-                                    GutterStyle::default()
-                                        .with_line_number_color(colors.syntax_comment),
-                                )
-                                .aria_label("NteModManager.ini 配置文件"),
-                        )
+                    CodeEditor::new(&mut app.ini_editor, "NteModManager.ini 配置文件", cx)
+                        .height(px(editor_height))
                 }))
                 .children(app.ini_error.iter().map(|error| {
                     div()
@@ -766,10 +746,7 @@ fn render_advanced_section(
         )
 }
 
-pub(super) fn ini_decorations(
-    text: &str,
-    colors: modstudio_ui_kit::tokens::Colors,
-) -> Vec<TextDecoration> {
+pub(super) fn ini_highlights(text: &str) -> Vec<(std::ops::Range<usize>, Syntax)> {
     let mut offset = 0;
     let mut decorations = Vec::new();
     for raw in text.split_inclusive('\n') {
@@ -781,53 +758,25 @@ pub(super) fn ini_decorations(
         }
         let end = start + line.len();
         let style = if line.starts_with([';', '#']) {
-            HighlightStyle {
-                color: Some(colors.syntax_comment),
-                font_style: Some(FontStyle::Italic),
-                ..Default::default()
-            }
+            Syntax::Comment
         } else if line.starts_with('[')
             && line.ends_with(']')
             && !line[1..line.len() - 1].trim().is_empty()
         {
-            HighlightStyle {
-                color: Some(colors.syntax_keyword),
-                font_weight: Some(FontWeight::BOLD),
-                ..Default::default()
-            }
+            Syntax::Keyword
         } else if let Some((key, _)) = line.split_once('=')
             && !key.trim_end().is_empty()
         {
             let separator = start + key.len();
-            decorations.push(TextDecoration::new(
-                start..separator,
-                HighlightStyle {
-                    color: Some(colors.syntax_property),
-                    ..Default::default()
-                },
-            ));
+            decorations.push((start..separator, Syntax::Property));
             if separator + 1 < end {
-                decorations.push(TextDecoration::new(
-                    separator + 1..end,
-                    HighlightStyle {
-                        color: Some(colors.syntax_string),
-                        ..Default::default()
-                    },
-                ));
+                decorations.push((separator + 1..end, Syntax::String));
             }
             continue;
         } else {
-            HighlightStyle {
-                color: Some(colors.accent),
-                underline: Some(UnderlineStyle {
-                    thickness: px(1.0),
-                    wavy: true,
-                    color: Some(colors.accent),
-                }),
-                ..Default::default()
-            }
+            Syntax::Invalid
         };
-        decorations.push(TextDecoration::new(start..end, style));
+        decorations.push((start..end, style));
     }
     decorations
 }

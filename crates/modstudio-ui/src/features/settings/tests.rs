@@ -41,3 +41,26 @@ fn settings_flush_normalizes_both_fields_and_only_resets_failed_edits(cx: &mut T
         });
     });
 }
+
+#[test]
+fn ini_highlights_follow_utf8_offsets_and_leave_whitespace_unstyled() {
+    use modstudio_ui_kit::editor::Syntax;
+    let text = "  ; 说明\r\n[偏好]\n\n  名称=值=二  \nempty=\n[]\n=bad\n# 尾注";
+    let actual: Vec<_> = ini_highlights(text)
+        .into_iter()
+        .map(|(range, kind)| (&text[range], kind))
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            ("; 说明", Syntax::Comment),
+            ("[偏好]", Syntax::Keyword),
+            ("名称", Syntax::Property),
+            ("值=二", Syntax::String),
+            ("empty", Syntax::Property),
+            ("[]", Syntax::Invalid),
+            ("=bad", Syntax::Invalid),
+            ("# 尾注", Syntax::Comment),
+        ]
+    );
+}

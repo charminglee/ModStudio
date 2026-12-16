@@ -10,7 +10,6 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::component::input::{EditorState, TextDecorationCollection};
 use gpui::{
     AppContext as _, Bounds, Context, Entity, EventEmitter, Pixels, Subscription, Task, Window,
 };
@@ -21,13 +20,14 @@ use modstudio_core::config::{
     AppConfigData, AppConfigPatch, ConfigFileConflict, read_config_file, save_config_file,
 };
 use modstudio_core::logger::AppLogger;
+use modstudio_ui_kit::editor::CodeDocument;
 use modstudio_ui_kit::form::{InputEvent, InputState};
 
 use crate::app::Session;
 use crate::app::sidebar::SidebarMotionState;
 use modstudio_ui_kit::motion::{InteractionMotionBank, OneShotTransition, PresenceTransition};
 use modstudio_ui_kit::theme::ThemeManager;
-use view::ini_decorations;
+use view::ini_highlights;
 
 #[derive(Clone, Copy)]
 pub(crate) enum PathField {
@@ -120,8 +120,7 @@ pub(crate) struct SettingsPage {
     youdao_id_input: Entity<InputState>,
     youdao_secret_input: Entity<InputState>,
     youdao_status: YoudaoCredentialsStatus,
-    ini_editor: Entity<EditorState>,
-    ini_highlighting: TextDecorationCollection,
+    ini_editor: CodeDocument,
     ini_original: Option<String>,
     ini_error: Option<String>,
     ini_conflict: bool,
@@ -186,10 +185,7 @@ impl SettingsPage {
                 .masked(true)
         });
 
-        let ini_editor = cx.new(|cx| EditorState::new(window, cx).soft_wrap(false));
-        let ini_highlighting = ini_editor.update(cx, |editor, cx| {
-            editor.create_decorations_collection(Vec::new(), cx)
-        });
+        let ini_editor = CodeDocument::new(window, cx);
         let now = cx.background_executor().now();
         let mut on_commit = |input: &Entity<InputState>, section| {
             cx.subscribe_in(
@@ -212,13 +208,10 @@ impl SettingsPage {
             on_commit(&mapping_input, SettingsSection::Workbench),
             on_commit(&youdao_id_input, SettingsSection::Translation),
             on_commit(&youdao_secret_input, SettingsSection::Translation),
-            cx.subscribe(&ini_editor, |this, editor, event, cx| {
+            cx.subscribe(ini_editor.input(), |this, editor, event, cx| {
                 if matches!(event, InputEvent::Change) {
-                    let decorations = ini_decorations(
-                        editor.read(cx).value().as_ref(),
-                        ThemeManager::current(cx).colors,
-                    );
-                    this.ini_highlighting.set(decorations, cx);
+                    this.ini_editor
+                        .set_highlights(ini_highlights(&editor.read(cx).value()));
                     if !this.ini_conflict {
                         this.ini_error = None;
                         this.ini_save_task = this.ini_dirty(cx).then(|| {
@@ -247,7 +240,6 @@ impl SettingsPage {
             youdao_secret_input,
             youdao_status,
             ini_editor,
-            ini_highlighting,
             ini_original: None,
             ini_error: None,
             ini_conflict: false,
@@ -386,7 +378,7 @@ impl SettingsPage {
 
     fn ini_dirty(&self, cx: &gpui::App) -> bool {
         self.ini_original.as_deref().is_some_and(|original| {
-            self.ini_editor.read(cx).value().as_ref() != normalize_ini_text(original)
+            self.ini_editor.input().read(cx).value().as_ref() != normalize_ini_text(original)
         })
     }
 
@@ -404,11 +396,11 @@ impl SettingsPage {
                 self.ini_error = None;
                 self.ini_conflict = false;
                 self.ini_save_task = None;
-                if self.ini_editor.read(cx).value().as_ref() != text {
-                    let decorations = ini_decorations(&text, ThemeManager::current(cx).colors);
+                if self.ini_editor.input().read(cx).value().as_ref() != text {
+                    self.ini_editor.set_highlights(ini_highlights(&text));
                     self.ini_editor
+                        .input()
                         .update(cx, |editor, cx| editor.set_value(text, window, cx));
-                    self.ini_highlighting.set(decorations, cx);
                 }
             }
             Err(error) => {
@@ -574,13 +566,16 @@ impl SettingsPage {
 
     fn commit_ini_file(&mut self, cx: &mut Context<Self>) {
         self.ini_save_task = None;
-        if self.ini_conflict || self.ini_editor.read(cx).is_composing() || !self.ini_dirty(cx) {
+        if self.ini_conflict
+            || self.ini_editor.input().read(cx).is_composing()
+            || !self.ini_dirty(cx)
+        {
             return;
         }
         let Some(original) = self.ini_original.as_deref() else {
             return;
         };
-        let content = self.ini_editor.read(cx).value().to_string();
+        let content = self.ini_editor.input().read(cx).value().to_string();
         match save_config_file(original, &content) {
             Ok(next) => {
                 self.ini_original = Some(content);
