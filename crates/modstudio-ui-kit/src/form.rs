@@ -8,17 +8,16 @@ use gpui::{
     IntoElement, MouseButton, ParentElement as _, Pixels, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use std::time::Instant;
 
 #[cfg(test)]
 mod tests;
 
 fn progress(id: ElementId, active: bool, motion: Motion, window: &mut Window, cx: &mut App) -> f32 {
     let state = window.use_keyed_state(id, cx, |_, _| Interaction::new(active));
-    state.update(cx, |value, _| {
-        let now = Instant::now();
+    state.update(cx, |value, cx| {
+        let now = cx.background_executor().now();
         value.redirect(active, motion, now);
-        value.frame(now, motion, window)
+        value.frame(now, window)
     })
 }
 

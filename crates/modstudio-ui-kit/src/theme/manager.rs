@@ -62,7 +62,7 @@ impl ThemeManager {
         });
         cx.set_global(Self {
             registry,
-            epoch: Instant::now(),
+            epoch: cx.background_executor().now(),
             visible,
             transition: None,
             pending: HashSet::new(),
@@ -98,6 +98,7 @@ impl ThemeManager {
         if Self::target(cx) == id {
             return Ok(());
         }
+        let now = cx.background_executor().now();
         let manager = cx.global_mut::<Self>();
         let to = manager.registry.get(id)?.clone();
         if to.motion.theme.duration.is_zero() || to == manager.visible {
@@ -112,7 +113,7 @@ impl ThemeManager {
         manager.transition = Some(ThemeTransition {
             from: manager.visible.clone(),
             to,
-            start: Instant::now(),
+            start: now,
             window: owner,
         });
         if manager.pending.insert(owner) {
@@ -122,6 +123,7 @@ impl ThemeManager {
     }
 
     fn next_frame(window: &mut Window, cx: &mut App) {
+        let now = cx.background_executor().now();
         let manager = cx.global_mut::<Self>();
         let owner = window.window_handle().window_id();
         let Some(t) = &manager.transition else {
@@ -132,7 +134,9 @@ impl ThemeManager {
             manager.pending.remove(&owner);
             return;
         }
-        if let Some(frame) = t.sample(Instant::now()) {
+        if window.visibility().is_visible()
+            && let Some(frame) = t.sample(now)
+        {
             manager.visible = frame;
             Self::sync(false, cx);
             window.on_next_frame(Self::next_frame);

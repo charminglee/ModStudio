@@ -1,4 +1,4 @@
-use crate::motion::{Motion, mix, mix_color};
+use crate::motion::{Motion, PresenceMotion, Stagger, mix, mix_color};
 use gpui::{Hsla, Pixels};
 use std::time::Duration;
 
@@ -161,6 +161,31 @@ pub struct MotionTokens {
     pub fast: Motion,
     pub normal: Motion,
     pub slow: Motion,
+    pub hover: Motion,
+    pub press: Motion,
+    pub slide: Motion,
+    pub enter: Motion,
+    pub appear: Motion,
+    pub chrome: Motion,
+    pub mask: Motion,
+    pub progress: Motion,
+    pub shell: Motion,
+    pub tint: Motion,
+    pub reorder: Motion,
+    pub accent_pop: Motion,
+    pub media_hover: Motion,
+    pub toolbar: PresenceMotion,
+    pub tooltip: PresenceMotion,
+    pub panel: PresenceMotion,
+    pub toast: PresenceMotion,
+    pub overlay: PresenceMotion,
+    pub dialog: PresenceMotion,
+    pub scrim: PresenceMotion,
+    pub drawer: PresenceMotion,
+    pub bar: PresenceMotion,
+    pub popover: PresenceMotion,
+    pub stagger: Stagger,
+    pub refresh: Duration,
     pub theme: Motion,
     pub background: Motion,
     pub ripple: Motion,

@@ -36,6 +36,7 @@ fn only_visible_animation_requests_frames(cx: &mut TestAppContext) {
     });
     cx.update(|w, _| w.activate_window());
     cx.run_until_parked();
+    let clock = cx.update(|_, cx| cx.background_executor().clone());
     let mut demand = |paint, top, ripple| {
         cx.update(|w, cx| {
             w.simulate_next_frame(cx);
@@ -53,11 +54,11 @@ fn only_visible_animation_requests_frames(cx: &mut TestAppContext) {
     assert_eq!(demand(CategoryPaint::Gradient(a, b), 0.0, None), 0);
     assert_eq!(demand(cycle, 120.0, None), 0);
     assert!(demand(cycle, 80.0, None) > 0);
-    let mut ripple = Ripple {
+    let ripple = Ripple {
         origin: point(px(8.0), px(8.0)),
-        start: Instant::now(),
+        start: clock.now(),
     };
     assert!(demand(solid, 0.0, Some(ripple)) > 0);
-    ripple.start -= std::time::Duration::from_secs(1);
+    clock.advance_clock(std::time::Duration::from_millis(620));
     assert_eq!(demand(solid, 0.0, Some(ripple)), 0);
 }

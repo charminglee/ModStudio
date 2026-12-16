@@ -48,7 +48,7 @@ impl RenderOnce for CategoryEffect {
                 {
                     return;
                 }
-                let now = Instant::now();
+                let now = cx.background_executor().now();
                 let t = ThemeManager::current(cx);
                 let radius = t.dimensions.panel_radius + t.dimensions.border;
                 let width = t.dimensions.border * 2.0;

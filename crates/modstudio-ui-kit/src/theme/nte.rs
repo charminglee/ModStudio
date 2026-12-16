@@ -3,7 +3,7 @@ use std::time::Duration;
 use gpui::{px, rgb, rgba};
 
 use super::{ThemeDefinition, ThemeId};
-use crate::motion::{Easing, Motion};
+use crate::motion::{Easing, Motion, PresenceMotion, Stagger};
 use crate::tokens::{
     ButtonOverride, CategoryPaint, Colors, Dimensions, Elevation, MotionTokens, Typography,
     primitive::*,
@@ -156,15 +156,76 @@ pub fn nte() -> ThemeDefinition {
             shadow_offset: px(UNIT),
             shadow_blur: px(4.0 * UNIT),
         },
-        motion: MotionTokens {
-            fast: Motion::new(140, Easing::EaseOut),
-            normal: Motion::new(240, Easing::EaseOut),
-            slow: Motion::new(360, Easing::EaseOut),
-            theme: Motion::new(500, Easing::EaseInOut),
-            background: Motion::new(900, Easing::EaseInOut),
-            ripple: Motion::new(620, Easing::EaseOut),
-            cycle: Duration::from_secs(6),
-            spin: Duration::from_secs(1),
+        motion: {
+            let exit = Motion::new(160, Easing::EaseIn);
+            let hover = Motion::new(140, Easing::CssEaseOut);
+            let slide = Motion::new(240, Easing::Standard);
+            let enter = Motion::new(360, Easing::Standard);
+            let appear = Motion::new(140, Easing::Standard);
+            MotionTokens {
+                hover,
+                press: Motion::new(70, Easing::CssEaseOut),
+                slide,
+                enter,
+                appear,
+                chrome: Motion::new(240, Easing::Ease),
+                mask: Motion::new(360, Easing::Ease),
+                progress: Motion::new(140, Easing::Linear),
+                shell: Motion::new(360, Easing::CssEaseOut),
+                tint: Motion::new(240, Easing::CssEaseOut),
+                reorder: Motion::new(260, Easing::Standard),
+                accent_pop: Motion::new(280, Easing::Emphasized),
+                media_hover: Motion::new(180, Easing::Ease),
+                toolbar: PresenceMotion {
+                    enter: hover,
+                    exit: Motion::new(140, Easing::EaseIn),
+                },
+                tooltip: PresenceMotion {
+                    enter: appear,
+                    exit: Motion::new(100, Easing::EaseIn),
+                },
+                panel: PresenceMotion { enter: slide, exit },
+                toast: PresenceMotion {
+                    enter,
+                    exit: Motion::new(240, Easing::EaseIn),
+                },
+                overlay: PresenceMotion { enter: hover, exit },
+                dialog: PresenceMotion {
+                    enter: Motion::new(280, Easing::Standard),
+                    exit,
+                },
+                scrim: PresenceMotion {
+                    enter: Motion::new(180, Easing::CssEaseOut),
+                    exit,
+                },
+                drawer: PresenceMotion {
+                    enter: Motion::new(180, Easing::SlideIn),
+                    exit: Motion::new(150, Easing::SlideOut),
+                },
+                bar: PresenceMotion {
+                    enter: Motion::new(300, Easing::Emphasized),
+                    exit,
+                },
+                popover: PresenceMotion {
+                    enter: Motion::new(200, Easing::Standard),
+                    exit: Motion::new(120, Easing::EaseIn),
+                },
+                stagger: Stagger {
+                    item: Motion::new(300, Easing::Standard),
+                    step: Duration::from_millis(24),
+                    max_delay: Duration::from_millis(72),
+                    limit: 6,
+                },
+                refresh: Duration::from_millis(450),
+                fast: Motion::new(140, Easing::EaseOut),
+                normal: Motion::new(240, Easing::EaseOut),
+                slow: Motion::new(360, Easing::EaseOut),
+                theme: Motion::new(500, Easing::EaseInOut),
+                background: Motion::new(900, Easing::EaseInOut),
+                ripple: Motion::new(620, Easing::EaseOut),
+                cycle: Duration::from_secs(6),
+                spin: Duration::from_secs(1),
+            }
         },
         primary_button: ButtonOverride::default(),
         categories,

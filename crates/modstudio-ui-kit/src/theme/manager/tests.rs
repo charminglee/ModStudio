@@ -57,12 +57,9 @@ fn switching_preserves_text_and_focus(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(|window, cx| {
         ThemeManager::switch_to(FIXTURE, window, cx).unwrap();
-        for elapsed in [100, 200, 300, 400, 500] {
-            cx.global_mut::<ThemeManager>()
-                .transition
-                .as_mut()
-                .unwrap()
-                .start = Instant::now() - Duration::from_millis(elapsed);
+        for _ in 0..5 {
+            cx.background_executor()
+                .advance_clock(Duration::from_millis(100));
             window.simulate_next_frame(cx);
             assert_eq!(
                 Theme::global(cx).primary,
@@ -201,11 +198,8 @@ fn shared_progress_reversal_discrete_boundary_and_idle(cx: &mut TestAppContext) 
         assert_eq!(mid.typography, old.typography);
         assert_eq!(t.sample(t.start + target.motion.theme.duration), None);
 
-        cx.global_mut::<ThemeManager>()
-            .transition
-            .as_mut()
-            .unwrap()
-            .start -= Duration::from_millis(200);
+        cx.background_executor()
+            .advance_clock(Duration::from_millis(200));
         window.simulate_next_frame(cx);
         let frame = ThemeManager::current(cx).clone();
         assert_eq!(Theme::global(cx).colors.primary, frame.colors.accent);
@@ -220,11 +214,8 @@ fn shared_progress_reversal_discrete_boundary_and_idle(cx: &mut TestAppContext) 
         assert_eq!(reversed.sample(reversed.start), Some(frame));
         ThemeManager::switch_to(FIXTURE, window, cx).unwrap();
         ThemeManager::switch_to(FIXTURE, window, cx).unwrap();
-        cx.global_mut::<ThemeManager>()
-            .transition
-            .as_mut()
-            .unwrap()
-            .start -= Duration::from_secs(1);
+        cx.background_executor()
+            .advance_clock(Duration::from_secs(1));
         assert_eq!(window.simulate_next_frame(cx), 1);
         assert_eq!(ThemeManager::current(cx), &target);
         assert_eq!(Theme::global(cx).radius, target.dimensions.control_radius);

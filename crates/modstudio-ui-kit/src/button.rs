@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 #[cfg(test)]
 mod tests;
 
@@ -133,7 +131,7 @@ impl Button {
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let blocked = self.disabled || self.loading;
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let hover = (!blocked)
             .then(|| window.use_keyed_state(self.id.clone(), cx, |_, _| Interaction::new(false)));
         let theme = ThemeManager::current(cx);
@@ -179,7 +177,7 @@ impl RenderOnce for Button {
         };
         let progress = hover
             .as_ref()
-            .map_or(0.0, |state| state.read(cx).frame(now, motion, window));
+            .map_or(0.0, |state| state.read(cx).frame(now, window));
         let label = if self.loading {
             "处理中…".into()
         } else {
@@ -219,7 +217,7 @@ impl RenderOnce for Button {
                     .active(|style| style.bg(down))
                     .on_hover(move |over, _, cx| {
                         state.update(cx, |value, cx| {
-                            value.redirect(*over, motion, Instant::now());
+                            value.redirect(*over, motion, cx.background_executor().now());
                             cx.notify();
                         })
                     })

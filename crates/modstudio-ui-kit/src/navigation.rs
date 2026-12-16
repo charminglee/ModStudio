@@ -11,7 +11,6 @@ use gpui::{
 };
 use std::cell::Cell;
 use std::sync::Arc;
-use std::time::Instant;
 
 #[cfg(test)]
 mod tests;
@@ -121,10 +120,10 @@ impl RenderOnce for NavigationItem {
         });
         let t = ThemeManager::current(cx);
         let (c, d, ty, motion) = (t.colors, t.dimensions, t.typography, t.motion);
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let row = state.read(cx);
-        let hover = row.hover.frame(now, motion.normal, window);
-        let press = row.press.frame(now, motion.fast, window);
+        let hover = row.hover.frame(now, window);
+        let press = row.press.frame(now, window);
         let numbered = matches!(self.icon, Some(NavigationIcon::Number(_)));
         let center = self.icon.is_none() && self.count.is_none();
         let scale = (1.0 + 0.05 * hover) * (1.0 - 0.025 * press);
@@ -229,7 +228,7 @@ impl RenderOnce for NavigationItem {
                     .cursor_pointer()
                     .on_hover(move |active, _, cx| {
                         hover_state.update(cx, |s, cx| {
-                            let now = Instant::now();
+                            let now = cx.background_executor().now();
                             s.hover.redirect(*active, motion.normal, now);
                             if !active {
                                 s.press.redirect(false, motion.fast, now);
@@ -239,13 +238,15 @@ impl RenderOnce for NavigationItem {
                     })
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         down.update(cx, |s, cx| {
-                            s.press.redirect(true, motion.fast, Instant::now());
+                            s.press
+                                .redirect(true, motion.fast, cx.background_executor().now());
                             cx.notify();
                         });
                     })
                     .on_mouse_up(MouseButton::Left, move |_, _, cx| {
                         up.update(cx, |s, cx| {
-                            s.press.redirect(false, motion.fast, Instant::now());
+                            s.press
+                                .redirect(false, motion.fast, cx.background_executor().now());
                             cx.notify();
                         });
                     })
