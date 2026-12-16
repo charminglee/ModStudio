@@ -1,13 +1,13 @@
-//! 通用设置保存到全局配置，路径、分类与密钥保存到当前游戏的配置。
+//! 全局配置保存共享偏好，游戏路径、分类与密钥保存到当前游戏的配置。
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::ini::{IniFile, parse_ini, serialize_ini, split_list, unquote, update_ini_text};
 use crate::paths::config_file_path;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 mod games;
@@ -30,6 +30,7 @@ pub struct AppConfigData {
     pub game: Arc<GameRules>,
     pub game_directory: String,
     pub mods_directory: String,
+    pub paks_directory: String,
     pub backups_directory: String,
     pub game_launcher: String,
     pub bg_service_exe: String,
@@ -53,6 +54,9 @@ pub struct AppConfigPatch {
     pub last_category: Option<String>,
     pub category_order: Option<Vec<String>>,
     pub game_directory: Option<String>,
+    pub game_launcher: Option<String>,
+    pub mods_directory: Option<String>,
+    pub paks_directory: Option<String>,
     pub backups_directory: Option<String>,
     pub bg_service_exe: Option<String>,
     pub workbench_aes_key: Option<String>,
@@ -65,25 +69,67 @@ pub struct AppConfigPatch {
     pub gamebanana_install_after_download: Option<bool>,
 }
 
-fn normalize_slashes(path: &str) -> String {
-    path.trim()
-        .replace('\\', "/")
-        .trim_end_matches('/')
-        .to_string()
+pub fn normalize_path_input(path: &str) -> String {
+    let path = path.trim().replace('\\', "/");
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.ends_with(':') && path.ends_with('/') {
+        format!("{trimmed}/")
+    } else {
+        trimmed.to_string()
+    }
 }
 
 fn path_value(ini: &IniFile, key: &str) -> String {
     ini.get("Paths", key)
-        .map(|v| unquote(v).trim().replace('\\', "/"))
+        .map(|v| normalize_path_input(&unquote(v)))
         .unwrap_or_default()
 }
 
-fn resolve_game_path(root: &str, relative: &str) -> String {
-    if root.is_empty() || relative.is_empty() {
-        String::new()
-    } else {
-        format!("{}/{}", root.trim_end_matches('/'), relative)
+fn validate_game_path(key: &str, value: &str, allow_legacy: bool) -> Result<()> {
+    if value.is_empty() {
+        return Ok(());
     }
+    let path = Path::new(value);
+    let legacy = allow_legacy
+        && matches!(key, "launcher" | "mods" | "paks")
+        && !value.contains(':')
+        && path.components().all(|c| matches!(c, Component::Normal(_)));
+    ensure!(
+        (path.is_absolute() || legacy)
+            && !path.components().any(|c| c == Component::ParentDir)
+            && !value.contains(['\r', '\n']),
+        "请为 {key} 填写绝对路径。"
+    );
+    ensure!(
+        key != "launcher" || value.to_ascii_lowercase().ends_with(".exe"),
+        "启动器必须是可执行文件（.exe）。"
+    );
+    Ok(())
+}
+
+fn migrate_game_paths(ini: &mut IniFile) -> Result<bool> {
+    let root = path_value(ini, "game_directory");
+    validate_game_path("game_directory", &root, false)?;
+    let mut changed = false;
+    for key in [
+        "launcher",
+        "mods",
+        "paks",
+        "backups_directory",
+        "workbench_mapping",
+    ] {
+        let value = path_value(ini, key);
+        validate_game_path(key, &value, true)?;
+        if !root.is_empty() && !value.is_empty() && Path::new(&value).is_relative() {
+            ini.set(
+                "Paths",
+                key,
+                format!("{}/{}", root.trim_end_matches('/'), value),
+            );
+            changed = true;
+        }
+    }
+    Ok(changed)
 }
 
 fn default_ini() -> IniFile {
@@ -222,7 +268,7 @@ impl AppConfigData {
             .find(|g| g.id == last)
             .or_else(|| games.first())
             .context("没有可用的游戏规则")?;
-        let (_, local) = game.read_ini()?;
+        let local = game.load_ini()?;
         if last != game.id {
             ini.set("Preferences", "last_game", &game.id);
             ConfigWrite::commit(&[ConfigWrite::new(path, raw, &ini)])?;
@@ -245,7 +291,7 @@ impl AppConfigData {
                 self.read_config_file()?.trim_start_matches('\u{feff}'),
                 false,
             )?,
-            &self.game.read_ini()?.1,
+            &self.game.load_ini()?,
             self.config_path.clone(),
             self.game.clone(),
         ))
@@ -258,8 +304,7 @@ impl AppConfigData {
     }
 
     pub fn workbench_ready(&self) -> bool {
-        Path::new(&self.game_directory).is_absolute()
-            && !self.game.paks.is_empty()
+        Path::new(&self.paks_directory).is_absolute()
             && !self.game.project.is_empty()
             && self.game.engine == "UE5_6"
     }
@@ -271,9 +316,14 @@ fn build_config_from_ini(
     path: PathBuf,
     game: Arc<GameRules>,
 ) -> AppConfigData {
-    let game_directory = path_value(local, "game_directory");
-    let mods_directory = resolve_game_path(&game_directory, &game.mods);
-    let game_launcher = resolve_game_path(&game_directory, &game.launcher);
+    let absolute_path = |key| {
+        let value = path_value(local, key);
+        if Path::new(&value).is_absolute() {
+            value
+        } else {
+            String::new()
+        }
+    };
     let mut backups_directory = path_value(local, "backups_directory");
     if backups_directory.is_empty() && game.id == "nte" {
         backups_directory = DEFAULT_BACKUPS_DIRECTORY.to_string();
@@ -298,10 +348,11 @@ fn build_config_from_ini(
 
     AppConfigData {
         config_path: path,
-        game_directory,
-        mods_directory,
+        game_directory: path_value(local, "game_directory"),
+        game_launcher: absolute_path("launcher"),
+        mods_directory: absolute_path("mods"),
+        paks_directory: absolute_path("paks"),
         backups_directory,
-        game_launcher,
         bg_service_exe: ini
             .get("BgService", "exe_path")
             .map(|v| unquote(v).trim().replace('\\', "/"))
@@ -344,28 +395,31 @@ pub fn update_config(current: &AppConfigData, patch: AppConfigPatch) -> Result<A
     let mut ini = global.clone();
     let (game_raw, before) = current.game.read_ini()?;
     let mut local = before.clone();
-    if let Some(dir) = patch.game_directory {
-        let base = normalize_slashes(&dir);
-        if !base.is_empty() {
-            local.set("Paths", "game_directory", base);
+    // 移动根目录前，先按磁盘上的原目录展开旧配置。
+    if patch.game_directory.is_some() && !path_value(&local, "game_directory").is_empty() {
+        migrate_game_paths(&mut local)?;
+    }
+    for (key, value) in [
+        ("game_directory", patch.game_directory),
+        ("launcher", patch.game_launcher),
+        ("mods", patch.mods_directory),
+        ("paks", patch.paks_directory),
+        ("backups_directory", patch.backups_directory),
+        ("workbench_mapping", patch.workbench_mapping),
+    ] {
+        if let Some(value) = value {
+            let value = normalize_path_input(&value);
+            validate_game_path(key, &value, false)?;
+            local.set("Paths", key, value);
         }
     }
-    if let Some(backups_dir) = patch.backups_directory {
-        local.set(
-            "Paths",
-            "backups_directory",
-            normalize_slashes(&backups_dir),
-        );
-    }
+    migrate_game_paths(&mut local)?;
     if let Some(exe) = patch.bg_service_exe {
-        ini.set("BgService", "exe_path", normalize_slashes(&exe));
+        ini.set("BgService", "exe_path", normalize_path_input(&exe));
     }
     remove_obsolete_keys(&mut ini);
     if let Some(aes) = patch.workbench_aes_key {
         local.set("Workbench", "aes_key", aes.trim());
-    }
-    if let Some(mapping) = patch.workbench_mapping {
-        local.set("Paths", "workbench_mapping", normalize_slashes(&mapping));
     }
     if let Some(v) = patch.auto_use_last_packaging_path {
         ini.set(
@@ -415,7 +469,7 @@ pub fn update_config(current: &AppConfigData, patch: AppConfigPatch) -> Result<A
             .path
             .as_deref()
             .context("找不到当前游戏的配置文件")?;
-        changes.push(ConfigWrite::new(target, game_raw, &local));
+        changes.push(ConfigWrite::game(target, game_raw, &local));
     }
     if ini != global {
         changes.push(ConfigWrite::new(path, original, &ini));

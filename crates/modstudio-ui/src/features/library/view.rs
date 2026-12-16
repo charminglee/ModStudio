@@ -52,8 +52,6 @@ fn render_mod_library_view(
     } else {
         let theme = ThemeManager::current(cx);
         let config = Session::config(cx);
-        let has_rules = config.game.supports_library()
-            && (!config.game.mods.is_empty() || !config.mods_directory.is_empty());
         div()
             .flex_1()
             .h_full()
@@ -63,8 +61,8 @@ fn render_mod_library_view(
             .child(render_empty_library_state(
                 theme,
                 "尚未配置模组库",
-                if has_rules {
-                    "请在设置中选择游戏安装目录和模组备份目录。"
+                if config.game.supports_library() {
+                    "请在「设置」的「通用」中选择模组安装目录和模组备份目录。"
                 } else {
                     "当前游戏的模组适配规则待补充，请检查 game.ini。"
                 },

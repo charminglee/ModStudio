@@ -476,10 +476,9 @@ impl ModStudioApp {
         }
         let before = std::mem::replace(&mut cx.global_mut::<Session>().config, next);
         let current = Session::config(cx);
-        let game_changed = before.game_directory != current.game_directory
-            || before.mods_directory != current.mods_directory;
-        let library_changed = game_changed || before.backups_directory != current.backups_directory;
-        let assets_changed = game_changed
+        let library_changed = before.mods_directory != current.mods_directory
+            || before.backups_directory != current.backups_directory;
+        let assets_changed = before.paks_directory != current.paks_directory
             || before.workbench_mapping != current.workbench_mapping
             || before.workbench_aes_key != current.workbench_aes_key;
         let background_changed = before.bg_service_exe != current.bg_service_exe;

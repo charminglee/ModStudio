@@ -131,9 +131,9 @@ fn game_rules_reject_unsafe_paths_and_unknown_versions() {
     assert!(GameRules::parse("demo", &base.replace("version=1", "version=2")).is_err());
     for field in [
         "[Paths]\r\nmods=../shared",
-        "[Paths]\r\nlauncher=C:\\Game.exe",
+        "[Paths]\r\nlauncher=C:Game.exe",
         "[Paths]\r\nlauncher=run.cmd",
-        "[Paths]\r\npaks=//server/share",
+        "[Paths]\r\npaks=/relative",
         "[Workbench]\r\ndefault_mapping=../file.usmap",
         "[Workbench]\r\nproject=..",
         "[Mods]\r\nrename_suffix=../../other",
@@ -155,7 +155,14 @@ fn games_without_local_settings(root: &Path) -> Vec<Arc<GameRules>> {
     let games = GameRules::discover(root).unwrap();
     for game in &games {
         let (_, mut ini) = game.read_ini().unwrap();
-        for key in ["game_directory", "backups_directory", "workbench_mapping"] {
+        for key in [
+            "game_directory",
+            "launcher",
+            "mods",
+            "paks",
+            "backups_directory",
+            "workbench_mapping",
+        ] {
             ini.set("Paths", key, "");
         }
         ini.set("Workbench", "aes_key", "");
@@ -180,6 +187,10 @@ fn global_config_shares_preferences_and_isolates_game_paths() {
         &nte,
         AppConfigPatch {
             game_directory: Some("D:/NTE".into()),
+            game_launcher: Some("C:/Launch/NTELauncher.exe".into()),
+            mods_directory: Some("E:/Mods".into()),
+            paks_directory: Some("F:/Paks".into()),
+            workbench_mapping: Some("G:/Mapping.usmap".into()),
             bg_service_exe: Some("D:/Background.exe".into()),
             restore_last_category: Some(true),
             workbench_aes_key: Some("nte-only".into()),
@@ -201,8 +212,10 @@ fn global_config_shares_preferences_and_isolates_game_paths() {
     assert!(sp.game_directory.is_empty() && sp.backups_directory.is_empty());
     assert!(sp.mods_directory.is_empty() && sp.game_launcher.is_empty());
     assert!(!sp.library_ready() && !sp.workbench_ready() && !sp.game.supports_packages());
-    assert_eq!(sp.categories, ["侦探", "阿芙", "厄什栗", "灰姑娘"]);
-    assert_eq!(sp.category_order, sp.categories);
+    let defaults = AppConfigData::defaults(games[1].clone());
+    assert_eq!(sp.categories, defaults.categories);
+    assert_eq!(sp.category_order, defaults.category_order);
+    assert!(sp.paks_directory.is_empty() && sp.workbench_mapping.is_empty());
     assert!(sp.exclusive_install_exempt_groups.is_empty());
     let rules = root.join("games/demo/game.ini");
     fs::create_dir_all(rules.parent().unwrap()).unwrap();
@@ -285,14 +298,95 @@ fn only_current_game_settings_are_read_and_missing_config_uses_defaults() {
         },
     )
     .unwrap();
-    assert_eq!(moved.game_launcher, "C:/Moved/NTELauncher.exe");
-    assert_eq!(moved.mods_directory, format!("C:/Moved/{}", games[0].mods));
+    assert!(moved.game_launcher.is_empty() && moved.mods_directory.is_empty());
     fs::remove_file(&global).unwrap();
     assert_eq!(AppConfigData::load(&global, &games).unwrap(), moved);
     assert_eq!(
         fs::read_to_string(&global).unwrap(),
         serialize_ini(&default_ini())
     );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn legacy_paths_migrate_once_and_new_paths_are_independent() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp")
+        .join(format!("absolute-paths-{}", std::process::id()));
+    let path = root.join("games/nte/game.ini");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let original = "\u{feff}[Game]\r\nversion=1\r\nname=示例\r\ntheme=NTE\r\n; 以下路径都相对于用户选择的游戏安装目录。\r\n[Paths]\r\n; 保留\r\ngame_directory=D:\\Game Dir\\\r\nlauncher=Bin\\Start.exe\r\nmods=Custom/Mods\r\npaks=F:\\Assets\r\nbackups_directory=E:/Backup\r\nworkbench_mapping=\r\n[Workbench]\r\nproject=HT\r\nengine=UE5_6\r\n";
+    fs::write(&path, original).unwrap();
+    let games = GameRules::discover(&root).unwrap();
+    let config = AppConfigData::load(&root.join("config.ini"), &games).unwrap();
+    assert_eq!(config.game_launcher, "D:/Game Dir/Bin/Start.exe");
+    assert_eq!(config.mods_directory, "D:/Game Dir/Custom/Mods");
+    assert_eq!(config.paks_directory, "F:/Assets");
+    let migrated = fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        migrated,
+        original
+            .replace("Bin\\Start.exe", &config.game_launcher)
+            .replace("Custom/Mods", &config.mods_directory)
+            .replace(
+                "; 以下路径都相对于用户选择的游戏安装目录。",
+                "; 各项独立填写绝对路径，属性映射文件留空时使用默认映射。"
+            )
+    );
+    let moved = update_config(
+        &config,
+        AppConfigPatch {
+            game_directory: Some("Z:\\".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(moved.game_directory, "Z:/");
+    assert_eq!(moved.game_launcher, config.game_launcher);
+    assert_eq!(moved.mods_directory, config.mods_directory);
+    assert_eq!(moved.paks_directory, config.paks_directory);
+    let changed = update_config(
+        &moved,
+        AppConfigPatch {
+            game_launcher: Some("C:/Start.exe".into()),
+            mods_directory: Some("E:/Other".into()),
+            paks_directory: Some("G:/Other/Paks".into()),
+            workbench_mapping: Some("D:/My.usmap".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(changed.workbench_ready());
+    assert_eq!(
+        changed,
+        AppConfigData::load(&root.join("config.ini"), &games).unwrap()
+    );
+    let saved = fs::read_to_string(&path).unwrap();
+    for line in [
+        "launcher=C:/Start.exe",
+        "mods=E:/Other",
+        "paks=G:/Other/Paks",
+        "workbench_mapping=D:/My.usmap",
+    ] {
+        assert!(saved.contains(line));
+    }
+    for patch in [
+        AppConfigPatch {
+            game_launcher: Some("C:/Launch.cmd".into()),
+            ..Default::default()
+        },
+        AppConfigPatch {
+            mods_directory: Some("Mods".into()),
+            ..Default::default()
+        },
+        AppConfigPatch {
+            workbench_mapping: Some("custom.usmap".into()),
+            ..Default::default()
+        },
+    ] {
+        assert!(update_config(&changed, patch).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+    }
     fs::remove_dir_all(root).unwrap();
 }
 

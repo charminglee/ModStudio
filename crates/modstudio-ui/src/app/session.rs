@@ -66,6 +66,7 @@ impl Session {
                 let mut config = AppConfigData::defaults(rules[0].clone());
                 config.game_directory.clear();
                 config.mods_directory.clear();
+                config.paks_directory.clear();
                 config.backups_directory.clear();
                 config.game_launcher.clear();
                 config

@@ -1,10 +1,10 @@
-use super::write_text_atomically;
+use super::{ConfigWrite, migrate_game_paths, write_text_atomically};
 use crate::ini::{IniFile, parse_ini, split_list, unquote};
 use crate::logger::AppLogger;
 use crate::paths::config_root;
 use anyhow::{Context, Result, ensure};
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const BUILTINS: [(&str, &str); 2] = [
@@ -18,9 +18,6 @@ pub struct GameRules {
     pub id: String,
     pub name: String,
     pub theme: String,
-    pub launcher: String,
-    pub mods: String,
-    pub paks: String,
     pub processes: Vec<String>,
     pub process_fragments: Vec<String>,
     pub format: String,
@@ -49,7 +46,8 @@ impl GameRules {
                     || matches!(b, b'_' | b'-')),
             "游戏目录名无效"
         );
-        let ini = parse_ini(raw.trim_start_matches('\u{feff}'), true)?;
+        let mut ini = parse_ini(raw.trim_start_matches('\u{feff}'), true)?;
+        migrate_game_paths(&mut ini)?;
         let get = |section, key| {
             unquote(ini.get(section, key).unwrap_or(""))
                 .trim()
@@ -60,22 +58,6 @@ impl GameRules {
         let theme = get("Game", "theme");
         ensure!(get("Game", "version") == "1", "不支持的适配规则版本");
         ensure!(!name.is_empty() && !theme.is_empty(), "游戏名称或主题为空");
-        let path = |key| -> Result<String> {
-            let value = get("Paths", key).replace('\\', "/");
-            ensure!(
-                !value.contains(':')
-                    && Path::new(&value)
-                        .components()
-                        .all(|c| matches!(c, Component::Normal(_))),
-                "游戏相对路径无效：{key}"
-            );
-            Ok(value)
-        };
-        let launcher = path("launcher")?;
-        ensure!(
-            launcher.is_empty() || launcher.to_ascii_lowercase().ends_with(".exe"),
-            "启动器必须是可执行文件"
-        );
         let filename = |key| -> Result<String> {
             let value = get("Workbench", key);
             ensure!(
@@ -105,9 +87,6 @@ impl GameRules {
             id: id.to_owned(),
             name,
             theme,
-            launcher,
-            mods: path("mods")?,
-            paks: path("paks")?,
             processes: list("Process", "names"),
             process_fragments: list("Process", "contains"),
             format: get("Mods", "format"),
@@ -140,6 +119,17 @@ impl GameRules {
         };
         let ini = parse_ini(raw.trim_start_matches('\u{feff}'), true)?;
         Ok((raw, ini))
+    }
+
+    pub(super) fn load_ini(&self) -> Result<IniFile> {
+        let (raw, mut ini) = self.read_ini()?;
+        if migrate_game_paths(&mut ini)?
+            && let Some(path) = &self.path
+        {
+            ConfigWrite::commit(&[ConfigWrite::game(path, raw, &ini)])?;
+            AppLogger::global().info(format!("已将游戏路径转换为绝对路径：{}", path.display()));
+        }
+        Ok(ini)
     }
 
     pub fn supports_library(&self) -> bool {

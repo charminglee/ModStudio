@@ -24,6 +24,25 @@ impl ConfigWrite {
         }
     }
 
+    pub(super) fn game(path: &Path, original: String, ini: &IniFile) -> Self {
+        let mut write = Self::new(path, original, ini);
+        for old in [
+            "; game_directory 填游戏安装根目录，launcher、mods 和 paks 均相对于它。",
+            "; launcher、mods 和 paks 相对于游戏安装目录，其余路径填写本机绝对路径。",
+            "; 以下路径都相对于用户选择的游戏安装目录。",
+        ] {
+            let header = format!("{old}\r\n[Paths]");
+            if write.next.contains(&header) {
+                write.next = write.next.replace(
+                    &header,
+                    "; 各项独立填写绝对路径，属性映射文件留空时使用默认映射。\r\n[Paths]",
+                );
+                break;
+            }
+        }
+        write
+    }
+
     // 先保存游戏文件，再保存全局设置。回滚同样检查磁盘版本，避免覆盖外部编辑。
     pub(super) fn commit(changes: &[Self]) -> Result<()> {
         for (index, change) in changes.iter().enumerate() {

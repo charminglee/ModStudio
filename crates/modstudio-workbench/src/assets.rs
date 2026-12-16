@@ -240,7 +240,7 @@ pub fn redact_aes_key(text: &str) -> String {
 }
 
 pub fn game_paks_dir(config: &AppConfigData) -> PathBuf {
-    PathBuf::from(&config.game_directory).join(&config.game.paks)
+    PathBuf::from(&config.paks_directory)
 }
 
 pub fn asset_cache_root(config: &AppConfigData) -> PathBuf {
@@ -263,7 +263,7 @@ pub fn asset_cache_root(config: &AppConfigData) -> PathBuf {
 }
 
 pub fn list_game_archives(config: &AppConfigData) -> Vec<String> {
-    if config.game_directory.trim().is_empty() {
+    if !Path::new(&config.paks_directory).is_absolute() {
         return Vec::new();
     }
     let paks = game_paks_dir(config);
@@ -839,6 +839,28 @@ fn collect_files_recursive(dir: &Path) -> Result<Vec<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archives_and_cache_follow_the_configured_paks_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paks = tmp.path().join("Game Data").join("Paks");
+        fs::create_dir_all(&paks).unwrap();
+        fs::write(paks.join("test.pak"), []).unwrap();
+        let mut config = AppConfigData {
+            game_directory: String::new(),
+            paks_directory: paks.display().to_string(),
+            ..Default::default()
+        };
+        assert!(config.workbench_ready());
+        assert_eq!(list_game_archives(&config), ["Paks/test.pak"]);
+        let cache = asset_cache_root(&config);
+        config.game_directory = "D:/Other".into();
+        assert_eq!(asset_cache_root(&config), cache);
+        config.paks_directory.clear();
+        assert!(!config.workbench_ready());
+        assert!(list_game_archives(&config).is_empty());
+        assert_ne!(asset_cache_root(&config), cache);
+    }
 
     #[test]
     fn export_failure_restores_current_and_previous_files() {

@@ -54,11 +54,12 @@ impl TestWindow {
             let session = cx.global_mut::<Session>();
             let config = &mut session.config;
             config.game_directory = "D:/Test/NTE".into();
-            config.mods_directory = format!("{}/{}", config.game_directory, config.game.mods);
-            config.game_launcher = format!("{}/{}", config.game_directory, config.game.launcher);
+            config.mods_directory = "D:/Test/NTE/Mods".into();
+            config.paks_directory = "D:/Test/NTE/Paks".into();
+            config.game_launcher = "D:/Test/NTE/NTELauncher.exe".into();
             session.games[1].rules = std::sync::Arc::new(
                 modstudio_core::config::GameRules::parse(
-                    "sp",
+                    "demo",
                     "[Game]\r\nversion=1\r\nname=白银之城\r\ntheme=SP\r\n",
                 )
                 .unwrap(),
@@ -511,12 +512,12 @@ fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::Test
     click("game-menu-title", cx);
     window.settle(cx);
     assert!(cx.debug_bounds("game-options").is_some());
-    click("game-sp", cx);
+    click("game-demo", cx);
     window.settle(cx);
     cx.update(|_, c| {
         let app = window.app.read(c);
         assert_ne!(app.pages.library.entity_id(), first);
-        assert_eq!(Session::config(c).game.id, "sp");
+        assert_eq!(Session::config(c).game.id, "demo");
         assert!(!Session::config(c).library_ready());
         assert!(Session::config(c).game_launcher.is_empty());
         assert_eq!(ThemeManager::target(c), ThemeId("SP"));
@@ -588,7 +589,7 @@ fn switch_waits_for_writes_then_leaves_unavailable_page(cx: &mut gpui::TestAppCo
                 assert_eq!(Session::config(c).game.id, "nte");
             } else {
                 assert_eq!(app.active_page, AppPage::Mods);
-                assert_eq!(Session::config(c).game.id, "sp");
+                assert_eq!(Session::config(c).game.id, "demo");
                 assert!(app.pages.community.is_none());
             }
         });
