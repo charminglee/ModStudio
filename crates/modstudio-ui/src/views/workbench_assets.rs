@@ -1,5 +1,6 @@
 //! 工作台原生资源浏览器：CUE4Parse 百万级目录索引、快照差异对比、四合一预览（贴图／离线 3D／JSON／蓝图高亮）与批量导出。
 
+use crate::app::Session;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -173,9 +174,9 @@ impl ModStudioApp {
             Some("正在调用 CUE4Parse 建立游戏资源索引……".to_string());
         cx.notify();
 
-        let cfg = self.config.clone();
+        let cfg = Session::config(cx).clone();
         let original = Arc::clone(&self.workbench.assets.index_cache);
-        let runtime = self.runtime.clone();
+        let runtime = Session::runtime(cx);
         cx.spawn(async move |this, cx| {
             let res = runtime
                 .spawn_blocking(move || {
@@ -224,10 +225,10 @@ impl ModStudioApp {
 
     /// 保存当前生效索引为历史对比快照。
     pub(crate) fn wb_save_snapshot(&mut self, cx: &mut Context<Self>) {
-        let cfg = self.config.clone();
+        let cfg = Session::config(cx).clone();
         let original = self.workbench.assets.index_cache.clone();
         let index = original.clone();
-        let job = self.runtime.spawn_blocking(move || {
+        let job = Session::runtime(cx).spawn_blocking(move || {
             index
                 .save_snapshot(&cfg)
                 .map(|name| (name, list_snapshots(&cfg)))
@@ -279,12 +280,12 @@ impl ModStudioApp {
             directory: self.workbench.assets.current_dir.clone(),
             only_ht_content: self.workbench.assets.only_ht_content,
         };
-        let cfg = self.config.clone();
+        let cfg = Session::config(cx).clone();
         let state = &mut self.workbench.assets;
         state.query_generation = state.query_generation.wrapping_add(1);
         let generation = state.query_generation;
         let original = state.index_cache.clone();
-        let runtime = self.runtime.clone();
+        let runtime = Session::runtime(cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(60))
@@ -342,8 +343,8 @@ impl ModStudioApp {
         self.workbench.assets.status_notice = Some(format!("正在解析预览：{}……", entry.path));
         cx.notify();
 
-        let cfg = self.config.clone();
-        let runtime = self.runtime.clone();
+        let cfg = Session::config(cx).clone();
+        let runtime = Session::runtime(cx);
         cx.spawn(async move |this, cx| {
             let res = runtime
                 .spawn_blocking(move || preview_asset(&cfg, &entry, mode))
@@ -456,8 +457,8 @@ impl ModStudioApp {
             ));
             cx.notify();
 
-            let cfg = this.config.clone();
-            let runtime = this.runtime.clone();
+            let cfg = Session::config(cx).clone();
+            let runtime = Session::runtime(cx);
             cx.spawn(async move |this, cx| {
                 let res = runtime
                     .spawn_blocking(move || export_assets(&cfg, &targets, &dest_dir))
@@ -1033,7 +1034,9 @@ pub fn render_assets_view(
     }
 
     let split = SplitPane::horizontal("workbench-assets", left_col, right_col)
-        .first_size(px(f32::from(app.config.split_layout.assets_tree_width)))
+        .first_size(px(f32::from(
+            Session::config(cx).split_layout.assets_tree_width,
+        )))
         .minimums(px(f32::from(SplitLayout::TREE_MIN)), px(300.0))
         .on_resize(cx.listener(|this, &width, window, cx| {
             this.save_split_layout(

@@ -1,5 +1,6 @@
 //! 双社区统一视图：GameBanana 原生网格浏览／居中富文本详情与灯箱／多区块有道翻译 ＋ AyakaMods WebView2 ＋ 统一下载队列抽屉。
 
+use crate::app::Session;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
@@ -312,7 +313,7 @@ impl CommunityState {
         self.loading_images.insert(target_url.clone());
 
         cx.spawn(async move |this, cx| {
-            let runtime = this.read_with(cx, |app, _| app.runtime.clone()).ok();
+            let runtime = this.read_with(cx, |_, cx| Session::runtime(cx)).ok();
             let decoded = if let Some(rt) = runtime {
                 let u = target_url.clone();
                 rt.spawn(async move {
@@ -377,7 +378,7 @@ impl ModStudioApp {
         self.community.list_error = None;
         cx.notify();
 
-        let runtime = self.runtime.clone();
+        let runtime = Session::runtime(cx);
         cx.spawn(async move |this, cx| {
             let result = runtime
                 .spawn(async move { list_mods(target_page).await })
@@ -456,7 +457,7 @@ impl ModStudioApp {
     }
 
     fn spawn_gamebanana_profile(&mut self, mod_id: u64, request_gen: u64, cx: &mut Context<Self>) {
-        let runtime = self.runtime.clone();
+        let runtime = Session::runtime(cx);
         cx.spawn(async move |this, cx| {
             let result = runtime.spawn(async move { get_mod(mod_id).await }).await;
             let _ = this.update(cx, |view, cx| {
@@ -494,7 +495,7 @@ impl ModStudioApp {
     }
 
     fn spawn_gamebanana_updates(&mut self, mod_id: u64, request_gen: u64, cx: &mut Context<Self>) {
-        let runtime = self.runtime.clone();
+        let runtime = Session::runtime(cx);
         cx.spawn(async move |this, cx| {
             let result = runtime
                 .spawn(async move { get_mod_updates(mod_id).await })
@@ -549,7 +550,7 @@ impl ModStudioApp {
         self.community.detail_comments_error = None;
         cx.notify();
 
-        let runtime = self.runtime.clone();
+        let runtime = Session::runtime(cx);
         cx.spawn(async move |this, cx| {
             let result = runtime
                 .spawn(async move { get_mod_comments(mod_id, next_page).await })
@@ -642,7 +643,7 @@ impl ModStudioApp {
 
         let request_gen = self.community.detail_request_gen;
         let source_norm = extract_translatable_text(&source_html);
-        let runtime = self.runtime.clone();
+        let runtime = Session::runtime(cx);
         let section_for_req = section_key.clone();
         cx.spawn(async move |this, cx| {
             let res = runtime
@@ -744,7 +745,7 @@ impl ModStudioApp {
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| dl.suggested_file_name.clone());
             let clean_name = sanitize_directory_name(&stem);
-            let auto_install = self.config.gamebanana_install_after_download;
+            let auto_install = Session::config(cx).gamebanana_install_after_download;
             self.open_modal_with_text(
                 ActiveModal::CommunityDownload {
                     source: DownloadSource::AyakaMods,
@@ -812,7 +813,7 @@ impl ModStudioApp {
         };
         let download_path = staging_dir.join(format!("{task_id}.{ext}"));
 
-        let runtime = self.runtime.clone();
+        let runtime = Session::runtime(cx);
         let (tx, mut rx) =
             mpsc::unbounded_channel::<(DownloadTaskStatus, u64, Option<u64>, String, bool)>();
 

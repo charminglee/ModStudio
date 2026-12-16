@@ -1,5 +1,6 @@
 //! 工作台 Spine 2D 编辑器：游戏内提取、UE 二进制解析、IceBone 骨骼姿态检查器与 wgpu 2D 实时离屏画布。
 
+use crate::app::Session;
 use std::fs;
 use std::sync::Arc;
 use std::time::Instant;
@@ -174,7 +175,7 @@ impl ModStudioApp {
         let renderer = st.renderer.take();
         st.rendering = true;
         st.notice = None;
-        let runtime = self.runtime.clone();
+        let runtime = Session::runtime(cx);
         cx.spawn(async move |this, cx| {
             let result = runtime
                 .spawn_blocking(move || -> anyhow::Result<_> {
@@ -248,8 +249,8 @@ impl ModStudioApp {
         self.workbench.spine.notice = Some(format!("正在从游戏容器中提取骨架「{name}」……"));
         cx.notify();
 
-        let cfg = self.config.clone();
-        let runtime = self.runtime.clone();
+        let cfg = Session::config(cx).clone();
+        let runtime = Session::runtime(cx);
         cx.spawn(async move |this, cx| {
             let res = runtime
                 .spawn_blocking(move || load_game_spine(&cfg, &name))
@@ -675,7 +676,9 @@ pub fn render_spine_editor_view(
                 }),
         );
     let split = SplitPane::horizontal("workbench-spine", bones, preview)
-        .first_size(px(f32::from(app.config.split_layout.spine_bones_width)))
+        .first_size(px(f32::from(
+            Session::config(cx).split_layout.spine_bones_width,
+        )))
         .minimums(px(f32::from(SplitLayout::BONES_MIN)), px(300.0))
         .on_resize(cx.listener(|this, &width, window, cx| {
             this.save_split_layout(

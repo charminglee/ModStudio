@@ -1,5 +1,6 @@
 //! 分组设置工作区（严格对齐原版 `SettingsView`：5 项墨黑侧栏 ＋ 950px 居中极简表单 ＋ 胶囊开关）。
 
+use crate::app::Session;
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::Path;
@@ -429,14 +430,14 @@ impl ModStudioApp {
             AppLogger::global().warning("游戏安装目录不能为空，已恢复为原配置");
             set_input_if_changed(
                 &self.settings.game_dir_input,
-                &self.config.game_directory,
+                &Session::config(cx).game_directory.clone(),
                 window,
                 cx,
             );
             cx.notify();
             return;
         }
-        if value == self.config.game_directory {
+        if value == Session::config(cx).game_directory {
             set_input_if_changed(&self.settings.game_dir_input, &value, window, cx);
             return;
         }
@@ -457,14 +458,14 @@ impl ModStudioApp {
             AppLogger::global().warning("模组备份目录不能为空，已恢复为原配置");
             set_input_if_changed(
                 &self.settings.backups_dir_input,
-                &self.config.backups_directory,
+                &Session::config(cx).backups_directory.clone(),
                 window,
                 cx,
             );
             cx.notify();
             return;
         }
-        if value == self.config.backups_directory {
+        if value == Session::config(cx).backups_directory {
             set_input_if_changed(&self.settings.backups_dir_input, &value, window, cx);
             return;
         }
@@ -482,7 +483,7 @@ impl ModStudioApp {
     fn commit_bg_service_exe(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let value =
             normalize_path_input(self.settings.bg_service_exe_input.read(cx).value().as_ref());
-        if value == self.config.bg_service_exe {
+        if value == Session::config(cx).bg_service_exe {
             set_input_if_changed(&self.settings.bg_service_exe_input, &value, window, cx);
             return;
         }
@@ -509,7 +510,7 @@ impl ModStudioApp {
             .value()
             .trim()
             .to_string();
-        if aes == self.config.workbench_aes_key {
+        if aes == Session::config(cx).workbench_aes_key {
             set_input_if_changed(&self.settings.aes_key_input, &aes, window, cx);
             return;
         }
@@ -526,7 +527,7 @@ impl ModStudioApp {
 
     fn commit_workbench_mapping(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let value = normalize_path_input(self.settings.mapping_input.read(cx).value().as_ref());
-        if value == self.config.workbench_mapping {
+        if value == Session::config(cx).workbench_mapping {
             set_input_if_changed(&self.settings.mapping_input, &value, window, cx);
             return;
         }
@@ -541,11 +542,11 @@ impl ModStudioApp {
         cx.notify();
     }
 
-    fn available_exempt_groups(&self) -> Option<Vec<&str>> {
+    fn available_exempt_groups(&self, cx: &gpui::App) -> Option<Vec<&str>> {
         if self.mod_lib.backups_unavailable {
             return None;
         }
-        let categories = normalize_categories(&self.config.categories);
+        let categories = normalize_categories(&Session::config(cx).categories);
         let mut seen = HashSet::new();
         Some(
             self.mod_lib
@@ -563,7 +564,7 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if groups != self.config.exclusive_install_exempt_groups {
+        if groups != Session::config(cx).exclusive_install_exempt_groups {
             self.apply_config_patch(
                 AppConfigPatch {
                     exclusive_install_exempt_groups: Some(groups.clone()),
@@ -572,7 +573,7 @@ impl ModStudioApp {
                 window,
                 cx,
             );
-            if self.config.exclusive_install_exempt_groups == groups {
+            if Session::config(cx).exclusive_install_exempt_groups == groups {
                 cx.notify();
             }
         }
@@ -806,7 +807,7 @@ fn render_general_section(
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
     let total_cache = app.settings.cache_sizes.format_total();
-    let bg_configured = !app.config.bg_service_exe.trim().is_empty();
+    let bg_configured = !Session::config(cx).bg_service_exe.trim().is_empty();
     let bg_help = if !bg_configured {
         "当前状态：未配置路径（纯底色降级中）。配置 .exe 路径后，启动管理器时自动启动背景服务；留空则使用暖白纸面底色。"
     } else if app.bg_connected {
@@ -1047,7 +1048,7 @@ fn render_workbench_section(
                 "工作台分栏",
                 Button::new("reset-workbench-layout")
                     .label("恢复默认布局")
-                    .disabled(app.config.split_layout == SplitLayout::default())
+                    .disabled(Session::config(cx).split_layout == SplitLayout::default())
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.save_split_layout(LayoutChange::Reset, window, cx);
                     })),
@@ -1061,12 +1062,12 @@ fn render_preferences_section(
     window: &Window,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
-    let auto_pack = app.config.auto_use_last_packaging_path;
-    let restore_cat = app.config.restore_last_category;
-    let auto_install_gb = app.config.gamebanana_install_after_download;
-    let available_groups = app.available_exempt_groups();
-    let saved_groups = &app.config.exclusive_install_exempt_groups;
-    let selected_groups: HashSet<&str> = saved_groups
+    let auto_pack = Session::config(cx).auto_use_last_packaging_path;
+    let restore_cat = Session::config(cx).restore_last_category;
+    let auto_install_gb = Session::config(cx).gamebanana_install_after_download;
+    let available_groups = app.available_exempt_groups(cx);
+    let saved_groups = &Session::config(cx).exclusive_install_exempt_groups;
+    let selected_count = saved_groups
         .iter()
         .map(String::as_str)
         .filter(|group| {
@@ -1074,7 +1075,8 @@ fn render_preferences_section(
                 .as_ref()
                 .is_none_or(|groups| groups.contains(group))
         })
-        .collect();
+        .collect::<HashSet<_>>()
+        .len();
     if available_groups.as_ref().is_some_and(|groups| {
         saved_groups
             .iter()
@@ -1083,10 +1085,9 @@ fn render_preferences_section(
         cx.defer_in(window, |this, window, cx| {
             if this.active_page == crate::AppPage::Settings
                 && this.settings.section == SettingsSection::Preferences
-                && let Some(available) = this.available_exempt_groups()
+                && let Some(available) = this.available_exempt_groups(cx)
             {
-                let groups = this
-                    .config
+                let groups = Session::config(cx)
                     .exclusive_install_exempt_groups
                     .iter()
                     .filter(|group| available.contains(&group.as_str()))
@@ -1104,7 +1105,7 @@ fn render_preferences_section(
     } else {
         Default::default()
     };
-    let label = format!("已选 {} 个分组", selected_groups.len());
+    let label = format!("已选 {selected_count} 个分组");
     let group_picker = div()
         .id(trigger_id)
         .debug_selector(|| trigger_id.into())
@@ -1260,7 +1261,7 @@ pub fn render_group_picker(
     let space = anchor
         .top()
         .max(window.viewport_size().height - anchor.bottom());
-    let groups = app.available_exempt_groups().unwrap_or_default();
+    let groups = app.available_exempt_groups(cx).unwrap_or_default();
     let menu_item = |id: String, checked: Option<bool>, cx: &mut Context<ModStudioApp>| {
         let t = frame
             .value
@@ -1338,12 +1339,14 @@ pub fn render_group_picker(
         .child(div().flex_shrink_0().child(popup_menu_separator()))
         .children(groups.into_iter().map(|group| {
             let group = group.to_owned();
-            let checked = app.config.exclusive_install_exempt_groups.contains(&group);
+            let checked = Session::config(cx)
+                .exclusive_install_exempt_groups
+                .contains(&group);
             menu_item(format!("set-exempt-group::{group}"), Some(checked), cx)
                 .child(group.clone())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    let mut groups = this.config.exclusive_install_exempt_groups.clone();
+                    let mut groups = Session::config(cx).exclusive_install_exempt_groups.clone();
                     if checked {
                         groups.retain(|saved| saved != &group);
                     } else {
@@ -1435,8 +1438,8 @@ fn render_advanced_section(
     window: &Window,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
-    let fps_enabled = app.config.fps_counter_enabled;
-    let config_path = app.config.config_path.display().to_string();
+    let fps_enabled = Session::config(cx).fps_counter_enabled;
+    let config_path = Session::config(cx).config_path.display().to_string();
 
     let loaded = app.settings.ini_original.is_some();
     let dirty = app.settings.ini_dirty(cx);

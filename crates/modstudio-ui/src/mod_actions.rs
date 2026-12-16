@@ -1,5 +1,6 @@
 //! Phase 2 模组异步写操作调度器：防重复提交、后台进度推送、游戏进程检测与启动游戏。
 
+use crate::app::Session;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -81,7 +82,7 @@ impl ModStudioApp {
         );
 
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let job = self.runtime.spawn_blocking(move || {
+        let job = Session::runtime(cx).spawn_blocking(move || {
             job(&|message, percent| {
                 let _ = tx.send(BusyActivity {
                     message: message.to_string(),
@@ -193,7 +194,7 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) {
             return;
         }
-        let paths = RepoPaths::from_config(&self.config);
+        let paths = RepoPaths::from_config(Session::config(cx));
         let label = source
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -297,7 +298,7 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) {
             return;
         }
-        let paths = RepoPaths::from_config(&self.config);
+        let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
             format!("正在封包并导入 {mod_name}……"),
             move |report| {
@@ -322,9 +323,9 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
             return;
         }
-        let paths = RepoPaths::from_config(&self.config);
-        let cats = self.config.categories.clone();
-        let exempt = self.config.exclusive_install_exempt_groups.clone();
+        let paths = RepoPaths::from_config(Session::config(cx));
+        let cats = Session::config(cx).categories.clone();
+        let exempt = Session::config(cx).exclusive_install_exempt_groups.clone();
         self.run_mod_task(
             format!("正在安装 {mod_name}……"),
             move |report| {
@@ -344,7 +345,7 @@ impl ModStudioApp {
         let Some(item) = self.find_mod_clone(&mod_name) else {
             return;
         };
-        let paths = RepoPaths::from_config(&self.config);
+        let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
             format!("正在卸载 {mod_name}……"),
             move |_| (uninstall(&paths, &item), None),
@@ -359,7 +360,7 @@ impl ModStudioApp {
         let Some(item) = self.find_mod_clone(&mod_name) else {
             return;
         };
-        let paths = RepoPaths::from_config(&self.config);
+        let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
             format!("正在重新安装 {mod_name}……"),
             move |report| {
@@ -387,7 +388,7 @@ impl ModStudioApp {
         if invalid && item.installed && !self.guard_game_not_running(cx) {
             return;
         }
-        let paths = RepoPaths::from_config(&self.config);
+        let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
             if invalid {
                 format!("正在标记 {mod_name} 失效……")
@@ -414,7 +415,7 @@ impl ModStudioApp {
         let Some(item) = self.find_mod_clone(&mod_name) else {
             return;
         };
-        let paths = RepoPaths::from_config(&self.config);
+        let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
             format!("正在删除 {mod_name}……"),
             move |_| (remove_mod(&paths, &item), None),
@@ -434,7 +435,7 @@ impl ModStudioApp {
         let Some(item) = self.find_mod_clone(&old_name) else {
             return;
         };
-        let paths = RepoPaths::from_config(&self.config);
+        let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
             format!("正在重命名 {old_name}……"),
             move |_| {
@@ -462,7 +463,7 @@ impl ModStudioApp {
         if item.installed && !self.guard_game_not_running(cx) {
             return;
         }
-        let paths = RepoPaths::from_config(&self.config);
+        let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
             format!(
                 "正在{}子模组 {child_name}……",
@@ -491,7 +492,7 @@ impl ModStudioApp {
         let Some(item) = self.find_mod_clone(&mod_name) else {
             return;
         };
-        let paths = RepoPaths::from_config(&self.config);
+        let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
             format!("正在重命名子模组 {child_name}……"),
             move |_| (rename_sub_mod(&paths, &item, &child_name, &new_name), None),
@@ -512,7 +513,7 @@ impl ModStudioApp {
         let Some(item) = self.find_mod_clone(&mod_name) else {
             return;
         };
-        let paths = RepoPaths::from_config(&self.config);
+        let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
             "正在重命名模组文件……",
             move |_| {
@@ -537,8 +538,9 @@ impl ModStudioApp {
         let Some(item) = self.find_mod_clone(&mod_name) else {
             return;
         };
-        if let Some(source_dir) = resolve_reusable_packaging_source(&self.config, &mod_name) {
-            let cfg = self.config.clone();
+        if let Some(source_dir) = resolve_reusable_packaging_source(Session::config(cx), &mod_name)
+        {
+            let cfg = Session::config(cx).clone();
             self.run_mod_task(
                 format!("正在重新打包 {mod_name}……"),
                 move |report| {
@@ -552,7 +554,8 @@ impl ModStudioApp {
             return;
         }
 
-        let last = last_packaging_path(Path::new(&self.config.backups_directory), &mod_name);
+        let last =
+            last_packaging_path(Path::new(&Session::config(cx).backups_directory), &mod_name);
         let mut dialog = rfd::AsyncFileDialog::new()
             .set_parent(window)
             .set_title(format!("重新打包「{mod_name}」：选择源文件夹"));
@@ -571,7 +574,7 @@ impl ModStudioApp {
                     return;
                 };
                 let source_dir = PathBuf::from(handle);
-                let cfg = this.config.clone();
+                let cfg = Session::config(cx).clone();
                 this.run_mod_task(
                     format!("正在重新打包 {mod_name}……"),
                     move |report| {
@@ -614,7 +617,7 @@ impl ModStudioApp {
                     return;
                 };
                 let archive = PathBuf::from(handle);
-                let paths = RepoPaths::from_config(&this.config);
+                let paths = RepoPaths::from_config(Session::config(cx));
                 this.run_mod_task(
                     format!("正在向 {mod_name} 合并文件……"),
                     move |_| (add_from_archive(&paths, &item, &archive, false), None),
@@ -652,7 +655,7 @@ impl ModStudioApp {
                     return;
                 };
                 let archive = PathBuf::from(handle);
-                let paths = RepoPaths::from_config(&this.config);
+                let paths = RepoPaths::from_config(Session::config(cx));
                 this.run_mod_task(
                     format!("正在更新 {mod_name} 源文件……"),
                     move |_| (replace_from_archive(&paths, &item, &archive, false), None),
@@ -724,7 +727,7 @@ impl ModStudioApp {
             );
         } else {
             use modstudio_mods::logic::{ALL_CATEGORY, category_for_mod, normalize_categories};
-            let categories = normalize_categories(&self.config.categories);
+            let categories = normalize_categories(&Session::config(cx).categories);
             let names = self
                 .mod_lib
                 .mods
@@ -754,8 +757,8 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
             return;
         }
-        let config = self.config.clone();
-        let runtime = self.runtime.clone();
+        let config = Session::config(cx).clone();
+        let runtime = Session::runtime(cx);
         self.set_busy_activity(
             Some(BusyActivity {
                 message: "正在检查批量安装计划……".into(),
@@ -814,7 +817,7 @@ impl ModStudioApp {
         if names.is_empty() || !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
             return;
         }
-        let cfg = self.config.clone();
+        let cfg = Session::config(cx).clone();
         self.mod_lib.clear_batch_selection(self.reduced_motion);
         self.run_mod_task(
             format!("正在批量{}（{} 个模组）……", action.label(), names.len()),
@@ -830,7 +833,7 @@ impl ModStudioApp {
 
     /// 启动游戏启动器，成功后自动最小化主窗口并向 SmartBackground 发送休眠指令。
     pub(crate) fn launch_game(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let launcher = PathBuf::from(&self.config.game_launcher);
+        let launcher = PathBuf::from(&Session::config(cx).game_launcher);
         if !launcher.is_file() {
             let msg = format!("找不到游戏启动器：{}", launcher.display());
             AppLogger::global().warning(msg.clone());
@@ -838,7 +841,7 @@ impl ModStudioApp {
             cx.notify();
             return;
         }
-        let runtime = self.runtime.clone();
+        let runtime = Session::runtime(cx);
         let weak_app = cx.weak_entity();
         let display_path = launcher.display().to_string();
         window

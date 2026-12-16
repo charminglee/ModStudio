@@ -1,6 +1,6 @@
 # 主题、设计令牌与动效
 
-正式 UI 启动时调用 `theme::install_for_last_game`，当前唯一游戏为 NTE。是否恢复上次分类只影响游戏内选择。Gallery 直接枚举 `ThemeManager::registry(cx).ids()`。两个入口都先调用 `gpui::init`，再安装内置主题。
+正式 UI 启动时调用 `Session::start` 安装游戏对应的主题，当前唯一游戏为 NTE。是否恢复上次分类只影响游戏内选择。Gallery 直接枚举 `ThemeManager::registry(cx).ids()`。两个入口都先调用 `gpui::init`，再安装内置主题。
 
 ## 三层令牌
 

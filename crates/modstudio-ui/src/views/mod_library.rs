@@ -6,6 +6,7 @@
 //! - 详情抽屉 180ms 滑入／150ms 滑出退场与可中断反向过渡、更多操作菜单 200ms／120ms 弹出退场；
 //! - 文件树 `MotionReveal` 240ms 高度展开收起＋箭头 90° 平滑旋转、底部批量操作栏 300ms 回弹入场／160ms 退场。
 
+use crate::app::Session;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
@@ -165,13 +166,13 @@ impl ModStudioApp {
             return;
         }
         state.scanning = true;
-        let runtime = self.runtime.clone();
+        let runtime = Session::runtime(cx);
         cx.spawn(async move |this, cx| {
             loop {
-                let Ok((generation, paths)) = this.read_with(cx, |app, _| {
+                let Ok((generation, paths)) = this.read_with(cx, |app, cx| {
                     (
                         app.mod_lib.scan_generation,
-                        modstudio_mods::repository::RepoPaths::from_config(&app.config),
+                        modstudio_mods::repository::RepoPaths::from_config(Session::config(cx)),
                     )
                 }) else {
                     return;
@@ -187,7 +188,7 @@ impl ModStudioApp {
                             return true;
                         }
                         view.mod_lib.scanning = false;
-                        view.mod_lib.apply_scan(&view.config, result);
+                        view.mod_lib.apply_scan(Session::config(cx), result);
                         view.mod_lib.open_first_on_scan = false;
                         view.mod_lib.pending_selection = None;
                         cx.notify();
@@ -758,7 +759,7 @@ pub fn render_mod_library_view(
     let now = app.frame_now;
     let reduced = app.reduced_motion;
     app.mod_lib.ensure_derived_cache(
-        &app.config,
+        Session::config(cx),
         ThemeManager::current(cx),
         &search_lower,
         now,
@@ -788,7 +789,7 @@ pub fn render_mod_detail_overlay(
     let normalized = if app.mod_lib.cache.valid {
         app.mod_lib.cache.normalized_categories.clone()
     } else {
-        normalize_categories(&app.config.categories)
+        normalize_categories(&Session::config(cx).categories)
     };
     render_mod_detail_drawer(app, &normalized, cx)
 }
@@ -2392,7 +2393,7 @@ fn render_mod_detail_drawer(
     let n_reins = item.name.clone();
     let n_add = item.name.clone();
     let src_open = item.source_path.clone();
-    let ins_open = app.config.mods_directory.clone();
+    let ins_open = Session::config(cx).mods_directory.clone();
     let installed = item.installed;
 
     let b_repack = drawer_white_btn(
@@ -2888,7 +2889,7 @@ pub fn render_mod_context_menu_overlay(
     let n_rep = item.name.clone();
     let n_exp = item.name.clone();
     let src_open = item.source_path.clone();
-    let ins_open = app.config.mods_directory.clone();
+    let ins_open = Session::config(cx).mods_directory.clone();
     let n_inv = item.name.clone();
     let n_del = item.name.clone();
 
@@ -3512,7 +3513,7 @@ pub fn swap_category_order(
     window: &mut Window,
     cx: &mut Context<ModStudioApp>,
 ) {
-    let config = &app.config;
+    let config = &Session::config(cx);
     let normalized = normalize_categories(&config.categories);
     let mut ordered = ordered_categories(&normalized, &config.category_order);
     if from_idx >= ordered.len() || to_idx >= ordered.len() || from_idx == to_idx {

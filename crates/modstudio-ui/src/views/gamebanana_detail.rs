@@ -1,6 +1,7 @@
 //! GameBanana 模组详情居中模态弹窗与截图预览灯箱（严格 1:1 对齐原版 `gamebanana-detail.tsx`、
 //! `gamebanana-translation.tsx`、`collapsible.tsx` 与 `index.css` 暗暖墨视觉规范）。
 
+use crate::app::Session;
 use std::collections::hash_map::DefaultHasher;
 use std::f32::consts::FRAC_PI_2;
 use std::hash::{Hash as _, Hasher as _};
@@ -1003,7 +1004,7 @@ fn render_file_list(
                     .hover(|s| s.bg(theme::vermilion_hover()))
                     .active(|s| s.opacity(0.9))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        let auto_install = this.config.gamebanana_install_after_download;
+                        let auto_install = Session::config(cx).gamebanana_install_after_download;
                         this.open_modal_with_text(
                             ActiveModal::CommunityDownload {
                                 source: DownloadSource::GameBanana,

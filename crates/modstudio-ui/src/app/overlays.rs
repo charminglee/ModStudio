@@ -269,7 +269,7 @@ impl ModStudioApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme;
+    use crate::app::Session;
     use crate::views::modals::ActiveModal;
     use gpui::{
         AppContext as _, Entity, Modifiers, MouseButton, Render, ScrollDelta, ScrollEvent,
@@ -314,13 +314,11 @@ mod tests {
                 .unwrap();
             cx.update(|cx| {
                 gpui::init(cx);
-                theme::install_for_last_game(cx);
+                Session::start(rt.handle().clone(), cx);
             });
             let mut handles = None;
             let (_, cx) = cx.add_window_view(|window, cx| {
-                let app = cx.new(|cx| {
-                    ModStudioApp::new(window, cx, rt.handle().clone(), SavedWindowState::default())
-                });
+                let app = cx.new(|cx| ModStudioApp::new(window, cx, SavedWindowState::default()));
                 let fixture = cx.new(|_| Fixture {
                     app: app.clone(),
                     hits: 0,
@@ -383,9 +381,12 @@ mod tests {
     ) {
         let (window, cx) = TestWindow::open(cx);
         cx.simulate_resize(size(px(1440.), px(800.)));
-        window.edit(cx, |a, _, _| {
+        window.edit(cx, |a, _, c| {
             a.active_page = AppPage::Workbench;
-            a.config.split_layout.assets_tree_width = 540;
+            c.global_mut::<Session>()
+                .config
+                .split_layout
+                .assets_tree_width = 540;
         });
         let tree = |cx: &mut VisualTestContext| cx.debug_bounds("asset-tree-pane").unwrap();
         assert_eq!(tree(cx).size.width, px(540.));
@@ -402,7 +403,9 @@ mod tests {
         cx.simulate_resize(size(px(1440.), px(800.)));
         window.edit(cx, |a, _, _| a.active_page = AppPage::Workbench);
         assert_eq!(tree(cx).size.width, px(540.));
-        window.edit(cx, |a, _, _| a.config.split_layout = Default::default());
+        window.edit(cx, |_, _, c| {
+            c.global_mut::<Session>().config.split_layout = Default::default()
+        });
         assert_eq!(tree(cx).size.width, px(320.));
     }
 
@@ -641,9 +644,12 @@ mod tests {
     fn settings_picker_consumes_outside_clicks_and_scroll(cx: &mut gpui::TestAppContext) {
         let (window, cx) = TestWindow::open(cx);
         let outside = point(px(32.), px(540.));
-        window.edit(cx, |a, _, _| {
+        window.edit(cx, |a, _, c| {
             a.mod_lib.backups_unavailable = false;
-            a.config.exclusive_install_exempt_groups.clear();
+            c.global_mut::<Session>()
+                .config
+                .exclusive_install_exempt_groups
+                .clear();
             a.active_page = AppPage::Settings;
             a.settings.section = SettingsSection::Preferences;
         });
@@ -672,9 +678,9 @@ mod tests {
     }
 
     fn populate_library(window: &TestWindow, cx: &mut VisualTestContext) {
-        window.edit(cx, |a, _, _| {
+        window.edit(cx, |a, _, c| {
             a.mod_lib.backups_unavailable = false;
-            a.config.categories = vec!["角色".into()];
+            c.global_mut::<Session>().config.categories = vec!["角色".into()];
             a.mod_lib.selected_category = modstudio_mods::logic::ALL_CATEGORY.into();
             a.mod_lib.mods = (0..100)
                 .map(|index| modstudio_mods::ModInfo {
@@ -699,8 +705,11 @@ mod tests {
         cx.update(|_, c| c.set_reduce_motion(true));
         cx.simulate_resize(size(px(1280.), px(1080.)));
         populate_library(&window, cx);
-        window.edit(cx, |a, _, _| {
-            a.config.exclusive_install_exempt_groups.clear();
+        window.edit(cx, |a, _, c| {
+            c.global_mut::<Session>()
+                .config
+                .exclusive_install_exempt_groups
+                .clear();
             a.active_page = AppPage::Settings;
             a.settings.section = SettingsSection::Preferences;
         });

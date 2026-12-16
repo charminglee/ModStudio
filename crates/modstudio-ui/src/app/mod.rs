@@ -3,7 +3,9 @@
 mod header;
 mod navigation;
 mod overlays;
+mod session;
 mod shell;
+pub(crate) use session::Session;
 
 use crate::WINDOW_TITLE;
 pub use navigation::AppPage;
@@ -23,7 +25,7 @@ use modstudio_core::background_client::{
     BackgroundClientEvent, BackgroundClientHandle, spawn_background_client,
 };
 use modstudio_core::cache::{CacheKind, clear_cache, measure_cache_sizes};
-use modstudio_core::config::{AppConfigData, AppConfigPatch, load_config, update_config};
+use modstudio_core::config::{AppConfigData, AppConfigPatch, update_config};
 use modstudio_core::logger::AppLogger;
 use modstudio_core::window_state::{SavedWindowState, save_window_state};
 use overlays::Overlay;
@@ -89,8 +91,6 @@ pub struct ModStudioApp {
     return_focus: Option<FocusHandle>,
     top_overlay: Option<Overlay>,
     _subscriptions: Vec<Subscription>,
-    pub(crate) runtime: tokio::runtime::Handle,
-    pub(crate) config: AppConfigData,
     pub(crate) brand_images: BrandImages,
     pub(crate) avatars: AvatarCache,
     pub(crate) mod_lib: Box<ModLibraryState>,
@@ -152,30 +152,13 @@ impl ModStudioApp {
     pub fn new(
         window: &mut Window,
         cx: &mut Context<Self>,
-        runtime: tokio::runtime::Handle,
         initial_window_state: SavedWindowState,
     ) -> Self {
         window.set_window_title(WINDOW_TITLE);
         gpui::base::apply_system_reduce_motion(cx);
         let reduced_motion = cx.reduce_motion();
 
-        let config = if cfg!(test) {
-            AppConfigData::default()
-        } else {
-            match load_config() {
-                Ok(cfg) => {
-                    AppLogger::global()
-                        .info(format!("已加载配置文件：{}", cfg.config_path.display()));
-                    cfg
-                }
-                Err(error) => {
-                    AppLogger::global()
-                        .error(format!("加载配置文件失败，将使用默认配置：{error:#}"));
-                    AppConfigData::default()
-                }
-            }
-        };
-
+        let config = Session::config(cx).clone();
         let now = Instant::now();
         let focus_handle = cx.focus_handle();
         let brand_images = BrandImages::load();
@@ -412,8 +395,6 @@ impl ModStudioApp {
             return_focus: None,
             top_overlay: None,
             _subscriptions: subscriptions,
-            runtime,
-            config,
             brand_images,
             avatars,
             mod_lib: Box::new(mod_lib),
@@ -566,7 +547,7 @@ impl ModStudioApp {
         let request_id = self.settings.begin_cache_sizes_refresh();
         cx.notify();
 
-        let runtime = self.runtime.clone();
+        let runtime = Session::runtime(cx);
         cx.spawn(async move |this, cx| {
             let measured = runtime
                 .spawn_blocking(measure_cache_sizes)
@@ -611,7 +592,7 @@ impl ModStudioApp {
         };
         cx.notify();
 
-        let runtime = self.runtime.clone();
+        let runtime = Session::runtime(cx);
         cx.spawn(async move |this, cx| {
             let res = runtime.spawn_blocking(move || clear_cache(&selected)).await;
             let _ = this.update(cx, |view, cx| {
@@ -705,7 +686,7 @@ impl ModStudioApp {
         }
 
         let exe_owned = exe.to_string();
-        let runtime = self.runtime.clone();
+        let runtime = Session::runtime(cx);
         // 将 `CreateProcessW` 移至后台阻塞池，避免在 `AppCell` 借用期内被系统钩子或消息泵重入。
         cx.spawn(async move |this, cx| {
             let result = runtime.spawn_blocking(move || cmd.spawn()).await;
@@ -759,7 +740,7 @@ impl ModStudioApp {
         self.bg_connected = false;
         self.bg_image_count = 0;
 
-        let exe = self.config.bg_service_exe.trim().to_string();
+        let exe = Session::config(cx).bg_service_exe.trim().to_string();
         if exe.is_empty() {
             self.stop_managed_bg_service();
             self.bg_layer.clear();
@@ -775,7 +756,8 @@ impl ModStudioApp {
             height: self.last_viewport.1.max(1),
         };
         let (handle, mut rx) = {
-            let _guard = self.runtime.enter();
+            let runtime = Session::runtime(cx);
+            let _guard = runtime.enter();
             spawn_background_client(None, initial_viewport)
         };
         if self.debug_overlay_enabled {
@@ -851,7 +833,8 @@ impl ModStudioApp {
                 self.apply_saved_config(next, window, cx);
             }
             Err(error) => {
-                self.settings.sync_from_config(&self.config, window, cx);
+                self.settings
+                    .sync_from_config(&Session::config(cx).clone(), window, cx);
                 let message = format!("更新配置失败：{error:#}");
                 AppLogger::global().error(&message);
                 self.show_toast(false, message, cx);
@@ -865,21 +848,24 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let before = std::mem::replace(&mut self.config, next);
-        self.settings.sync_from_config(&self.config, window, cx);
-        let game_changed = before.game_directory != self.config.game_directory
-            || before.mods_directory != self.config.mods_directory;
-        if game_changed || before.backups_directory != self.config.backups_directory {
+        self.settings.sync_from_config(&next, window, cx);
+        let before = std::mem::replace(&mut cx.global_mut::<Session>().config, next);
+        let current = Session::config(cx);
+        let game_changed = before.game_directory != current.game_directory
+            || before.mods_directory != current.mods_directory;
+        let library_changed = game_changed || before.backups_directory != current.backups_directory;
+        let assets_changed = game_changed
+            || before.workbench_mapping != current.workbench_mapping
+            || before.workbench_aes_key != current.workbench_aes_key;
+        let background_changed = before.bg_service_exe != current.bg_service_exe;
+        if library_changed {
             self.reset_mod_library(cx);
         }
-        if game_changed
-            || before.workbench_mapping != self.config.workbench_mapping
-            || before.workbench_aes_key != self.config.workbench_aes_key
-        {
+        if assets_changed {
             self.workbench.assets.invalidate_index();
             self.sync_webview_airspace(cx);
         }
-        if before.bg_service_exe != self.config.bg_service_exe {
+        if background_changed {
             self.reconnect_background(cx);
         }
         cx.notify();

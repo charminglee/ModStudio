@@ -41,7 +41,7 @@ pub fn run_app(runtime: tokio::runtime::Handle) {
         .run(move |cx| {
             gpui::init(cx);
             gpui::base::apply_system_reduce_motion(cx);
-            theme::install_for_last_game(cx);
+            app::Session::start(runtime, cx);
 
             let bounds = if saved_state.maximized {
                 WindowBounds::Maximized(gpui::Bounds::centered(
@@ -61,9 +61,8 @@ pub fn run_app(runtime: tokio::runtime::Handle) {
                 window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))),
                 ..TitleBar::window_options()
             };
-            let runtime_handle = runtime.clone();
             gpui::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| ModStudioApp::new(window, cx, runtime_handle, saved_state))
+                cx.new(|cx| ModStudioApp::new(window, cx, saved_state))
             })
             .detach_and_log_err(cx);
 

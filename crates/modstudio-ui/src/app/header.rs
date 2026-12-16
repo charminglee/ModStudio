@@ -1,5 +1,6 @@
 use super::navigation::AppIntent;
 use super::{AppPage, ModStudioApp, TitlebarTooltip};
+use crate::app::Session;
 use crate::assets::svg_icon_transformed;
 use crate::graphics::{brand_barcode, brand_slash, launch_city_svg};
 use crate::motion::{InteractionSample, clamp_opacity};
@@ -24,7 +25,7 @@ impl ModStudioApp {
         let is_fullscreen = window.is_fullscreen();
         let active_page = self.active_page;
         let busy = self.busy_activity.is_some();
-        let has_game_path = !self.config.game_directory.trim().is_empty();
+        let has_game_path = !Session::config(cx).game_directory.trim().is_empty();
         let now = self.frame_now;
         let reduced = self.reduced_motion;
 

@@ -1,13 +1,7 @@
-//! 启动主题选择与尚待迁移的页面样式。
+//! 尚待迁移的页面样式。
 
-use gpui_kit::{App, Hsla, Rgba, rgb, rgba};
+use gpui_kit::{Hsla, Rgba, rgb, rgba};
 pub use modstudio_ui_kit::motion::mix_color as lerp_hsla;
-use modstudio_ui_kit::theme::{NTE, ThemeManager, ThemeRegistry};
-
-pub fn install_for_last_game(cx: &mut App) {
-    // 当前唯一游戏为 NTE，启动主题与是否恢复上次分类相互独立。
-    ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).expect("无法应用 NTE 主题");
-}
 
 /// 暖白纸面底色（`--paper: #f3efe6`）。
 pub fn paper() -> Hsla {

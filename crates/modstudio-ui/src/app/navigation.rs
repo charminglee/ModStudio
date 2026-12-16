@@ -1,4 +1,5 @@
 use super::{ModStudioApp, SettingsSection};
+use crate::app::Session;
 use crate::motion::{MOTION_FAST, MOTION_NORMAL, MOTION_SLOW, MotionCurve, OneShotTransition};
 use crate::open_path_detached;
 use gpui::{Context, KeyDownEvent, Window};
@@ -164,7 +165,7 @@ impl ModStudioApp {
             self.settings.trigger_entry_motion(now, self.reduced_motion);
         } else if page == AppPage::Workbench {
             self.workbench.assets.snapshots =
-                modstudio_workbench::assets::list_snapshots(&self.config);
+                modstudio_workbench::assets::list_snapshots(Session::config(cx));
             self.workbench
                 .trigger_entry_motion(now, self.reduced_motion);
         } else if page == AppPage::GameBanana && !self.community.loaded_once {

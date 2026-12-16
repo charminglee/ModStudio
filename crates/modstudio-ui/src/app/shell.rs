@@ -1,6 +1,7 @@
 use super::header::window_control_btn;
 use super::navigation::AppIntent;
 use super::{AppPage, FPS_PUBLISH_INTERVAL, ModStudioApp, Overlay, TOAST_AUTO_DISMISS};
+use crate::app::Session;
 use crate::assets::svg_icon;
 use crate::graphics::{operation_progress_bar, titlebar_tooltip_bubble};
 use crate::mod_actions::{ActionBanner, BusyActivity};
@@ -219,12 +220,12 @@ impl ModStudioApp {
         self.enqueue_imports(paths.paths().to_vec(), window, cx);
     }
 
-    fn fps_counter_active(&self) -> bool {
-        self.config.fps_counter_enabled || self.fps_force_env
+    fn fps_counter_active(&self, cx: &App) -> bool {
+        Session::config(cx).fps_counter_enabled || self.fps_force_env
     }
 
-    fn record_fps(&mut self, now: Instant) -> Option<usize> {
-        if !self.fps_counter_active() {
+    fn record_fps(&mut self, now: Instant, cx: &App) -> Option<usize> {
+        if !self.fps_counter_active(cx) {
             self.frame_times.clear();
             self.fps_display = None;
             return None;
@@ -317,7 +318,7 @@ impl Render for ModStudioApp {
         self.prompt_next_download(window, cx);
         self.sync_webview_airspace(cx);
 
-        let fps = self.record_fps(now);
+        let fps = self.record_fps(now, cx);
 
         let vp = window.viewport_size();
         let vw = f32::from(vp.width);
@@ -581,7 +582,7 @@ impl Render for ModStudioApp {
         need_fast_frame |= self.community.has_pending_motion(now, self.reduced_motion);
         need_fast_frame |= self.settings.has_pending_motion(now, self.reduced_motion);
         need_fast_frame |= self.workbench.has_pending_motion(now, self.reduced_motion);
-        if self.window_visible && (need_fast_frame || self.fps_counter_active()) {
+        if self.window_visible && (need_fast_frame || self.fps_counter_active(cx)) {
             window.request_animation_frame();
         }
 
