@@ -10,6 +10,70 @@ use gpui::{
 mod tests;
 
 #[derive(IntoElement)]
+pub struct InlineNotice {
+    id: ElementId,
+    message: SharedString,
+    activity_icon: Option<SharedString>,
+}
+
+impl InlineNotice {
+    pub fn new(id: impl Into<ElementId>, message: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            message: message.into(),
+            activity_icon: None,
+        }
+    }
+
+    pub fn activity_icon(mut self, path: impl Into<SharedString>) -> Self {
+        self.activity_icon = Some(path.into());
+        self
+    }
+}
+
+impl RenderOnce for InlineNotice {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = ThemeManager::current(cx);
+        let d = theme.dimensions;
+        let c = theme.colors;
+        div()
+            .debug_selector(|| self.id.to_string())
+            .id(self.id)
+            .role(Role::Status)
+            .aria_label(self.message.clone())
+            .flex()
+            .items_center()
+            .gap(d.gap)
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .overflow_hidden()
+            .px(d.padding)
+            .py(d.gap)
+            .rounded(d.control_radius)
+            .bg(c.highlight)
+            .border(d.border)
+            .border_color(c.rule)
+            .text_color(c.text)
+            .text_size(theme.typography.caption)
+            .when_some(self.activity_icon, |row, path| {
+                row.child(
+                    svg()
+                        .path(path)
+                        .size(d.icon)
+                        .flex_shrink_0()
+                        .text_color(c.accent)
+                        .with_timed_transformation(gpui::TimedTransformation::rotation(
+                            theme.motion.spin,
+                            Transformation::default(),
+                        )),
+                )
+            })
+            .child(div().flex_1().min_w_0().truncate().child(self.message))
+    }
+}
+
+#[derive(IntoElement)]
 pub struct Dialog {
     id: ElementId,
     title: SharedString,

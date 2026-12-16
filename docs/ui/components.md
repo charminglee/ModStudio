@@ -56,15 +56,19 @@ Toggle::new("save", ToggleKind::Switch, "自动保存")
 `feedback.rs` 在画廊展示常规、处理中、失败和长文本。可点取消、保存、重试和重新预览。正式界面的遮罩、焦点约束、退场快照、业务任务与通知计时由应用框架持有。
 
 - `Dialog` 按顺序加入 `body` 和 `action`，可选 `description` 与 `notice`。长内容可在对话框内滚动，操作区留在底部。业务层决定哪些操作禁用或加载。面板点击不冒泡到外层遮罩。
+- `InlineNotice` 在内容区内呈现单行状态。长文本按宽度省略，读屏名称保留原文。宿主可在可见且任务运行时传入 `activity_icon`，任务结束或页面隐藏时移除图标。Gallery 的“对话框与通知”示例覆盖等待、失败和长文本。
 - `Toast` 接受 `ToastKind::Success` 或 `ToastKind::Error`。通过 `icon` 传入已注册的图标，可选 `transition` 传入卡片和图标进度。仅绑定 `on_dismiss` 时允许用鼠标或键盘关闭，退场时撤销回调。
 
 ```rust
-use modstudio_ui_kit::feedback::{Dialog, Toast, ToastKind};
+use modstudio_ui_kit::feedback::{Dialog, InlineNotice, Toast, ToastKind};
 
 Dialog::new("confirm-settings", "保存设置")
     .description("新设置将在本次会话中立即生效。")
     .body("关闭前保存当前更改吗？")
     .action(Button::new("save").label("保存").loading(busy));
+
+InlineNotice::new("progress", "正在保存设置……")
+    .activity_icon("icons/loader-circle.svg");
 
 Toast::new("saved", ToastKind::Success, "已保存设置。")
     .icon("icons/circle-check.svg");

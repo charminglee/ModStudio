@@ -24,6 +24,7 @@ fn actions_remain_visible_and_obey_busy_state_at_minimum_size(cx: &mut TestAppCo
         "feedback-toast",
         "feedback-reset",
     ] {
+        assert!(cx.debug_bounds("feedback-inline").is_some());
         let bounds = cx
             .debug_bounds(id)
             .unwrap_or_else(|| panic!("缺少控件：{id}"));

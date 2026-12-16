@@ -9,7 +9,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use modstudio_ui_kit::button::{Button, ButtonVariant};
-use modstudio_ui_kit::feedback::{Dialog, Toast, ToastKind};
+use modstudio_ui_kit::feedback::{Dialog, InlineNotice, Toast, ToastKind};
 use modstudio_ui_kit::theme::ResolvedTheme;
 
 #[derive(Default, PartialEq, Eq, Clone, Copy, Debug)]
@@ -101,6 +101,21 @@ impl FeedbackStory {
             .when(error, |d| d.notice("写入失败，请检查文件权限。"))
             .action(cancel)
             .action(save);
+        let inline_text = match self.status {
+            Status::Ready => "设置有未保存的更改。",
+            Status::Busy => "正在保存设置……",
+            Status::Failed => "保存失败，原有设置已保留。",
+            Status::Long => {
+                "已将更改保存到当前用户的本地设置目录。文件名很长时，提示保持一行，读屏工具可以读取完整内容。"
+            }
+        };
+        let inline = InlineNotice::new("feedback-inline", inline_text)
+            .when(busy, |row| row.activity_icon("icons/loader-circle.svg"));
+        let activity = if busy {
+            r#".activity_icon("icons/loader-circle.svg")"#
+        } else {
+            ""
+        };
         let toast = Toast::new("feedback-toast", kind, message)
             .icon(icon)
             .on_dismiss(cx.listener(|this, _, _, cx| {
@@ -120,7 +135,9 @@ impl FeedbackStory {
         .variant(ButtonVariant::Primary).loading({busy}));
 
 Toast::new("feedback-toast", ToastKind::{kind:?}, "{message}")
-    .icon("{icon}");"#
+    .icon("{icon}");
+
+InlineNotice::new("feedback-inline", "{inline_text}"){activity};"#
         );
         div()
             .flex()
@@ -144,6 +161,7 @@ Toast::new("feedback-toast", ToastKind::{kind:?}, "{message}")
                         )),
                 )
             })
+            .child(div().w(px(500.)).max_w_full().child(inline))
             .child(code(t, sample))
     }
 }

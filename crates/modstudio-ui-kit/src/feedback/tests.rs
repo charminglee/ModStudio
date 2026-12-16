@@ -68,3 +68,32 @@ fn long_dialog_keeps_actions_visible_and_toast_respects_host_dismissal(cx: &mut 
     cx.simulate_click(toast.center(), Default::default());
     cx.update(|_, cx| assert_eq!(view.read(cx).dismissed, 1));
 }
+
+#[gpui::test]
+fn inline_notice_stays_one_line_with_a_long_path(cx: &mut TestAppContext) {
+    struct Notice;
+    impl Render for Notice {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(240.))
+                .flex()
+                .flex_col()
+                .child(InlineNotice::new("short", "操作完成。"))
+                .child(InlineNotice::new(
+                    "long",
+                    "结果已保存到很长的目录。".repeat(100),
+                ))
+        }
+    }
+    cx.update(|cx| {
+        gpui::init(cx);
+        ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).unwrap();
+    });
+    let (_, cx) = cx.add_window_view(|_, _| Notice);
+    cx.run_until_parked();
+    let short = cx.debug_bounds("short").unwrap();
+    let long = cx.debug_bounds("long").unwrap();
+    assert_eq!(short.size, long.size);
+    assert_eq!(long.size.width, px(240.));
+    assert!(long.size.height > px(18.));
+}
