@@ -181,7 +181,7 @@ pub struct ModStudioApp {
     anim_started_at: Instant,
     shell_enter: OneShotTransition,
     shell_opacity: ScalarTransition,
-    mask_opacity_anim: ScalarTransition,
+    mask_visibility: ScalarTransition,
     page_enter: OneShotTransition,
     header_nav_bounds: Rc<RefCell<NavBoundsCollector>>,
     header_nav_highlight: NavHighlightState,
@@ -442,7 +442,6 @@ impl ModStudioApp {
         let init_w = initial_window_state.width.round().max(1.0) as u32;
         let init_h = initial_window_state.height.round().max(1.0) as u32;
 
-        let initial_mask_opacity = (config.background_mask_opacity as f32 / 100.0).clamp(0.0, 1.0);
         let mut header_mod_actions = PresenceTransition::new(
             MOTION_FAST,
             MotionCurve::EaseOut,
@@ -505,7 +504,7 @@ impl ModStudioApp {
             anim_started_at: now,
             shell_enter: OneShotTransition::start(now, MOTION_SLOW, MotionCurve::EaseOut),
             shell_opacity: ScalarTransition::new(1.0),
-            mask_opacity_anim: ScalarTransition::new(initial_mask_opacity),
+            mask_visibility: ScalarTransition::new(1.0),
             page_enter: OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut),
             header_nav_bounds: Rc::new(RefCell::new(NavBoundsCollector::default())),
             header_nav_highlight: NavHighlightState::new(),
@@ -853,13 +852,8 @@ impl ModStudioApp {
             now,
             self.reduced_motion,
         );
-        let mask_target = if hidden {
-            0.0
-        } else {
-            (self.config.background_mask_opacity as f32 / 100.0).clamp(0.0, 1.0)
-        };
-        self.mask_opacity_anim.set_target(
-            mask_target,
+        self.mask_visibility.set_target(
+            if hidden { 0.0 } else { 1.0 },
             MOTION_SLOW,
             MotionCurve::Ease,
             now,
@@ -867,24 +861,6 @@ impl ModStudioApp {
         );
         self.sync_webview_airspace(cx);
         cx.notify();
-    }
-
-    /// 平滑更新背景遮罩不透明度（对应原版 `.background-mask { transition: opacity 360ms ease }`）。
-    pub(crate) fn sync_mask_opacity_target(&mut self, now: Instant) {
-        let target = if self.chrome_hidden {
-            0.0
-        } else {
-            (self.config.background_mask_opacity as f32 / 100.0).clamp(0.0, 1.0)
-        };
-        if (self.mask_opacity_anim.target() - target).abs() > 1e-4 {
-            self.mask_opacity_anim.set_target(
-                target,
-                MOTION_SLOW,
-                MotionCurve::Ease,
-                now,
-                self.reduced_motion,
-            );
-        }
     }
 
     fn stop_managed_bg_service(&mut self) {
@@ -1096,7 +1072,6 @@ impl ModStudioApp {
     ) {
         let before = std::mem::replace(&mut self.config, next);
         self.settings.sync_from_config(&self.config, window, cx);
-        self.sync_mask_opacity_target(Instant::now());
         let game_changed = before.game_directory != self.config.game_directory
             || before.mods_directory != self.config.mods_directory;
         if game_changed || before.backups_directory != self.config.backups_directory {
@@ -1456,7 +1431,7 @@ impl ModStudioApp {
         active |= self.bg_layer.tick_fade(now, reduced);
         active |= self.shell_enter.advance(now, reduced);
         active |= self.shell_opacity.advance(now, reduced);
-        active |= self.mask_opacity_anim.advance(now, reduced);
+        active |= self.mask_visibility.advance(now, reduced);
         active |= self.page_enter.advance(now, reduced);
         active |= self.interactions.advance(now, reduced);
         active |= self.header_nav_highlight.advance(now, reduced);
@@ -1932,7 +1907,6 @@ impl Render for ModStudioApp {
         if !cfg!(test) {
             self.sync_window_metrics(window, cx);
         }
-        self.sync_mask_opacity_target(now);
 
         // 推进本帧全部短期／交互过渡动画，并在动画完成时释放退场快照。
         let mut need_fast_frame = self.advance_fast_motion(now);
@@ -1945,7 +1919,7 @@ impl Render for ModStudioApp {
         let vw = f32::from(vp.width);
         let vh = f32::from(vp.height);
         let bg_element = self.bg_layer.render(vw, vh, now, self.reduced_motion);
-        let mask_opacity = self.mask_opacity_anim.value(now, self.reduced_motion);
+        let mask_opacity = self.mask_visibility.value(now, self.reduced_motion);
         let shell_enter_alpha = self
             .shell_enter
             .sample(now, Duration::ZERO, self.reduced_motion)
@@ -2274,7 +2248,7 @@ impl Render for ModStudioApp {
                     div()
                         .absolute()
                         .inset_0()
-                        .bg(theme::background_mask(mask_opacity)),
+                        .bg(colors.background_mask.opacity(mask_opacity)),
                 )
             })
             // 顶层无边框应用框架与业务内容（支持启动淡入与 F9 240ms 平滑显隐）。

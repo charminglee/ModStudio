@@ -16,6 +16,7 @@ fn registry() -> ThemeRegistry {
     let mut fixture = nte();
     fixture.id = FIXTURE;
     fixture.colors.accent = rgb(0x2366cc).into();
+    fixture.colors.background_mask = fixture.colors.inverse.opacity(0.2);
     fixture.primary_button.background = Some(fixture.colors.success);
     fixture.typography.base = px(18.0);
     fixture.dimensions.control_radius = px(2.0);
@@ -184,6 +185,8 @@ fn shared_progress_reversal_discrete_boundary_and_idle(cx: &mut TestAppContext) 
             mid.components.primary_button.background,
             mix_color(old.colors.accent, target.colors.success, 0.5)
         );
+        assert_eq!(old.colors.background_mask.a, 0.5);
+        assert!((mid.colors.background_mask.a - 0.35).abs() < 0.0001);
         assert_eq!(mid.elevation.shadow_blur, px(20.0));
         assert!((mid.elevation.disabled_opacity - 0.65).abs() < 0.0001);
         assert_eq!(

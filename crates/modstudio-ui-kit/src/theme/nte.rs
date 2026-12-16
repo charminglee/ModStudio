@@ -82,6 +82,7 @@ pub fn nte() -> ThemeDefinition {
             inverse_track: gpui::Hsla::from(rgb(PAPER)).opacity(0.22),
             switch_track: rgba((INK << 8) | 0x26).into(),
             switch_thumb: rgb(WHITE).into(),
+            background_mask: gpui::Hsla::from(rgb(INK)).opacity(0.5),
             overlay: rgba(0x11100ec7).into(),
         },
         typography: Typography {

@@ -123,6 +123,7 @@ pub fn foundation(t: &ResolvedTheme) -> impl IntoElement + use<> {
                 .child(
                     panel(t, "文字层级")
                         .flex_1()
+                        .gap(d.gap)
                         .child(
                             div()
                                 .text_size(ty.heading)
@@ -140,8 +141,11 @@ pub fn foundation(t: &ResolvedTheme) -> impl IntoElement + use<> {
                             div()
                                 .font_family(ty.mono_family)
                                 .text_size(ty.mono)
-                                .child("Mod Studio  /  NTE"),
-                        ),
+                                .child("Mod Studio  ／  NTE"),
+                        )
+                        .child(div().text_size(ty.caption).text_color(c.text_muted).child(
+                            format!("背景遮罩不透明度　{:.0}％", c.background_mask.a * 100.0),
+                        )),
                 )
                 .child(panel(t, "控件尺寸").flex_1().gap(d.gap).children(
                     dimensions.into_iter().map(|(name, value)| {

@@ -117,6 +117,7 @@ impl ThemeRegistry {
             || !f32::from(theme.elevation.shadow_offset).is_finite()
             || theme.typography.family.trim().is_empty()
             || theme.typography.mono_family.trim().is_empty()
+            || !(0.0..=1.0).contains(&theme.colors.background_mask.a)
             || !(0.0..=1.0).contains(&theme.elevation.disabled_opacity)
             || theme.motion.cycle.is_zero()
         {

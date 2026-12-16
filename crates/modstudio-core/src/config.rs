@@ -8,18 +8,13 @@ use crate::paths::config_file_path;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+mod tests;
+
 pub const DEFAULT_GAME_DIRECTORY: &str = "E:/Neverness To Everness";
 pub const DEFAULT_BACKUPS_DIRECTORY: &str = "E:/NteMod/Backups";
 pub const GAME_MODS_SUBPATH: &str = "Client/WindowsNoEditor/HT/Content/Paks/~mods";
 pub const GAME_LAUNCHER_FILENAME: &str = "NTELauncher.exe";
-
-pub const UI_CORNER_RADIUS_DEFAULT: u32 = 16;
-pub const UI_CORNER_RADIUS_MIN: u32 = 0;
-pub const UI_CORNER_RADIUS_MAX: u32 = 32;
-
-pub const BACKGROUND_MASK_OPACITY_DEFAULT: u32 = 50;
-pub const BACKGROUND_MASK_OPACITY_MIN: u32 = 0;
-pub const BACKGROUND_MASK_OPACITY_MAX: u32 = 100;
 
 pub const DEFAULT_MOD_CATEGORIES: &[&str] = &[
     "黑羽",
@@ -89,8 +84,6 @@ pub struct AppConfigData {
     pub last_category: String,
     pub restore_last_category: bool,
     pub fps_counter_enabled: bool,
-    pub ui_corner_radius: u32,
-    pub background_mask_opacity: u32,
     pub gamebanana_install_after_download: bool,
 }
 
@@ -110,8 +103,6 @@ pub struct AppConfigPatch {
     pub exclusive_install_exempt_groups: Option<Vec<String>>,
     pub restore_last_category: Option<bool>,
     pub fps_counter_enabled: Option<bool>,
-    pub ui_corner_radius: Option<u32>,
-    pub background_mask_opacity: Option<u32>,
     pub gamebanana_install_after_download: Option<bool>,
 }
 
@@ -163,19 +154,16 @@ fn default_ini() -> IniFile {
     ini.set("Preferences", "auto_use_last_packaging_path", "1");
     ini.set("Preferences", "exclusive_install_exempt_groups", "UI");
     ini.set("Preferences", "gamebanana_install_after_download", "0");
-    ini.set(
-        "Preferences",
-        "ui_corner_radius",
-        UI_CORNER_RADIUS_DEFAULT.to_string(),
-    );
-    ini.set(
-        "Preferences",
-        "background_mask_opacity",
-        BACKGROUND_MASK_OPACITY_DEFAULT.to_string(),
-    );
     ini.set("Preferences", "restore_last_category", "0");
     ini.set("Debug", "fps_counter", "0");
     ini
+}
+
+fn remove_obsolete_keys(ini: &mut IniFile) {
+    ini.remove_key("BgService", "enabled");
+    ini.remove_key("BgService", "pipe_name");
+    ini.remove_key("Preferences", "ui_corner_radius");
+    ini.remove_key("Preferences", "background_mask_opacity");
 }
 
 fn write_text_atomically(path: &Path, content: &str) -> Result<()> {
@@ -223,8 +211,7 @@ pub fn save_config_file(original: &str, next_content: &str) -> Result<AppConfigD
         return Err(ConfigFileConflict.into());
     }
     let mut next_ini = parse_ini(next_content, true)?;
-    next_ini.remove_key("BgService", "enabled");
-    next_ini.remove_key("BgService", "pipe_name");
+    remove_obsolete_keys(&mut next_ini);
     let sanitized = update_ini_text(next_content, &next_ini);
     write_text_atomically(&path, &sanitized)?;
     load_config()
@@ -238,12 +225,6 @@ fn get_bool(ini: &IniFile, section: &str, key: &str, fallback: bool) -> bool {
         Some(v) if v.eq_ignore_ascii_case("false") => false,
         _ => fallback,
     }
-}
-
-fn get_u32(ini: &IniFile, section: &str, key: &str, fallback: u32) -> u32 {
-    ini.get(section, key)
-        .and_then(|v| v.trim().parse::<u32>().ok())
-        .unwrap_or(fallback)
 }
 
 fn get_list(ini: &IniFile, section: &str, key: &str, fallback: &[&str]) -> Vec<String> {
@@ -321,20 +302,6 @@ fn build_config_from_ini(ini: &IniFile, path: PathBuf) -> AppConfigData {
             .unwrap_or_default(),
         restore_last_category: get_bool(ini, "Preferences", "restore_last_category", false),
         fps_counter_enabled: get_bool(ini, "Debug", "fps_counter", false) || fps_forced,
-        ui_corner_radius: get_u32(
-            ini,
-            "Preferences",
-            "ui_corner_radius",
-            UI_CORNER_RADIUS_DEFAULT,
-        )
-        .clamp(UI_CORNER_RADIUS_MIN, UI_CORNER_RADIUS_MAX),
-        background_mask_opacity: get_u32(
-            ini,
-            "Preferences",
-            "background_mask_opacity",
-            BACKGROUND_MASK_OPACITY_DEFAULT,
-        )
-        .clamp(BACKGROUND_MASK_OPACITY_MIN, BACKGROUND_MASK_OPACITY_MAX),
         gamebanana_install_after_download: get_bool(
             ini,
             "Preferences",
@@ -389,8 +356,7 @@ pub fn update_config(patch: AppConfigPatch) -> Result<AppConfigData> {
     if let Some(exe) = patch.bg_service_exe {
         ini.set("BgService", "exe_path", normalize_slashes(&exe));
     }
-    ini.remove_key("BgService", "enabled");
-    ini.remove_key("BgService", "pipe_name");
+    remove_obsolete_keys(&mut ini);
     if let Some(aes) = patch.workbench_aes_key {
         ini.set("Workbench", "aes_key", aes.trim());
     }
@@ -420,18 +386,6 @@ pub fn update_config(patch: AppConfigPatch) -> Result<AppConfigData> {
     }
     if let Some(v) = patch.fps_counter_enabled {
         ini.set("Debug", "fps_counter", if v { "1" } else { "0" });
-    }
-    if let Some(r) = patch.ui_corner_radius {
-        let clamped = r.clamp(UI_CORNER_RADIUS_MIN, UI_CORNER_RADIUS_MAX);
-        ini.set("Preferences", "ui_corner_radius", clamped.to_string());
-    }
-    if let Some(opacity) = patch.background_mask_opacity {
-        let clamped = opacity.clamp(BACKGROUND_MASK_OPACITY_MIN, BACKGROUND_MASK_OPACITY_MAX);
-        ini.set(
-            "Preferences",
-            "background_mask_opacity",
-            clamped.to_string(),
-        );
     }
     if let Some(v) = patch.gamebanana_install_after_download {
         ini.set(

@@ -55,6 +55,7 @@ semantic_colors!(
     inverse_track,
     switch_track,
     switch_thumb,
+    background_mask,
     overlay,
 );
 

@@ -189,18 +189,6 @@ pub fn drawer_overlay() -> Hsla {
     rgba(0x00000047).into()
 }
 
-/// 生成原版墨黑背景遮罩色（`.background-mask { background: var(--ink); opacity: ... }`）。
-pub fn background_mask(opacity: f32) -> Hsla {
-    let alpha = opacity.clamp(0.0, 1.0);
-    Rgba {
-        r: 32.0 / 255.0,
-        g: 32.0 / 255.0,
-        b: 30.0 / 255.0,
-        a: alpha,
-    }
-    .into()
-}
-
 /// 将 24 位 RGB 转为 `Rgba`。
 pub fn rgb_with_alpha(hex: u32, alpha: f32) -> Hsla {
     let r = ((hex >> 16) & 0xff) as f32 / 255.0;

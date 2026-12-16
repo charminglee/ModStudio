@@ -353,6 +353,25 @@ mod tests {
     }
 
     #[gpui::test]
+    fn background_mask_tracks_theme_and_chrome_visibility(cx: &mut gpui::TestAppContext) {
+        let (window, cx) = TestWindow::open(cx);
+        for (hidden, expected) in [(false, 0.5), (true, 0.0), (false, 0.5)] {
+            window.edit(cx, |a, _, c| {
+                a.reduced_motion = true;
+                a.set_chrome_hidden(hidden, c);
+                let mask = modstudio_ui_kit::theme::ThemeManager::current(c)
+                    .colors
+                    .background_mask;
+                assert_eq!(
+                    mask.opacity(a.mask_visibility.value(Instant::now(), true))
+                        .a,
+                    expected
+                );
+            });
+        }
+    }
+
+    #[gpui::test]
     fn startup_defers_spine_renderer(cx: &mut gpui::TestAppContext) {
         let (window, cx) = TestWindow::open(cx);
         cx.update(|_, c| assert!(window.app.read(c).workbench.spine.renderer.is_none()));
