@@ -31,6 +31,7 @@ use modstudio_mods::logic::{
 use modstudio_mods::scanner::{LibraryScan, scan_for_display};
 use modstudio_mods::{BatchModAction, Installation, ModFileEntry, ModInfo};
 use modstudio_ui_kit::category::Ripple;
+use modstudio_ui_kit::form::{Toggle, ToggleKind};
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeId, ThemeManager};
 use modstudio_ui_kit::tokens::CategoryPaint;
 
@@ -1937,48 +1938,23 @@ fn render_mod_group(
         } else {
             row_sample.hover_fast
         };
-        let checkbox = div()
-            .id(("mod-chk", g_idx * 10000 + m_idx))
-            .w(px(22.0))
-            .h(px(22.0))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                if !this.mod_lib.selected_batch.remove(&name_for_check) {
-                    this.mod_lib.selected_batch.insert(name_for_check.clone());
-                }
-                this.mod_lib
-                    .sync_batch_presence(Instant::now(), this.reduced_motion);
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .opacity(checkbox_alpha)
-                    .w(px(16.0))
-                    .h(px(16.0))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(if is_checked {
-                        theme::vermilion()
-                    } else {
-                        theme::muted_ink()
-                    })
-                    .bg(if is_checked {
-                        theme::vermilion()
-                    } else {
-                        gpui_kit::transparent_black()
-                    })
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(is_checked, |c| {
-                        c.child(svg_icon("icons/check.svg", 12.0, theme::cream()))
-                    }),
-            );
+        let checkbox = Toggle::new(
+            gpui_kit::SharedString::from(format!("mod-check-{}", item.name)),
+            ToggleKind::Checkbox,
+            item.display_name.clone(),
+        )
+        .checked(is_checked)
+        .row_reveal(checkbox_alpha)
+        .on_change(cx.listener(move |this, &checked, _, cx| {
+            if checked {
+                this.mod_lib.selected_batch.insert(name_for_check.clone());
+            } else {
+                this.mod_lib.selected_batch.remove(&name_for_check);
+            }
+            this.mod_lib
+                .sync_batch_presence(Instant::now(), this.reduced_motion);
+            cx.notify();
+        }));
 
         // 原版 `.mod-package-icon`（37×40px 框线包裹／整合包图标，悬停行 240ms --motion-out 上浮 -1px）
         let pkg_icon_shift_y = if reduced {

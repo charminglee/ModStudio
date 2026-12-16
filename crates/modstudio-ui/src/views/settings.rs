@@ -1,16 +1,14 @@
 //! 分组设置工作区（严格对齐原版 `SettingsView`：5 项墨黑侧栏 ＋ 950px 居中极简表单 ＋ 胶囊开关）。
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::StyledExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
-    Editor, EditorState, GutterStyle, Input, InputEvent, InputState, TextDecoration,
-    TextDecorationCollection,
+    Editor, EditorState, GutterStyle, TextDecoration, TextDecorationCollection,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -27,13 +25,15 @@ use modstudio_core::config::{
 };
 use modstudio_core::logger::AppLogger;
 use modstudio_mods::logic::{normalize_categories, secondary_name_for_mod};
+use modstudio_ui_kit::button::Button;
+use modstudio_ui_kit::form::{FormField, InputEvent, InputState, TextInput, Toggle, ToggleKind};
 
 use crate::assets::svg_icon;
 use crate::graphics::{popup_menu_separator, popup_menu_surface};
 use crate::motion::{
-    InteractionMotionBank, MAX_STAGGER_DELAY, MOTION_NORMAL, MOTION_POPOVER_IN, MOTION_POPOVER_OUT,
-    MOTION_SLOW, MOTION_STAGGER_ITEM, MotionCurve, OneShotTransition, PresenceTransition,
-    ScalarTransition, clamp_opacity, content_in_offset_y, stagger_delay,
+    InteractionMotionBank, MAX_STAGGER_DELAY, MOTION_POPOVER_IN, MOTION_POPOVER_OUT, MOTION_SLOW,
+    MOTION_STAGGER_ITEM, MotionCurve, OneShotTransition, PresenceTransition, clamp_opacity,
+    content_in_offset_y, stagger_delay,
 };
 use crate::views::sidebar::{SidebarEntry, SidebarIcon, SidebarMotionState, render_sidebar};
 use crate::{ModStudioApp, theme};
@@ -110,7 +110,6 @@ pub struct SettingsViewState {
     sidebar_motion: SidebarMotionState,
     heading_enter: OneShotTransition,
     items_enter: OneShotTransition,
-    toggle_anims: HashMap<&'static str, ScalarTransition>,
 }
 
 impl SettingsViewState {
@@ -184,190 +183,29 @@ impl SettingsViewState {
         });
 
         let now = Instant::now();
-        let mut toggle_anims = HashMap::new();
-        toggle_anims.insert(
-            "set-toggle-pack",
-            ScalarTransition::new(if config.auto_use_last_packaging_path {
-                1.0
-            } else {
-                0.0
-            }),
-        );
-        toggle_anims.insert(
-            "set-toggle-restore",
-            ScalarTransition::new(if config.restore_last_category {
-                1.0
-            } else {
-                0.0
-            }),
-        );
-        toggle_anims.insert(
-            "set-toggle-gb-install",
-            ScalarTransition::new(if config.gamebanana_install_after_download {
-                1.0
-            } else {
-                0.0
-            }),
-        );
-        toggle_anims.insert(
-            "set-toggle-fps",
-            ScalarTransition::new(if config.fps_counter_enabled { 1.0 } else { 0.0 }),
-        );
-
+        let mut on_commit =
+            |input: &Entity<InputState>,
+             commit: fn(&mut ModStudioApp, &mut Window, &mut Context<ModStudioApp>)| {
+                cx.subscribe_in(
+                    input,
+                    window,
+                    move |this, _, event: &InputEvent, window, cx| {
+                        if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                            commit(this, window, cx);
+                        }
+                    },
+                )
+            };
         let subscriptions = vec![
-            cx.subscribe_in(
-                &game_dir_input,
-                window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Focus | InputEvent::Blur => {
-                        this.interactions.set_focus(
-                            "input-set-game",
-                            matches!(event, InputEvent::Focus),
-                            Instant::now(),
-                            this.reduced_motion,
-                        );
-                        if matches!(event, InputEvent::Blur) {
-                            this.commit_game_dir(window, cx);
-                        }
-                        cx.notify();
-                    }
-                    InputEvent::PressEnter { .. } => {
-                        this.commit_game_dir(window, cx);
-                    }
-                    _ => {}
-                },
-            ),
-            cx.subscribe_in(
-                &backups_dir_input,
-                window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Focus | InputEvent::Blur => {
-                        this.interactions.set_focus(
-                            "input-set-backups",
-                            matches!(event, InputEvent::Focus),
-                            Instant::now(),
-                            this.reduced_motion,
-                        );
-                        if matches!(event, InputEvent::Blur) {
-                            this.commit_backups_dir(window, cx);
-                        }
-                        cx.notify();
-                    }
-                    InputEvent::PressEnter { .. } => {
-                        this.commit_backups_dir(window, cx);
-                    }
-                    _ => {}
-                },
-            ),
-            cx.subscribe_in(
-                &bg_service_exe_input,
-                window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Focus | InputEvent::Blur => {
-                        this.interactions.set_focus(
-                            "input-set-bg-exe",
-                            matches!(event, InputEvent::Focus),
-                            Instant::now(),
-                            this.reduced_motion,
-                        );
-                        if matches!(event, InputEvent::Blur) {
-                            this.commit_bg_service_exe(window, cx);
-                        }
-                        cx.notify();
-                    }
-                    InputEvent::PressEnter { .. } => {
-                        this.commit_bg_service_exe(window, cx);
-                    }
-                    _ => {}
-                },
-            ),
-            cx.subscribe_in(
-                &aes_key_input,
-                window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Focus | InputEvent::Blur => {
-                        this.interactions.set_focus(
-                            "input-set-aes",
-                            matches!(event, InputEvent::Focus),
-                            Instant::now(),
-                            this.reduced_motion,
-                        );
-                        if matches!(event, InputEvent::Blur) {
-                            this.commit_aes_key(window, cx);
-                        }
-                        cx.notify();
-                    }
-                    InputEvent::PressEnter { .. } => {
-                        this.commit_aes_key(window, cx);
-                    }
-                    _ => {}
-                },
-            ),
-            cx.subscribe_in(
-                &mapping_input,
-                window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Focus | InputEvent::Blur => {
-                        this.interactions.set_focus(
-                            "input-set-mapping",
-                            matches!(event, InputEvent::Focus),
-                            Instant::now(),
-                            this.reduced_motion,
-                        );
-                        if matches!(event, InputEvent::Blur) {
-                            this.commit_workbench_mapping(window, cx);
-                        }
-                        cx.notify();
-                    }
-                    InputEvent::PressEnter { .. } => {
-                        this.commit_workbench_mapping(window, cx);
-                    }
-                    _ => {}
-                },
-            ),
-            cx.subscribe_in(
-                &youdao_id_input,
-                window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Focus | InputEvent::Blur => {
-                        this.interactions.set_focus(
-                            "input-set-youdao-id",
-                            matches!(event, InputEvent::Focus),
-                            Instant::now(),
-                            this.reduced_motion,
-                        );
-                        if matches!(event, InputEvent::Blur) {
-                            this.commit_youdao_credentials(window, cx);
-                        }
-                        cx.notify();
-                    }
-                    InputEvent::PressEnter { .. } => {
-                        this.commit_youdao_credentials(window, cx);
-                    }
-                    _ => {}
-                },
-            ),
-            cx.subscribe_in(
+            on_commit(&game_dir_input, ModStudioApp::commit_game_dir),
+            on_commit(&backups_dir_input, ModStudioApp::commit_backups_dir),
+            on_commit(&bg_service_exe_input, ModStudioApp::commit_bg_service_exe),
+            on_commit(&aes_key_input, ModStudioApp::commit_aes_key),
+            on_commit(&mapping_input, ModStudioApp::commit_workbench_mapping),
+            on_commit(&youdao_id_input, ModStudioApp::commit_youdao_credentials),
+            on_commit(
                 &youdao_secret_input,
-                window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Focus | InputEvent::Blur => {
-                        this.interactions.set_focus(
-                            "input-set-youdao-secret",
-                            matches!(event, InputEvent::Focus),
-                            Instant::now(),
-                            this.reduced_motion,
-                        );
-                        if matches!(event, InputEvent::Blur) {
-                            this.commit_youdao_credentials(window, cx);
-                        }
-                        cx.notify();
-                    }
-                    InputEvent::PressEnter { .. } => {
-                        this.commit_youdao_credentials(window, cx);
-                    }
-                    _ => {}
-                },
+                ModStudioApp::commit_youdao_credentials,
             ),
             cx.subscribe_in(&ini_editor, window, |this, editor, event, window, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -425,7 +263,6 @@ impl SettingsViewState {
                 MotionCurve::MotionOut,
                 MAX_STAGGER_DELAY,
             ),
-            toggle_anims,
         }
     }
 
@@ -444,40 +281,6 @@ impl SettingsViewState {
         );
     }
 
-    pub fn animate_toggle(
-        &mut self,
-        id: &'static str,
-        next_checked: bool,
-        now: Instant,
-        reduced_motion: bool,
-    ) {
-        let initial = if next_checked { 0.0 } else { 1.0 };
-        let entry = self
-            .toggle_anims
-            .entry(id)
-            .or_insert_with(|| ScalarTransition::new(initial));
-        entry.set_target(
-            if next_checked { 1.0 } else { 0.0 },
-            MOTION_NORMAL,
-            MotionCurve::MotionSettle,
-            now,
-            reduced_motion,
-        );
-    }
-
-    fn toggle_thumb_t(
-        &self,
-        id: &'static str,
-        checked: bool,
-        now: Instant,
-        reduced_motion: bool,
-    ) -> f32 {
-        self.toggle_anims
-            .get(id)
-            .map(|anim| anim.value(now, reduced_motion).clamp(0.0, 1.0))
-            .unwrap_or(if checked { 1.0 } else { 0.0 })
-    }
-
     pub fn has_pending_motion(&self, now: Instant, reduced_motion: bool) -> bool {
         self.sidebar_motion.is_active(now, reduced_motion)
             || self.group_picker.is_animating(now, reduced_motion)
@@ -491,9 +294,6 @@ impl SettingsViewState {
         active |= self.group_picker.advance(now, reduced_motion);
         if let Some(items) = self.group_picker.value_mut() {
             active |= items.advance(now, reduced_motion);
-        }
-        for anim in self.toggle_anims.values_mut() {
-            active |= anim.advance(now, reduced_motion);
         }
         active
     }
@@ -1020,12 +820,10 @@ fn render_general_section(
         "当前状态：等待 SmartBackground 上线（纯底色降级中）。启动管理器时自动启动此程序；留空则使用暖白纸面底色。"
     };
 
-    let browse_game = secondary_icon_button(
-        app,
-        "set-browse-game",
-        "icons/folder-open.svg",
-        "浏览",
-        cx.listener(|this, _, window, cx| {
+    let browse_game = Button::new("set-browse-game")
+        .icon("icons/folder-open.svg")
+        .label("浏览")
+        .on_click(cx.listener(|this, _, window, cx| {
             let dialog = rfd::AsyncFileDialog::new()
                 .set_parent(window)
                 .set_title("选择游戏安装目录");
@@ -1046,16 +844,12 @@ fn render_general_section(
                     cx.notify();
                 },
             );
-        }),
-        cx,
-    );
+        }));
 
-    let browse_backups = secondary_icon_button(
-        app,
-        "set-browse-backups",
-        "icons/folder-open.svg",
-        "浏览",
-        cx.listener(|this, _, window, cx| {
+    let browse_backups = Button::new("set-browse-backups")
+        .icon("icons/folder-open.svg")
+        .label("浏览")
+        .on_click(cx.listener(|this, _, window, cx| {
             let dialog = rfd::AsyncFileDialog::new()
                 .set_parent(window)
                 .set_title("选择模组备份目录");
@@ -1076,16 +870,12 @@ fn render_general_section(
                     cx.notify();
                 },
             );
-        }),
-        cx,
-    );
+        }));
 
-    let browse_bg_exe = secondary_icon_button(
-        app,
-        "set-browse-bg-exe",
-        "icons/folder-open.svg",
-        "浏览",
-        cx.listener(|this, _, window, cx| {
+    let browse_bg_exe = Button::new("set-browse-bg-exe")
+        .icon("icons/folder-open.svg")
+        .label("浏览")
+        .on_click(cx.listener(|this, _, window, cx| {
             let dialog = rfd::AsyncFileDialog::new()
                 .set_parent(window)
                 .set_title("选择 SmartBackground 背景服务程序（.exe）")
@@ -1107,20 +897,14 @@ fn render_general_section(
                     cx.notify();
                 },
             );
-        }),
-        cx,
-    );
+        }));
 
-    let clear_cache_btn = secondary_icon_button(
-        app,
-        "set-clear-cache",
-        "icons/trash.svg",
-        "清除缓存",
-        cx.listener(|this, _, _, cx| {
+    let clear_cache_btn = Button::new("set-clear-cache")
+        .icon("icons/trash.svg")
+        .label("清除缓存")
+        .on_click(cx.listener(|this, _, _, cx| {
             this.open_clear_cache_modal(cx);
-        }),
-        cx,
-    );
+        }));
 
     div()
         .flex()
@@ -1137,11 +921,7 @@ fn render_general_section(
                     .items_center()
                     .gap(px(10.0))
                     .w_full()
-                    .child(settings_input_wrap(
-                        app,
-                        "input-set-game",
-                        &app.settings.game_dir_input,
-                    ))
+                    .child(TextInput::new(&app.settings.game_dir_input))
                     .child(browse_game),
             ),
         ))
@@ -1156,11 +936,7 @@ fn render_general_section(
                     .items_center()
                     .gap(px(10.0))
                     .w_full()
-                    .child(settings_input_wrap(
-                        app,
-                        "input-set-backups",
-                        &app.settings.backups_dir_input,
-                    ))
+                    .child(TextInput::new(&app.settings.backups_dir_input))
                     .child(browse_backups),
             ),
         ))
@@ -1175,11 +951,7 @@ fn render_general_section(
                     .items_center()
                     .gap(px(10.0))
                     .w_full()
-                    .child(settings_input_wrap(
-                        app,
-                        "input-set-bg-exe",
-                        &app.settings.bg_service_exe_input,
-                    ))
+                    .child(TextInput::new(&app.settings.bg_service_exe_input))
                     .child(browse_bg_exe),
             ),
         ))
@@ -1218,12 +990,10 @@ fn render_workbench_section(
     app: &ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
-    let browse_mapping = secondary_icon_button(
-        app,
-        "set-browse-mapping",
-        "icons/folder-open.svg",
-        "浏览",
-        cx.listener(|this, _, window, cx| {
+    let browse_mapping = Button::new("set-browse-mapping")
+        .icon("icons/folder-open.svg")
+        .label("浏览")
+        .on_click(cx.listener(|this, _, window, cx| {
             let dialog = rfd::AsyncFileDialog::new()
                 .set_parent(window)
                 .set_title("选择属性映射文件（.usmap）")
@@ -1245,9 +1015,7 @@ fn render_workbench_section(
                     cx.notify();
                 },
             );
-        }),
-        cx,
-    );
+        }));
 
     div()
         .flex()
@@ -1259,7 +1027,7 @@ fn render_workbench_section(
             settings_field_row(
                 "AES 密钥",
                 "用于读取游戏的加密容器。",
-                settings_input_wrap(app, "input-set-aes", &app.settings.aes_key_input),
+                TextInput::new(&app.settings.aes_key_input),
             ),
         ))
         .child(stagger_settings_item(
@@ -1273,11 +1041,7 @@ fn render_workbench_section(
                     .items_center()
                     .gap(px(10.0))
                     .w_full()
-                    .child(settings_input_wrap(
-                        app,
-                        "input-set-mapping",
-                        &app.settings.mapping_input,
-                    ))
+                    .child(TextInput::new(&app.settings.mapping_input))
                     .child(browse_mapping),
             ),
         ))
@@ -1386,25 +1150,6 @@ fn render_preferences_section(
         .child(label)
         .child(svg_icon("icons/chevron-down.svg", 16.0, theme::ink()));
 
-    let pack_t = app.settings.toggle_thumb_t(
-        "set-toggle-pack",
-        auto_pack,
-        app.frame_now,
-        app.reduced_motion,
-    );
-    let restore_t = app.settings.toggle_thumb_t(
-        "set-toggle-restore",
-        restore_cat,
-        app.frame_now,
-        app.reduced_motion,
-    );
-    let gb_t = app.settings.toggle_thumb_t(
-        "set-toggle-gb-install",
-        auto_install_gb,
-        app.frame_now,
-        app.reduced_motion,
-    );
-
     div()
         .flex()
         .flex_col()
@@ -1417,15 +1162,7 @@ fn render_preferences_section(
                 "重新打包时使用上次的源文件夹",
                 "关闭后，每次重新打包都会选择源文件夹。",
                 auto_pack,
-                pack_t,
-                cx.listener(move |this, _, window, cx| {
-                    let next = !auto_pack;
-                    this.settings.animate_toggle(
-                        "set-toggle-pack",
-                        next,
-                        Instant::now(),
-                        this.reduced_motion,
-                    );
+                cx.listener(|this, &next: &bool, window, cx| {
                     this.apply_config_patch(
                         AppConfigPatch {
                             auto_use_last_packaging_path: Some(next),
@@ -1446,15 +1183,7 @@ fn render_preferences_section(
                 "启动时恢复上次打开的分类",
                 "关闭后，启动时显示全部模组。",
                 restore_cat,
-                restore_t,
-                cx.listener(move |this, _, window, cx| {
-                    let next = !restore_cat;
-                    this.settings.animate_toggle(
-                        "set-toggle-restore",
-                        next,
-                        Instant::now(),
-                        this.reduced_motion,
-                    );
+                cx.listener(|this, &next: &bool, window, cx| {
                     this.apply_config_patch(
                         AppConfigPatch {
                             restore_last_category: Some(next),
@@ -1475,15 +1204,7 @@ fn render_preferences_section(
                 "社区模组下载完成后自动安装",
                 "开启后，从 GameBanana 或 AyakaMods 下载的模组导入完毕将直接安装。",
                 auto_install_gb,
-                gb_t,
-                cx.listener(move |this, _, window, cx| {
-                    let next = !auto_install_gb;
-                    this.settings.animate_toggle(
-                        "set-toggle-gb-install",
-                        next,
-                        Instant::now(),
-                        this.reduced_motion,
-                    );
+                cx.listener(|this, &next: &bool, window, cx| {
                     this.apply_config_patch(
                         AppConfigPatch {
                             gamebanana_install_after_download: Some(next),
@@ -1642,12 +1363,10 @@ fn render_translation_section(
     app: &ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
-    let clear_btn = secondary_icon_button(
-        app,
-        "set-youdao-clear",
-        "icons/trash.svg",
-        "清除凭据",
-        cx.listener(|this, _, window, cx| {
+    let clear_btn = Button::new("set-youdao-clear")
+        .icon("icons/trash.svg")
+        .label("清除凭据")
+        .on_click(cx.listener(|this, _, window, cx| {
             match clear_credentials() {
                 Ok(status) => {
                     this.settings.youdao_status = status;
@@ -1659,9 +1378,7 @@ fn render_translation_section(
                 }
             }
             cx.notify();
-        }),
-        cx,
-    );
+        }));
 
     div()
         .flex()
@@ -1685,7 +1402,7 @@ fn render_translation_section(
             settings_field_row(
                 "应用 ID",
                 "有道智云控制台创建的大模型翻译应用 ID。",
-                settings_input_wrap(app, "input-set-youdao-id", &app.settings.youdao_id_input),
+                TextInput::new(&app.settings.youdao_id_input),
             ),
         ))
         .child(stagger_settings_item(
@@ -1694,11 +1411,7 @@ fn render_translation_section(
             settings_field_row(
                 "应用密钥",
                 "仅当前 Windows 用户可读的 DPAPI 加密密文存储。",
-                settings_input_wrap(
-                    app,
-                    "input-set-youdao-secret",
-                    &app.settings.youdao_secret_input,
-                ),
+                TextInput::new(&app.settings.youdao_secret_input),
             ),
         ))
         .child(stagger_settings_item(
@@ -1721,7 +1434,6 @@ fn render_advanced_section(
     let conflict = app.settings.ini_conflict;
     let editor_height = (f32::from(window.viewport_size().height) * 0.48).clamp(220.0, 460.0);
     let reload_ini = Button::new("set-ini-reload")
-        .secondary()
         .label(if conflict && dirty {
             "放弃修改并重新加载"
         } else {
@@ -1731,13 +1443,6 @@ fn render_advanced_section(
             this.settings.reload_ini_text(window, cx);
             cx.notify();
         }));
-
-    let fps_t = app.settings.toggle_thumb_t(
-        "set-toggle-fps",
-        fps_enabled,
-        app.frame_now,
-        app.reduced_motion,
-    );
 
     let ini_panel_progress = app
         .settings
@@ -1762,16 +1467,8 @@ fn render_advanced_section(
                 "显示帧率",
                 "仅用于性能诊断，开启后在窗口左上角显示实时帧率角标。",
                 fps_enabled,
-                fps_t,
-                cx.listener(move |this, _, window, cx| {
+                cx.listener(|this, &next: &bool, window, cx| {
                     this.commit_ini_file(window, cx);
-                    let next = !this.config.fps_counter_enabled;
-                    this.settings.animate_toggle(
-                        "set-toggle-fps",
-                        next,
-                        Instant::now(),
-                        this.reduced_motion,
-                    );
                     this.apply_config_patch(
                         AppConfigPatch {
                             fps_counter_enabled: Some(next),
@@ -1937,34 +1634,9 @@ fn settings_field_row(
     help: &'static str,
     control: impl IntoElement,
 ) -> impl IntoElement {
-    div()
-        .w_full()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(20.0))
-        .child(
-            div()
-                .w(px(320.0))
-                .flex_shrink_0()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_size(px(15.0))
-                        .font_bold()
-                        .text_color(theme::ink())
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(theme::help_ink())
-                        .child(help),
-                ),
-        )
-        .child(div().flex_1().min_w(px(240.0)).child(control))
+    FormField::new(label, control)
+        .help(help)
+        .label_width(px(320.0))
 }
 
 /// 原版 `.settings-content > *` 300ms 错峰入场包装器（延迟 `0 / 24 / 48 / 72ms`）。
@@ -1989,141 +1661,15 @@ fn stagger_settings_item(
         .child(child)
 }
 
-/// 原版 `.settings-toggle` 开关行（右侧为 36×20 圆胶囊开关，带 240ms `--motion-settle` 滑块与轨道色同步过渡）。
-fn settings_toggle_row<F>(
+fn settings_toggle_row(
     id: &'static str,
     title: &'static str,
-    help: &str,
-    _checked: bool,
-    thumb_t: f32,
-    on_click: F,
-) -> impl IntoElement + use<F>
-where
-    F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
-{
-    let help = help.to_string();
-    let track_bg = theme::lerp_hsla(
-        theme::rgb_with_alpha(0x20201e, 0.16),
-        theme::vermilion(),
-        thumb_t,
-    );
-    div()
-        .w_full()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(30.0))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_size(px(15.0))
-                        .font_bold()
-                        .text_color(theme::ink())
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(theme::help_ink())
-                        .child(help),
-                ),
-        )
-        .child(
-            div()
-                .id(id)
-                .w(px(36.0))
-                .h(px(20.0))
-                .rounded_full()
-                .cursor_pointer()
-                .flex_shrink_0()
-                .relative()
-                .bg(track_bg)
-                .on_click(on_click)
-                .child(crate::graphics::switch_thumb(thumb_t, true)),
-        )
-}
-
-fn settings_input_wrap(
-    app: &ModStudioApp,
-    focus_key: &'static str,
-    state: &Entity<InputState>,
-) -> impl IntoElement + use<> {
-    let border = theme::lerp_hsla(
-        theme::border_control(),
-        theme::vermilion(),
-        app.interaction_sample(focus_key).hover_fast,
-    );
-    div()
-        .flex_1()
-        .min_w_0()
-        .h(px(36.0))
-        .px(px(10.0))
-        .rounded(px(6.0))
-        .bg(theme::cream())
-        .border_1()
-        .border_color(border)
-        .flex()
-        .items_center()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(Input::new(state).appearance(false)),
-        )
-}
-
-fn secondary_icon_button<F>(
-    app: &ModStudioApp,
-    id: &'static str,
-    icon_path: &'static str,
-    label: &'static str,
-    on_click: F,
-    cx: &mut Context<ModStudioApp>,
-) -> impl IntoElement + use<F>
-where
-    F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
-{
-    let sample = app.interaction_sample(id);
-    let bg = theme::lerp_hsla(theme::cream(), theme::sand_pill(), sample.hover_fast);
-    let inset = sample.press_inset(app.reduced_motion);
-    div()
-        .id(id)
-        .relative()
-        .h(px(36.0))
-        .px(px(14.0))
-        .flex_shrink_0()
-        .cursor_pointer()
-        .on_hover(ModStudioApp::bind_hover(cx, id))
-        .on_mouse_down(MouseButton::Left, ModStudioApp::bind_press_down(cx, id))
-        .on_mouse_up(MouseButton::Left, ModStudioApp::bind_press_up(cx, id))
-        .on_click(on_click)
-        .flex()
-        .items_center()
-        .child(
-            div()
-                .absolute()
-                .inset(px(inset))
-                .rounded(px(6.0))
-                .bg(bg)
-                .border_1()
-                .border_color(theme::border_control()),
-        )
-        .child(
-            div()
-                .relative()
-                .flex()
-                .items_center()
-                .gap(px(7.0))
-                .text_size(px(14.0))
-                .font_semibold()
-                .text_color(theme::ink())
-                .child(svg_icon(icon_path, 15.0, theme::ink()))
-                .child(label),
-        )
+    help: &'static str,
+    checked: bool,
+    on_change: impl Fn(&bool, &mut Window, &mut gpui_kit::App) + 'static,
+) -> impl IntoElement {
+    let toggle = Toggle::new(id, ToggleKind::Switch, title)
+        .checked(checked)
+        .on_change(on_change);
+    FormField::new(title, toggle).help(help)
 }

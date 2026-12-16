@@ -209,56 +209,6 @@ pub(crate) fn paint_nav_highlight(
     }
 }
 
-pub(crate) fn switch_thumb(progress: f32, outlined: bool) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |bounds: Bounds<Pixels>, _, window, _| {
-            let x = f32::from(bounds.left()) + 10.0 + progress * 16.0;
-            let y = f32::from(bounds.center().y);
-            let white = gpui_kit::rgb(0xffffff);
-            let border = theme::rgb_with_alpha(0x000000, 0.12);
-            if progress == 0.0 || progress == 1.0 {
-                let rect = Bounds::new(point(px(x - 8.0), px(y - 8.0)), size(px(16.), px(16.)));
-                let thumb = fill(rect, white).corner_radii(px(8.0));
-                window.paint_quad(if outlined {
-                    thumb.border_widths(px(1.0)).border_color(border)
-                } else {
-                    thumb
-                });
-                return;
-            }
-            if let Ok(path) = build_circle_path(x, y, 8.0, None) {
-                window.paint_path(path, white);
-            }
-            if outlined && let Ok(path) = build_circle_path(x, y, 7.5, Some(px(1.0))) {
-                window.paint_path(path, border);
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
-}
-
-fn build_circle_path(
-    cx: f32,
-    cy: f32,
-    radius: f32,
-    stroke: Option<Pixels>,
-) -> anyhow::Result<gpui_kit::Path> {
-    const SEGMENTS: usize = 36;
-    let mut pts = Vec::with_capacity(SEGMENTS);
-    for i in 0..SEGMENTS {
-        let angle = (i as f32 / SEGMENTS as f32) * std::f32::consts::TAU;
-        pts.push(point(
-            px(cx + radius * angle.cos()),
-            px(cy + radius * angle.sin()),
-        ));
-    }
-    let mut pb = stroke.map_or_else(PathBuilder::fill, PathBuilder::stroke);
-    pb.add_polygon(&pts, true);
-    pb.build()
-}
-
 /// 顶栏底缘悬浮朱红操作进度条（对齐 `.operation-progress`：240ms 入场／160ms 退场、不定进度旋转图标＋1.4s 扫光）。
 pub fn operation_progress_bar(
     message: String,

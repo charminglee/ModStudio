@@ -416,20 +416,6 @@ impl ModStudioApp {
                 }
             },
         ));
-        subscriptions.push(
-            cx.subscribe(&modal.text_input, |this, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Focus | InputEvent::Blur) {
-                    this.interactions.set_focus(
-                        "input-modal-text",
-                        matches!(event, InputEvent::Focus),
-                        Instant::now(),
-                        this.reduced_motion,
-                    );
-                    cx.notify();
-                }
-            }),
-        );
-
         // 订阅全局日志总线，实时刷新日志页面。
         let mut log_rx = AppLogger::global().subscribe();
         cx.spawn(async move |this, cx| {

@@ -459,6 +459,78 @@ mod tests {
     }
 
     #[gpui::test]
+    fn import_switch_inverts_keep_archive_and_preserves_the_name(cx: &mut gpui::TestAppContext) {
+        let (window, cx) = TestWindow::open(cx);
+        window.edit(cx, |a, w, c| {
+            a.reduced_motion = true;
+            a.open_modal_with_text(
+                ActiveModal::ImportItem {
+                    source: "sample.zip".into(),
+                    is_folder: false,
+                    keep_archive: true,
+                    remaining: Default::default(),
+                },
+                "测试名称",
+                w,
+                c,
+            );
+        });
+        let input = cx.update(|_, c| window.app.read(c).modal.text_input.entity_id());
+        let field = cx
+            .debug_bounds(format!("text-input-{input}").leak())
+            .unwrap();
+        assert_eq!(field.size.height, px(38.0));
+        assert!(field.size.width > px(300.0));
+        for expected in [false, true] {
+            let bounds = cx.debug_bounds("modal-toggle-keep").unwrap();
+            assert_eq!(bounds.size, size(px(36.0), px(20.0)));
+            cx.simulate_click(bounds.center(), Modifiers::default());
+            window.edit(cx, |a, _, c| {
+                let modal = &mut a.modal;
+                let Some(ActiveModal::ImportItem { keep_archive, .. }) = modal.active_mut() else {
+                    panic!("导入弹窗已关闭");
+                };
+                assert_eq!(*keep_archive, expected);
+                assert_eq!(modal.text_input.read(c).value().as_ref(), "测试名称");
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn cache_check_and_label_each_toggle_once_until_locked(cx: &mut gpui::TestAppContext) {
+        let (window, cx) = TestWindow::open(cx);
+        window.edit(cx, |a, _, _| {
+            a.reduced_motion = true;
+            a.modal.open(
+                ActiveModal::ClearCache {
+                    selection: vec![],
+                    clearing: false,
+                },
+                Instant::now(),
+                true,
+            );
+        });
+        let check = cx.debug_bounds("modal-cache-check-0").unwrap().center();
+        let row = cx.debug_bounds("modal-cache-item-0").unwrap().center();
+        for (at, expected) in [(check, 1), (row, 0), (check, 0), (row, 0)] {
+            cx.simulate_click(at, Modifiers::default());
+            window.edit(cx, |a, _, _| {
+                let Some(ActiveModal::ClearCache {
+                    selection,
+                    clearing,
+                }) = a.modal.active_mut()
+                else {
+                    panic!("清缓存弹窗已关闭");
+                };
+                assert_eq!(selection.len(), expected);
+                if expected == 0 {
+                    *clearing = true;
+                }
+            });
+        }
+    }
+
+    #[gpui::test]
     fn locked_and_exiting_dialogs_block_input(cx: &mut gpui::TestAppContext) {
         let (window, cx) = TestWindow::open(cx);
         window.edit(cx, |a, _, _| {
@@ -575,6 +647,25 @@ mod tests {
         let list = cx.debug_bounds("set-exempt-groups-options").unwrap();
         let button = cx.debug_bounds("set-exempt-groups-trigger").unwrap();
         assert_eq!(list.bottom(), button.top() - px(9.));
+    }
+
+    #[gpui::test]
+    fn batch_check_does_not_trigger_row_or_open_details(cx: &mut gpui::TestAppContext) {
+        let (window, cx) = TestWindow::open(cx);
+        window.edit(cx, |a, _, _| a.reduced_motion = true);
+        populate_library(&window, cx);
+        for expected in [true, false] {
+            let check = cx.debug_bounds("mod-check-角色-组000-A").unwrap();
+            assert_eq!(check.size, size(px(22.0), px(22.0)));
+            let edge = point(check.left() + px(1.0), check.center().y);
+            cx.simulate_click(edge, Modifiers::default());
+            cx.update(|_, c| {
+                let library = &window.app.read(c).mod_lib;
+                assert_eq!(library.selected_batch.contains("角色-组000-A"), expected);
+                assert_eq!(library.batch_mode, expected);
+                assert!(library.selected_mod_name.is_none());
+            });
+        }
     }
 
     #[gpui::test]
