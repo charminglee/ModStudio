@@ -92,6 +92,8 @@ impl ThemeRegistry {
             d.check_size,
             d.row_check_size,
             d.toast_width,
+            d.progress_height,
+            d.progress_compact,
         ];
         let nonnegative = [
             d.gap,
@@ -119,6 +121,7 @@ impl ThemeRegistry {
             || theme.typography.mono_family.trim().is_empty()
             || !(0.0..=1.0).contains(&theme.colors.background_mask.a)
             || !(0.0..=1.0).contains(&theme.elevation.disabled_opacity)
+            || theme.motion.sweep.duration.is_zero()
             || theme.motion.cycle.is_zero()
             || theme.motion.spin.is_zero()
             || theme.motion.ambient.is_zero()

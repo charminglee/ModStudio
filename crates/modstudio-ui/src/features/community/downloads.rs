@@ -15,6 +15,7 @@ use modstudio_core::logger::AppLogger;
 use modstudio_core::paths::community_download_dir;
 use modstudio_mods::repository::{import_download, sanitize_directory_name};
 use modstudio_ui_kit::motion::fade;
+use modstudio_ui_kit::progress::ProgressBar;
 use modstudio_ui_kit::{
     button::{Button, ButtonSize},
     theme::ThemeManager,
@@ -359,18 +360,11 @@ pub fn render_download_drawer(
                     )
                     .when_some(ratio, |el, value| {
                         el.child(
-                            div()
-                                .w_full()
-                                .h(px(4.))
-                                .rounded(px(2.))
-                                .bg(colors.rule)
-                                .child(
-                                    div()
-                                        .h_full()
-                                        .w(gpui::relative(value))
-                                        .rounded(px(2.))
-                                        .bg(colors.accent),
-                                ),
+                            ProgressBar::new(
+                                format!("download-progress-{}", task.id),
+                                task.file_name.clone(),
+                            )
+                            .value(value),
                         )
                     })
                     .child(div().text_xs().text_color(colors.text_muted).child(

@@ -129,6 +129,8 @@ pub struct Dimensions {
     pub dialog_radius: Pixels,
     pub dialog_padding: Pixels,
     pub toast_width: Pixels,
+    pub progress_height: Pixels,
+    pub progress_compact: Pixels,
     pub border: Pixels,
 }
 
@@ -173,6 +175,7 @@ pub struct MotionTokens {
     pub chrome: Motion,
     pub mask: Motion,
     pub progress: Motion,
+    pub sweep: Motion,
     pub shell: Motion,
     pub tint: Motion,
     pub reorder: Motion,

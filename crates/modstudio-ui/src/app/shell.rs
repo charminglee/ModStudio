@@ -24,16 +24,6 @@ use std::time::{Duration, Instant};
 mod tests;
 
 impl ModStudioApp {
-    /// 顶栏不定进度条 1.4 秒扫光相位 `[0.0, 1.0)`。
-    fn progress_sweep_phase(&self) -> f32 {
-        (self
-            .frame_now
-            .saturating_duration_since(self.anim_started_at)
-            .as_secs_f32()
-            / 1.4)
-            .rem_euclid(1.0)
-    }
-
     /// 主页面切入进度（`0.0..=1.0`，用于 360ms 内容区与侧栏入场动效）。
     pub(crate) fn page_enter_progress(&self) -> f32 {
         self.page_enter.sample(self.frame_now)
@@ -79,24 +69,6 @@ impl ModStudioApp {
         let now = cx.background_executor().now();
         match activity {
             Some(act) => {
-                if let Some(pct) = act.percent {
-                    let target = pct.min(100) as f32;
-                    if cx
-                        .global::<Session>()
-                        .busy_activity
-                        .as_ref()
-                        .and_then(|b| b.percent)
-                        .is_none()
-                    {
-                        self.progress_percent_anim.snap(target);
-                    } else {
-                        self.progress_percent_anim.set_target(
-                            target,
-                            ThemeManager::current(cx).motion.progress,
-                            now,
-                        );
-                    }
-                }
                 cx.global_mut::<Session>().busy_activity = Some(act.clone());
                 self.progress_presence.open(act, now);
             }
@@ -251,7 +223,6 @@ impl ModStudioApp {
         active |= self.header_mod_actions_width.advance(now);
         active |= self.titlebar_tooltip.advance(now);
         active |= self.progress_presence.advance(now);
-        active |= self.progress_percent_anim.advance(now);
         active |= self.toast_presence.advance(now);
         active |= self.toast_icon_enter.advance(now);
         active |= self.drag_overlay.advance(now);
@@ -270,16 +241,6 @@ impl ModStudioApp {
             Some(AppPage::Logs | AppPage::Settings | AppPage::Workbench) | None => false,
         };
 
-        // 不定进度条扫光仅在实际显示时推进。
-        if self.window_visible
-            && !self.chrome_hidden
-            && self
-                .progress_presence
-                .value()
-                .is_some_and(|act| act.percent.is_none())
-        {
-            active = true;
-        }
         active
     }
 }
@@ -437,18 +398,10 @@ impl Render for ModStudioApp {
                 )
             });
 
-        let sweep = self.progress_sweep_phase();
-        let smooth_pct = self
-            .progress_presence
-            .value()
-            .and_then(|act| act.percent)
-            .map(|_| self.progress_percent_anim.value(now));
         let progress_overlay = self.progress_presence.sample(now).map(|frame| {
             operation_progress_bar(
                 frame.value.message.clone(),
                 frame.value.percent,
-                smooth_pct,
-                sweep,
                 frame.progress,
                 cx,
             )

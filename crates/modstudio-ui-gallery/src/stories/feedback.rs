@@ -10,6 +10,7 @@ use gpui::{
 };
 use modstudio_ui_kit::button::{Button, ButtonVariant};
 use modstudio_ui_kit::feedback::{Dialog, InlineNotice, Toast, ToastKind};
+use modstudio_ui_kit::progress::ProgressBar;
 use modstudio_ui_kit::theme::ResolvedTheme;
 
 #[derive(Default, PartialEq, Eq, Clone, Copy, Debug)]
@@ -109,6 +110,15 @@ impl FeedbackStory {
                 "已将更改保存到当前用户的本地设置目录。文件名很长时，提示保持一行，读屏工具可以读取完整内容。"
             }
         };
+        let ratio = match self.status {
+            Status::Busy => None,
+            Status::Ready => Some(0.35),
+            Status::Failed => Some(0.62),
+            Status::Long => Some(1.),
+        };
+        let progress = ProgressBar::new("feedback-progress", "保存进度")
+            .when_some(ratio, |bar, value| bar.value(value));
+        let progress_code = ratio.map_or_else(String::new, |value| format!(".value({value:.2})"));
         let inline = InlineNotice::new("feedback-inline", inline_text)
             .when(busy, |row| row.activity_icon("icons/loader-circle.svg"));
         let activity = if busy {
@@ -137,7 +147,8 @@ impl FeedbackStory {
 Toast::new("feedback-toast", ToastKind::{kind:?}, "{message}")
     .icon("{icon}");
 
-InlineNotice::new("feedback-inline", "{inline_text}"){activity};"#
+InlineNotice::new("feedback-inline", "{inline_text}"){activity};
+ProgressBar::new("feedback-progress", "保存进度"){progress_code};"#
         );
         div()
             .flex()
@@ -162,6 +173,7 @@ InlineNotice::new("feedback-inline", "{inline_text}"){activity};"#
                 )
             })
             .child(div().w(px(500.)).max_w_full().child(inline))
+            .child(div().w(px(500.)).max_w_full().child(progress))
             .child(code(t, sample))
     }
 }

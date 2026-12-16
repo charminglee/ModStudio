@@ -18,6 +18,7 @@ use gpui_kit::{
 
 use crate::assets::spinning_loader_icon;
 use modstudio_ui_kit::motion::{content_in_offset_y, fade, slide};
+use modstudio_ui_kit::progress::ProgressBar;
 use modstudio_ui_kit::theme::ThemeManager;
 use modstudio_ui_kit::tokens::Colors;
 
@@ -212,8 +213,6 @@ pub(crate) fn paint_nav_highlight(
 pub fn operation_progress_bar(
     message: String,
     percent: Option<u8>,
-    smooth_percent: Option<f32>,
-    sweep_phase: f32,
     presence_progress: f32,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
@@ -221,7 +220,9 @@ pub fn operation_progress_bar(
     let vermilion = colors.accent;
     let cream = colors.on_accent;
     let ink = colors.text;
-    let track_bg = colors.on_accent.opacity(0.26);
+    let progress = ProgressBar::new("operation-progress", message.clone())
+        .on_accent()
+        .when_some(percent, |bar, p| bar.value(f32::from(p) / 100.));
     let opacity = fade(presence_progress);
     let offset_y = content_in_offset_y(presence_progress);
     let is_indeterminate = percent.is_none();
@@ -255,7 +256,7 @@ pub fn operation_progress_bar(
         .child(
             div()
                 .text_size(px(12.0))
-                .child(percent.map(|p| format!("{p}%")).unwrap_or_default()),
+                .child(percent.map(|p| format!("{p}％")).unwrap_or_default()),
         )
         .child(
             div()
@@ -263,38 +264,7 @@ pub fn operation_progress_bar(
                 .left_0()
                 .right_0()
                 .bottom_0()
-                .h(px(3.0))
-                .bg(track_bg)
-                .overflow_hidden()
-                .child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds: Bounds<Pixels>, _, window, _| {
-                            let ox = f32::from(bounds.origin.x);
-                            let oy = f32::from(bounds.origin.y);
-                            let w = f32::from(bounds.size.width).max(1.0);
-                            let h = f32::from(bounds.size.height);
-                            let (bar_x, bar_w) = if let Some(p) = smooth_percent {
-                                (ox, w * (p.clamp(0.0, 100.0) / 100.0))
-                            } else if let Some(p) = percent {
-                                (ox, w * (p.min(100) as f32 / 100.0))
-                            } else {
-                                let seg_w = w * 0.28;
-                                let t = sweep_phase.rem_euclid(1.0);
-                                let eased = 0.5 - 0.5 * (t * std::f32::consts::PI).cos();
-                                let x = ox - seg_w + eased * (w + seg_w);
-                                (x.max(ox), seg_w.min((ox + w - x.max(ox)).max(0.0)))
-                            };
-                            if bar_w > 0.5 {
-                                window.paint_quad(fill(
-                                    Bounds::new(point(px(bar_x), px(oy)), size(px(bar_w), px(h))),
-                                    cream,
-                                ));
-                            }
-                        },
-                    )
-                    .size_full(),
-                ),
+                .child(progress),
         )
 }
 

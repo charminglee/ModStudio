@@ -16,6 +16,7 @@ pub enum Easing {
     Linear,
     EaseOut,
     EaseInOut,
+    SineInOut,
     Ease,
     EaseIn,
     CssEaseOut,
@@ -34,6 +35,7 @@ impl Easing {
         match self {
             Self::Linear => t,
             Self::EaseOut => 1.0 - (1.0 - t).powi(3),
+            Self::SineInOut => 0.5 - 0.5 * (std::f32::consts::PI * t).cos(),
             Self::EaseInOut => t * t * (3.0 - 2.0 * t),
             Self::Ease => solve_cubic_bezier(0.25, 0.1, 0.25, 1.0, t),
             Self::EaseIn => solve_cubic_bezier(0.42, 0.0, 1.0, 1.0, t),

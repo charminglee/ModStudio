@@ -53,7 +53,9 @@ impl RenderOnce for CategoryEffect {
                 let radius = t.dimensions.panel_radius + t.dimensions.border;
                 let width = t.dimensions.border * 2.0;
                 let first = self.paint.stops(0.0)[0];
-                let [a, b] = self.paint.stops(ThemeManager::cycle_phase(now, cx));
+                let [a, b] = self
+                    .paint
+                    .stops(ThemeManager::cycle_phase(now, t.motion.cycle, cx));
                 let glow = fill(bounds, first.opacity(0.12)).corner_radii(radius);
                 if a == b {
                     window.paint_quad(glow.border_widths(width).border_color(a));

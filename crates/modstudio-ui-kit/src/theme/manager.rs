@@ -76,10 +76,10 @@ impl ThemeManager {
         &cx.global::<Self>().visible
     }
 
-    pub(crate) fn cycle_phase(now: Instant, cx: &App) -> f32 {
+    pub(crate) fn cycle_phase(now: Instant, period: std::time::Duration, cx: &App) -> f32 {
         let manager = cx.global::<Self>();
         let elapsed = now.saturating_duration_since(manager.epoch);
-        (elapsed.as_secs_f64() / manager.visible.motion.cycle.as_secs_f64()).fract() as f32
+        (elapsed.as_secs_f64() / period.as_secs_f64()).fract() as f32
     }
 
     pub fn registry(cx: &App) -> &ThemeRegistry {

@@ -152,6 +152,8 @@ pub fn nte() -> ThemeDefinition {
             dialog_radius: px(3.0 * UNIT),
             dialog_padding: px(7.5 * UNIT),
             toast_width: px(90.0 * UNIT),
+            progress_height: px(UNIT),
+            progress_compact: px(3. * HAIRLINE),
             border: px(HAIRLINE),
         },
         elevation: Elevation {
@@ -175,6 +177,7 @@ pub fn nte() -> ThemeDefinition {
                 chrome: Motion::new(240, Easing::Ease),
                 mask: Motion::new(360, Easing::Ease),
                 progress: Motion::new(140, Easing::Linear),
+                sweep: Motion::new(1400, Easing::SineInOut),
                 shell: Motion::new(360, Easing::CssEaseOut),
                 tint: Motion::new(240, Easing::CssEaseOut),
                 reorder: Motion::new(260, Easing::Standard),

@@ -74,6 +74,15 @@ Toast::new("saved", ToastKind::Success, "已保存设置。")
     .icon("icons/circle-check.svg");
 ```
 
+## ProgressBar
+
+`modstudio_ui_kit::progress::ProgressBar` 使用任务标识和读屏名称。完成比例取 0 到 1，首次显示直接对齐，后续更新按主题时长过渡。比例未知时省略 `value`。常规样式用于下载列表，`on_accent()` 用于强调色顶栏。隐藏、滚出视口或过渡结束后不主动请求帧。Gallery 的“对话框与通知”可切换确定进度和处理中状态。
+
+```rust
+let track = ProgressBar::new("download", "下载进度").value(0.35);
+let busy = ProgressBar::new("operation", "正在写入").on_accent();
+```
+
 ## SplitPane
 
 `split.rs` 展示嵌套水平和垂直分栏。控件复用 GPUI 的 `ResizablePanelGroup` 处理拖拽。第一个面板按逻辑像素指定期望尺寸，缺省平分，两侧最小值均不含分隔线留白。窗口过小时，按两侧最小尺寸的比例临时压缩，窗口恢复后重新应用期望值。
