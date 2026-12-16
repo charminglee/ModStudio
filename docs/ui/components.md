@@ -68,6 +68,24 @@ Toast::new("saved", ToastKind::Success, "已保存设置。")
     .icon("icons/circle-check.svg");
 ```
 
+## SplitPane
+
+`split.rs` 展示嵌套水平和垂直分栏。控件复用 GPUI 的 `ResizablePanelGroup` 处理拖拽。第一个面板按逻辑像素指定期望尺寸，缺省平分，两侧最小值均不含分隔线留白。窗口过小时，按两侧最小尺寸的比例临时压缩，窗口恢复后重新应用期望值。
+
+`on_resize` 在松手时报告第一个面板的尺寸，宿主监听后更新偏好并通知视图。恢复默认布局时传回默认尺寸。动画、缩放和窗口变化均不写配置。嵌套时为每一层使用稳定标识。
+
+```rust
+use modstudio_ui_kit::split::SplitPane;
+
+SplitPane::horizontal("workspace", tree, preview)
+    .first_size(px(320.0))
+    .minimums(px(200.0), px(300.0))
+    .on_resize(cx.listener(|this, &width, _, cx| {
+        this.split.left = width;
+        cx.notify();
+    }))
+```
+
 ## NavigationItem
 
 画廊目录使用编号型图标，“分类特效”显示标准、静态、渐变与循环四种选中项。正式侧栏可传入 `NavigationIcon::Svg` 或 `NavigationIcon::Avatar` 与数量。用稳定业务标识作为元素 ID，避免排序后移交错误的悬停状态。

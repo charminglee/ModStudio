@@ -7,5 +7,6 @@ pub mod feedback;
 pub mod form;
 pub mod motion;
 pub mod navigation;
+pub mod split;
 pub mod theme;
 pub mod tokens;

@@ -1,4 +1,4 @@
-use crate::stories::{ButtonStory, CategoryStory, FeedbackStory, FormStory};
+use crate::stories::{ButtonStory, CategoryStory, FeedbackStory, FormStory, SplitStory};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
@@ -15,15 +15,17 @@ pub enum Story {
     Category,
     Form,
     Feedback,
+    Split,
 }
 
 impl Story {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Foundation,
         Self::Button,
         Self::Category,
         Self::Form,
         Self::Feedback,
+        Self::Split,
     ];
 
     fn title(self) -> &'static str {
@@ -33,12 +35,14 @@ impl Story {
             Self::Category => "分类特效",
             Self::Form => "表单控件",
             Self::Feedback => "对话框与通知",
+            Self::Split => "分栏布局",
         }
     }
 
     fn subtitle(self) -> &'static str {
         match self {
             Self::Foundation => "语义色、文字层级与动效时长",
+            Self::Split => "拖动分隔线试用嵌套分栏。松开后更新示例尺寸。",
             Self::Feedback => "切换任务状态，检查操作按钮和长文本滚动。点击通知可关闭。",
             Self::Form => "检查输入、开关、复选框和图标按钮的交互。",
             Self::Button => "调整外观、尺寸与状态，查看对应的 Rust 代码。",
@@ -54,6 +58,7 @@ pub struct Gallery {
     pub category: CategoryStory,
     pub form: FormStory,
     pub feedback: FeedbackStory,
+    pub split: SplitStory,
 }
 
 impl Render for Gallery {
@@ -135,7 +140,7 @@ impl Render for Gallery {
             .child(
                 div()
                     .px(d.padding)
-                    .mt(px(32.0))
+                    .mt(px(20.0))
                     .mb(d.gap)
                     .text_size(ty.caption)
                     .opacity(0.7)
@@ -166,6 +171,7 @@ impl Render for Gallery {
             Story::Category => self.category.render(theme, cx).into_any_element(),
             Story::Form => self.form.render(theme, cx).into_any_element(),
             Story::Feedback => self.feedback.render(theme, cx).into_any_element(),
+            Story::Split => self.split.render(theme, cx).into_any_element(),
         };
         div()
             .flex()
