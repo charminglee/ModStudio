@@ -1,0 +1,10 @@
+# UI 开发入口
+
+正式 UI 负责游戏、导航、业务状态、持久化与原生宿主。通用设计系统位于 `crates/modstudio-ui-kit`。开发工具 `crates/modstudio-ui-gallery` 通过 `cargo run -p modstudio-ui-gallery` 启动，只加载 Kit 与 GPUI，不连接业务服务。
+
+- [主题与令牌](themes.md)介绍注册、缓存、切换和动效。
+- [组件与示例](components.md)说明 Builder、受控状态及验证方法。
+- [阶段 00](phase-00-audit.md)记录原有功能、性能及风险。[阶段 01](phase-01.md)记录主题基础设施验收。
+- [重构计划](../ModStudio%20UI%20重构计划.md)说明后续阶段和最终门禁。旧视图仍在迁移中，新增通用视觉逻辑归入 Kit。
+
+Kit 不引用正式 UI、业务包或游戏标识类型。Gallery 与正式 UI 是两个独立的消费者。通用控件通过回调向宿主表达操作意图。业务层持有真实数据、资源路径和持久化任务。
