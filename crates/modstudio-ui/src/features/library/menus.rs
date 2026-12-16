@@ -26,7 +26,10 @@ fn render_menu_item<F>(
 where
     F: Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let t = if interactive { sample.hover_fast } else { 0.0 };
     let (bg, fg) = if destructive {
         (
@@ -46,9 +49,9 @@ where
     div()
         .id(id)
         .mx(px(4.0))
-        .px(px(8.0))
-        .py(px(6.0))
-        .rounded(px(6.0))
+        .px(d.gap)
+        .py(d.small_gap)
+        .rounded(d.control_radius)
         .bg(bg)
         .when(interactive, |b| {
             b.cursor_pointer()
@@ -57,8 +60,8 @@ where
         })
         .flex()
         .items_center()
-        .gap(px(8.0))
-        .text_size(px(13.0))
+        .gap(d.gap)
+        .text_size(ty.label)
         .text_color(fg)
         .child(svg_icon(icon_path, 15.0, fg))
         .child(label)
@@ -323,7 +326,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             .position(point(px(ctx.x), px(ctx.y)))
             .snap_to_window()
             .child(popup_menu_surface(
-                &colors,
+                ThemeManager::current(cx),
                 196.0,
                 frame.progress,
                 frame.exiting,
@@ -336,7 +339,6 @@ pub(crate) fn render_batch_menu_overlay(
     app: &LibraryPage,
     cx: &mut Context<LibraryPage>,
 ) -> Option<impl IntoElement + use<>> {
-    let colors = ThemeManager::current(cx).colors;
     let frame = app.batch_invalid_menu.sample(app.frame_now)?;
     let names = app.batch_bar_presence.value()?;
     let names_mark_inv = names.clone();
@@ -381,7 +383,7 @@ pub(crate) fn render_batch_menu_overlay(
             .offset(point(px(0.), px(-8.)))
             .snap_to_window()
             .child(popup_menu_surface(
-                &colors,
+                ThemeManager::current(cx),
                 150.0,
                 frame.progress,
                 frame.exiting,
@@ -476,7 +478,7 @@ pub(crate) fn render_more_menu_overlay(
             .offset(point(px(0.), px(-10.)))
             .snap_to_window()
             .child(popup_menu_surface(
-                &colors,
+                ThemeManager::current(cx),
                 188.0,
                 frame.progress,
                 frame.exiting,

@@ -6,7 +6,6 @@ use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use gpui_kit::component::StyledExt as _;
 use modstudio_core::cache::format_bytes;
 use modstudio_core::config::{LayoutChange, SplitLayout};
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
@@ -21,6 +20,8 @@ pub(crate) fn render_assets_toolbar(
     app: &WorkbenchPage,
     cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
+    let theme = ThemeManager::current(cx);
+    let d = theme.dimensions;
     let st = &app.assets;
     let next_mode = match st.mode {
         AssetMode::Effective => AssetMode::All,
@@ -34,7 +35,7 @@ pub(crate) fn render_assets_toolbar(
         .justify_end()
         .w_full()
         .min_w_0()
-        .gap(px(8.0))
+        .gap(d.gap)
         .child(
             div()
                 .flex_1()
@@ -104,7 +105,10 @@ fn render_asset_row(
     row: usize,
     cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let dir = &st.directory_view;
     let base = div()
         .debug_selector(move || format!("wb-tree-row-{row}"))
@@ -114,7 +118,7 @@ fn render_asset_row(
         .flex()
         .items_center()
         .gap_2()
-        .rounded(px(5.))
+        .rounded(d.row_radius)
         .cursor_pointer()
         .text_xs()
         .text_color(colors.text)
@@ -124,7 +128,7 @@ fn render_asset_row(
         let name = folder.rsplit('/').next().unwrap_or(folder).to_string();
         return base
             .id(("wb-folder", row))
-            .font_semibold()
+            .font_weight(ty.semibold)
             .child(svg_icon("icons/folder.svg", 16.0, colors.text_muted))
             .child(div().flex_1().truncate().child(name))
             .on_click(cx.listener(move |page, _, _, cx| {
@@ -187,7 +191,10 @@ pub(crate) fn render_assets_view(
     app: &WorkbenchPage,
     cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let st = &app.assets;
     let cur_dir = st.current_dir.clone();
     let up_btn = (!cur_dir.is_empty()).then(|| {
@@ -213,7 +220,7 @@ pub(crate) fn render_assets_view(
         .opacity(fade(list_p))
         .flex_1()
         .min_h_0()
-        .p(px(8.0));
+        .p(d.gap);
 
     if count == 0 {
         let message = if st.query_dirty {
@@ -230,12 +237,12 @@ pub(crate) fn render_assets_view(
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(10.0))
+                .gap(d.control_gap)
                 .p(px(16.0))
                 .child(svg_icon("icons/folder.svg", 24.0, colors.text_muted))
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(ty.label)
                         .text_color(colors.text_muted)
                         .child(message),
                 ),
@@ -261,10 +268,10 @@ pub(crate) fn render_assets_view(
         .w_full()
         .h_full()
         .flex_shrink_0()
-        .rounded(px(8.0))
+        .rounded(d.panel_radius)
         .overflow_hidden()
         .bg(colors.surface)
-        .border_1()
+        .border(d.border)
         .border_color(colors.rule)
         .flex()
         .flex_col();
@@ -274,7 +281,7 @@ pub(crate) fn render_assets_view(
             div()
                 .px_3()
                 .py_2()
-                .border_b_1()
+                .border_b(d.border)
                 .border_color(colors.rule)
                 .flex()
                 .items_center()
@@ -317,7 +324,7 @@ pub(crate) fn render_assets_view(
                 .py_1()
                 .gap_2()
                 .text_xs()
-                .border_b_1()
+                .border_b(d.border)
                 .border_color(colors.rule)
                 .child(
                     div()
@@ -334,7 +341,7 @@ pub(crate) fn render_assets_view(
 
     let right_col = render_preview_pane(app, cx);
 
-    let mut root = div().flex().flex_col().size_full().gap(px(12.0));
+    let mut root = div().flex().flex_col().size_full().gap(d.block_gap);
 
     if let Some(notice) = st
         .query_error

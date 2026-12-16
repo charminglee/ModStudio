@@ -7,7 +7,6 @@ use crate::assets::svg_icon;
 use crate::features::community::render_ayakamods_page;
 use crate::features::library::{ActionBanner, BusyActivity};
 use crate::graphics::{operation_progress_bar, titlebar_tooltip_bubble};
-use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, Context, DragMoveEvent, ExternalPaths, FocusHandle, Focusable, InteractiveElement as _,
@@ -269,7 +268,10 @@ impl Render for ModStudioApp {
 
         let fps = self.record_fps(now, cx);
 
-        let colors = ThemeManager::current(cx).colors;
+        let theme = ThemeManager::current(cx);
+        let ty = theme.typography;
+        let d = theme.dimensions;
+        let colors = theme.colors;
         let vp = window.viewport_size();
         let vw = f32::from(vp.width);
         let vh = f32::from(vp.height);
@@ -390,7 +392,7 @@ impl Render for ModStudioApp {
             .flatten()
             .map(|frame| {
                 titlebar_tooltip_bubble(
-                    &colors,
+                    ThemeManager::current(cx),
                     frame.value.text,
                     frame.value.right_offset,
                     frame.progress,
@@ -446,25 +448,25 @@ impl Render for ModStudioApp {
                         .opacity(backdrop_alpha)
                         .px(px(40.0))
                         .py(px(30.0))
-                        .rounded(px(12.0))
+                        .rounded(d.dialog_radius)
                         .bg(colors.inverse_panel)
-                        .border_2()
+                        .border(d.border * 2.)
                         .border_color(colors.accent)
                         .flex()
                         .flex_col()
                         .items_center()
-                        .gap(px(10.0))
+                        .gap(d.control_gap)
                         .child(svg_icon("icons/package.svg", 42.0, colors.accent))
                         .child(
                             div()
-                                .text_size(px(20.0))
-                                .font_extrabold()
+                                .text_size(ty.base * 1.25)
+                                .font_weight(ty.extrabold)
                                 .text_color(colors.canvas)
                                 .child("松开以导入模组"),
                         )
                         .child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(ty.label)
                                 .text_color(colors.inverse_text_muted)
                                 .child("支持 ZIP、RAR、7Z 压缩包或模组文件夹"),
                         ),
@@ -616,14 +618,14 @@ impl Render for ModStudioApp {
                         .top(px(2.0))
                         .left(px(4.0))
                         .w(px(60.0))
-                        .px(px(8.0))
-                        .py(px(4.0))
-                        .rounded(px(4.0))
+                        .px(d.gap)
+                        .py(d.compact_gap)
+                        .rounded(d.badge_radius)
                         .bg(colors.surface)
                         .text_color(colors.text)
-                        .border_1()
+                        .border(d.border)
                         .border_color(colors.text)
-                        .text_size(px(11.0))
+                        .text_size(ty.hint)
                         .text_center()
                         .child(format!("{value} FPS")),
                 )

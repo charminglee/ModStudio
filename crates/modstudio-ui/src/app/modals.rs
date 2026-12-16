@@ -2,13 +2,12 @@
 //!
 //! 集成 280ms `--motion-out` 弹入、160ms `ease-in` 退场保留快照与 240ms 开关滑块过渡。
 
-use modstudio_ui_kit::theme::ThemeManager;
+use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::features::community::DownloadFile;
-use gpui_kit::component::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -159,6 +158,9 @@ pub fn render_active_modal(
     app: &ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> Option<impl IntoElement + use<>> {
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
     let now = app.frame_now;
     let frame = app.modal.presence.sample(now)?;
     let modal = frame.value.clone();
@@ -173,7 +175,7 @@ pub fn render_active_modal(
             .surface(ControlSurface::Inverse)
             .disabled(!interactive)
     };
-    let colors = ThemeManager::current(cx).colors;
+    let colors = theme.colors;
 
     let progress = fade(frame.progress);
     let overlay_progress = app
@@ -230,7 +232,7 @@ pub fn render_active_modal(
 
             let switch_row = (!is_folder).then(|| {
                 dialog_switch_row(
-                    &colors,
+                    theme,
                     "modal-toggle-keep",
                     "导入后删除原压缩包",
                     !keep_archive,
@@ -455,7 +457,7 @@ pub fn render_active_modal(
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .gap(px(5.));
+                .gap(d.control_gap * 0.5);
             for (idx, (name, installed)) in group.candidates.iter().enumerate() {
                 let checked = selection == Some(idx);
                 let label = if *installed {
@@ -468,7 +470,7 @@ pub fn render_active_modal(
                         .id(("install-choice", idx))
                         .debug_selector(move || format!("install-choice-{idx}"))
                         .flex_shrink_0()
-                        .rounded(px(6.))
+                        .rounded(d.control_radius)
                         .p_2()
                         .flex()
                         .items_center()
@@ -493,7 +495,7 @@ pub fn render_active_modal(
                             div()
                                 .size(px(14.))
                                 .rounded_full()
-                                .border_1()
+                                .border(d.border)
                                 .border_color(colors.canvas)
                                 .when(checked, |el| el.bg(colors.canvas)),
                         )
@@ -580,7 +582,7 @@ pub fn render_active_modal(
                 .unwrap_or_default();
             let desc = format!("即将下载 {file_name}{size_hint}，请输入保存到模组库的名称：");
             let switch_row = dialog_switch_row(
-                &colors,
+                theme,
                 "modal-community-auto-install",
                 "下载完成后安装",
                 auto_install,
@@ -670,10 +672,10 @@ pub fn render_active_modal(
                     .debug_selector(|| format!("modal-cache-item-{idx}"))
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap(d.block_gap)
                     .when(idx > 0, |r| {
                         r.pt(px(12.0))
-                            .border_t_1()
+                            .border_t(d.border)
                             .border_color(colors.inverse_rule)
                     })
                     .when(idx + 1 < CacheKind::ALL.len(), |r| r.pb(px(12.0)))
@@ -690,15 +692,15 @@ pub fn render_active_modal(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(14.0))
-                            .font_medium()
+                            .text_size(ty.body)
+                            .font_weight(ty.medium)
                             .text_color(colors.canvas)
                             .child(kind.label()),
                     )
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_size(px(14.0))
+                            .text_size(ty.body)
                             .text_color(colors.inverse_text_muted)
                             .child(size_text),
                     );
@@ -761,7 +763,7 @@ pub fn render_active_modal(
 }
 
 fn dialog_switch_row<F>(
-    colors: &modstudio_ui_kit::tokens::Colors,
+    theme: &ResolvedTheme,
     id: &'static str,
     label: &'static str,
     checked: bool,
@@ -771,17 +773,20 @@ fn dialog_switch_row<F>(
 where
     F: Fn(&bool, &mut Window, &mut gpui_kit::App) + 'static,
 {
+    let colors = &theme.colors;
+    let ty = theme.typography;
+    let d = theme.dimensions;
     div()
         .pt(px(12.0))
-        .border_t_1()
+        .border_t(d.border)
         .border_color(colors.inverse_rule)
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(12.0))
+        .gap(d.block_gap)
         .child(
             div()
-                .text_size(px(14.0))
+                .text_size(ty.body)
                 .text_color(colors.canvas)
                 .child(label),
         )

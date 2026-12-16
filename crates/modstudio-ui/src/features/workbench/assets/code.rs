@@ -107,6 +107,7 @@ pub(super) fn render_code(
     cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
     let theme = ThemeManager::current(cx);
+    let d = theme.dimensions;
     let colors = theme.colors;
     let ty = theme.typography;
     let find = &state.find;
@@ -152,7 +153,7 @@ pub(super) fn render_code(
         .px_2()
         .py_1()
         .bg(colors.surface_translucent)
-        .border_b_1()
+        .border_b(d.border)
         .border_color(colors.rule)
         .child(
             div()

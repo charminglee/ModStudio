@@ -2,7 +2,6 @@ use super::CommunityPage;
 use crate::ModStudioApp;
 use crate::assets::{spinning_loader_icon, svg_icon};
 use crate::integrations::webview::WebViewSlot;
-use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render,
@@ -24,7 +23,10 @@ pub fn render_gamebanana_page(
     app: &mut CommunityPage,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let cur_page = app.page;
     let wordmark = app.brand_images.gamebanana_wordmark.clone();
 
@@ -51,19 +53,19 @@ pub fn render_gamebanana_page(
     let heading_left = div()
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap(d.gap)
         .child(match wordmark {
             Some(wm) => img(wm).w(px(318.0)).h(px(32.0)).into_any_element(),
             None => div()
-                .text_size(px(30.0))
-                .font_black()
+                .text_size(ty.wordmark)
+                .font_weight(ty.black)
                 .text_color(colors.text)
                 .child("GameBanana")
                 .into_any_element(),
         })
         .child(
             div()
-                .text_size(px(12.0))
+                .text_size(ty.caption)
                 .text_color(colors.help)
                 .child("浏览 Neverness To Everness 社区模组。"),
         );
@@ -90,18 +92,18 @@ pub fn render_gamebanana_page(
                 .flex_shrink_0()
                 .pt(px(25.0))
                 .pb(px(20.0))
-                .border_b_1()
+                .border_b(d.border)
                 .border_color(colors.rule)
                 .flex()
                 .items_end()
                 .justify_between()
-                .gap(px(18.0))
+                .gap(d.section_gap)
                 .child(heading_left)
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(12.0))
+                        .gap(d.block_gap)
                         .flex_1()
                         .min_w_0()
                         .justify_end()
@@ -127,7 +129,10 @@ pub fn render_ayakamods_page(
     app: &ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let drawer_btn = Button::new("ayaka-open-drawer")
         .icon_only("icons/download.svg", "下载任务")
         .on_click(cx.listener(|this, _, _, cx| {
@@ -175,9 +180,9 @@ pub fn render_ayakamods_page(
                     .w(px(72.0))
                     .h(px(72.0))
                     .mb(px(18.0))
-                    .rounded(px(8.0))
+                    .rounded(d.panel_radius)
                     .bg(colors.text)
-                    .border_1()
+                    .border(d.border)
                     .border_color(colors.inverse_border)
                     .flex()
                     .items_center()
@@ -189,8 +194,8 @@ pub fn render_ayakamods_page(
             .child(
                 div()
                     .mb(px(8.0))
-                    .text_size(px(24.0))
-                    .font_bold()
+                    .text_size(ty.dialog_heading)
+                    .font_weight(ty.bold)
                     .text_color(colors.text)
                     .child("AyakaMods 社区浏览"),
             )
@@ -198,7 +203,7 @@ pub fn render_ayakamods_page(
                 div()
                     .mb(px(18.0))
                     .max_w(px(520.0))
-                    .text_size(px(13.0))
+                    .text_size(ty.label)
                     .text_color(colors.help)
                     .child(match &app.ayakamods_webview {
                         WebViewSlot::Failed(error) => error.clone(),
@@ -207,14 +212,14 @@ pub fn render_ayakamods_page(
             )
             .child(
                 div()
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .rounded(px(6.0))
+                    .px(d.block_gap)
+                    .py(d.gap)
+                    .rounded(d.control_radius)
                     .bg(colors.surface.opacity(0.66))
-                    .border_1()
+                    .border(d.border)
                     .border_color(colors.rule)
-                    .font_family("Consolas")
-                    .text_size(px(12.0))
+                    .font_family(ty.mono_family)
+                    .text_size(ty.caption)
                     .text_color(colors.text_muted)
                     .child("https://ayakamods.com/games/neverness-to-everness.417/"),
             )
@@ -238,27 +243,27 @@ pub fn render_ayakamods_page(
                 .flex_shrink_0()
                 .pt(px(25.0))
                 .pb(px(20.0))
-                .border_b_1()
+                .border_b(d.border)
                 .border_color(colors.rule)
                 .flex()
                 .items_end()
                 .justify_between()
-                .gap(px(18.0))
+                .gap(d.section_gap)
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(8.0))
+                        .gap(d.gap)
                         .child(
                             div()
-                                .text_size(px(28.0))
-                                .font_black()
+                                .text_size(ty.heading)
+                                .font_weight(ty.black)
                                 .text_color(colors.text)
                                 .child("AyakaMods"),
                         )
                         .child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(ty.caption)
                                 .text_color(colors.help)
                                 .child("浏览社区模组，点击站内下载即可导入模组库。"),
                         ),
@@ -267,7 +272,7 @@ pub fn render_ayakamods_page(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(12.0))
+                        .gap(d.block_gap)
                         .child(drawer_btn)
                         .child(reload_btn),
                 ),
@@ -283,9 +288,9 @@ pub fn render_ayakamods_page(
                 .child(
                     div()
                         .size_full()
-                        .rounded(px(12.0))
+                        .rounded(d.dialog_radius)
                         .overflow_hidden()
-                        .border_1()
+                        .border(d.border)
                         .border_color(colors.inverse_border)
                         .bg(colors.surface)
                         .child(body),
@@ -297,7 +302,10 @@ fn render_gamebanana_list(
     app: &mut CommunityPage,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     app.filter_list(cx);
     let page = app.page;
     let loading = app.loading_list;
@@ -328,8 +336,8 @@ fn render_gamebanana_list(
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(10.0))
-                .text_size(px(12.0))
+                .gap(d.control_gap)
+                .text_size(ty.caption)
                 .text_color(colors.text_muted)
                 .child(spinning_loader_icon(34.0, colors.text_muted, cx))
                 .child("正在读取 GameBanana 模组……"),
@@ -342,14 +350,14 @@ fn render_gamebanana_list(
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(10.0))
-                .text_size(px(12.0))
+                .gap(d.control_gap)
+                .text_size(ty.caption)
                 .text_color(colors.warning)
                 .child(svg_icon("icons/triangle-alert.svg", 36.0, colors.warning))
                 .child(
                     div()
-                        .text_size(px(16.0))
-                        .font_bold()
+                        .text_size(ty.base)
+                        .font_weight(ty.bold)
                         .text_color(colors.text)
                         .child("GameBanana 加载失败"),
                 )
@@ -363,14 +371,14 @@ fn render_gamebanana_list(
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(10.0))
-                .text_size(px(12.0))
+                .gap(d.control_gap)
+                .text_size(ty.caption)
                 .text_color(colors.text_muted)
                 .child(svg_icon("icons/search.svg", 36.0, colors.text_muted))
                 .child(
                     div()
-                        .text_size(px(16.0))
-                        .font_bold()
+                        .text_size(ty.base)
+                        .font_weight(ty.bold)
                         .text_color(colors.text)
                         .child(if app.mods.is_empty() {
                             "本页暂无模组"
@@ -395,7 +403,7 @@ fn render_gamebanana_list(
                     range
                         .map(|row| {
                             let mut row_el =
-                                div().w_full().h(px(272.)).pb(px(14.)).flex().gap(px(14.));
+                                div().w_full().h(px(272.)).pb(px(14.)).flex().gap(d.padding);
                             let count = app.matches.len().saturating_sub(row * COLS).min(COLS);
                             for col in 0..count {
                                 let idx = app.matches[row * COLS + col];
@@ -430,11 +438,11 @@ fn render_gamebanana_list(
                 .flex()
                 .items_center()
                 .justify_center()
-                .gap(px(12.0))
+                .gap(d.block_gap)
                 .child(prev_btn)
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(ty.caption)
                         .text_color(colors.text_muted)
                         .child(format!("第 {page} 页")),
                 )
@@ -447,7 +455,10 @@ fn render_card(
     idx: usize,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let thumb = app.mods[idx]
         .preview_url
         .clone()
@@ -482,7 +493,7 @@ fn render_card(
         div()
             .flex()
             .justify_between()
-            .text_size(px(11.))
+            .text_size(ty.hint)
             .text_color(colors.text_muted)
             .child(format!("{left} {}", super::detail::format_number_zh(a)))
             .child(format!("{right} {}", super::detail::format_number_zh(b)))
@@ -497,7 +508,7 @@ fn render_card(
         .flex_1()
         .min_w_0()
         .h(px(258.0))
-        .rounded(px(8.0))
+        .rounded(d.panel_radius)
         .overflow_hidden()
         .cursor_pointer()
         .bg(if is_selected {
@@ -505,7 +516,7 @@ fn render_card(
         } else {
             colors.row
         })
-        .border_2()
+        .border(d.border * 2.)
         .border_color(if is_selected {
             colors.accent
         } else {
@@ -522,22 +533,22 @@ fn render_card(
         .child(cover)
         .child(
             div()
-                .px(px(12.0))
-                .py(px(8.0))
+                .px(d.block_gap)
+                .py(d.gap)
                 .flex()
                 .flex_col()
-                .gap(px(3.0))
+                .gap(d.small_gap * 0.5)
                 .child(
                     div()
-                        .text_size(px(15.0))
-                        .font_bold()
+                        .text_size(ty.emphasis)
+                        .font_weight(ty.bold)
                         .text_color(colors.text)
                         .truncate()
                         .child(item.name.clone()),
                 )
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(ty.caption)
                         .text_color(colors.text_muted)
                         .truncate()
                         .child(item.authors.clone()),

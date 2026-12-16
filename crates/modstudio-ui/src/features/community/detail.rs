@@ -6,7 +6,6 @@ use std::f32::consts::FRAC_PI_2;
 use std::hash::{Hash as _, Hasher as _};
 use std::rc::Rc;
 
-use gpui_kit::component::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, ElementId, InteractiveElement as _, IntoElement, MouseButton, ObjectFit,
@@ -30,7 +29,7 @@ use super::{CommunityEvent, DetailRequest};
 use crate::assets::{spinning_loader_icon, svg_icon, svg_icon_transformed};
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
 use modstudio_ui_kit::motion::fade;
-use modstudio_ui_kit::{theme::ThemeManager, tokens::Colors};
+use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 
 /// 按 Windows 本地时区将 Unix 秒时间戳格式化为 `YYYY/M/D HH:MM:SS`（对齐 JS `toLocaleString('zh-CN', { hour12: false })`）。
 pub(crate) fn format_unix_timestamp(timestamp: u64) -> String {
@@ -96,7 +95,10 @@ pub fn render_gamebanana_detail_overlay(
     vh: f32,
     cx: &mut Context<CommunityPage>,
 ) -> Option<impl IntoElement + use<>> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = &ThemeManager::snapshot(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let now = app.frame_now;
     let frame = app.detail_dialog_presence.sample(now)?;
     let initial = frame.value;
@@ -138,8 +140,8 @@ pub fn render_gamebanana_detail_overlay(
             .id("gb-detail-source-btn")
             .h(px(36.0))
             .px(if narrow { px(10.0) } else { px(16.0) })
-            .rounded(px(6.0))
-            .border_1()
+            .rounded(d.control_radius)
+            .border(d.border)
             .border_color(colors.inverse_border)
             .bg(gpui_kit::transparent_black())
             .flex_shrink_0()
@@ -153,9 +155,9 @@ pub fn render_gamebanana_detail_overlay(
             })
             .flex()
             .items_center()
-            .gap(px(8.0))
-            .text_size(px(14.0))
-            .font_semibold()
+            .gap(d.gap)
+            .text_size(ty.body)
+            .font_weight(ty.semibold)
             .text_color(colors.inverse_heading)
             .child(svg_icon(
                 "icons/external-link.svg",
@@ -171,7 +173,7 @@ pub fn render_gamebanana_detail_overlay(
         .pt(if narrow { px(20.0) } else { px(25.0) })
         .pb(if narrow { px(18.0) } else { px(22.0) })
         .bg(colors.inverse_header)
-        .border_b_1()
+        .border_b(d.border)
         .border_color(colors.inverse_rule)
         .flex()
         .items_center()
@@ -185,8 +187,8 @@ pub fn render_gamebanana_detail_overlay(
                 .flex_col()
                 .child(
                     div()
-                        .text_size(px(10.0))
-                        .font_extrabold()
+                        .text_size(ty.badge)
+                        .font_weight(ty.extrabold)
                         .text_color(colors.inverse_emphasis)
                         .child(format!("GAMEBANANA ／ MOD #{}", initial.id)),
                 )
@@ -198,7 +200,7 @@ pub fn render_gamebanana_detail_overlay(
                         .mb(px(1.0))
                         .text_size(if narrow { px(22.0) } else { px(28.0) })
                         .line_height(if narrow { px(29.0) } else { px(36.0) })
-                        .font_semibold()
+                        .font_weight(ty.semibold)
                         .text_color(colors.canvas)
                         .child(title_text),
                 ),
@@ -215,8 +217,8 @@ pub fn render_gamebanana_detail_overlay(
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(12.0))
-            .text_size(px(14.0))
+            .gap(d.block_gap)
+            .text_size(ty.body)
             .text_color(colors.inverse_body)
             .child(spinning_loader_icon(26.0, colors.inverse_body, cx))
             .child("正在加载模组资料……")
@@ -232,7 +234,7 @@ pub fn render_gamebanana_detail_overlay(
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(12.0))
+                .gap(d.block_gap)
                 .text_color(colors.inverse_body)
                 .child(svg_icon(
                     "icons/triangle-alert.svg",
@@ -241,16 +243,16 @@ pub fn render_gamebanana_detail_overlay(
                 ))
                 .child(
                     div()
-                        .text_size(px(16.0))
-                        .font_semibold()
+                        .text_size(ty.base)
+                        .font_weight(ty.semibold)
                         .text_color(colors.canvas)
                         .child("详情加载失败"),
                 )
                 .child(
                     div()
                         .max_w(px(600.0))
-                        .text_size(px(13.0))
-                        .line_height(px(21.0))
+                        .text_size(ty.label)
+                        .line_height(ty.label_line)
                         .text_center()
                         .text_color(colors.inverse_body)
                         .child(err_msg),
@@ -294,13 +296,13 @@ pub fn render_gamebanana_detail_overlay(
                     .opacity(progress)
                     .w(px(panel_w))
                     .h(px(panel_h))
-                    .rounded(px(12.0))
+                    .rounded(d.dialog_radius)
                     .overflow_hidden()
                     .bg(colors.inverse_panel)
                     .text_color(colors.canvas)
-                    .border_2()
+                    .border(d.border * 2.)
                     .border_color(colors.inverse_border)
-                    .shadow_xl()
+                    .shadow(theme.elevation.overlay_shadow.to_vec())
                     .flex()
                     .flex_col()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
@@ -403,7 +405,10 @@ fn render_overview_section(
     narrow: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let author_el = render_author(app, &detail.author, false, false, "overview", cx);
 
     let stats_items = [
@@ -414,8 +419,8 @@ fn render_overview_section(
     ];
     let mut stats_row = div()
         .w_full()
-        .rounded(px(8.0))
-        .border_1()
+        .rounded(d.panel_radius)
+        .border(d.border)
         .border_color(colors.inverse_rule)
         .bg(colors.surface.opacity(0.016))
         .flex()
@@ -428,10 +433,10 @@ fn render_overview_section(
             .py(if narrow { px(12.0) } else { px(15.0) })
             .flex()
             .flex_col()
-            .gap(px(4.0))
+            .gap(d.compact_gap)
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(ty.caption)
                     .text_color(colors.inverse_text_muted)
                     .child(label),
             )
@@ -439,12 +444,12 @@ fn render_overview_section(
                 div()
                     .text_size(if narrow { px(20.0) } else { px(25.0) })
                     .line_height(if narrow { px(26.0) } else { px(32.0) })
-                    .font_semibold()
+                    .font_weight(ty.semibold)
                     .text_color(colors.canvas)
                     .child(format_number_zh(value)),
             );
         if idx > 0 {
-            cell = cell.border_l_1().border_color(colors.inverse_rule);
+            cell = cell.border_l(d.border).border_color(colors.inverse_rule);
         }
         stats_row = stats_row.child(cell);
     }
@@ -459,7 +464,12 @@ fn render_overview_section(
     }
 
     let dates_row = if narrow {
-        let mut col = div().w_full().mt(px(-4.0)).flex().flex_col().gap(px(10.0));
+        let mut col = div()
+            .w_full()
+            .mt(px(-4.0))
+            .flex()
+            .flex_col()
+            .gap(d.control_gap);
         for (label, value) in date_items {
             col = col.child(
                 div()
@@ -467,16 +477,16 @@ fn render_overview_section(
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(12.0))
+                    .gap(d.block_gap)
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(ty.hint)
                             .text_color(colors.inverse_text_subtle)
                             .child(label),
                     )
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(ty.caption)
                             .text_color(colors.inverse_body)
                             .child(value),
                     ),
@@ -484,7 +494,7 @@ fn render_overview_section(
         }
         col
     } else {
-        let mut row = div().w_full().mt(px(-4.0)).flex().gap(px(18.0));
+        let mut row = div().w_full().mt(px(-4.0)).flex().gap(d.section_gap);
         let count = date_items.len();
         for (label, value) in date_items {
             row = row.child(
@@ -493,16 +503,16 @@ fn render_overview_section(
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(d.small_gap)
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(ty.hint)
                             .text_color(colors.inverse_text_subtle)
                             .child(label),
                     )
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(ty.caption)
                             .text_color(colors.inverse_body)
                             .child(value),
                     ),
@@ -519,7 +529,7 @@ fn render_overview_section(
         .min_w_0()
         .flex()
         .flex_col()
-        .gap(px(22.0))
+        .gap(d.group_gap)
         .child(author_el)
         .child(stats_row)
         .child(dates_row)
@@ -533,7 +543,10 @@ fn render_author(
     id_suffix: &str,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = &ThemeManager::snapshot(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let avatar_size = if compact { 34.0 } else { 42.0 };
     let avatar_img = (!author.avatar_url.is_empty())
         .then(|| app.request_image(&author.avatar_url, cx))
@@ -552,7 +565,7 @@ fn render_author(
             .flex_shrink_0()
             .rounded_full()
             .overflow_hidden()
-            .border_1()
+            .border(d.border)
             .border_color(colors.inverse_border)
             .child(img(image).size_full().object_fit(ObjectFit::Cover))
             .into_any_element(),
@@ -561,14 +574,14 @@ fn render_author(
             .h(px(avatar_size))
             .flex_shrink_0()
             .rounded_full()
-            .border_1()
+            .border(d.border)
             .border_color(colors.inverse_border)
             .bg(colors.inverse_badge)
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(if compact { 14.0 } else { 16.0 }))
-            .font_semibold()
+            .text_size(if compact { ty.body } else { ty.base })
+            .font_weight(ty.semibold)
             .text_color(colors.inverse_emphasis)
             .child(initial_char)
             .into_any_element(),
@@ -579,8 +592,8 @@ fn render_author(
         div()
             .id(ElementId::from(format!("gb-author-{id_suffix}")))
             .cursor_pointer()
-            .text_size(px(17.0))
-            .font_semibold()
+            .text_size(ty.subtitle)
+            .font_weight(ty.semibold)
             .text_color(colors.inverse_heading)
             .hover(|s| s.text_color(colors.inverse_link).underline())
             .on_click(move |_, _, _| {
@@ -590,8 +603,8 @@ fn render_author(
             .into_any_element()
     } else {
         div()
-            .text_size(px(17.0))
-            .font_semibold()
+            .text_size(ty.subtitle)
+            .font_weight(ty.semibold)
             .text_color(colors.inverse_heading)
             .child(author.name.clone())
             .into_any_element()
@@ -601,11 +614,11 @@ fn render_author(
         .min_w_0()
         .flex()
         .items_center()
-        .gap(px(11.0))
+        .gap(d.group_gap * 0.5)
         .child(avatar)
         .child(name_el)
         .when(is_mod_author, |row| {
-            row.child(render_accent_badge(&colors, "作者"))
+            row.child(render_accent_badge(theme, "作者"))
         })
 }
 
@@ -616,22 +629,24 @@ fn render_screenshots_section(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = &ThemeManager::snapshot(cx);
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let heading = render_section_heading(
-        &colors,
+        theme,
         "模组截图",
         Some(detail.screenshots.len().to_string()),
         None,
     );
 
     let content: AnyElement = if detail.screenshots.is_empty() {
-        render_empty_text(&colors, "作者没有提供截图。").into_any_element()
+        render_empty_text(theme, "作者没有提供截图。").into_any_element()
     } else {
         let cols = if narrow { 2 } else { 3 };
         let shot_h = if narrow { 145.0 } else { 190.0 };
-        let mut grid = div().w_full().flex().flex_col().gap(px(12.0));
+        let mut grid = div().w_full().flex().flex_col().gap(d.block_gap);
         for (row_idx, chunk) in detail.screenshots.chunks(cols).enumerate() {
-            let mut row = div().w_full().flex().gap(px(12.0));
+            let mut row = div().w_full().flex().gap(d.block_gap);
             for (col_idx, shot) in chunk.iter().enumerate() {
                 let idx = row_idx * cols + col_idx;
                 let image = app.request_image(&shot.url, cx).or_else(|| {
@@ -659,7 +674,7 @@ fn render_screenshots_section(
                     .min_w_0()
                     .h(px(shot_h))
                     .bg(colors.inverse_media)
-                    .border_1()
+                    .border(d.border)
                     .border_color(border_color)
                     .overflow_hidden()
                     .when(interactive, |el| {
@@ -715,19 +730,19 @@ fn render_updates_section(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = &ThemeManager::snapshot(cx);
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let count_badge = match updates_state {
         DetailRequest::Ready(list) => Some(list.len().to_string()),
         _ => None,
     };
-    let heading = render_section_heading(&colors, "更新信息", count_badge, None);
+    let heading = render_section_heading(theme, "更新信息", count_badge, None);
 
     let content: AnyElement = match updates_state {
-        DetailRequest::Loading => {
-            render_empty_text(&colors, "正在加载更新信息……").into_any_element()
-        }
+        DetailRequest::Loading => render_empty_text(theme, "正在加载更新信息……").into_any_element(),
         DetailRequest::Error(msg) => render_section_error(
-            &colors,
+            theme,
             "更新信息",
             msg,
             "gb-retry-updates",
@@ -738,7 +753,12 @@ fn render_updates_section(
         )
         .into_any_element(),
         DetailRequest::Ready(updates) => {
-            let mut list = div().w_full().min_w_0().flex().flex_col().gap(px(10.0));
+            let mut list = div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(d.control_gap);
             for (index, update) in updates.iter().enumerate() {
                 let collapse_key = format!("update:{}", update.id);
                 let default_open = index == 0;
@@ -758,10 +778,10 @@ fn render_updates_section(
 
                 let mut badges = Vec::new();
                 if !update.version.trim().is_empty() {
-                    badges.push(render_tag_badge(&colors, &update.version).into_any_element());
+                    badges.push(render_tag_badge(theme, &update.version).into_any_element());
                 }
                 if index == 0 {
-                    badges.push(render_accent_badge(&colors, "最新").into_any_element());
+                    badges.push(render_accent_badge(theme, "最新").into_any_element());
                 }
 
                 let trans_btn = render_translation_button(
@@ -785,7 +805,7 @@ fn render_updates_section(
                     )
                     .into_any_element()
                 } else {
-                    render_empty_text(&colors, "作者没有填写更新说明。").into_any_element()
+                    render_empty_text(theme, "作者没有填写更新说明。").into_any_element()
                 };
 
                 list = list.child(render_collapsible(
@@ -815,7 +835,10 @@ fn render_description_section(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = &ThemeManager::snapshot(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let mod_updated_at = detail
         .uploaded_at
         .max(detail.modified_at)
@@ -835,11 +858,11 @@ fn render_description_section(
         })
         .flatten();
 
-    let heading = render_section_heading(&colors, "模组介绍", None, desc_trans_btn);
+    let heading = render_section_heading(theme, "模组介绍", None, desc_trans_btn);
 
     let mut content = div().w_full().min_w_0().flex().flex_col();
     if detail.description.trim().is_empty() {
-        content = content.child(render_empty_text(&colors, "作者没有提供介绍。"));
+        content = content.child(render_empty_text(theme, "作者没有提供介绍。"));
     } else {
         content = content.child(render_translated_html_body(
             app,
@@ -869,11 +892,11 @@ fn render_description_section(
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(10.0))
+                    .gap(d.control_gap)
                     .child(
                         div()
-                            .text_size(px(14.0))
-                            .font_semibold()
+                            .text_size(ty.body)
+                            .font_weight(ty.semibold)
                             .text_color(colors.inverse_heading)
                             .child("安装说明"),
                     )
@@ -898,14 +921,16 @@ fn render_files_section(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = &ThemeManager::snapshot(cx);
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let total_files = detail.files.len() + detail.archived_files.len();
-    let heading = render_section_heading(&colors, "模组文件", Some(total_files.to_string()), None);
+    let heading = render_section_heading(theme, "模组文件", Some(total_files.to_string()), None);
 
     let content: AnyElement = if total_files == 0 {
-        render_empty_text(&colors, "暂无可下载文件。").into_any_element()
+        render_empty_text(theme, "暂无可下载文件。").into_any_element()
     } else {
-        let mut stack = div().w_full().min_w_0().flex().flex_col().gap(px(22.0));
+        let mut stack = div().w_full().min_w_0().flex().flex_col().gap(d.group_gap);
         if !detail.files.is_empty() {
             stack = stack.child(render_file_list(
                 detail,
@@ -926,7 +951,7 @@ fn render_files_section(
                 cx,
             )
             .into_any_element();
-            let count_tag = render_tag_badge(&colors, &detail.archived_files.len().to_string())
+            let count_tag = render_tag_badge(theme, &detail.archived_files.len().to_string())
                 .into_any_element();
             stack = stack.child(render_collapsible(
                 app,
@@ -956,7 +981,10 @@ fn render_file_list(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = &ThemeManager::snapshot(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let mut list = div().w_full().min_w_0().flex().flex_col();
     let total = files.len();
     let mod_id = detail.id;
@@ -1011,7 +1039,7 @@ fn render_file_list(
             .min_w_0()
             .flex()
             .flex_col()
-            .gap(px(7.0))
+            .gap(d.padding * 0.5)
             .child(
                 div()
                     .w_full()
@@ -1023,24 +1051,24 @@ fn render_file_list(
                     .gap_y(px(4.0))
                     .child(
                         div()
-                            .text_size(px(14.0))
-                            .font_semibold()
+                            .text_size(ty.body)
+                            .font_weight(ty.semibold)
                             .text_color(colors.inverse_body)
                             .child(file.name.clone()),
                     )
                     .when(is_last_downloaded, |row| {
-                        row.child(render_accent_badge(&colors, "上次下载"))
+                        row.child(render_accent_badge(theme, "上次下载"))
                     }),
             )
             .child(
                 div()
-                    .text_size(px(11.0))
+                    .text_size(ty.hint)
                     .text_color(colors.inverse_text_subtle)
                     .child(meta_line),
             )
             .child(
                 div()
-                    .text_size(px(11.0))
+                    .text_size(ty.hint)
                     .text_color(colors.inverse_text_subtle)
                     .child(format!(
                         "上传时间：{}",
@@ -1053,8 +1081,8 @@ fn render_file_list(
                     .w_full()
                     .min_w_0()
                     .mt(px(3.0))
-                    .text_size(px(13.0))
-                    .line_height(px(21.0))
+                    .text_size(ty.label)
+                    .line_height(ty.label_line)
                     .text_color(colors.inverse_body)
                     .child(file.description.clone()),
             );
@@ -1066,7 +1094,7 @@ fn render_file_list(
             .flex()
             .items_start()
             .justify_between()
-            .gap(px(18.0))
+            .gap(d.section_gap)
             .child(info)
             .child(dl_btn);
         if !is_first {
@@ -1075,7 +1103,7 @@ fn render_file_list(
         if !is_last {
             row = row
                 .pb(px(18.0))
-                .border_b_1()
+                .border_b(d.border)
                 .border_color(colors.inverse_rule);
         }
         list = list.child(row);
@@ -1090,9 +1118,12 @@ fn render_comments_section(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = &ThemeManager::snapshot(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let heading = render_section_heading(
-        &colors,
+        theme,
         "用户评论",
         Some(format_number_zh(detail.comments)),
         None,
@@ -1130,7 +1161,7 @@ fn render_comments_section(
                     px(16.0)
                 })
                 .child(render_section_error(
-                    &colors,
+                    theme,
                     label,
                     &err_msg,
                     "gb-retry-comments",
@@ -1142,7 +1173,7 @@ fn render_comments_section(
         );
     } else if next_page.is_none() {
         if comments.is_empty() {
-            content = content.child(render_empty_text(&colors, "暂无评论。"));
+            content = content.child(render_empty_text(theme, "暂无评论。"));
         }
     } else {
         let status_label = if next_page == Some(1) {
@@ -1163,12 +1194,12 @@ fn render_comments_section(
                     px(14.0)
                 })
                 .min_h(px(32.0))
-                .py(px(8.0))
+                .py(d.gap)
                 .flex()
                 .items_center()
                 .justify_center()
-                .gap(px(8.0))
-                .text_size(px(13.0))
+                .gap(d.gap)
+                .text_size(ty.label)
                 .text_color(colors.inverse_text_muted)
                 .when(can_click, |el| {
                     el.cursor_pointer()
@@ -1196,7 +1227,10 @@ fn render_comment_thread(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let mut thread = div().w_full().min_w_0().flex().flex_col();
     for (idx, comment) in comments.iter().enumerate() {
         let section_key = format!("comment:{}", comment.id);
@@ -1231,7 +1265,7 @@ fn render_comment_thread(
             .items_center()
             .gap_x(px(14.0))
             .gap_y(px(6.0))
-            .text_size(px(10.0))
+            .text_size(ty.badge)
             .text_color(colors.inverse_text_subtle)
             .child(format!(
                 "发布于 {}",
@@ -1252,7 +1286,7 @@ fn render_comment_thread(
             .when(idx > 0, |el| {
                 el.mt(px(24.0))
                     .pt(px(24.0))
-                    .border_t_1()
+                    .border_t(d.border)
                     .border_color(colors.inverse_footer_rule)
             })
             .child(
@@ -1281,7 +1315,7 @@ fn render_comment_thread(
                     .mt(px(18.0))
                     .ml(if narrow { px(0.0) } else { px(15.0) })
                     .pl(if narrow { px(12.0) } else { px(22.0) })
-                    .border_l_2()
+                    .border_l(d.border * 2.)
                     .border_color(colors.inverse_panel_border)
                     .child(render_comment_thread(
                         app,
@@ -1315,7 +1349,10 @@ fn render_collapsible(
     body: AnyElement,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let is_open = app.is_collapsible_open(collapse_key, default_open);
     let progress = app.collapsible_progress(collapse_key, default_open, app.frame_now);
     let chevron = svg_icon_transformed(
@@ -1343,7 +1380,7 @@ fn render_collapsible(
         .flex()
         .flex_wrap()
         .items_center()
-        .gap(px(9.0))
+        .gap(d.inline_gap)
         .child(chevron)
         .child(
             div()
@@ -1352,11 +1389,11 @@ fn render_collapsible(
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(9.0))
+                .gap(d.inline_gap)
                 .child(
                     div()
                         .text_size(if large_title { px(15.0) } else { px(14.0) })
-                        .font_semibold()
+                        .font_weight(ty.semibold)
                         .text_color(colors.canvas)
                         .child(title),
                 )
@@ -1367,7 +1404,7 @@ fn render_collapsible(
                 div()
                     .ml_auto()
                     .flex_shrink_0()
-                    .text_size(px(11.0))
+                    .text_size(ty.hint)
                     .text_color(colors.inverse_text_muted)
                     .child(meta_text),
             )
@@ -1386,8 +1423,8 @@ fn render_collapsible(
     div()
         .w_full()
         .min_w_0()
-        .rounded(px(8.0))
-        .border_1()
+        .rounded(d.panel_radius)
+        .border(d.border)
         .border_color(colors.inverse_rule)
         .bg(colors.surface.opacity(0.012))
         .overflow_hidden()
@@ -1400,7 +1437,7 @@ fn render_collapsible(
                     .w_full()
                     .min_w_0()
                     .p(px(18.0))
-                    .border_t_1()
+                    .border_t(d.border)
                     .border_color(colors.inverse_rule)
                     .child(body),
             )
@@ -1417,7 +1454,9 @@ fn render_translation_button(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> Option<AnyElement> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let d = theme.dimensions;
+    let colors = theme.colors;
     if extract_translatable_text(html).is_empty() {
         return None;
     }
@@ -1457,8 +1496,8 @@ fn render_translation_button(
             .w(px(28.0))
             .h(px(28.0))
             .flex_shrink_0()
-            .rounded(px(6.0))
-            .border_1()
+            .rounded(d.control_radius)
+            .border(d.border)
             .border_color(if is_translated {
                 colors.accent
             } else {
@@ -1504,7 +1543,9 @@ fn render_translated_html_body(
     update_categories: Option<&[String]>,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let colors = theme.colors;
     let error = app
         .detail_translations
         .get(section_key)
@@ -1518,8 +1559,8 @@ fn render_translated_html_body(
                 .w_full()
                 .min_w_0()
                 .mb(px(6.0))
-                .text_size(px(11.0))
-                .line_height(px(17.0))
+                .text_size(ty.hint)
+                .line_height(ty.hint_line)
                 .text_color(colors.inverse_danger)
                 .child(err_text),
         );
@@ -1580,18 +1621,21 @@ fn render_detail_section(
 }
 
 fn render_section_heading(
-    colors: &Colors,
+    theme: &ResolvedTheme,
     title: &'static str,
     badge: Option<String>,
     action: Option<AnyElement>,
 ) -> impl IntoElement + use<> {
+    let colors = &theme.colors;
+    let ty = theme.typography;
+    let d = theme.dimensions;
     div()
         .w_full()
         .min_w_0()
         .mb(px(18.0))
         .flex()
         .items_center()
-        .gap(px(10.0))
+        .gap(d.control_gap)
         .child(
             div()
                 .w(px(3.0))
@@ -1601,8 +1645,8 @@ fn render_section_heading(
         )
         .child(
             div()
-                .text_size(px(17.0))
-                .font_semibold()
+                .text_size(ty.subtitle)
+                .font_weight(ty.semibold)
                 .text_color(colors.inverse_heading)
                 .child(title),
         )
@@ -1611,10 +1655,10 @@ fn render_section_heading(
                 div()
                     .px(px(7.0))
                     .py(px(1.0))
-                    .rounded(px(4.0))
-                    .border_1()
+                    .rounded(d.badge_radius)
+                    .border(d.border)
                     .border_color(colors.inverse_panel_border)
-                    .text_size(px(11.0))
+                    .text_size(ty.hint)
                     .text_color(colors.inverse_emphasis)
                     .child(count),
             )
@@ -1622,43 +1666,51 @@ fn render_section_heading(
         .when_some(action, |row, act| row.child(div().ml_auto().child(act)))
 }
 
-fn render_tag_badge(colors: &Colors, label: &str) -> impl IntoElement + use<> {
+fn render_tag_badge(theme: &ResolvedTheme, label: &str) -> impl IntoElement + use<> {
+    let colors = &theme.colors;
+    let ty = theme.typography;
+    let d = theme.dimensions;
     div()
         .px(px(7.0))
         .py(px(2.0))
-        .rounded(px(4.0))
-        .border_1()
+        .rounded(d.badge_radius)
+        .border(d.border)
         .border_color(colors.inverse_panel_border)
-        .text_size(px(10.0))
+        .text_size(ty.badge)
         .text_color(colors.inverse_emphasis)
         .child(label.to_string())
 }
 
-fn render_accent_badge(colors: &Colors, label: &'static str) -> impl IntoElement + use<> {
+fn render_accent_badge(theme: &ResolvedTheme, label: &'static str) -> impl IntoElement + use<> {
+    let colors = &theme.colors;
+    let ty = theme.typography;
+    let d = theme.dimensions;
     div()
         .px(px(7.0))
         .py(px(2.0))
-        .rounded(px(4.0))
-        .border_1()
+        .rounded(d.badge_radius)
+        .border(d.border)
         .border_color(colors.inverse_accent)
         .bg(colors.inverse_accent.opacity(0.1))
-        .text_size(px(10.0))
+        .text_size(ty.badge)
         .text_color(colors.inverse_link)
         .child(label)
 }
 
-fn render_empty_text(colors: &Colors, text: &str) -> impl IntoElement + use<> {
+fn render_empty_text(theme: &ResolvedTheme, text: &str) -> impl IntoElement + use<> {
+    let colors = &theme.colors;
+    let ty = theme.typography;
     div()
         .w_full()
         .min_w_0()
-        .text_size(px(13.0))
-        .line_height(px(22.0))
+        .text_size(ty.label)
+        .line_height(ty.empty_line)
         .text_color(colors.inverse_text_muted)
         .child(text.to_string())
 }
 
 fn render_section_error<F>(
-    colors: &Colors,
+    theme: &ResolvedTheme,
     label: &'static str,
     message: &str,
     btn_id: &'static str,
@@ -1668,15 +1720,16 @@ fn render_section_error<F>(
 where
     F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
 {
+    let d = theme.dimensions;
     div()
         .w_full()
         .min_w_0()
         .flex()
         .flex_col()
         .items_start()
-        .gap(px(10.0))
+        .gap(d.control_gap)
         .child(render_empty_text(
-            colors,
+            theme,
             &format!("{label}加载失败：{message}"),
         ))
         .child(
@@ -1695,7 +1748,10 @@ pub fn render_gamebanana_lightbox_overlay(
     vh: f32,
     cx: &mut Context<CommunityPage>,
 ) -> Option<impl IntoElement + use<>> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = &ThemeManager::snapshot(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let now = app.frame_now;
     let frame = app.lightbox_presence.sample(now)?;
     let DetailRequest::Ready(detail) = app.detail_profile.clone() else {
@@ -1773,8 +1829,8 @@ pub fn render_gamebanana_lightbox_overlay(
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(10.0))
-            .text_size(px(13.0))
+            .gap(d.control_gap)
+            .text_size(ty.label)
             .text_color(colors.inverse_text_muted)
             .child(spinning_loader_icon(24.0, colors.inverse_text_muted, cx))
             .child("正在加载高清截图……")
@@ -1786,8 +1842,8 @@ pub fn render_gamebanana_lightbox_overlay(
         .id("gb-lightbox-prev")
         .h(px(36.0))
         .px(px(16.0))
-        .rounded(px(6.0))
-        .border_1()
+        .rounded(d.control_radius)
+        .border(d.border)
         .border_color(colors.inverse_border)
         .bg(gpui_kit::transparent_black())
         .opacity(if total < 2 { 0.45 } else { 1.0 })
@@ -1801,8 +1857,8 @@ pub fn render_gamebanana_lightbox_overlay(
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(14.0))
-        .font_semibold()
+        .text_size(ty.body)
+        .font_weight(ty.semibold)
         .text_color(colors.inverse_heading)
         .child("上一张");
 
@@ -1810,8 +1866,8 @@ pub fn render_gamebanana_lightbox_overlay(
         .id("gb-lightbox-next")
         .h(px(36.0))
         .px(px(16.0))
-        .rounded(px(6.0))
-        .border_1()
+        .rounded(d.control_radius)
+        .border(d.border)
         .border_color(colors.inverse_border)
         .bg(gpui_kit::transparent_black())
         .opacity(if total < 2 { 0.45 } else { 1.0 })
@@ -1825,8 +1881,8 @@ pub fn render_gamebanana_lightbox_overlay(
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(14.0))
-        .font_semibold()
+        .text_size(ty.body)
+        .font_weight(ty.semibold)
         .text_color(colors.inverse_heading)
         .child("下一张");
 
@@ -1856,16 +1912,16 @@ pub fn render_gamebanana_lightbox_overlay(
                     .mt(px(35.0))
                     .w(px(panel_w))
                     .h(px(panel_h))
-                    .rounded(px(12.0))
+                    .rounded(d.dialog_radius)
                     .overflow_hidden()
                     .bg(colors.inverse_media)
                     .text_color(colors.inverse_heading)
-                    .border_2()
+                    .border(d.border * 2.)
                     .border_color(colors.inverse_panel_border)
-                    .shadow_xl()
+                    .shadow(theme.elevation.overlay_shadow.to_vec())
                     .flex()
                     .flex_col()
-                    .gap(px(14.0))
+                    .gap(d.padding)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
                     })
@@ -1876,22 +1932,22 @@ pub fn render_gamebanana_lightbox_overlay(
                             .pt(px(23.0))
                             .pb(px(20.0))
                             .bg(colors.inverse_header)
-                            .border_b_1()
+                            .border_b(d.border)
                             .border_color(colors.inverse_rule)
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(16.0))
+                            .gap(d.gap * 2.)
                             .child(
                                 div()
-                                    .text_size(px(26.0))
-                                    .font_semibold()
+                                    .text_size(ty.preview_heading)
+                                    .font_weight(ty.semibold)
                                     .text_color(colors.canvas)
                                     .child("截图预览"),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(ty.caption)
                                     .text_color(colors.inverse_text_muted)
                                     .child(format!(
                                         "{} ／ {total}  ·  点击图片切换原始尺寸",
@@ -1908,7 +1964,7 @@ pub fn render_gamebanana_lightbox_overlay(
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(15.0))
+                            .gap(d.dialog_padding * 0.5)
                             .child(prev_btn)
                             .child(
                                 div()

@@ -3,7 +3,6 @@ mod history;
 mod tests;
 pub(crate) use history::LogHistory;
 
-use gpui::component::StyledExt as _;
 use gpui::component::input::{InputEvent, InputState};
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ListAlignment,
@@ -260,12 +259,12 @@ impl Render for LogsPage {
             .w_full()
             .flex_shrink_0()
             .bg(c.inverse)
-            .border_b_1()
+            .border_b(d.border)
             .border_color(c.inverse_header_rule)
             .flex()
             .items_center()
             .text_size(ty.mono)
-            .font_bold()
+            .font_weight(ty.bold)
             .text_color(c.canvas)
             .child(div().w(px(165.0)).px(d.padding).py(px(11.0)).child("时间"))
             .child(div().w(px(75.0)).px(d.padding).py(px(11.0)).child("级别"))
@@ -314,7 +313,7 @@ impl Render for LogsPage {
                         .w_full()
                         .flex()
                         .items_start()
-                        .border_b_1()
+                        .border_b(d.border)
                         .border_color(c.inverse_separator)
                         .font_family(ty.mono_family)
                         .text_size(ty.caption)
@@ -358,7 +357,7 @@ impl Render for LogsPage {
             .min_h_0()
             .px(px(24.0))
             .pb(px(24.0))
-            .gap(px(20.0))
+            .gap(d.control_gap * 2.)
             .bg(c.page)
             .child(
                 div()
@@ -367,7 +366,7 @@ impl Render for LogsPage {
                     .opacity(page_alpha)
                     .pt(px(25.0))
                     .pb(px(20.0))
-                    .border_b_1()
+                    .border_b(d.border)
                     .border_color(c.rule)
                     .flex()
                     .items_center()
@@ -377,7 +376,7 @@ impl Render for LogsPage {
                     .child(
                         div()
                             .text_size(ty.heading)
-                            .font_black()
+                            .font_weight(ty.black)
                             .text_color(c.text)
                             .child("运行日志"),
                     )
@@ -404,7 +403,7 @@ impl Render for LogsPage {
                     .rounded(d.panel_radius)
                     .overflow_hidden()
                     .bg(c.inverse_surface)
-                    .border_1()
+                    .border(d.border)
                     .border_color(c.text)
                     .flex()
                     .flex_col()

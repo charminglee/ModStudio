@@ -3,7 +3,6 @@ use super::{AppPage, ModStudioApp, TitlebarTooltip};
 use crate::app::Session;
 use crate::assets::svg_icon_transformed;
 use crate::graphics::{brand_barcode, brand_slash};
-use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, Bounds, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
@@ -22,7 +21,10 @@ impl ModStudioApp {
         has_fps: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let colors = ThemeManager::current(cx).colors;
+        let theme = &ThemeManager::snapshot(cx);
+        let ty = theme.typography;
+        let d = theme.dimensions;
+        let colors = theme.colors;
         let is_fullscreen = window.is_fullscreen();
         let active_page = self.active_page;
         let busy = cx.global::<Session>().busy_activity.is_some();
@@ -49,7 +51,7 @@ impl ModStudioApp {
             div()
                 .h(px(35.0))
                 .w_full()
-                .border_b_1()
+                .border_b(d.border)
                 .border_color(colors.inverse_brand_rule)
                 .flex()
                 .items_center()
@@ -64,9 +66,9 @@ impl ModStudioApp {
                         .child(
                             div()
                                 .mr(px(4.0))
-                                .text_size(px(18.0))
-                                .line_height(px(18.0))
-                                .font_black()
+                                .text_size(ty.section_heading)
+                                .line_height(ty.caption_line)
+                                .font_weight(ty.black)
                                 .text_color(colors.canvas)
                                 .child("Mod Studio"),
                         )
@@ -110,7 +112,7 @@ impl ModStudioApp {
                         .flex_shrink_0()
                         .flex()
                         .items_center()
-                        .gap(px(10.0))
+                        .gap(d.control_gap)
                         .child(
                             div()
                                 .id("hdr-import-mod")
@@ -137,16 +139,16 @@ impl ModStudioApp {
                                     div()
                                         .absolute()
                                         .inset(px(import_inset))
-                                        .rounded(px(6.0))
+                                        .rounded(d.control_radius)
                                         .bg(import_bg)
-                                        .border_1()
+                                        .border(d.border)
                                         .border_color(colors.border)
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .gap(px(8.0))
-                                        .text_size(px(14.0))
-                                        .font_semibold()
+                                        .gap(d.gap)
+                                        .text_size(ty.body)
+                                        .font_weight(ty.semibold)
                                         .text_color(colors.surface)
                                         .child(svg_icon_transformed(
                                             "icons/import.svg",
@@ -183,16 +185,16 @@ impl ModStudioApp {
                                     div()
                                         .absolute()
                                         .inset(px(pkg_inset))
-                                        .rounded(px(6.0))
+                                        .rounded(d.control_radius)
                                         .bg(pkg_bg)
-                                        .border_1()
+                                        .border(d.border)
                                         .border_color(colors.border)
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .gap(px(8.0))
-                                        .text_size(px(14.0))
-                                        .font_semibold()
+                                        .gap(d.gap)
+                                        .text_size(ty.body)
+                                        .font_weight(ty.semibold)
                                         .text_color(colors.text)
                                         .child(svg_icon_transformed(
                                             "icons/package.svg",
@@ -207,7 +209,7 @@ impl ModStudioApp {
                 )
         });
 
-        let ambient = ThemeManager::current(cx).motion.ambient;
+        let ambient = theme.motion.ambient;
         let launch_disabled = busy || !has_game_path;
         let launch_sample = self.interaction_sample("hdr-launch-game");
         let launch_bg = mix_color(
@@ -257,14 +259,14 @@ impl ModStudioApp {
                     .absolute()
                     .inset(px(launch_inset))
                     .overflow_hidden()
-                    .rounded(px(6.0))
+                    .rounded(d.control_radius)
                     .bg(launch_bg)
-                    .border_1()
+                    .border(d.border)
                     .border_color(colors.canvas)
                     .flex()
                     .items_center()
                     .justify_center()
-                    .gap(px(9.0))
+                    .gap(d.inline_gap)
                     .child(self.city_scroll.render(
                         colors.illustration,
                         ambient,
@@ -279,8 +281,8 @@ impl ModStudioApp {
                     .child(
                         div()
                             .relative()
-                            .text_size(px(14.0))
-                            .font_extrabold()
+                            .text_size(ty.body)
+                            .font_weight(ty.extrabold)
                             .text_color(colors.text)
                             .child("启动游戏"),
                     ),
@@ -292,7 +294,7 @@ impl ModStudioApp {
             .px(px(16.0))
             .pt(px(11.0))
             .pb(px(12.0))
-            .border_b_1()
+            .border_b(d.border)
             .border_color(colors.canvas)
             .flex()
             .flex_wrap()
@@ -305,7 +307,7 @@ impl ModStudioApp {
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(d.small_gap)
                     .child(
                         canvas(
                             |_, _, _| (),
@@ -339,7 +341,7 @@ impl ModStudioApp {
                     .flex_shrink_0()
                     .ml_auto()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap(d.block_gap)
                     .when_some(mod_actions_group, |r, g| r.child(g))
                     .child(launch_btn),
             );
@@ -361,7 +363,10 @@ impl ModStudioApp {
         has_highlight_slider: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let colors = ThemeManager::current(cx).colors;
+        let theme = ThemeManager::current(cx);
+        let ty = theme.typography;
+        let d = theme.dimensions;
+        let colors = theme.colors;
         let id = target.nav_key();
         let active = self.active_page;
         let sample = self.interaction_sample(id);
@@ -421,7 +426,7 @@ impl ModStudioApp {
             .relative()
             .h(px(40.0))
             .px(px(17.0))
-            .rounded(px(6.0))
+            .rounded(d.control_radius)
             .cursor_pointer()
             .on_hover(ModStudioApp::bind_hover(cx, id))
             .on_mouse_down(MouseButton::Left, ModStudioApp::bind_press_down(cx, id))
@@ -446,7 +451,7 @@ impl ModStudioApp {
                 div()
                     .absolute()
                     .inset(px(press_inset))
-                    .rounded(px(6.0))
+                    .rounded(d.control_radius)
                     .bg(hover_bg),
             )
             .child(
@@ -456,9 +461,9 @@ impl ModStudioApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .gap(px(9.0))
-                    .text_size(px(17.0))
-                    .font_extrabold()
+                    .gap(d.inline_gap)
+                    .text_size(ty.subtitle)
+                    .font_weight(ty.extrabold)
                     .text_color(colors.canvas)
                     .child(icon)
                     .child(label),

@@ -3,7 +3,6 @@ use super::{ESTIMATED_GROUP_GAP, LibraryEvent, LibraryPage, StatusFilter};
 use crate::app::{Session, modals::ActiveModal, sidebar::render_sidebar};
 use crate::assets::svg_icon;
 use crate::graphics::{GroupBorders, trapezoid_group_heading};
-use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Render,
@@ -18,7 +17,7 @@ use modstudio_ui_kit::motion::{
     InteractionHost as _, InteractionSample, content_in_offset_y, fade,
 };
 use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
-use modstudio_ui_kit::theme::ThemeManager;
+use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 use modstudio_ui_kit::tokens::Colors;
 
 impl Render for LibraryPage {
@@ -140,8 +139,11 @@ fn render_mod_list(
     search: &str,
     cx: &mut Context<LibraryPage>,
 ) -> impl IntoElement + use<> {
+    let theme = &ThemeManager::snapshot(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
     let now = app.frame_now;
-    let colors = ThemeManager::current(cx).colors;
+    let colors = theme.colors;
     let category = app.selected_category.clone();
     let heading_title = if category == ALL_CATEGORY {
         "全部模组".to_string()
@@ -183,7 +185,7 @@ fn render_mod_list(
     let search_row = div()
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap(d.gap)
         .child(TextInput::new(&app.search_input).leading_icon("icons/search.svg"))
         .child(install_all_btn)
         .child(uninstall_all_btn)
@@ -215,7 +217,7 @@ fn render_mod_list(
             .relative()
             .h(px(30.0))
             .px(px(13.0))
-            .rounded(px(6.0))
+            .rounded(d.control_radius)
             .cursor_pointer()
             .on_hover(LibraryPage::bind_hover(cx, id))
             .on_mouse_down(MouseButton::Left, LibraryPage::bind_press_down(cx, id))
@@ -235,7 +237,7 @@ fn render_mod_list(
                 div()
                     .absolute()
                     .inset(px(press_inset))
-                    .rounded(px(6.0))
+                    .rounded(d.control_radius)
                     .bg(bg),
             )
             .child(
@@ -243,9 +245,9 @@ fn render_mod_list(
                     .relative()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
-                    .text_size(px(12.0))
-                    .font_bold()
+                    .gap(d.gap)
+                    .text_size(ty.caption)
+                    .font_weight(ty.bold)
                     .text_color(if active { colors.surface } else { colors.text })
                     .child(label)
                     .child(count.to_string()),
@@ -310,7 +312,7 @@ fn render_mod_list(
     }
     if app.scanning && app.mods.is_empty() {
         scroll = scroll.child(render_empty_library_state(
-            &colors,
+            theme,
             "正在扫描模组库……",
             "",
             None,
@@ -318,7 +320,7 @@ fn render_mod_list(
         ));
     } else if app.backups_unavailable {
         scroll = scroll.child(render_empty_library_state(
-            &colors,
+            theme,
             "无法读取模组库",
             "请检查备份路径、访问权限及状态清单后重新扫描。",
             None,
@@ -326,7 +328,7 @@ fn render_mod_list(
         ));
     } else if app.mods.is_empty() && app.scan_warning.is_some() {
         scroll = scroll.child(render_empty_library_state(
-            &colors,
+            theme,
             "扫描未完成",
             "请查看上方的读取错误。",
             None,
@@ -354,7 +356,7 @@ fn render_mod_list(
                 }))
         };
         scroll = scroll.child(render_empty_library_state(
-            &colors,
+            theme,
             if filtered {
                 "没有匹配的模组"
             } else {
@@ -389,7 +391,7 @@ fn render_mod_list(
                     })
                     .size_full(),
                 )
-                .child(borders.overlay(colors.card_border))
+                .child(borders.overlay(colors.card_border, d))
                 .on_children_prepainted(move |_, _, _| {
                     // GPUI 首次排版和改宽时会清空未测行的高度，保留刚测出的行并补回其余估值。
                     if state.viewport_bounds().size.width != previous_width {
@@ -503,19 +505,19 @@ fn render_mod_list(
                     .max_w_full()
                     .flex_wrap()
                     .justify_center()
-                    .p(px(10.0))
-                    .rounded(px(12.0))
+                    .p(d.control_gap)
+                    .rounded(d.dialog_radius)
                     .bg(colors.text)
-                    .border_1()
+                    .border(d.border)
                     .border_color(colors.inverse_border)
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(d.small_gap)
                     .child(
                         div()
-                            .px(px(8.0))
-                            .text_size(px(12.0))
-                            .font_semibold()
+                            .px(d.gap)
+                            .text_size(ty.caption)
+                            .font_weight(ty.semibold)
                             .text_color(colors.canvas)
                             .child(format!("已选 {count} 个")),
                     )
@@ -561,12 +563,12 @@ fn render_mod_list(
                             div()
                                 .flex()
                                 .items_end()
-                                .gap(px(12.0))
+                                .gap(d.block_gap)
                                 .child(
                                     div()
-                                        .text_size(px(40.0))
-                                        .font_black()
-                                        .line_height(px(44.0))
+                                        .text_size(ty.display)
+                                        .font_weight(ty.black)
+                                        .line_height(ty.display_line)
                                         .text_color(colors.text)
                                         .child(heading_title),
                                 )
@@ -575,7 +577,7 @@ fn render_mod_list(
                         .child(
                             div()
                                 .mt(px(8.0))
-                                .text_size(px(12.0))
+                                .text_size(ty.caption)
                                 .text_color(colors.text)
                                 .child(format!(
                                     "{count_all} 个模组  ·  {count_installed} 个已安装"
@@ -585,14 +587,14 @@ fn render_mod_list(
                 .child(search_row)
                 .child(
                     div()
-                        .py(px(12.0))
+                        .py(d.block_gap)
                         .pb(px(10.0))
                         .mb(px(6.0))
-                        .border_b_1()
+                        .border_b(d.border)
                         .border_color(colors.rule)
                         .flex()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(d.small_gap)
                         .child(f_all)
                         .child(f_ins)
                         .child(f_un)
@@ -609,7 +611,10 @@ fn render_mod_row(
     borders: GroupBorders,
     cx: &mut Context<LibraryPage>,
 ) -> gpui::AnyElement {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let Some(row) = app.cache.rows.get(index) else {
         return div().into_any_element();
     };
@@ -734,8 +739,8 @@ fn render_mod_row(
         .w(px(37.0))
         .h(px(40.0))
         .flex_shrink_0()
-        .rounded(px(6.0))
-        .border_1()
+        .rounded(d.control_radius)
+        .border(d.border)
         .border_color(colors.icon_border)
         .flex()
         .items_center()
@@ -751,14 +756,16 @@ fn render_mod_row(
         .w_full()
         .min_h(px(66.0))
         .px(px(9.0))
-        .py(px(10.0))
+        .py(d.control_gap)
         .bg(row_bg)
         .cursor_pointer()
         .on_hover(LibraryPage::bind_hover(cx, row_hover_key))
         .flex()
         .items_center()
-        .gap(px(9.0))
-        .when(!is_last, |el| el.border_b_1().border_color(colors.rule))
+        .gap(d.inline_gap)
+        .when(!is_last, |el| {
+            el.border_b(d.border).border_color(colors.rule)
+        })
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
@@ -807,11 +814,11 @@ fn render_mod_row(
                 .ml(px(3.0))
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
+                .gap(d.compact_gap)
                 .child(
                     div()
-                        .text_size(px(15.0))
-                        .font_bold()
+                        .text_size(ty.emphasis)
+                        .font_weight(ty.bold)
                         .text_color(colors.text)
                         .truncate()
                         .child(display_name.to_owned()),
@@ -820,13 +827,13 @@ fn render_mod_row(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
-                        .text_size(px(10.0))
+                        .gap(d.gap)
+                        .text_size(ty.badge)
                         .text_color(colors.text_muted)
                         .when_some(indexed.bundle_badge.clone(), |meta, badge| {
                             meta.child(
                                 div()
-                                    .font_extrabold()
+                                    .font_weight(ty.extrabold)
                                     .text_color(colors.accent)
                                     .child(badge),
                             )
@@ -839,10 +846,10 @@ fn render_mod_row(
                 .opacity(status_alpha)
                 .flex()
                 .items_center()
-                .gap(px(4.0))
+                .gap(d.compact_gap)
                 .flex_shrink_0()
-                .text_size(px(11.0))
-                .font_semibold()
+                .text_size(ty.hint)
+                .font_weight(ty.semibold)
                 .text_color(status_color)
                 .child(svg_icon(status_icon, 14.0, status_color))
                 .child(status_text),
@@ -872,7 +879,7 @@ fn render_mod_row(
         .flex_col()
         .when(row.heading, |el| {
             let label = app.index.groups[indexed.group].clone();
-            el.child(trapezoid_group_heading(label, &colors))
+            el.child(trapezoid_group_heading(label, ThemeManager::current(cx)))
         })
         .child(body)
         .when(row.last, |el| el.pb(px(ESTIMATED_GROUP_GAP)))
@@ -880,12 +887,15 @@ fn render_mod_row(
 }
 
 fn render_empty_library_state(
-    colors: &Colors,
+    theme: &ResolvedTheme,
     title: &'static str,
     description: &'static str,
     action: Option<Button>,
     enter_progress: f32,
 ) -> impl IntoElement + use<> {
+    let colors = &theme.colors;
+    let ty = theme.typography;
+    let d = theme.dimensions;
     let opacity = fade(enter_progress);
     let offset_y = content_in_offset_y(enter_progress);
     div()
@@ -899,18 +909,18 @@ fn render_empty_library_state(
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(14.0))
+        .gap(d.padding)
         .child(svg_icon("icons/blocks.svg", 42.0, colors.placeholder_icon))
         .child(
             div()
-                .text_size(px(19.0))
-                .font_bold()
+                .text_size(ty.empty_heading)
+                .font_weight(ty.bold)
                 .text_color(colors.text)
                 .child(title),
         )
         .child(
             div()
-                .text_size(px(12.0))
+                .text_size(ty.caption)
                 .text_color(colors.text_muted)
                 .child(description),
         )

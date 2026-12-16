@@ -15,7 +15,6 @@ use gpui::{
     Context, EventEmitter, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
     Task, Window, div, px,
 };
-use gpui_kit::component::StyledExt as _;
 use modstudio_core::config::LayoutChange;
 use modstudio_ui_kit::motion::{OneShotTransition, content_in_offset_y, fade};
 use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
@@ -211,7 +210,10 @@ fn render_workbench_page(
     app: &mut WorkbenchPage,
     cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let active = app.tab;
     let now = app.frame_now;
     let sidebar_enter = app.sidebar_enter.sample(now);
@@ -291,16 +293,16 @@ fn render_workbench_page(
                     .px(px(28.0))
                     .pt(px(25.0))
                     .pb(px(20.0))
-                    .border_b_1()
+                    .border_b(d.border)
                     .border_color(colors.rule)
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(18.0))
+                    .gap(d.section_gap)
                     .child(
                         div()
-                            .text_size(px(28.0))
-                            .font_black()
+                            .text_size(ty.heading)
+                            .font_weight(ty.black)
                             .text_color(colors.text)
                             .flex_shrink_0()
                             .child(active.title()),

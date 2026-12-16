@@ -6,7 +6,6 @@ use super::{LibraryEvent, LibraryPage, format_imported_at};
 use crate::app::{Session, modals::ActiveModal};
 use crate::assets::{svg_icon, svg_icon_transformed};
 use gpui::base::motion::MotionReveal;
-use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -17,8 +16,7 @@ use modstudio_mods::logic::{category_for_mod, normalize_categories};
 use modstudio_mods::{Installation, ModFileEntry};
 use modstudio_ui_kit::button::{Button, ButtonVariant};
 use modstudio_ui_kit::motion::{ScalarTransition, content_in_offset_y, fade};
-use modstudio_ui_kit::theme::ThemeManager;
-use modstudio_ui_kit::tokens::Colors;
+use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 
 /// 顶层渲染右侧通顶 440px 暗墨详情抽屉（支持 180ms 滑入／150ms 滑出退场与可中断反向过渡）。
 pub(crate) fn render_mod_detail_overlay(
@@ -42,7 +40,10 @@ fn render_mod_detail_drawer(
     categories: &[String],
     cx: &mut Context<LibraryPage>,
 ) -> Option<impl IntoElement + use<>> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = &ThemeManager::snapshot(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let now = app.frame_now;
     let frame = app.detail_presence.sample(now)?;
     let item = frame.value;
@@ -73,7 +74,7 @@ fn render_mod_detail_drawer(
         .id("drawer-rename-mod")
         .w(px(28.0))
         .h(px(28.0))
-        .rounded(px(6.0))
+        .rounded(d.control_radius)
         .when(interactive, |b| {
             b.cursor_pointer()
                 .hover(|s| s.bg(colors.inverse_control_hover))
@@ -102,13 +103,13 @@ fn render_mod_detail_drawer(
         .filter(|s| !s.is_empty())
         .map(|subs| {
             let mut list = div()
-                .p(px(6.0))
-                .rounded(px(8.0))
-                .border_1()
+                .p(d.small_gap)
+                .rounded(d.panel_radius)
+                .border(d.border)
                 .border_color(colors.inverse_panel_border)
                 .flex()
                 .flex_col()
-                .gap(px(2.0));
+                .gap(d.compact_gap * 0.5);
             for (idx, sub) in subs.iter().enumerate() {
                 let m_t = item.name.clone();
                 let c_t = sub.name.clone();
@@ -117,14 +118,14 @@ fn render_mod_detail_drawer(
                 let c_r = sub.name.clone();
                 list = list.child(
                     div()
-                        .px(px(8.0))
-                        .py(px(6.0))
-                        .rounded(px(4.0))
+                        .px(d.gap)
+                        .py(d.small_gap)
+                        .rounded(d.badge_radius)
                         .hover(|s| s.bg(colors.inverse_subtle_hover))
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(8.0))
+                        .gap(d.gap)
                         .child(
                             div()
                                 .id(("drawer-sub-toggle", idx))
@@ -141,7 +142,7 @@ fn render_mod_detail_drawer(
                                 })
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap(d.gap)
                                 .child(svg_icon(
                                     if sub.enabled {
                                         "icons/check.svg"
@@ -160,14 +161,14 @@ fn render_mod_detail_drawer(
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
-                                        .text_size(px(13.0))
+                                        .text_size(ty.label)
                                         .text_color(colors.canvas)
                                         .child(sub.name.clone()),
                                 ),
                         )
                         .child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(ty.hint)
                                 .text_color(colors.inverse_text_muted)
                                 .child(format_bytes(sub.size_bytes)),
                         )
@@ -175,7 +176,7 @@ fn render_mod_detail_drawer(
                             div()
                                 .id(("drawer-sub-ren", idx))
                                 .p(px(3.0))
-                                .rounded(px(4.0))
+                                .rounded(d.badge_radius)
                                 .when(interactive, |b| {
                                     b.cursor_pointer()
                                         .hover(|s| s.bg(colors.inverse_control_hover))
@@ -201,7 +202,7 @@ fn render_mod_detail_drawer(
                 .mb(px(20.0))
                 .flex()
                 .flex_col()
-                .child(drawer_section_heading(&colors, "子模组"))
+                .child(drawer_section_heading(theme, "子模组"))
                 .child(list)
         });
 
@@ -210,18 +211,18 @@ fn render_mod_detail_drawer(
         .relative()
         .top(px(content_offset_y))
         .opacity(content_alpha)
-        .p(px(6.0))
-        .rounded(px(8.0))
-        .border_1()
+        .p(d.small_gap)
+        .rounded(d.panel_radius)
+        .border(d.border)
         .border_color(colors.inverse_panel_border)
         .flex()
         .flex_col()
-        .gap(px(2.0));
+        .gap(d.compact_gap * 0.5);
     if item.files.is_empty() {
         file_panel = file_panel.child(
             div()
-                .p(px(14.0))
-                .text_size(px(13.0))
+                .p(d.padding)
+                .text_size(ty.label)
                 .text_color(colors.inverse_text_muted)
                 .child("此模组暂无文件"),
         );
@@ -247,42 +248,38 @@ fn render_mod_detail_drawer(
         .relative()
         .top(px(content_offset_y))
         .opacity(content_alpha)
-        .p(px(12.0))
-        .rounded(px(8.0))
-        .border_1()
+        .p(d.block_gap)
+        .rounded(d.panel_radius)
+        .border(d.border)
         .border_color(colors.inverse_panel_border)
         .flex()
         .flex_col()
-        .gap(px(10.0))
+        .gap(d.control_gap)
         .when_some(item.installation, |panel, method| {
             let label = match method {
                 Installation::HardLink => "硬链接",
                 Installation::Copy => "复制安装",
                 Installation::NeedsRepair => "需要修复，请检查源文件后重新安装",
             };
-            panel.child(drawer_meta_row(&colors, "安装方式", label.to_string()))
+            panel.child(drawer_meta_row(theme, "安装方式", label.to_string()))
         })
         .child(drawer_meta_row(
-            &colors,
+            theme,
             "文件大小",
             format_bytes(item.size_bytes),
         ))
         .child(drawer_meta_row(
-            &colors,
+            theme,
             "文件数量",
             format!("{file_count} 个"),
         ))
         .child(drawer_meta_row(
-            &colors,
+            theme,
             "导入时间",
             format_imported_at(&item.imported_at),
         ))
-        .child(drawer_meta_row(
-            &colors,
-            "角色分类",
-            mod_category.to_string(),
-        ))
-        .child(drawer_meta_row(&colors, "源目录", item.source_path.clone()));
+        .child(drawer_meta_row(theme, "角色分类", mod_category.to_string()))
+        .child(drawer_meta_row(theme, "源目录", item.source_path.clone()));
 
     let n_repack = item.name.clone();
     let n_reins = item.name.clone();
@@ -387,7 +384,7 @@ fn render_mod_detail_drawer(
                     .flex_shrink_0()
                     .bg(colors.inverse_panel)
                     .text_color(colors.canvas)
-                    .border_l(px(3.0))
+                    .border_l(d.border * 3.)
                     .border_color(colors.inverse_border)
                     .flex()
                     .flex_col()
@@ -399,23 +396,23 @@ fn render_mod_detail_drawer(
                             .pt(px(60.0))
                             .pb(px(22.0))
                             .bg(colors.inverse_header)
-                            .border_b_1()
+                            .border_b(d.border)
                             .border_color(colors.inverse_rule)
                             .flex()
                             .flex_col()
                             .items_start()
-                            .gap(px(12.0))
+                            .gap(d.block_gap)
                             .child(
                                 div()
                                     .w_full()
                                     .flex()
                                     .items_center()
-                                    .gap(px(8.0))
+                                    .gap(d.gap)
                                     .child(
                                         div()
-                                            .text_size(px(28.0))
-                                            .font_extrabold()
-                                            .line_height(px(34.0))
+                                            .text_size(ty.heading)
+                                            .font_weight(ty.extrabold)
+                                            .line_height(ty.heading_line)
                                             .text_color(colors.canvas)
                                             .child(item.name.clone()),
                                     )
@@ -423,15 +420,15 @@ fn render_mod_detail_drawer(
                             )
                             .child(
                                 div()
-                                    .px(px(8.0))
-                                    .py(px(4.0))
-                                    .rounded(px(4.0))
+                                    .px(d.gap)
+                                    .py(d.compact_gap)
+                                    .rounded(d.badge_radius)
                                     .bg(colors.surface)
                                     .flex()
                                     .items_center()
-                                    .gap(px(4.0))
-                                    .text_size(px(11.0))
-                                    .font_semibold()
+                                    .gap(d.compact_gap)
+                                    .text_size(ty.hint)
+                                    .font_weight(ty.semibold)
                                     .text_color(status_color)
                                     .child(svg_icon(status_icon, 14.0, status_color))
                                     .child(status_text),
@@ -450,12 +447,12 @@ fn render_mod_detail_drawer(
                             .flex()
                             .flex_col()
                             .when_some(bundle_section, |body, sec| body.child(sec))
-                            .child(drawer_section_heading(&colors, "文件"))
+                            .child(drawer_section_heading(theme, "文件"))
                             .child(file_panel)
                             .child(
                                 div()
                                     .mt(px(24.0))
-                                    .child(drawer_section_heading(&colors, "信息")),
+                                    .child(drawer_section_heading(theme, "信息")),
                             )
                             .child(meta_panel),
                     )
@@ -466,7 +463,7 @@ fn render_mod_detail_drawer(
                             .px(px(22.0))
                             .pt(px(12.0))
                             .pb(px(16.0))
-                            .border_t_1()
+                            .border_t(d.border)
                             .border_color(colors.inverse_rule)
                             .flex()
                             .flex_col()
@@ -474,25 +471,25 @@ fn render_mod_detail_drawer(
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(8.0))
+                                    .gap(d.gap)
                                     .child(
                                         div()
                                             .flex()
-                                            .gap(px(8.0))
+                                            .gap(d.gap)
                                             .child(cell(b_repack))
                                             .child(cell(b_reins)),
                                     )
                                     .child(
                                         div()
                                             .flex()
-                                            .gap(px(8.0))
+                                            .gap(d.gap)
                                             .child(cell(b_add))
                                             .child(cell(b_open_src)),
                                     )
                                     .child(
                                         div()
                                             .flex()
-                                            .gap(px(8.0))
+                                            .gap(d.gap)
                                             .on_children_prepainted(move |bounds, _, _| {
                                                 more_anchor.set(bounds[1])
                                             })
@@ -500,39 +497,45 @@ fn render_mod_detail_drawer(
                                             .child(cell(b_more)),
                                     ),
                             )
-                            .gap(px(8.0))
+                            .gap(d.gap)
                             .child(primary_btn),
                     ),
             ),
     )
 }
 
-fn drawer_section_heading(colors: &Colors, title: &'static str) -> impl IntoElement + use<> {
+fn drawer_section_heading(theme: &ResolvedTheme, title: &'static str) -> impl IntoElement + use<> {
+    let colors = &theme.colors;
+    let ty = theme.typography;
+    let d = theme.dimensions;
     div()
         .mb(px(14.0))
         .flex()
         .items_center()
-        .gap(px(10.0))
+        .gap(d.control_gap)
         .child(div().w(px(3.0)).h(px(17.0)).bg(colors.inverse_accent))
         .child(
             div()
-                .text_size(px(17.0))
-                .font_semibold()
+                .text_size(ty.subtitle)
+                .font_weight(ty.semibold)
                 .text_color(colors.inverse_heading)
                 .child(title),
         )
 }
 
 fn drawer_meta_row(
-    colors: &Colors,
+    theme: &ResolvedTheme,
     label: &'static str,
     value: String,
 ) -> impl IntoElement + use<> {
+    let colors = &theme.colors;
+    let ty = theme.typography;
+    let d = theme.dimensions;
     div()
         .flex()
         .items_start()
-        .gap(px(10.0))
-        .text_size(px(12.0))
+        .gap(d.control_gap)
+        .text_size(ty.caption)
         .child(
             div()
                 .w(px(64.0))
@@ -562,7 +565,10 @@ fn build_file_tree_elements(
     counter: &mut usize,
     cx: &mut Context<LibraryPage>,
 ) -> Vec<gpui::AnyElement> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let mut out = Vec::with_capacity(entries.len());
     for entry in entries {
         let rel = if base_rel.is_empty() {
@@ -594,7 +600,7 @@ fn build_file_tree_elements(
                 .pl(px(8.0 + depth as f32 * 14.0))
                 .pr(px(8.0))
                 .py(px(5.0))
-                .rounded(px(4.0))
+                .rounded(d.badge_radius)
                 .when(interactive, |b| {
                     b.cursor_pointer()
                         .hover(|s| s.bg(colors.inverse_subtle_hover))
@@ -605,8 +611,8 @@ fn build_file_tree_elements(
                 })
                 .flex()
                 .items_center()
-                .gap(px(6.0))
-                .text_size(px(13.0))
+                .gap(d.small_gap)
+                .text_size(ty.label)
                 .text_color(colors.canvas)
                 .child(chevron)
                 .child(svg_icon(
@@ -621,8 +627,8 @@ fn build_file_tree_elements(
                 let child_el = if entry.children.is_empty() {
                     div()
                         .pl(px(26.0 + (depth + 1) as f32 * 14.0))
-                        .py(px(4.0))
-                        .text_size(px(11.0))
+                        .py(d.compact_gap)
+                        .text_size(ty.hint)
                         .text_color(colors.inverse_text_muted)
                         .child("空文件夹")
                         .into_any_element()
@@ -643,7 +649,7 @@ fn build_file_tree_elements(
                         .w_full()
                         .flex()
                         .flex_col()
-                        .gap(px(2.0))
+                        .gap(d.compact_gap * 0.5)
                         .children(sub_rows)
                         .into_any_element()
                 };
@@ -666,12 +672,12 @@ fn build_file_tree_elements(
                 .pl(px(10.0 + depth as f32 * 14.0))
                 .pr(px(8.0))
                 .py(px(5.0))
-                .rounded(px(4.0))
+                .rounded(d.badge_radius)
                 .hover(|s| s.bg(colors.inverse_subtle_hover))
                 .flex()
                 .items_center()
-                .gap(px(8.0))
-                .text_size(px(13.0))
+                .gap(d.gap)
+                .text_size(ty.label)
                 .text_color(colors.canvas)
                 .child(svg_icon("icons/file.svg", 14.0, colors.inverse_text_muted))
                 .child(
@@ -683,7 +689,7 @@ fn build_file_tree_elements(
                 )
                 .child(
                     div()
-                        .text_size(px(11.0))
+                        .text_size(ty.hint)
                         .text_color(colors.inverse_text_muted)
                         .child(format_bytes(entry.size_bytes)),
                 )
@@ -691,7 +697,7 @@ fn build_file_tree_elements(
                     div()
                         .id(("ft-ren", idx))
                         .p(px(2.0))
-                        .rounded(px(4.0))
+                        .rounded(d.badge_radius)
                         .when(interactive, |b| {
                             b.cursor_pointer()
                                 .hover(|s| s.bg(colors.inverse_control_hover))

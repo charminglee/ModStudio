@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::StyledImage as _;
-use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, RenderImage, Styled as _,
@@ -513,7 +512,10 @@ fn render_preview_pane(
     app: &WorkbenchPage,
     cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let st = &app.assets;
     let mode = st.preview_mode;
     let active_entry = st.active_entry.clone();
@@ -555,12 +557,12 @@ fn render_preview_pane(
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(10.0))
+            .gap(d.control_gap)
             .p(px(24.0))
             .child(svg_icon("icons/package.svg", 24.0, colors.text_muted))
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(ty.label)
                     .text_color(colors.text_muted)
                     .child("单击文件以查看预览。"),
             )
@@ -660,10 +662,10 @@ fn render_preview_pane(
         .flex_1()
         .min_w_0()
         .h_full()
-        .rounded(px(8.0))
+        .rounded(d.panel_radius)
         .overflow_hidden()
         .bg(colors.surface)
-        .border_1()
+        .border(d.border)
         .border_color(colors.rule)
         .flex()
         .flex_col();
@@ -674,7 +676,7 @@ fn render_preview_pane(
                 .px_3()
                 .py_2()
                 .bg(colors.surface)
-                .border_b_1()
+                .border_b(d.border)
                 .border_color(colors.rule)
                 .flex()
                 .items_center()
@@ -683,7 +685,7 @@ fn render_preview_pane(
                 .child(
                     div()
                         .text_xs()
-                        .font_semibold()
+                        .font_weight(ty.semibold)
                         .truncate()
                         .min_w_0()
                         .flex_1()

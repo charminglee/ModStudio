@@ -102,6 +102,9 @@ pub fn render_sidebar<T: 'static>(
     motion_state: &mut SidebarMotionState,
     cx: &mut Context<T>,
 ) -> impl IntoElement + use<T> {
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
     let has_items = !items.is_empty();
     let has_footer = !footer_items.is_empty();
 
@@ -131,16 +134,16 @@ pub fn render_sidebar<T: 'static>(
     };
     let rendered_items = items.into_iter().map(|item| row(item, true));
     let rendered_footer = footer_items.into_iter().map(|item| row(item, false));
-    let colors = ThemeManager::current(cx).colors;
+    let colors = theme.colors;
     div()
         .w(px(205.0))
         .flex_shrink_0()
         .h_full()
-        .px(px(10.0))
-        .py(px(12.0))
+        .px(d.control_gap)
+        .py(d.block_gap)
         .bg(colors.inverse_surface)
         .text_color(colors.canvas)
-        .border_r(px(3.0))
+        .border_r(d.border * 3.)
         .border_color(colors.canvas)
         .flex()
         .flex_col()
@@ -199,9 +202,9 @@ pub fn render_sidebar<T: 'static>(
                             col.when_some(empty_message, |c, msg| {
                                 c.child(
                                     div()
-                                        .px(px(12.0))
+                                        .px(d.block_gap)
                                         .py(px(20.0))
-                                        .text_size(px(14.0))
+                                        .text_size(ty.body)
                                         .text_color(colors.inverse_text_muted)
                                         .child(msg),
                                 )

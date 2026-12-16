@@ -9,7 +9,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Bounds, InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, Pixels,
@@ -19,7 +18,7 @@ use gpui_kit::{
 use crate::assets::spinning_loader_icon;
 use modstudio_ui_kit::motion::{content_in_offset_y, fade, slide};
 use modstudio_ui_kit::progress::ProgressBar;
-use modstudio_ui_kit::theme::ThemeManager;
+use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 use modstudio_ui_kit::tokens::Colors;
 
 /// 品牌条朱红斜杠：`6×21px`，严格等价于原版 `transform: skew(-28deg)`。
@@ -89,7 +88,10 @@ pub fn brand_barcode(color: gpui::Hsla) -> impl IntoElement + use<> {
 }
 
 /// 模组分组斜切墨黑梯形标签（精确 `polygon(0 0, 100% 0, calc(100% - 9px) 100%, 0 100%)` ＋ 底部通栏 1px 黑线）。
-pub fn trapezoid_group_heading(label: String, colors: &Colors) -> impl IntoElement + use<> {
+pub fn trapezoid_group_heading(label: String, theme: &ResolvedTheme) -> impl IntoElement + use<> {
+    let colors = &theme.colors;
+    let ty = theme.typography;
+    let d = theme.dimensions;
     let ink = colors.text;
     let paper = colors.canvas;
 
@@ -97,14 +99,14 @@ pub fn trapezoid_group_heading(label: String, colors: &Colors) -> impl IntoEleme
         .flex()
         .items_end()
         .w_full()
-        .border_b_1()
+        .border_b(d.border)
         .border_color(ink)
         .mb(px(8.0))
         .child(
             div()
                 .relative()
                 .min_w(px(60.0))
-                .px(px(10.0))
+                .px(d.control_gap)
                 .pr(px(20.0))
                 .py(px(3.0))
                 .child(
@@ -137,10 +139,10 @@ pub fn trapezoid_group_heading(label: String, colors: &Colors) -> impl IntoEleme
                 .child(
                     div()
                         .relative()
-                        .text_size(px(18.0))
-                        .font_extrabold()
+                        .text_size(ty.section_heading)
+                        .font_weight(ty.extrabold)
                         .text_color(paper)
-                        .line_height(px(24.0))
+                        .line_height(ty.section_line)
                         .child(label),
                 ),
         )
@@ -267,7 +269,10 @@ pub fn operation_progress_bar(
     presence_progress: f32,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let vermilion = colors.accent;
     let cream = colors.on_accent;
     let ink = colors.text;
@@ -284,15 +289,15 @@ pub fn operation_progress_bar(
         .opacity(opacity)
         .w_full()
         .px(px(20.0))
-        .py(px(8.0))
+        .py(d.gap)
         .bg(vermilion)
         .text_color(cream)
-        .border_b_2()
+        .border_b(d.border * 2.)
         .border_color(ink)
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(10.0))
+        .gap(d.control_gap)
         .when(is_indeterminate, |bar| {
             bar.child(spinning_loader_icon(15.0, cream, cx))
         })
@@ -301,12 +306,12 @@ pub fn operation_progress_bar(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(12.0))
+                .text_size(ty.caption)
                 .child(message),
         )
         .child(
             div()
-                .text_size(px(12.0))
+                .text_size(ty.caption)
                 .child(percent.map(|p| format!("{p}％")).unwrap_or_default()),
         )
         .child(
@@ -321,12 +326,15 @@ pub fn operation_progress_bar(
 
 /// 标题栏 6 键专用带进退场动画的悬浮提示气泡（1:1 对齐原版 `[role='tooltip']`：`140ms --motion-out` 弹入、`100ms ease-in` 退场）。
 pub fn titlebar_tooltip_bubble(
-    colors: &Colors,
+    theme: &ResolvedTheme,
     text: &'static str,
     right_offset_px: f32,
     progress: f32,
     exiting: bool,
 ) -> impl IntoElement + use<> {
+    let colors = &theme.colors;
+    let ty = theme.typography;
+    let d = theme.dimensions;
     let alpha = fade(progress);
     let shift_y = slide(if exiting { -3.0 } else { -4.0 }, alpha);
     let pad_scale = slide(2., alpha);
@@ -338,28 +346,30 @@ pub fn titlebar_tooltip_bubble(
         .opacity(alpha)
         .px(px((10.0 - pad_scale).max(6.0)))
         .py(px((5.0 - pad_scale * 0.4).max(3.0)))
-        .rounded(px(6.0))
+        .rounded(d.control_radius)
         .bg(colors.surface)
         .text_color(colors.text)
-        .border_1()
+        .border(d.border)
         .border_color(colors.border)
-        .text_size(px(12.0))
+        .text_size(ty.caption)
         .whitespace_nowrap()
         .child(text)
 }
 
 /// 原版 `.menu-surface` 暖白黑框硬投影弹出菜单外壳（`200ms --motion-out` 缩放淡入 / `120ms ease-in` 退场）。
 pub fn popup_menu_surface<T: IntoElement>(
-    colors: &Colors,
+    theme: &ResolvedTheme,
     min_width_px: f32,
     progress: f32,
     exiting: bool,
     content: T,
 ) -> impl IntoElement + use<T> {
+    let colors = &theme.colors;
+    let d = theme.dimensions;
     let alpha = fade(progress);
     let inset_scale = slide(if exiting { 2.5 } else { 4.5 }, alpha);
     let shift_y = slide(if exiting { -2.0 } else { -4.0 }, alpha);
-    let shadow_color = colors.text.opacity(0.135 * alpha);
+    let shadow_color = theme.elevation.menu_shadow.opacity(alpha);
 
     div()
         .occlude()
@@ -375,18 +385,18 @@ pub fn popup_menu_surface<T: IntoElement>(
                 .top(px(5.0))
                 .right(px(-4.0))
                 .bottom(px(-5.0))
-                .rounded(px(12.0))
+                .rounded(d.dialog_radius)
                 .bg(shadow_color),
         )
         .child(
             div()
                 .relative()
                 .w_full()
-                .py(px(4.0))
-                .rounded(px(12.0))
+                .py(d.compact_gap)
+                .rounded(d.dialog_radius)
                 .bg(colors.surface)
                 .text_color(colors.text)
-                .border_1()
+                .border(d.border)
                 .border_color(colors.text)
                 .flex()
                 .flex_col()
@@ -432,7 +442,11 @@ impl GroupBorders {
         .inset_0()
     }
 
-    pub(crate) fn overlay(self, border: gpui::Hsla) -> impl IntoElement {
+    pub(crate) fn overlay(
+        self,
+        border: gpui::Hsla,
+        d: modstudio_ui_kit::tokens::Dimensions,
+    ) -> impl IntoElement {
         canvas(
             |_, _, _| (),
             move |viewport, _, window, _| {
@@ -445,8 +459,8 @@ impl GroupBorders {
                                 border.opacity(group.opacity),
                                 Default::default(),
                             )
-                            .border_widths(px(2.))
-                            .corner_radii(px(8.)),
+                            .border_widths(d.border * 2.)
+                            .corner_radii(d.panel_radius),
                         );
                     }
                 }

@@ -5,7 +5,6 @@ use modstudio_core::logger::AppLogger;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui_kit::component::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Window, div, px,
@@ -242,7 +241,10 @@ fn render_project_list(
     state: &ProjectsViewState,
     cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let busy = state.activity.is_some();
     let (id, title, count, add, remove, empty, scroll) = match list {
         ProjectList::Assets => (
@@ -273,9 +275,9 @@ fn render_project_list(
         .min_w_0()
         .h_full()
         .p_3()
-        .rounded(px(8.))
+        .rounded(d.panel_radius)
         .bg(colors.surface_translucent)
-        .border_1()
+        .border(d.border)
         .border_color(colors.rule)
         .flex()
         .flex_col()
@@ -291,7 +293,7 @@ fn render_project_list(
                         .min_w_0()
                         .truncate()
                         .text_xs()
-                        .font_semibold()
+                        .font_weight(ty.semibold)
                         .child(format!("{title}（{count} 项）")),
                 )
                 .child(
@@ -331,7 +333,7 @@ fn render_project_list(
                                 .child(
                                     div()
                                         .size_full()
-                                        .rounded(px(4.))
+                                        .rounded(d.badge_radius)
                                         .bg(colors.canvas)
                                         .flex()
                                         .items_center()
@@ -370,6 +372,8 @@ pub fn render_projects_toolbar(
     app: &WorkbenchPage,
     cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
+    let theme = ThemeManager::current(cx);
+    let d = theme.dimensions;
     let st = &app.projects;
     let busy = st.activity.is_some();
     let building = matches!(st.activity, Some(Activity::Building));
@@ -393,7 +397,7 @@ pub fn render_projects_toolbar(
         .flex_wrap()
         .items_center()
         .justify_end()
-        .gap(px(8.0));
+        .gap(d.gap);
     if has_project {
         row = row
             .child(
@@ -437,9 +441,12 @@ pub fn render_projects_view(
     app: &WorkbenchPage,
     cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let st = &app.projects;
-    let mut root = div().flex().flex_col().size_full().gap(px(12.0));
+    let mut root = div().flex().flex_col().size_full().gap(d.block_gap);
 
     let busy = st.activity.is_some();
     if let Some(notice) = st.notice.clone() {
@@ -455,27 +462,27 @@ pub fn render_projects_view(
             div()
                 .w_full()
                 .h(px(280.0))
-                .rounded(px(8.0))
+                .rounded(d.panel_radius)
                 .bg(colors.surface)
-                .border_1()
+                .border(d.border)
                 .border_color(colors.rule)
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(12.0))
+                .gap(d.block_gap)
                 .p(px(24.0))
                 .child(svg_icon("icons/folder.svg", 32.0, colors.text_muted))
                 .child(
                     div()
-                        .text_size(px(18.0))
-                        .font_bold()
+                        .text_size(ty.section_heading)
+                        .font_weight(ty.bold)
                         .text_color(colors.text)
                         .child("尚未打开模组项目"),
                 )
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(ty.caption)
                         .text_color(colors.text_muted)
                         .child("新建或打开模组目录，关联虚幻工程后即可选择资源、烘焙并打包。"),
                 ),
@@ -517,9 +524,9 @@ pub fn render_projects_view(
             .child(
                 div()
                     .p_3()
-                    .rounded(px(8.0))
+                    .rounded(d.panel_radius)
                     .bg(colors.surface_translucent)
-                    .border_1()
+                    .border(d.border)
                     .border_color(colors.rule)
                     .flex()
                     .items_center()

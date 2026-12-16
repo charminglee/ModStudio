@@ -3,7 +3,6 @@
 
 use std::ops::Range;
 
-use gpui_kit::component::StyledExt as _;
 use gpui_kit::{
     AnyElement, Context, ElementId, FontStyle, FontWeight, HighlightStyle, InteractiveElement as _,
     InteractiveText, IntoElement, ObjectFit, ParentElement as _, StatefulInteractiveElement as _,
@@ -23,7 +22,14 @@ pub fn render_rich_blocks(
     update_categories: Option<&[String]>,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let mut col = div().w_full().min_w_0().flex().flex_col().gap(px(10.0));
+    let theme = ThemeManager::current(cx);
+    let d = theme.dimensions;
+    let mut col = div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(d.control_gap);
     let mut prev_was_change = false;
     for (idx, block) in blocks.iter().enumerate() {
         let is_change = matches!(block, RichBlock::UpdateChange { .. });
@@ -47,7 +53,10 @@ fn render_block(
     in_quote: bool,
     cx: &mut Context<CommunityPage>,
 ) -> AnyElement {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let body_color = if in_quote {
         colors.inverse_text_muted
     } else {
@@ -57,18 +66,18 @@ fn render_block(
     match block {
         RichBlock::Heading { level, inlines } => {
             let (font_size, line_h) = match level {
-                1 => (22.0, 31.0),
-                2 => (19.0, 27.0),
-                3 => (16.0, 23.0),
-                _ => (14.0, 20.0),
+                1 => (ty.article_heading, ty.article_heading_line),
+                2 => (ty.empty_heading, ty.article_subtitle_line),
+                3 => (ty.base, ty.subheading_line),
+                _ => (ty.body, ty.line_height),
             };
             div()
                 .w_full()
                 .min_w_0()
                 .mt(px(4.0))
-                .text_size(px(font_size))
-                .line_height(px(line_h))
-                .font_semibold()
+                .text_size(font_size)
+                .line_height(line_h)
+                .font_weight(ty.semibold)
                 .text_color(colors.inverse_heading)
                 .child(render_inlines(&colors, inlines, key))
                 .into_any_element()
@@ -76,8 +85,8 @@ fn render_block(
         RichBlock::Paragraph(inlines) => div()
             .w_full()
             .min_w_0()
-            .text_size(px(14.0))
-            .line_height(px(25.0))
+            .text_size(ty.body)
+            .line_height(ty.body_line)
             .text_color(body_color)
             .child(render_inlines(&colors, inlines, key))
             .into_any_element(),
@@ -87,11 +96,11 @@ fn render_block(
                 .min_w_0()
                 .pl(px(16.0))
                 .py(px(2.0))
-                .border_l(px(3.0))
+                .border_l(d.border * 3.)
                 .border_color(colors.inverse_accent)
                 .flex()
                 .flex_col()
-                .gap(px(8.0));
+                .gap(d.gap);
             for (i, child) in children.iter().enumerate() {
                 inner = inner.child(render_block(
                     app,
@@ -111,7 +120,7 @@ fn render_block(
                 .pl(px(16.0))
                 .flex()
                 .flex_col()
-                .gap(px(6.0));
+                .gap(d.small_gap);
             for (i, inlines) in items.iter().enumerate() {
                 let bullet = if *ordered {
                     format!("{}.", i + 1)
@@ -124,9 +133,9 @@ fn render_block(
                         .min_w_0()
                         .flex()
                         .items_start()
-                        .gap(px(8.0))
-                        .text_size(px(14.0))
-                        .line_height(px(25.0))
+                        .gap(d.gap)
+                        .text_size(ty.body)
+                        .line_height(ty.body_line)
                         .text_color(body_color)
                         .child(
                             div()
@@ -146,14 +155,14 @@ fn render_block(
         RichBlock::CodeBlock(code) => div()
             .w_full()
             .min_w_0()
-            .p(px(12.0))
-            .rounded(px(6.0))
+            .p(d.block_gap)
+            .rounded(d.control_radius)
             .bg(colors.surface.opacity(0.04))
-            .border_1()
+            .border(d.border)
             .border_color(colors.inverse_rule)
-            .font_family("Consolas")
-            .text_size(px(13.0))
-            .line_height(px(21.0))
+            .font_family(ty.mono_family)
+            .text_size(ty.mono)
+            .line_height(ty.label_line)
             .text_color(colors.inverse_heading)
             .child(code.clone())
             .into_any_element(),
@@ -161,14 +170,14 @@ fn render_block(
             let mut table = div()
                 .w_full()
                 .min_w_0()
-                .rounded(px(4.0))
-                .border_1()
+                .rounded(d.badge_radius)
+                .border(d.border)
                 .border_color(colors.inverse_panel_border)
                 .overflow_hidden()
                 .flex()
                 .flex_col()
-                .text_size(px(13.0))
-                .line_height(px(21.0))
+                .text_size(ty.label)
+                .line_height(ty.label_line)
                 .text_color(colors.inverse_heading);
             if !headers.is_empty() {
                 let mut h_row = div()
@@ -176,19 +185,19 @@ fn render_block(
                     .min_w_0()
                     .flex()
                     .bg(colors.inverse_subtle_hover)
-                    .border_b_1()
+                    .border_b(d.border)
                     .border_color(colors.inverse_panel_border)
-                    .font_semibold();
+                    .font_weight(ty.semibold);
                 for (c_idx, cell) in headers.iter().enumerate() {
                     let mut cell_el = div()
                         .flex_1()
                         .min_w_0()
-                        .px(px(12.0))
-                        .py(px(8.0))
+                        .px(d.block_gap)
+                        .py(d.gap)
                         .child(cell.clone());
                     if c_idx > 0 {
                         cell_el = cell_el
-                            .border_l_1()
+                            .border_l(d.border)
                             .border_color(colors.inverse_panel_border);
                     }
                     h_row = h_row.child(cell_el);
@@ -198,18 +207,20 @@ fn render_block(
             for (r_idx, row) in rows.iter().enumerate() {
                 let mut r_el = div().w_full().min_w_0().flex();
                 if r_idx + 1 < rows.len() {
-                    r_el = r_el.border_b_1().border_color(colors.inverse_panel_border);
+                    r_el = r_el
+                        .border_b(d.border)
+                        .border_color(colors.inverse_panel_border);
                 }
                 for (c_idx, cell) in row.iter().enumerate() {
                     let mut cell_el = div()
                         .flex_1()
                         .min_w_0()
-                        .px(px(12.0))
-                        .py(px(8.0))
+                        .px(d.block_gap)
+                        .py(d.gap)
                         .child(cell.clone());
                     if c_idx > 0 {
                         cell_el = cell_el
-                            .border_l_1()
+                            .border_l(d.border)
                             .border_color(colors.inverse_panel_border);
                     }
                     r_el = r_el.child(cell_el);
@@ -235,13 +246,13 @@ fn render_block(
                 None => div()
                     .w_full()
                     .min_w_0()
-                    .px(px(12.0))
-                    .py(px(10.0))
-                    .rounded(px(6.0))
+                    .px(d.block_gap)
+                    .py(d.control_gap)
+                    .rounded(d.control_radius)
                     .bg(colors.inverse_media)
-                    .border_1()
+                    .border(d.border)
                     .border_color(colors.inverse_rule)
-                    .text_size(px(12.0))
+                    .text_size(ty.caption)
                     .text_color(colors.inverse_text_muted)
                     .child(if alt.is_empty() {
                         "正在加载图片……".to_string()
@@ -261,16 +272,16 @@ fn render_block(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(6.0))
+                .gap(d.small_gap)
                 .child(
                     div()
                         .id(card_id)
                         .w_full()
                         .max_w(px(560.0))
                         .h(px(240.0))
-                        .rounded(px(6.0))
+                        .rounded(d.control_radius)
                         .bg(colors.inverse_media)
-                        .border_1()
+                        .border(d.border)
                         .border_color(colors.inverse_rule)
                         .cursor_pointer()
                         .hover(|s| s.border_color(colors.inverse_emphasis))
@@ -278,7 +289,7 @@ fn render_block(
                         .flex_col()
                         .items_center()
                         .justify_center()
-                        .gap(px(10.0))
+                        .gap(d.control_gap)
                         .on_click(move |_, _, _| {
                             open_external_url(&open_url);
                         })
@@ -286,7 +297,7 @@ fn render_block(
                             div()
                                 .w(px(54.0))
                                 .h(px(38.0))
-                                .rounded(px(8.0))
+                                .rounded(d.panel_radius)
                                 .bg(colors.accent)
                                 .flex()
                                 .items_center()
@@ -295,14 +306,14 @@ fn render_block(
                         )
                         .child(
                             div()
-                                .text_size(px(13.0))
-                                .font_semibold()
+                                .text_size(ty.label)
+                                .font_weight(ty.semibold)
                                 .text_color(colors.inverse_heading)
                                 .child("YouTube 视频"),
                         )
                         .child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(ty.hint)
                                 .text_color(colors.inverse_text_muted)
                                 .child(format!("视频 ID：{video_id}")),
                         ),
@@ -311,7 +322,7 @@ fn render_block(
                     div()
                         .id(link_id)
                         .cursor_pointer()
-                        .text_size(px(13.0))
+                        .text_size(ty.label)
                         .text_color(colors.inverse_link)
                         .underline()
                         .on_click(move |_, _, _| {
@@ -330,8 +341,8 @@ fn render_block(
             let mut container = div()
                 .w_full()
                 .min_w_0()
-                .rounded(px(6.0))
-                .border_1()
+                .rounded(d.control_radius)
+                .border(d.border)
                 .border_color(colors.inverse_rule)
                 .bg(if revealed {
                     colors.surface.opacity(0.03)
@@ -344,12 +355,12 @@ fn render_block(
                 .child(
                     div()
                         .id(btn_id)
-                        .px(px(12.0))
+                        .px(d.block_gap)
                         .py(px(7.0))
                         .cursor_pointer()
                         .hover(|s| s.bg(colors.surface.opacity(0.06)))
-                        .text_size(px(12.0))
-                        .font_semibold()
+                        .text_size(ty.caption)
+                        .font_weight(ty.semibold)
                         .text_color(colors.inverse_heading)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if !this.revealed_spoilers.remove(&toggle_key) {
@@ -363,12 +374,12 @@ fn render_block(
                 let mut inner = div()
                     .w_full()
                     .min_w_0()
-                    .p(px(12.0))
-                    .border_t_1()
+                    .p(d.block_gap)
+                    .border_t(d.border)
                     .border_color(colors.inverse_rule)
                     .flex()
                     .flex_col()
-                    .gap(px(8.0));
+                    .gap(d.gap);
                 for (i, sub) in body.iter().enumerate() {
                     inner = inner.child(render_block(
                         app,
@@ -388,12 +399,17 @@ fn render_block(
                 .and_then(|cats| cats.get(*index))
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty());
-            let mut wrap = div().w_full().min_w_0().flex().flex_col().gap(px(4.0));
+            let mut wrap = div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(d.compact_gap);
             if let Some(cat) = category {
                 wrap = wrap.child(
                     div()
-                        .text_size(px(11.0))
-                        .line_height(px(18.0))
+                        .text_size(ty.hint)
+                        .line_height(ty.caption_line)
                         .text_color(colors.inverse_emphasis)
                         .child(cat.to_string()),
                 );

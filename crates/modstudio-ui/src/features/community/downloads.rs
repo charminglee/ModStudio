@@ -1,7 +1,6 @@
 use super::{CommunityEvent, CommunityPage};
 use crate::ModStudioApp;
 use crate::app::{Session, modals::ActiveModal};
-use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -237,7 +236,10 @@ pub fn render_download_drawer(
     app: &CommunityPage,
     cx: &mut Context<CommunityPage>,
 ) -> Option<impl IntoElement + use<>> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let now = app.frame_now;
     let frame = app.drawer_presence.sample(now)?;
     let interactive = !frame.exiting;
@@ -318,11 +320,11 @@ pub fn render_download_drawer(
             list = list.child(
                 div()
                     .p_3()
-                    .rounded(px(6.0))
+                    .rounded(d.control_radius)
                     .bg(colors.canvas)
                     .text_color(colors.text)
                     .flex_shrink_0()
-                    .border_1()
+                    .border(d.border)
                     .border_color(colors.rule)
                     .flex()
                     .flex_col()
@@ -338,14 +340,14 @@ pub fn render_download_drawer(
                                     .flex_1()
                                     .min_w_0()
                                     .text_xs()
-                                    .font_semibold()
+                                    .font_weight(ty.semibold)
                                     .truncate()
                                     .child(format!("【{}】{}", task.source.label(), task.mod_name)),
                             )
                             .child(
                                 div()
                                     .text_xs()
-                                    .font_semibold()
+                                    .font_weight(ty.semibold)
                                     .flex_shrink_0()
                                     .text_color(badge_color)
                                     .child(task.status.label()),
@@ -405,7 +407,7 @@ pub fn render_download_drawer(
                     .flex_shrink_0()
                     .bg(colors.inverse_panel)
                     .text_color(colors.canvas)
-                    .border_l(px(3.0))
+                    .border_l(d.border * 3.)
                     .border_color(colors.inverse_border)
                     .flex()
                     .flex_col()
@@ -415,15 +417,15 @@ pub fn render_download_drawer(
                             .pt(px(56.0))
                             .pb(px(22.0))
                             .bg(colors.inverse_header)
-                            .border_b_1()
+                            .border_b(d.border)
                             .border_color(colors.inverse_rule)
                             .flex()
                             .items_center()
                             .justify_between()
                             .child(
                                 div()
-                                    .text_size(px(22.0))
-                                    .font_extrabold()
+                                    .text_size(ty.article_heading)
+                                    .font_weight(ty.extrabold)
                                     .text_color(colors.canvas)
                                     .child("下载列表"),
                             )

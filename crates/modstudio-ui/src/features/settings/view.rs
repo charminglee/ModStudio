@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 
-use gpui::component::StyledExt as _;
 use gpui::component::input::{Editor, GutterStyle, TextDecoration};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -42,7 +41,10 @@ fn render_settings_view(
     window: &mut Window,
     cx: &mut Context<SettingsPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let active_section = app.section;
     let now = app.frame_now;
     let sidebar_enter = app.sidebar_enter.sample(now);
@@ -139,12 +141,12 @@ fn render_settings_view(
                     .px(px(28.0))
                     .pt(px(25.0))
                     .pb(px(20.0))
-                    .border_b_1()
+                    .border_b(d.border)
                     .border_color(colors.rule)
                     .child(
                         div()
-                            .text_size(px(28.0))
-                            .font_black()
+                            .text_size(ty.heading)
+                            .font_weight(ty.black)
                             .text_color(colors.text)
                             .child(active_section.title()),
                     ),
@@ -166,7 +168,7 @@ fn render_settings_view(
                             .max_w(px(950.0))
                             .flex()
                             .flex_col()
-                            .gap(px(27.0))
+                            .gap(d.field_gap)
                             .child(body),
                     ),
             ),
@@ -184,7 +186,10 @@ fn render_general_section(
     app: &SettingsPage,
     cx: &mut Context<SettingsPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let total_cache = app.cache_sizes.format_total();
     let bg_configured = !Session::config(cx).bg_service_exe.trim().is_empty();
     let bg_help = if !bg_configured {
@@ -206,7 +211,7 @@ fn render_general_section(
     div()
         .flex()
         .flex_col()
-        .gap(px(27.0))
+        .gap(d.field_gap)
         .child(stagger_settings_item(
             app,
             0,
@@ -216,7 +221,7 @@ fn render_general_section(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(d.control_gap)
                     .w_full()
                     .child(TextInput::new(&app.game_dir_input))
                     .child(browse_game),
@@ -231,7 +236,7 @@ fn render_general_section(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(d.control_gap)
                     .w_full()
                     .child(TextInput::new(&app.backups_dir_input))
                     .child(browse_backups),
@@ -246,7 +251,7 @@ fn render_general_section(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(d.control_gap)
                     .w_full()
                     .child(TextInput::new(&app.bg_service_exe_input))
                     .child(browse_bg_exe),
@@ -259,22 +264,22 @@ fn render_general_section(
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(30.0))
+                .gap(d.dialog_padding)
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(6.0))
+                        .gap(d.small_gap)
                         .child(
                             div()
-                                .text_size(px(15.0))
-                                .font_bold()
+                                .text_size(ty.emphasis)
+                                .font_weight(ty.bold)
                                 .text_color(colors.text)
                                 .child("应用缓存"),
                         )
                         .child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(ty.hint)
                                 .text_color(colors.help)
                                 .child(format!("当前缓存大小：{total_cache}")),
                         ),
@@ -287,11 +292,13 @@ fn render_workbench_section(
     app: &SettingsPage,
     cx: &mut Context<SettingsPage>,
 ) -> impl IntoElement + use<> {
+    let theme = ThemeManager::current(cx);
+    let d = theme.dimensions;
     let browse_mapping = browse_button("set-browse-mapping", PathField::Mapping, cx);
     div()
         .flex()
         .flex_col()
-        .gap(px(27.0))
+        .gap(d.field_gap)
         .child(stagger_settings_item(
             app,
             0,
@@ -310,7 +317,7 @@ fn render_workbench_section(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(d.control_gap)
                     .w_full()
                     .child(TextInput::new(&app.mapping_input))
                     .child(browse_mapping),
@@ -334,6 +341,8 @@ fn render_preferences_section(
     app: &SettingsPage,
     cx: &mut Context<SettingsPage>,
 ) -> impl IntoElement + use<> {
+    let theme = ThemeManager::current(cx);
+    let d = theme.dimensions;
     let auto_pack = Session::config(cx).auto_use_last_packaging_path;
     let restore_cat = Session::config(cx).restore_last_category;
     let auto_install_gb = Session::config(cx).gamebanana_install_after_download;
@@ -368,7 +377,7 @@ fn render_preferences_section(
     div()
         .flex()
         .flex_col()
-        .gap(px(27.0))
+        .gap(d.field_gap)
         .child(stagger_settings_item(
             app,
             0,
@@ -441,7 +450,10 @@ pub(crate) fn render_group_picker(
     window: &Window,
     cx: &mut Context<SettingsPage>,
 ) -> Option<impl IntoElement + use<>> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = &ThemeManager::snapshot(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let now = cx.background_executor().now();
     let frame = app.group_picker.sample(now)?;
     let anchor = app.group_anchor.get();
@@ -461,11 +473,11 @@ pub(crate) fn render_group_picker(
             .relative()
             .flex_shrink_0()
             .mx(px(4.0))
-            .px(px(8.0))
-            .py(px(6.0))
-            .rounded(px(6.0))
-            .text_size(px(14.0))
-            .line_height(px(20.0))
+            .px(d.gap)
+            .py(d.small_gap)
+            .rounded(d.control_radius)
+            .text_size(ty.body)
+            .line_height(ty.line_height)
             .text_color(fg)
             .bg(colors.highlight.opacity(t))
             .when(!frame.exiting, |el| {
@@ -548,7 +560,7 @@ pub(crate) fn render_group_picker(
             .offset(point(px(0.), gap))
             .snap_to_window_with_margin(margin)
             .child(popup_menu_surface(
-                &colors,
+                theme,
                 128.0,
                 frame.progress,
                 frame.exiting,
@@ -561,7 +573,10 @@ fn render_translation_section(
     app: &SettingsPage,
     cx: &mut Context<SettingsPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let clear_btn = Button::new("set-youdao-clear")
         .icon("icons/trash.svg")
         .label("清除凭据")
@@ -582,13 +597,13 @@ fn render_translation_section(
     div()
         .flex()
         .flex_col()
-        .gap(px(27.0))
+        .gap(d.field_gap)
         .children((!app.youdao_status.configured).then(|| {
             stagger_settings_item(
                 app,
                 0,
                 div()
-                    .text_size(px(12.0))
+                    .text_size(ty.caption)
                     .text_color(colors.help)
                     .child(
                         "尚未配置凭据。请填写有道智云大模型翻译应用 ID 与应用密钥（使用独立 DPAPI 文件加密保存）。",
@@ -616,7 +631,7 @@ fn render_translation_section(
         .child(stagger_settings_item(
             app,
             3,
-            div().flex().justify_end().gap(px(10.0)).child(clear_btn),
+            div().flex().justify_end().gap(d.control_gap).child(clear_btn),
         ))
 }
 
@@ -625,7 +640,10 @@ fn render_advanced_section(
     window: &Window,
     cx: &mut Context<SettingsPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let fps_enabled = Session::config(cx).fps_counter_enabled;
     let config_path = Session::config(cx).config_path.display().to_string();
 
@@ -650,7 +668,7 @@ fn render_advanced_section(
     div()
         .flex()
         .flex_col()
-        .gap(px(27.0))
+        .gap(d.field_gap)
         .child(stagger_settings_item(
             app,
             0,
@@ -677,7 +695,7 @@ fn render_advanced_section(
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(12.0))
+                .gap(d.block_gap)
                 .pb(px(24.0))
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                     let key = &event.keystroke;
@@ -692,37 +710,37 @@ fn render_advanced_section(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(4.0))
+                        .gap(d.compact_gap)
                         .opacity(ini_panel_opacity)
                         .child(
                             div()
-                                .text_size(px(15.0))
-                                .font_bold()
+                                .text_size(ty.emphasis)
+                                .font_weight(ty.bold)
                                 .text_color(colors.text)
                                 .child("配置文件"),
                         )
                         .child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(ty.caption)
                                 .text_color(colors.help)
                                 .child(config_path),
                         ),
                 )
                 .children(loaded.then(|| {
                     div()
-                        .rounded(px(8.0))
+                        .rounded(d.panel_radius)
                         .overflow_hidden()
                         .bg(colors.surface)
-                        .border_1()
+                        .border(d.border)
                         .border_color(colors.rule)
                         // 留出行号边距，避免矩形裁剪超出圆角。
-                        .p(px(4.0))
+                        .p(d.compact_gap)
                         .child(
                             Editor::new(&app.ini_editor)
                                 .h(px(editor_height))
                                 .w_full()
                                 .appearance(false)
-                                .text_size(px(13.0))
+                                .text_size(ty.label)
                                 .line_height(relative(1.65))
                                 .gutter_style(
                                     GutterStyle::default()
@@ -733,7 +751,7 @@ fn render_advanced_section(
                 }))
                 .children(app.ini_error.iter().map(|error| {
                     div()
-                        .text_size(px(12.0))
+                        .text_size(ty.caption)
                         .text_color(colors.accent)
                         .opacity(ini_panel_opacity)
                         .child(error.clone())

@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{InteractiveElement as _, StyledImage as _};
-use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, RenderImage, Styled as _,
@@ -403,6 +402,8 @@ pub(super) fn render_spine_toolbar(
     app: &WorkbenchPage,
     cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
+    let theme = ThemeManager::current(cx);
+    let d = theme.dimensions;
     let st = &app.spine;
     let busy = st.job.is_some();
     div()
@@ -411,7 +412,7 @@ pub(super) fn render_spine_toolbar(
         .justify_end()
         .w_full()
         .min_w_0()
-        .gap(px(8.0))
+        .gap(d.gap)
         .child(
             div()
                 .flex_1()
@@ -443,9 +444,12 @@ pub(super) fn render_spine_editor_view(
     app: &WorkbenchPage,
     cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
     let st = &app.spine;
-    let mut root = div().flex().flex_col().size_full().gap(px(12.0));
+    let mut root = div().flex().flex_col().size_full().gap(d.block_gap);
 
     if let Some(notice) = st.notice.clone() {
         root = root.child(InlineNotice::new("spine-notice", notice));
@@ -458,21 +462,21 @@ pub(super) fn render_spine_editor_view(
             div()
                 .w_full()
                 .h(px(280.0))
-                .rounded(px(8.0))
+                .rounded(d.panel_radius)
                 .bg(colors.surface)
-                .border_1()
+                .border(d.border)
                 .border_color(colors.rule)
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(12.0))
+                .gap(d.block_gap)
                 .p(px(24.0))
                 .child(svg_icon("icons/layers.svg", 32.0, colors.text_muted))
                 .child(
                     div()
-                        .text_size(px(18.0))
-                        .font_bold()
+                        .text_size(ty.section_heading)
+                        .font_weight(ty.bold)
                         .text_color(colors.text)
                         .child(if st.job.is_some() {
                             "正在载入骨架……"
@@ -484,7 +488,7 @@ pub(super) fn render_spine_editor_view(
                 )
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(ty.caption)
                         .text_color(colors.text_muted)
                         .child(
                             "从游戏载入，或打开 Spine 4.2 的 JSON、SKEL、配对的 .uasset 与 .uexp。",
@@ -504,9 +508,9 @@ pub(super) fn render_spine_editor_view(
             div()
                 .w_full()
                 .p_3()
-                .rounded(px(8.))
+                .rounded(d.panel_radius)
                 .bg(colors.surface)
-                .border_1()
+                .border(d.border)
                 .border_color(colors.rule)
                 .flex()
                 .flex_col()
@@ -517,7 +521,13 @@ pub(super) fn render_spine_editor_view(
                         .items_center()
                         .gap_2()
                         .child(svg_icon("icons/layers.svg", 18., colors.text_muted))
-                        .child(div().flex_1().font_semibold().text_sm().child("骨架文件"))
+                        .child(
+                            div()
+                                .flex_1()
+                                .font_weight(ty.semibold)
+                                .text_sm()
+                                .child("骨架文件"),
+                        )
                         .child(export_btn),
                 )
                 .children(document.files.iter().map(|file| {
@@ -527,7 +537,7 @@ pub(super) fn render_spine_editor_view(
                         .flex()
                         .gap_2()
                         .bg(colors.canvas)
-                        .rounded(px(4.))
+                        .rounded(d.badge_radius)
                         .text_xs()
                         .child(div().flex_1().min_w_0().truncate().child(file.name.clone()))
                         .child(
@@ -587,9 +597,9 @@ pub(super) fn render_spine_editor_view(
                             div()
                                 .size_full()
                                 .px_2()
-                                .rounded(px(4.0))
+                                .rounded(d.badge_radius)
                                 .bg(colors.canvas)
-                                .border_1()
+                                .border(d.border)
                                 .border_color(colors.rule)
                                 .flex()
                                 .items_center()
@@ -599,7 +609,7 @@ pub(super) fn render_spine_editor_view(
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .font_semibold()
+                                        .font_weight(ty.semibold)
                                         .truncate()
                                         .child(bone.name.clone()),
                                 )
@@ -631,9 +641,9 @@ pub(super) fn render_spine_editor_view(
         .h_full()
         .flex_shrink_0()
         .p_3()
-        .rounded(px(8.0))
+        .rounded(d.panel_radius)
         .bg(colors.surface)
-        .border_1()
+        .border(d.border)
         .border_color(colors.rule)
         .flex()
         .flex_col()
@@ -646,7 +656,7 @@ pub(super) fn render_spine_editor_view(
                 .child(
                     div()
                         .text_xs()
-                        .font_semibold()
+                        .font_weight(ty.semibold)
                         .flex_1()
                         .min_w_0()
                         .truncate()
@@ -661,9 +671,9 @@ pub(super) fn render_spine_editor_view(
         .overflow_hidden()
         .h_full()
         .p_3()
-        .rounded(px(8.0))
+        .rounded(d.panel_radius)
         .bg(colors.surface)
-        .border_1()
+        .border(d.border)
         .border_color(colors.rule)
         .flex()
         .flex_col()
@@ -706,7 +716,7 @@ pub(super) fn render_spine_editor_view(
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .rounded(px(8.0))
+                .rounded(d.panel_radius)
                 .bg(colors.inverse_surface)
                 .flex()
                 .items_center()
