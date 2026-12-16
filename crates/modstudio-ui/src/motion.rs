@@ -46,8 +46,6 @@ pub const MOTION_DOWNLOAD_BAR: Duration = Duration::from_millis(180);
 pub const MOTION_TOOLTIP_IN: Duration = Duration::from_millis(140);
 /// 悬浮提示退场时长（`[role='tooltip'][data-state='closed']: 100ms ease-in`）。
 pub const MOTION_TOOLTIP_OUT: Duration = Duration::from_millis(100);
-/// 角色点击扩散涟漪时长（`.character-wave: 620ms`）。
-pub const MOTION_CHARACTER_WAVE: Duration = Duration::from_millis(620);
 
 /// 错峰入场最大延迟（第 4 项及之后统一为 72ms）。
 pub const MAX_STAGGER_DELAY: Duration = Duration::from_millis(72);

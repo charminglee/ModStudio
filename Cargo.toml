@@ -23,6 +23,7 @@ dirs = "7.0"
 encoding_rs = "0.8"
 gpui-kit = { version = "0.13.0", features = ["tree-sitter"] }
 gpui-webview = "0.13.0"
+modstudio-ui-kit = { path = "crates/modstudio-ui-kit" }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json", "stream"] }
 rfd = "0.18"

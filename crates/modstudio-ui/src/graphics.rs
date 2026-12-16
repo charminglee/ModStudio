@@ -4,7 +4,6 @@
 //! - 品牌条朱红斜杠（`skew(-28deg)`）与黑白条形码（`80×20`）
 //! - 启动游戏按钮 40 秒循环横向滚动城市天际线剪影与斜拉大桥
 //! - 模组分组斜切墨黑梯形标签
-//! - 角色侧边栏 6 秒 4 色呼吸发光边框、流光底纹与 620ms 点击波纹
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -20,16 +19,6 @@ use gpui_kit::{
 use crate::assets::{spinning_loader_icon, svg_icon_transformed};
 use crate::motion::clamp_opacity;
 use crate::theme;
-
-/// 角色点击扩散涟漪参数。
-#[derive(Debug, Clone, Copy)]
-pub struct CharacterWave {
-    /// 点击点相对角色行左上角的局部坐标（像素）。
-    pub local_x: f32,
-    pub local_y: f32,
-    /// 动画进度 `0.0..=1.0`（对应原版 `620ms ease-out`）。
-    pub progress: f32,
-}
 
 /// 品牌条朱红斜杠：`6×21px`，严格等价于原版 `transform: skew(-28deg)`。
 pub fn brand_slash() -> impl IntoElement + use<> {
@@ -248,66 +237,6 @@ pub(crate) fn switch_thumb(progress: f32, outlined: bool) -> impl IntoElement {
     )
     .absolute()
     .inset_0()
-}
-
-/// 角色侧边栏选中行专属特效：
-/// 1. 1px 内缩、9px 圆角、2px 宽的 6 秒 4 色平滑呼吸发光边框；
-/// 2. 12% 不透明度主色调微光底纹（还原 `.character-edge-gpu`，减少动态效果时隐藏）；
-/// 3. 点击触发的 620ms 扩散消隐圆环波纹（还原 `.character-wave`，减少动态效果时隐藏）。
-pub fn character_selection_overlay(
-    palette: [u32; 4],
-    color_phase: f32,
-    wave: Option<CharacterWave>,
-    reduced_motion: bool,
-) -> impl IntoElement + use<> {
-    let border_color =
-        theme::sample_character_color(palette, if reduced_motion { 0.0 } else { color_phase }, 1.0);
-    let glow_tint = if reduced_motion {
-        gpui_kit::transparent_black()
-    } else {
-        theme::rgb_with_alpha(palette[0], 0.12)
-    };
-    let wave_hex = palette[0];
-    let effective_wave = if reduced_motion { None } else { wave };
-
-    div()
-        .absolute()
-        .inset(px(1.0))
-        .rounded(px(9.0))
-        .border_2()
-        .border_color(border_color)
-        .bg(glow_tint)
-        .overflow_hidden()
-        .when_some(effective_wave, |el, w| {
-            el.child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds: Bounds<Pixels>, _, window, _| {
-                        let t = w.progress.clamp(0.0, 1.0);
-                        let eased = 1.0 - (1.0 - t).powi(3);
-                        let radius = 1.2 + eased * 240.0;
-                        let alpha = (1.0 - eased).clamp(0.0, 1.0);
-                        if alpha <= 0.01 {
-                            return;
-                        }
-                        let cx = f32::from(bounds.origin.x) + w.local_x;
-                        let cy = f32::from(bounds.origin.y) + w.local_y;
-
-                        // 扩散外圈描边 + 柔光半透明填充圈
-                        let ring_color = theme::rgb_with_alpha(wave_hex, alpha * 0.9);
-                        let fill_color = theme::rgb_with_alpha(wave_hex, alpha * 0.22);
-                        if let Ok(path) = build_circle_path(cx, cy, radius, None) {
-                            window.paint_path(path, fill_color);
-                        }
-                        if let Ok(path) = build_circle_path(cx, cy, radius, Some(px(1.5))) {
-                            window.paint_path(path, ring_color);
-                        }
-                    },
-                )
-                .absolute()
-                .inset_0(),
-            )
-        })
 }
 
 fn build_circle_path(

@@ -5167,6 +5167,7 @@ dependencies = [
  "modstudio-core",
  "modstudio-mods",
  "modstudio-render",
+ "modstudio-ui-kit",
  "modstudio-workbench",
  "rfd",
  "serde_json",

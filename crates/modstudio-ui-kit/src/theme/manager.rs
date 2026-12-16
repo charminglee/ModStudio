@@ -36,6 +36,7 @@ impl ThemeTransition {
 
 pub struct ThemeManager {
     registry: ThemeRegistry,
+    epoch: Instant,
     visible: ResolvedTheme,
     transition: Option<ThemeTransition>,
     pending: HashSet<WindowId>,
@@ -61,6 +62,7 @@ impl ThemeManager {
         });
         cx.set_global(Self {
             registry,
+            epoch: Instant::now(),
             visible,
             transition: None,
             pending: HashSet::new(),
@@ -72,6 +74,12 @@ impl ThemeManager {
 
     pub fn current(cx: &App) -> &ResolvedTheme {
         &cx.global::<Self>().visible
+    }
+
+    pub(crate) fn cycle_phase(now: Instant, cx: &App) -> f32 {
+        let manager = cx.global::<Self>();
+        let elapsed = now.saturating_duration_since(manager.epoch);
+        (elapsed.as_secs_f64() / manager.visible.motion.cycle.as_secs_f64()).fract() as f32
     }
 
     pub fn registry(cx: &App) -> &ThemeRegistry {

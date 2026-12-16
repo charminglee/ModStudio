@@ -1,7 +1,13 @@
-//! 暖白、朱红、墨黑半透明视觉令牌与 20 角色调色盘（严格对齐原版 `index.css` 与 `character-palettes.ts`）。
+//! 启动主题选择与尚待迁移的页面样式。
 
-use gpui_kit::component::theme::Theme;
-use gpui_kit::{App, Hsla, Rgba, px, rgb, rgba};
+use gpui_kit::{App, Hsla, Rgba, rgb, rgba};
+pub use modstudio_ui_kit::motion::mix_color as lerp_hsla;
+use modstudio_ui_kit::theme::{NTE, ThemeManager, ThemeRegistry};
+
+pub fn install_for_last_game(cx: &mut App) {
+    // 当前唯一游戏为 NTE，启动主题与是否恢复上次分类相互独立。
+    ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).expect("无法应用 NTE 主题");
+}
 
 /// 暖白纸面底色（`--paper: #f3efe6`）。
 pub fn paper() -> Hsla {
@@ -219,61 +225,6 @@ pub fn rgb_with_alpha(hex: u32, alpha: f32) -> Hsla {
     .into()
 }
 
-/// 完整复刻原版 `character-palettes.ts` 的 20 角色 4 色调色盘。
-pub fn character_palette(category: &str) -> Option<[u32; 4]> {
-    match category {
-        "娜娜莉" => Some([0xf56b85, 0xbf254c, 0xfff1e4, 0xa298a7]),
-        "九原" => Some([0x9789ec, 0x645b7a, 0xf0d8cf, 0x8b879b]),
-        "薄荷" => Some([0x62d5e1, 0x1e8faa, 0x89feff, 0xd8aeb8]),
-        "伊洛伊" => Some([0x71d6b7, 0x65938c, 0xbcdbc7, 0xa8727f]),
-        "安魂曲" => Some([0xdc76aa, 0xad0b39, 0xd8d3eb, 0x917686]),
-        "主角" => Some([0xc3c1cc, 0x7a7283, 0xe5e5ea, 0x9a98a7]),
-        "哈尼娅" => Some([0xda65ac, 0xbf4b8f, 0xf597d8, 0xd0c0bf]),
-        "哈索尔" => Some([0xf5e2d9, 0x908e8f, 0xdfdee0, 0xb0b2b7]),
-        "小吱" => Some([0xc27a98, 0xa9637f, 0xe3aec0, 0x8f92a1]),
-        "早雾" => Some([0x97b4ce, 0xbd3436, 0xfdece2, 0xc6c1cb]),
-        "明音凛" => Some([0xd8967a, 0x8c8897, 0xfcdfbb, 0xc0896f]),
-        "曳尔沐" => Some([0x8793b5, 0x726f8c, 0xd8deee, 0xf4e0da]),
-        "残虹" => Some([0xc1c7dc, 0x8489a1, 0xf8e6e2, 0x7f7983]),
-        "法帝娅" => Some([0x987cc2, 0x7d1240, 0xe6d5e0, 0x7152a4]),
-        "浔" => Some([0xc57578, 0x8d7779, 0xf6e3df, 0xd2a5aa]),
-        "海月" => Some([0xea84ad, 0x5d67aa, 0xffdce6, 0x89577e]),
-        "灵可" => Some([0x7ecabe, 0xc774aa, 0xf0c3e0, 0x76a4ac]),
-        "真红" => Some([0xdc5b9a, 0x575b7c, 0xf6dcdd, 0x9d5582]),
-        "达芙蒂尔" => Some([0x6d94d5, 0x254394, 0xa1cbee, 0xe0d1d4]),
-        "黑羽" => Some([0xdcb55d, 0x697c8a, 0xf0d4bd, 0x9d7326]),
-        _ => None,
-    }
-}
-
-/// 按 6 秒 4 色关键帧循环插值采样角色发光边框颜色（`phase` 为 `[0, 1)`）。
-pub fn sample_character_color(palette: [u32; 4], phase: f32, alpha: f32) -> Hsla {
-    let scaled = phase.rem_euclid(1.0) * 4.0;
-    let idx = (scaled.floor() as usize) % 4;
-    let next = (idx + 1) % 4;
-    let local_t = scaled - scaled.floor();
-    // ease-in-out 平滑过渡
-    let smooth = local_t * local_t * (3.0 - 2.0 * local_t);
-
-    let c0 = palette[idx];
-    let c1 = palette[next];
-    let r = lerp(
-        ((c0 >> 16) & 0xff) as f32,
-        ((c1 >> 16) & 0xff) as f32,
-        smooth,
-    ) / 255.0;
-    let g = lerp(((c0 >> 8) & 0xff) as f32, ((c1 >> 8) & 0xff) as f32, smooth) / 255.0;
-    let b = lerp((c0 & 0xff) as f32, (c1 & 0xff) as f32, smooth) / 255.0;
-
-    Rgba {
-        r,
-        g,
-        b,
-        a: alpha.clamp(0.0, 1.0),
-    }
-    .into()
-}
-
 /// 菜单项悬停前景色（`--accent-foreground: #9b2720`）。
 pub fn menu_accent_fg() -> Hsla {
     rgb(0x9b2720).into()
@@ -287,96 +238,6 @@ pub fn menu_destructive_hover() -> Hsla {
 /// 模组包裹图标边框色（`#655f54`）。
 pub fn mod_package_border() -> Hsla {
     rgb(0x655f54).into()
-}
-
-/// 在 RGBA 空间线性插值两个 `Hsla` 颜色（避免暖白与朱红在 HSL 色环上绕经绿色）。
-pub fn lerp_hsla(a: Hsla, b: Hsla, t: f32) -> Hsla {
-    let t = t.clamp(0.0, 1.0);
-    if t <= 0.0 {
-        return a;
-    }
-    if t >= 1.0 {
-        return b;
-    }
-    let ra = Rgba::from(a);
-    let rb = Rgba::from(b);
-    Rgba {
-        r: lerp(ra.r, rb.r, t),
-        g: lerp(ra.g, rb.g, t),
-        b: lerp(ra.b, rb.b, t),
-        a: lerp(ra.a, rb.a, t),
-    }
-    .into()
-}
-
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
-
-/// 在应用启动时覆盖 `gpui-component` 全局主题色板与圆角，使所有内置控件天然贴合原版 NTEMM 设计系统。
-pub fn apply_ntemm_theme(cx: &mut App) {
-    Theme::update(cx, |theme| {
-        theme.font_family = "Microsoft YaHei UI".into();
-        theme.mono_font_family = "Consolas".into();
-        theme.radius = px(6.0);
-        theme.radius_lg = px(8.0);
-
-        let c = &mut theme.colors;
-        c.background = paper();
-        c.foreground = ink();
-        c.border = border_control();
-        c.input = rgb(0x3a3a37).into();
-        c.ring = vermilion();
-        c.accent = peach();
-        c.accent_foreground = rgb(0x9b2720).into();
-        c.muted = rgb(0xe7e2d8).into();
-        c.muted_foreground = muted_ink();
-        c.selection = rgba(0xce3e3540).into();
-
-        c.primary = vermilion();
-        c.primary_hover = vermilion_hover();
-        c.primary_active = rgb(0xb3322a).into();
-        c.primary_foreground = cream();
-
-        c.button_primary = vermilion();
-        c.button_primary_hover = vermilion_hover();
-        c.button_primary_active = rgb(0xb3322a).into();
-        c.button_primary_foreground = cream();
-
-        c.secondary = cream();
-        c.secondary_hover = sand_pill();
-        c.secondary_active = rgb(0xdad0bf).into();
-        c.secondary_foreground = ink();
-
-        c.button = cream();
-        c.button_hover = sand_pill();
-        c.button_active = rgb(0xdad0bf).into();
-        c.button_foreground = ink();
-
-        c.button_secondary = cream();
-        c.button_secondary_hover = sand_pill();
-        c.button_secondary_active = rgb(0xdad0bf).into();
-        c.button_secondary_foreground = ink();
-
-        c.danger = destructive();
-        c.danger_hover = rgba(0xb93028e6).into();
-        c.danger_active = rgb(0x9f2720).into();
-        c.danger_foreground = cream();
-        c.button_danger = destructive();
-        c.button_danger_hover = rgba(0xb93028e6).into();
-        c.button_danger_active = rgb(0x9f2720).into();
-        c.button_danger_foreground = cream();
-
-        c.success = success();
-        c.success_foreground = cream();
-        c.warning = warning();
-        c.warning_foreground = cream();
-
-        c.popover = cream();
-        c.popover_foreground = ink();
-        c.switch = rgba(0x20201e26).into();
-        c.switch_thumb = rgb(0xffffff).into();
-    });
 }
 
 #[cfg(test)]

@@ -925,8 +925,8 @@ pub fn render_settings_view(
                 icon: SidebarIcon::Svg(icon_path),
                 count: None,
                 active: active_section == target,
-                palette: None,
-                wave: None,
+                paint: None,
+                ripple: None,
                 on_click: Box::new(move |_, _, window, cx| on_select(&(), window, cx)),
             }
         })
@@ -937,7 +937,6 @@ pub fn render_settings_view(
         sidebar_items,
         Vec::new(),
         None,
-        0.0,
         sidebar_enter,
         reduced,
         now,

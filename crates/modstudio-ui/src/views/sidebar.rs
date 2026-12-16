@@ -17,11 +17,12 @@ use gpui_kit::{
 };
 
 use crate::assets::svg_icon_transformed;
-use crate::graphics::{CharacterWave, character_selection_overlay};
 use crate::motion::{
     InteractionMotionBank, InteractionSample, NavHighlightState, clamp_opacity, sidebar_in_offset_x,
 };
 use crate::{ModStudioApp, theme};
+use modstudio_ui_kit::category::{CategoryEffect, Ripple};
+use modstudio_ui_kit::tokens::CategoryPaint;
 
 /// 侧栏单项图标来源。
 #[derive(Clone)]
@@ -43,9 +44,8 @@ pub struct SidebarEntry {
     pub icon: SidebarIcon,
     pub count: Option<usize>,
     pub active: bool,
-    /// 仅角色行携带 4 色调色盘；选中时渲染发光呼吸边框与点击波纹，而非朱红满底。
-    pub palette: Option<[u32; 4]>,
-    pub wave: Option<CharacterWave>,
+    pub paint: Option<CategoryPaint>,
+    pub ripple: Option<Ripple>,
     pub on_click: SidebarClickHandler,
 }
 
@@ -142,7 +142,6 @@ pub fn render_sidebar(
     items: Vec<SidebarEntry>,
     footer_items: Vec<SidebarEntry>,
     empty_message: Option<&'static str>,
-    color_phase: f32,
     enter_progress: f32,
     reduced_motion: bool,
     now: Instant,
@@ -153,20 +152,12 @@ pub fn render_sidebar(
     let has_items = !items.is_empty();
     let has_footer = !footer_items.is_empty();
 
-    let active_character = items
+    let active_plain_id = items
         .iter()
-        .any(|item| item.active && item.palette.is_some());
-    let active_plain_id = if active_character {
-        None
-    } else {
-        items
-            .iter()
-            .chain(footer_items.iter())
-            .find(|item| item.active && item.palette.is_none())
-            .map(|item| item.id.to_string())
-    };
-    let highlight_rect =
-        motion_state.sync_and_sample(active_plain_id.as_deref(), now, reduced_motion);
+        .chain(footer_items.iter())
+        .find(|item| item.active && item.paint.is_none())
+        .map(|item| item.id.as_ref());
+    let highlight_rect = motion_state.sync_and_sample(active_plain_id, now, reduced_motion);
     let has_slider = highlight_rect.is_some();
 
     let bounds_container = Rc::clone(&motion_state.bounds);
@@ -188,7 +179,6 @@ pub fn render_sidebar(
         let sample = interactions.sample(item.id.as_ref(), now, reduced_motion);
         rendered_items.push(render_sidebar_row(
             item,
-            color_phase,
             reduced_motion,
             has_slider,
             true,
@@ -202,7 +192,6 @@ pub fn render_sidebar(
         let sample = interactions.sample(item.id.as_ref(), now, reduced_motion);
         rendered_footer.push(render_sidebar_row(
             item,
-            color_phase,
             reduced_motion,
             has_slider,
             false,
@@ -297,10 +286,8 @@ pub fn render_sidebar(
         )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_sidebar_row(
     entry: SidebarEntry,
-    color_phase: f32,
     reduced_motion: bool,
     has_slider: bool,
     in_scroll: bool,
@@ -308,10 +295,9 @@ fn render_sidebar_row(
     bounds_collector: Rc<RefCell<SidebarBoundsCollector>>,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
-    let is_character = entry.palette.is_some();
     let active = entry.active;
-    let palette = entry.palette;
-    let wave = entry.wave;
+    let paint = entry.paint;
+    let ripple = entry.ripple;
     let on_click = entry.on_click;
     let row_key = entry.id.to_string();
     let row_key_paint = row_key.clone();
@@ -320,9 +306,9 @@ fn render_sidebar_row(
     let row_key_up = row_key.clone();
     let collector_click = Rc::clone(&bounds_collector);
 
-    let radius = if is_character { px(10.0) } else { px(6.0) };
+    let radius = if paint.is_some() { px(10.0) } else { px(6.0) };
     let surface_bg = if active {
-        if !is_character && !has_slider {
+        if paint.is_none() && !has_slider {
             theme::vermilion()
         } else {
             gpui_kit::transparent_black()
@@ -426,13 +412,8 @@ fn render_sidebar_row(
                 .rounded(radius)
                 .bg(surface_bg),
         )
-        .when_some(palette.filter(|_| active), |el, pal| {
-            el.child(character_selection_overlay(
-                pal,
-                color_phase,
-                wave,
-                reduced_motion,
-            ))
+        .when_some(paint.filter(|_| active), |el, paint| {
+            el.child(CategoryEffect::new(paint).ripple(ripple))
         })
         .child(
             div()

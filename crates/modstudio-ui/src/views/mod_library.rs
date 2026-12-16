@@ -30,18 +30,21 @@ use modstudio_mods::logic::{
 };
 use modstudio_mods::scanner::{LibraryScan, scan_for_display};
 use modstudio_mods::{BatchModAction, Installation, ModFileEntry, ModInfo};
+use modstudio_ui_kit::category::Ripple;
+use modstudio_ui_kit::theme::{ResolvedTheme, ThemeId, ThemeManager};
+use modstudio_ui_kit::tokens::CategoryPaint;
 
 use crate::assets::{spinning_icon, svg_icon, svg_icon_transformed};
 use crate::graphics::{
-    CharacterWave, mod_group_viewport_border_overlay, popup_menu_separator, popup_menu_surface,
+    mod_group_viewport_border_overlay, popup_menu_separator, popup_menu_surface,
     trapezoid_group_heading,
 };
 use crate::motion::{
-    InteractionSample, MAX_STAGGER_DELAY, MOTION_BATCH_BAR_IN, MOTION_CHARACTER_WAVE,
-    MOTION_DRAWER_IN, MOTION_DRAWER_OUT, MOTION_EXIT, MOTION_NORMAL, MOTION_POPOVER_IN,
-    MOTION_POPOVER_OUT, MOTION_SLOW, MOTION_STAGGER_ITEM, ModListFlipTracker, ModStatusKind,
-    ModStatusTransitionTracker, MotionCurve, OneShotTransition, PresenceTransition,
-    ScalarTransition, clamp_opacity, content_in_offset_y, stagger_delay,
+    InteractionSample, MAX_STAGGER_DELAY, MOTION_BATCH_BAR_IN, MOTION_DRAWER_IN, MOTION_DRAWER_OUT,
+    MOTION_EXIT, MOTION_NORMAL, MOTION_POPOVER_IN, MOTION_POPOVER_OUT, MOTION_SLOW,
+    MOTION_STAGGER_ITEM, ModListFlipTracker, ModStatusKind, ModStatusTransitionTracker,
+    MotionCurve, OneShotTransition, PresenceTransition, ScalarTransition, clamp_opacity,
+    content_in_offset_y, stagger_delay,
 };
 use crate::views::modals::ActiveModal;
 use crate::views::sidebar::{SidebarEntry, SidebarIcon, SidebarMotionState, render_sidebar};
@@ -66,14 +69,6 @@ pub enum StatusFilter {
     Installed,
     NotInstalled,
     Invalid,
-}
-
-#[derive(Debug, Clone)]
-pub struct ActiveWave {
-    pub category: String,
-    pub local_x: f32,
-    pub local_y: f32,
-    pub started_at: Instant,
 }
 
 #[derive(Debug, Clone)]
@@ -102,7 +97,9 @@ struct ModLibraryDerivedCache {
     status_filter: Option<StatusFilter>,
     search_lower: String,
     normalized_categories: Vec<String>,
-    ordered_categories: Vec<String>,
+    theme_id: Option<ThemeId>,
+    ordered_categories: Vec<(String, Option<CategoryPaint>)>,
+    footer_paints: [Option<CategoryPaint>; 2],
     category_counts: HashMap<String, usize>,
     count_all: usize,
     count_installed: usize,
@@ -127,7 +124,7 @@ pub struct ModLibraryState {
     scan_generation: u64,
     pub(crate) open_first_on_scan: bool,
     pending_selection: Option<String>,
-    pub active_wave: Option<ActiveWave>,
+    ripple: Option<(String, Ripple)>,
     data_epoch: u64,
     cache: ModLibraryDerivedCache,
     sidebar_motion: SidebarMotionState,
@@ -247,7 +244,7 @@ impl ModLibraryState {
             scan_generation: 0,
             open_first_on_scan: false,
             pending_selection: None,
-            active_wave: None,
+            ripple: None,
             data_epoch: 0,
             cache: ModLibraryDerivedCache::default(),
             sidebar_motion: SidebarMotionState::new(),
@@ -459,10 +456,6 @@ impl ModLibraryState {
         !reduced_motion && self.rescan_spin_until.is_some_and(|until| now < until)
     }
 
-    pub fn has_selected_character_palette(&self) -> bool {
-        theme::character_palette(&self.selected_category).is_some()
-    }
-
     pub fn open_detail(&mut self, mod_name: String, now: Instant, reduced_motion: bool) {
         let Some(item) = self.mods.iter().find(|m| m.name == mod_name).cloned() else {
             return;
@@ -551,15 +544,6 @@ impl ModLibraryState {
     /// 推进模组库全部短期／交互过渡动画，返回是否仍需要下一帧 vsync 刷新。
     pub fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
         let mut active = false;
-        if let Some(wave) = &self.active_wave {
-            if reduced_motion
-                || now.saturating_duration_since(wave.started_at) >= MOTION_CHARACTER_WAVE
-            {
-                self.active_wave = None;
-            } else {
-                active = true;
-            }
-        }
         if let Some(until) = self.rescan_spin_until {
             if reduced_motion || now >= until {
                 self.rescan_spin_until = None;
@@ -596,11 +580,13 @@ impl ModLibraryState {
     fn ensure_derived_cache(
         &mut self,
         config: &AppConfigData,
+        theme: &ResolvedTheme,
         search_lower: &str,
         now: Instant,
         reduced_motion: bool,
     ) {
         let up_to_date = self.cache.valid
+            && self.cache.theme_id == Some(theme.id)
             && self.cache.data_epoch == self.data_epoch
             && self.cache.selected_category == self.selected_category
             && self.cache.status_filter == Some(self.status_filter)
@@ -736,7 +722,15 @@ impl ModLibraryState {
             status_filter: Some(status_filter),
             search_lower: search_lower.to_string(),
             normalized_categories: normalized,
-            ordered_categories: ordered,
+            theme_id: Some(theme.id),
+            ordered_categories: ordered
+                .into_iter()
+                .map(|name| {
+                    let paint = theme.category(&name);
+                    (name, paint)
+                })
+                .collect(),
+            footer_paints: [theme.category(OTHER_CATEGORY), theme.category(ALL_CATEGORY)],
             category_counts: counts,
             count_all,
             count_installed,
@@ -761,10 +755,15 @@ pub fn render_mod_library_view(
         .to_lowercase();
     let now = app.frame_now;
     let reduced = app.reduced_motion;
-    app.mod_lib
-        .ensure_derived_cache(&app.config, &search_lower, now, reduced);
+    app.mod_lib.ensure_derived_cache(
+        &app.config,
+        ThemeManager::current(cx),
+        &search_lower,
+        now,
+        reduced,
+    );
 
-    let sidebar = render_character_sidebar(app, cx);
+    let sidebar = render_category_sidebar(app, cx);
     let library = render_mod_list(app, &search_lower, cx);
 
     div()
@@ -792,65 +791,38 @@ pub fn render_mod_detail_overlay(
     render_mod_detail_drawer(app, &normalized, cx)
 }
 
-fn render_character_sidebar(
+fn render_category_sidebar(
     app: &mut ModStudioApp,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
     let now = app.frame_now;
     let reduced = app.reduced_motion;
     let enter_progress = app.page_enter_progress();
-    let selected = app.mod_lib.selected_category.clone();
-    let color_phase = app.character_color_phase();
-    let active_wave = app.mod_lib.active_wave.clone();
-    let ordered = app.mod_lib.cache.ordered_categories.clone();
-    let counts = app.mod_lib.cache.category_counts.clone();
-
-    let mut items = Vec::with_capacity(ordered.len());
-    for (idx, cat) in ordered.iter().enumerate() {
-        let count = counts.get(cat).copied().unwrap_or(0);
-        let is_active = selected == *cat;
-        let palette = theme::character_palette(cat);
-        let icon = match app.avatars.get_or_load(cat) {
-            Some(img_rc) => SidebarIcon::Avatar(img_rc),
-            None => SidebarIcon::Svg("icons/blocks.svg"),
-        };
-        let wave = active_wave.as_ref().and_then(|w| {
-            if w.category == *cat {
-                let p = (now.saturating_duration_since(w.started_at).as_secs_f32()
-                    / MOTION_CHARACTER_WAVE.as_secs_f32())
-                .clamp(0.0, 1.0);
-                Some(CharacterWave {
-                    local_x: w.local_x,
-                    local_y: w.local_y,
-                    progress: p,
-                })
-            } else {
-                None
-            }
-        });
-
-        let target = cat.clone();
-        let has_palette = palette.is_some();
-        let on_select = cx.listener(move |this, &(local_x, local_y): &(f32, f32), window, cx| {
-            let click_now = Instant::now();
+    let selected = app.mod_lib.selected_category.as_str();
+    let cache = &app.mod_lib.cache;
+    let ripple = app.mod_lib.ripple.as_ref();
+    let entry = |id, name: &str, label: &str, icon, paint: Option<CategoryPaint>| {
+        let target = name.to_owned();
+        let on_select = cx.listener(move |this, &(x, y): &(f32, f32), window, cx| {
+            let now = Instant::now();
             let changed = this.mod_lib.selected_category != target;
-            this.mod_lib.selected_category = target.clone();
+            this.mod_lib.selected_category.clone_from(&target);
             this.mod_lib.status_filter = StatusFilter::All;
-            this.mod_lib.close_detail(click_now, this.reduced_motion);
+            this.mod_lib.close_detail(now, this.reduced_motion);
             this.mod_lib.clear_batch_selection(this.reduced_motion);
             this.mod_lib.mark_filter_changed();
             if changed {
-                this.mod_lib
-                    .trigger_entry_motion(click_now, this.reduced_motion);
+                this.mod_lib.trigger_entry_motion(now, this.reduced_motion);
             }
-            if has_palette && !this.reduced_motion {
-                this.mod_lib.active_wave = Some(ActiveWave {
-                    category: target.clone(),
-                    local_x,
-                    local_y,
-                    started_at: click_now,
-                });
-            }
+            this.mod_lib.ripple = paint.map(|_| {
+                (
+                    target.clone(),
+                    Ripple {
+                        origin: point(px(x), px(y)),
+                        start: now,
+                    },
+                )
+            });
             this.apply_config_patch(
                 AppConfigPatch {
                     last_category: Some(target.clone()),
@@ -861,87 +833,49 @@ fn render_character_sidebar(
             );
             cx.notify();
         });
-        items.push(SidebarEntry {
-            id: format!("cat-char-{idx}").into(),
-            label: cat.clone().into(),
+        SidebarEntry {
+            id,
+            label: label.to_owned().into(),
             icon,
-            count: Some(count),
-            active: is_active,
-            palette,
-            wave,
+            count: Some(cache.category_counts.get(name).copied().unwrap_or(0)),
+            active: selected == name,
+            paint,
+            ripple: ripple
+                .filter(|(key, _)| key == name)
+                .map(|(_, ripple)| *ripple),
             on_click: Box::new(move |_, local, window, cx| on_select(&local, window, cx)),
-        });
+        }
+    };
+    let mut items = Vec::with_capacity(cache.ordered_categories.len());
+    for (idx, (name, paint)) in cache.ordered_categories.iter().enumerate() {
+        let icon = match app.avatars.get_or_load(name) {
+            Some(img) => SidebarIcon::Avatar(img),
+            None => SidebarIcon::Svg("icons/blocks.svg"),
+        };
+        items.push(entry(
+            format!("cat-char-{idx}").into(),
+            name,
+            name,
+            icon,
+            *paint,
+        ));
     }
 
-    let other_count = counts.get(OTHER_CATEGORY).copied().unwrap_or(0);
-    let all_count = counts.get(ALL_CATEGORY).copied().unwrap_or(0);
-
-    let on_other = cx.listener(|this, _: &(), window, cx| {
-        let click_now = Instant::now();
-        let changed = this.mod_lib.selected_category != OTHER_CATEGORY;
-        this.mod_lib.selected_category = OTHER_CATEGORY.to_string();
-        this.mod_lib.status_filter = StatusFilter::All;
-        this.mod_lib.close_detail(click_now, this.reduced_motion);
-        this.mod_lib.clear_batch_selection(this.reduced_motion);
-        this.mod_lib.mark_filter_changed();
-        if changed {
-            this.mod_lib
-                .trigger_entry_motion(click_now, this.reduced_motion);
-        }
-        this.apply_config_patch(
-            AppConfigPatch {
-                last_category: Some((OTHER_CATEGORY).to_string()),
-                ..Default::default()
-            },
-            window,
-            cx,
-        );
-        cx.notify();
-    });
-    let on_all = cx.listener(|this, _: &(), window, cx| {
-        let click_now = Instant::now();
-        let changed = this.mod_lib.selected_category != ALL_CATEGORY;
-        this.mod_lib.selected_category = ALL_CATEGORY.to_string();
-        this.mod_lib.status_filter = StatusFilter::All;
-        this.mod_lib.close_detail(click_now, this.reduced_motion);
-        this.mod_lib.clear_batch_selection(this.reduced_motion);
-        this.mod_lib.mark_filter_changed();
-        if changed {
-            this.mod_lib
-                .trigger_entry_motion(click_now, this.reduced_motion);
-        }
-        this.apply_config_patch(
-            AppConfigPatch {
-                last_category: Some((ALL_CATEGORY).to_string()),
-                ..Default::default()
-            },
-            window,
-            cx,
-        );
-        cx.notify();
-    });
-
     let footer_items = vec![
-        SidebarEntry {
-            id: "cat-footer-other".into(),
-            label: OTHER_CATEGORY.into(),
-            icon: SidebarIcon::Svg("icons/blocks.svg"),
-            count: Some(other_count),
-            active: selected == OTHER_CATEGORY,
-            palette: None,
-            wave: None,
-            on_click: Box::new(move |_, _, window, cx| on_other(&(), window, cx)),
-        },
-        SidebarEntry {
-            id: "cat-footer-all".into(),
-            label: "全部模组".into(),
-            icon: SidebarIcon::Svg("icons/blocks.svg"),
-            count: Some(all_count),
-            active: selected == ALL_CATEGORY,
-            palette: None,
-            wave: None,
-            on_click: Box::new(move |_, _, window, cx| on_all(&(), window, cx)),
-        },
+        entry(
+            "cat-footer-other".into(),
+            OTHER_CATEGORY,
+            OTHER_CATEGORY,
+            SidebarIcon::Svg("icons/blocks.svg"),
+            cache.footer_paints[0],
+        ),
+        entry(
+            "cat-footer-all".into(),
+            ALL_CATEGORY,
+            "全部模组",
+            SidebarIcon::Svg("icons/blocks.svg"),
+            cache.footer_paints[1],
+        ),
     ];
 
     render_sidebar(
@@ -949,7 +883,6 @@ fn render_character_sidebar(
         items,
         footer_items,
         Some("暂无角色分类"),
-        color_phase,
         enter_progress,
         reduced,
         now,

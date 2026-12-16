@@ -11,6 +11,7 @@ gpui-webview = { workspace = true }
 image = { workspace = true }
 modstudio-community = { path = "../modstudio-community" }
 modstudio-core = { path = "../modstudio-core" }
+modstudio-ui-kit = { workspace = true }
 modstudio-mods = { path = "../modstudio-mods" }
 modstudio-render = { path = "../modstudio-render" }
 modstudio-workbench = { path = "../modstudio-workbench" }

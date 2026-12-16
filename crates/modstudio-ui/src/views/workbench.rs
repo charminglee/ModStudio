@@ -149,8 +149,8 @@ pub fn render_workbench_page(
                 icon: SidebarIcon::Svg(icon_path),
                 count: None,
                 active: active == target,
-                palette: None,
-                wave: None,
+                paint: None,
+                ripple: None,
                 on_click: Box::new(move |_, _, window, cx| on_select(&(), window, cx)),
             }
         })
@@ -161,7 +161,6 @@ pub fn render_workbench_page(
         sidebar_items,
         Vec::new(),
         None,
-        0.0,
         sidebar_enter,
         reduced,
         now,

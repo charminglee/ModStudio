@@ -75,7 +75,6 @@ use crate::views::workbench::{WorkbenchState, WorkbenchSubTab, render_workbench_
 pub const WINDOW_TITLE: &str = "Mod Studio";
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const AMBIENT_GLOW_INTERVAL: Duration = Duration::from_millis(16);
 const TOAST_AUTO_DISMISS: Duration = Duration::from_millis(4200);
 const FPS_PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -167,7 +166,6 @@ pub struct ModStudioApp {
     bg_service_launch_gen: u64,
     bg_layer: BackgroundLayerState,
     resize_debounce_task: Option<Task<()>>,
-    ambient_glow_task: Option<Task<()>>,
     toast_dismiss_task: Option<Task<()>>,
     last_window_state: SavedWindowState,
     last_viewport: (u32, u32),
@@ -290,7 +288,6 @@ impl ModStudioApp {
                 }
                 this.window_visible = visible;
                 if !visible {
-                    this.ambient_glow_task = None;
                     this.bg_suspended = true;
                     if let Some(handle) = &this.bg_handle {
                         handle.set_suspended(true);
@@ -321,8 +318,6 @@ impl ModStudioApp {
                     }
                 }
                 cx.notify();
-            } else {
-                this.ambient_glow_task = None;
             }
         }));
 
@@ -509,7 +504,6 @@ impl ModStudioApp {
             bg_service_launch_gen: 0,
             bg_layer: BackgroundLayerState::default(),
             resize_debounce_task: None,
-            ambient_glow_task: None,
             toast_dismiss_task: None,
             last_window_state: initial_window_state,
             last_viewport: (init_w, init_h),
@@ -583,19 +577,6 @@ impl ModStudioApp {
         if initial_page == AppPage::Settings {
             self.refresh_cache_sizes(cx);
         }
-    }
-
-    /// 角色 4 色边框 6 秒呼吸循环相位 `[0.0, 1.0)`。
-    pub(crate) fn character_color_phase(&self) -> f32 {
-        if self.reduced_motion {
-            return 0.0;
-        }
-        (self
-            .frame_now
-            .saturating_duration_since(self.anim_started_at)
-            .as_secs_f32()
-            / 6.0)
-            .rem_euclid(1.0)
     }
 
     /// 顶栏不定进度条 1.4 秒扫光相位 `[0.0, 1.0)`。
@@ -1522,45 +1503,6 @@ impl ModStudioApp {
         active
     }
 
-    /// 是否需要低频驱动模组库当前选中角色的 6 秒呼吸边框。
-    fn needs_ambient_character_glow(&self) -> bool {
-        !self.reduced_motion
-            && self.window_visible
-            && self.window_active
-            && !self.chrome_hidden
-            && self.active_page == AppPage::Mods
-            && self.mod_lib.has_selected_character_palette()
-    }
-
-    /// 按需启停角色 6 秒呼吸边框的帧调度器；无可见角色边框、切页、失焦或有高速帧驱动时自动取消。
-    fn sync_ambient_glow_ticker(&mut self, has_fast_motion: bool, cx: &mut Context<Self>) {
-        if has_fast_motion || self.fps_counter_active() || !self.needs_ambient_character_glow() {
-            self.ambient_glow_task = None;
-            return;
-        }
-        if self.ambient_glow_task.is_some() {
-            return;
-        }
-        self.ambient_glow_task = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(AMBIENT_GLOW_INTERVAL).await;
-                let keep_going = this
-                    .update(cx, |view, cx| {
-                        if !view.needs_ambient_character_glow() {
-                            view.ambient_glow_task = None;
-                            return false;
-                        }
-                        cx.notify();
-                        true
-                    })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
-                }
-            }
-        }));
-    }
-
     /// 1:1 复刻原版双层无边框顶栏（`app-header`）：
     /// - 第 1 层 `brand-strip`（35px）：`Mod Studio` 字标 ＋ 朱红斜杠 ＋ 80×20 条形码 ＋ 右侧 6 键矢量图标；
     /// - 第 2 层 `global-toolbar`：主导航和操作区按可用宽度排布，单行时高 64px。
@@ -2091,7 +2033,6 @@ impl Render for ModStudioApp {
                     reduced,
                     cx.listener(|this, _, window, _| {
                         this.bg_suspended = true;
-                        this.ambient_glow_task = None;
                         if let Some(handle) = &this.bg_handle {
                             handle.set_suspended(true);
                         }
@@ -2278,16 +2219,16 @@ impl Render for ModStudioApp {
         need_fast_frame |= self.community.has_pending_motion(now, self.reduced_motion);
         need_fast_frame |= self.settings.has_pending_motion(now, self.reduced_motion);
         need_fast_frame |= self.workbench.has_pending_motion(now, self.reduced_motion);
-        self.sync_ambient_glow_ticker(need_fast_frame, cx);
         if self.window_visible && (need_fast_frame || self.fps_counter_active()) {
             window.request_animation_frame();
         }
 
+        let colors = modstudio_ui_kit::theme::ThemeManager::current(cx).colors;
         div()
             .relative()
             .size_full()
-            .bg(theme::paper())
-            .text_color(theme::ink())
+            .bg(colors.canvas)
+            .text_color(colors.text)
             .track_focus(&self.focus_handle)
             .when(exiting, |root| {
                 root.capture_key_down(|_, window, cx| {
@@ -2655,7 +2596,7 @@ fn window_control_btn(
         ))
 }
 
-/// 启动 ModStudio 桌面主窗口（自动恢复持久化尺寸与最大化态，并加载原版 NTEMM 主题色板）。
+/// 启动 ModStudio 桌面主窗口（自动恢复持久化尺寸与最大化态，并应用上次游戏的主题）。
 pub fn run_app(runtime: tokio::runtime::Handle) {
     let mut saved_state = load_window_state();
     // 自动化视觉回归时允许锁定 1280×800 与原版截图等尺寸对照。
@@ -2670,7 +2611,7 @@ pub fn run_app(runtime: tokio::runtime::Handle) {
         .run(move |cx| {
             gpui::init(cx);
             gpui::base::apply_system_reduce_motion(cx);
-            theme::apply_ntemm_theme(cx);
+            theme::install_for_last_game(cx);
 
             let bounds = if saved_state.maximized {
                 WindowBounds::Maximized(gpui::Bounds::centered(

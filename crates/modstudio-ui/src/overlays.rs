@@ -314,7 +314,7 @@ mod tests {
                 .unwrap();
             cx.update(|cx| {
                 gpui::init(cx);
-                theme::apply_ntemm_theme(cx);
+                theme::install_for_last_game(cx);
             });
             let mut handles = None;
             let (_, cx) = cx.add_window_view(|window, cx| {
