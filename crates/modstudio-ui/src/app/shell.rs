@@ -20,6 +20,7 @@ use modstudio_ui_kit::theme::ThemeManager;
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
+#[path = "../tests/app/shell/mod.rs"]
 mod tests;
 
 impl ModStudioApp {

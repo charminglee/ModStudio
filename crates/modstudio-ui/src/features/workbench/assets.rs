@@ -727,4 +727,5 @@ fn render_preview_pane(
 }
 
 #[cfg(test)]
+#[path = "../../tests/features/workbench/assets.rs"]
 mod tests;

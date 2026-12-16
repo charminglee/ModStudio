@@ -589,4 +589,5 @@ pub fn render_projects_view(
 }
 
 #[cfg(test)]
+#[path = "../../tests/features/workbench/projects.rs"]
 mod tests;

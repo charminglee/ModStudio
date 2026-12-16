@@ -8,6 +8,7 @@ use super::{ResolvedTheme, ThemeError, ThemeId, ThemeRegistry};
 use crate::adapter;
 
 #[cfg(test)]
+#[path = "../tests/theme/manager.rs"]
 mod tests;
 
 struct ThemeTransition {

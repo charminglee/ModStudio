@@ -7,6 +7,7 @@ use crate::tokens::{
 };
 
 #[cfg(test)]
+#[path = "../tests/theme/fixture.rs"]
 pub(crate) mod fixture;
 mod manager;
 pub use manager::ThemeManager;

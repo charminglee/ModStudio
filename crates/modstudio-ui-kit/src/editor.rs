@@ -11,6 +11,7 @@ use gpui::{
 };
 
 #[cfg(test)]
+#[path = "tests/editor.rs"]
 mod tests;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

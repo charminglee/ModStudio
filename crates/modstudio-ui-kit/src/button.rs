@@ -1,4 +1,5 @@
 #[cfg(test)]
+#[path = "tests/button.rs"]
 mod tests;
 
 use gpui::prelude::FluentBuilder as _;

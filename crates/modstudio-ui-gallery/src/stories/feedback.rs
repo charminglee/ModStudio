@@ -1,6 +1,7 @@
 use super::code;
 
 #[cfg(test)]
+#[path = "../tests/stories/feedback.rs"]
 mod tests;
 use crate::app::Gallery;
 use gpui::prelude::FluentBuilder as _;

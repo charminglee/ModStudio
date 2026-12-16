@@ -766,4 +766,5 @@ pub(super) fn render_spine_editor_view(
 }
 
 #[cfg(test)]
+#[path = "../../tests/features/workbench/spine.rs"]
 mod tests;

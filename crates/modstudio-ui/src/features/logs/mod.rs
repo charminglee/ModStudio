@@ -1,5 +1,6 @@
 mod history;
 #[cfg(test)]
+#[path = "../../tests/features/logs.rs"]
 mod tests;
 pub(crate) use history::LogHistory;
 

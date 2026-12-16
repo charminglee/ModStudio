@@ -1,0 +1,161 @@
+use super::*;
+
+fn activate_game_button(cx: &mut VisualTestContext, key: &str) {
+    let keystroke =
+        cx.update(|_, c| gpui::Keystroke::parse_with_os(key, c.platform_info().os).unwrap());
+    cx.simulate_keystrokes(key);
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+}
+
+#[gpui::test]
+fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::TestAppContext) {
+    use modstudio_ui_kit::theme::{ThemeId, ThemeManager};
+    let (window, cx) = TestWindow::open(cx);
+    let click = |id: &'static str, cx: &mut VisualTestContext| {
+        let bounds = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("缺少控件：{id}"));
+        cx.simulate_click(bounds.center(), Modifiers::default());
+        cx.run_until_parked();
+    };
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    window.settle(cx);
+    let first = cx.update(|_, cx| {
+        assert!(
+            cx.global::<Session>()
+                .games
+                .iter()
+                .all(|game| game.logo.is_some())
+        );
+        window.app.read(cx).pages.library.entity_id()
+    });
+    click("hdr-switch-game", cx);
+    window.settle(cx);
+    let popup = cx.debug_bounds("game-options").unwrap();
+    let trigger = cx.debug_bounds("hdr-switch-game").unwrap();
+    let title = cx.debug_bounds("game-menu-title").unwrap();
+    assert!(title.top() >= trigger.bottom() && title.bottom() <= popup.top());
+    assert!(popup.right() <= trigger.right() + px(1.));
+    click("game-menu-title", cx);
+    window.settle(cx);
+    assert!(cx.debug_bounds("game-options").is_some());
+    click("game-demo", cx);
+    window.settle(cx);
+    cx.update(|_, c| {
+        let app = window.app.read(c);
+        assert_ne!(app.pages.library.entity_id(), first);
+        assert_eq!(Session::config(c).game.id, "demo");
+        assert!(!Session::config(c).library_ready());
+        assert!(Session::config(c).game_launcher.is_empty());
+        assert_eq!(ThemeManager::target(c), ThemeId("SP"));
+        assert!(!app.game_picker.is_mounted());
+    });
+    cx.update(|w, c| assert!(window.app.read(c).game_focus.is_focused(w)));
+    click("nav-gb", cx);
+    click("nav-wb", cx);
+    click("hdr-launch-game", cx);
+    cx.update(|_, c| assert_eq!(window.app.read(c).active_page, AppPage::Mods));
+    cx.simulate_resize(size(px(940.), px(620.)));
+    window.settle(cx);
+    window.edit(cx, |a, w, c| w.focus(&a.game_focus, c));
+    activate_game_button(cx, "space");
+    window.settle(cx);
+    cx.simulate_keystrokes("up enter");
+    window.settle(cx);
+    cx.update(|_, c| {
+        assert_eq!(ThemeManager::target(c), ThemeId("NTE"));
+        assert_eq!(Session::config(c).game.id, "nte");
+        assert!(Session::config(c).game.supports_library());
+        let defaults = modstudio_core::config::AppConfigData::default();
+        assert_eq!(Session::config(c).game_directory, defaults.game_directory);
+        assert_eq!(Session::config(c).library_ready(), defaults.library_ready());
+    });
+}
+
+#[gpui::test]
+fn switch_waits_for_writes_then_leaves_unavailable_page(cx: &mut gpui::TestAppContext) {
+    use modstudio_community::{CommunityDownloadTask, DownloadSource, DownloadTaskStatus::*};
+    let (window, cx) = TestWindow::open(cx);
+    window.edit(cx, |app, w, c| {
+        app.switch_page(AppPage::GameBanana, w, c);
+        c.global_mut::<Session>().file_dialog_open = true;
+    });
+    window.settle(cx);
+    let community = cx.update(|_, c| window.app.read(c).pages.community.clone().unwrap());
+    for (dialog, status, blocked) in [
+        (true, Downloading, true),
+        (false, Importing, true),
+        (false, Installing, true),
+        (false, Downloading, false),
+    ] {
+        window.edit(cx, |app, w, c| {
+            c.global_mut::<Session>().file_dialog_open = dialog;
+            community.update(c, |page, _| {
+                page.download_tasks = vec![CommunityDownloadTask {
+                    id: "1".into(),
+                    source: DownloadSource::GameBanana,
+                    mod_name: "示例".into(),
+                    file_name: "demo.zip".into(),
+                    downloaded_bytes: 1,
+                    total_bytes: Some(2),
+                    status,
+                    message: String::new(),
+                }];
+            });
+            w.focus(&app.game_focus, c);
+        });
+        activate_game_button(cx, "enter");
+        window.settle(cx);
+        assert!(cx.debug_bounds("game-options").is_some());
+        cx.simulate_keystrokes("end enter");
+        window.settle(cx);
+        cx.update(|_, c| {
+            let app = window.app.read(c);
+            if blocked {
+                assert_eq!(app.active_page, AppPage::GameBanana);
+                assert_eq!(Session::config(c).game.id, "nte");
+            } else {
+                assert_eq!(app.active_page, AppPage::Mods);
+                assert_eq!(Session::config(c).game.id, "demo");
+                assert!(app.pages.community.is_none());
+            }
+        });
+    }
+    activate_game_button(cx, "enter");
+    window.settle(cx);
+    assert!(cx.debug_bounds("game-options").is_some());
+    cx.simulate_keystrokes("home enter");
+    window.settle(cx);
+    cx.update(|_, c| {
+        assert_eq!(Session::config(c).game.id, "nte");
+        assert_eq!(
+            window.app.read(c).pages.community.as_ref(),
+            Some(&community)
+        );
+    });
+}
+
+#[gpui::test]
+fn game_menu_dismisses_without_activating_underlying_controls(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    window.settle(cx);
+    for escape in [true, false] {
+        let button = cx.debug_bounds("hdr-switch-game").unwrap();
+        cx.simulate_click(button.center(), Modifiers::default());
+        window.settle(cx);
+        assert!(cx.debug_bounds("game-options").is_some());
+        if escape {
+            cx.simulate_keystrokes("down escape");
+        } else {
+            let outside = cx.debug_bounds("nav-set").unwrap().center();
+            cx.simulate_click(outside, Modifiers::default());
+        }
+        window.settle(cx);
+        cx.update(|_, c| {
+            let app = window.app.read(c);
+            assert_eq!(app.active_page, AppPage::Mods);
+            assert_eq!(Session::config(c).game.id, "nte");
+            assert!(!app.game_picker.is_mounted());
+        });
+    }
+}

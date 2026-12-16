@@ -12,6 +12,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 #[cfg(test)]
+#[path = "tests/navigation.rs"]
 mod tests;
 
 pub enum NavigationIcon {

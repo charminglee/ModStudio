@@ -8,6 +8,7 @@ use modstudio_ui_kit::motion::{Motion, ScalarTransition, fade, mix_color, scale,
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 
 #[cfg(test)]
+#[path = "../tests/stories/motion.rs"]
 mod tests;
 
 #[derive(Clone, Copy, Default, PartialEq)]

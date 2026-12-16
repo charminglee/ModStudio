@@ -1,6 +1,7 @@
 use std::time::Instant;
 
 #[cfg(test)]
+#[path = "tests/category.rs"]
 mod tests;
 
 use gpui::{

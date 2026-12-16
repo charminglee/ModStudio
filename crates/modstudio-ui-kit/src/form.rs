@@ -10,6 +10,7 @@ use gpui::{
 };
 
 #[cfg(test)]
+#[path = "tests/form.rs"]
 mod tests;
 
 fn progress(id: ElementId, active: bool, motion: Motion, window: &mut Window, cx: &mut App) -> f32 {

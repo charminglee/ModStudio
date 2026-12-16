@@ -1,6 +1,7 @@
 //! 设置页持有输入草稿、侧栏与分组菜单，跨页操作交给主壳。
 
 #[cfg(test)]
+#[path = "../../tests/features/settings.rs"]
 mod tests;
 mod view;
 pub(crate) use view::render_group_picker;

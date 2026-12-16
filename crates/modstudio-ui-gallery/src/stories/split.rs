@@ -1,6 +1,7 @@
 use super::code;
 
 #[cfg(test)]
+#[path = "../tests/stories/split.rs"]
 mod tests;
 use crate::app::Gallery;
 use gpui::{Context, IntoElement, ParentElement as _, Pixels, Styled as _, div, px};

@@ -7,6 +7,7 @@ use gpui::{
 };
 
 #[cfg(test)]
+#[path = "tests/progress.rs"]
 mod tests;
 
 /// 有确定的完成比例时传入 `value`，否则仅在可见区域播放扫光。

@@ -4,6 +4,7 @@ use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
 use modstudio_ui_kit::theme::ResolvedTheme;
 
 #[cfg(test)]
+#[path = "../tests/stories/button.rs"]
 mod tests;
 
 use super::{code, panel};

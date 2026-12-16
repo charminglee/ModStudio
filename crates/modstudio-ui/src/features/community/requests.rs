@@ -1,4 +1,5 @@
 #[cfg(test)]
+#[path = "../../tests/features/community/requests.rs"]
 mod tests;
 
 use super::{CommunityPage, DetailRequest, detail::hash_html};

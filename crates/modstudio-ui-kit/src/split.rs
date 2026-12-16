@@ -10,6 +10,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 #[cfg(test)]
+#[path = "tests/split.rs"]
 mod tests;
 
 type OnResize = Rc<dyn Fn(&Pixels, &mut Window, &mut App)>;

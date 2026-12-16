@@ -7,6 +7,7 @@ mod index;
 mod menus;
 mod motion;
 #[cfg(test)]
+#[path = "../../tests/features/library.rs"]
 mod tests;
 mod view;
 
