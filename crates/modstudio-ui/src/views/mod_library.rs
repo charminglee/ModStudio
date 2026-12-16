@@ -7,7 +7,7 @@
 //! - 文件树 `MotionReveal` 240ms 高度展开收起＋箭头 90° 平滑旋转、底部批量操作栏 300ms 回弹入场／160ms 退场。
 
 use crate::app::Session;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
 use std::rc::Rc;
@@ -20,7 +20,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _,
-    Transformation, Window, anchored, canvas, div, point, px, radians, rgb, size,
+    Transformation, Window, anchored, div, point, px, radians, rgb, size,
 };
 use modstudio_core::cache::format_bytes;
 use modstudio_core::config::{AppConfigData, AppConfigPatch};
@@ -39,8 +39,7 @@ use modstudio_ui_kit::tokens::CategoryPaint;
 use crate::app::sidebar::{SidebarMotionState, render_sidebar};
 use crate::assets::{spinning_icon, svg_icon, svg_icon_transformed};
 use crate::graphics::{
-    mod_group_viewport_border_overlay, popup_menu_separator, popup_menu_surface,
-    trapezoid_group_heading,
+    GroupBorders, popup_menu_separator, popup_menu_surface, trapezoid_group_heading,
 };
 use crate::motion::{
     InteractionSample, MAX_STAGGER_DELAY, MOTION_BATCH_BAR_IN, MOTION_DRAWER_IN, MOTION_DRAWER_OUT,
@@ -76,18 +75,16 @@ pub enum StatusFilter {
 
 #[derive(Debug, Clone)]
 struct CachedModRow {
+    group: usize,
+    position: usize,
+    heading: Option<String>,
+    last: bool,
     name: String,
     display_name: String,
     installed: bool,
     invalid: bool,
     meta_line: String,
     bundle_badge: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-struct CachedModGroup {
-    label: String,
-    rows: Vec<CachedModRow>,
 }
 
 #[derive(Debug, Default)]
@@ -108,8 +105,8 @@ struct ModLibraryDerivedCache {
     count_installed: usize,
     count_not_installed: usize,
     count_invalid: usize,
-    visible_names: Vec<String>,
-    grouped: Vec<CachedModGroup>,
+    visible_names: Rc<[String]>,
+    rows: Vec<CachedModRow>,
 }
 
 pub struct ModLibraryState {
@@ -137,9 +134,8 @@ pub struct ModLibraryState {
     was_empty: bool,
     flip_tracker: ModListFlipTracker,
     status_tracker: ModStatusTransitionTracker,
-    group_list: gpui_kit::ListState,
-    list_viewport: Rc<RefCell<Option<Bounds<Pixels>>>>,
-    batch_bar_presence: PresenceTransition<Vec<String>>,
+    row_list: gpui_kit::ListState,
+    batch_bar_presence: PresenceTransition<Rc<[String]>>,
     batch_invalid_menu: PresenceTransition<()>,
     batch_anchor: Rc<Cell<Bounds<Pixels>>>,
     more_anchor: Rc<Cell<Bounds<Pixels>>>,
@@ -280,8 +276,7 @@ impl ModLibraryState {
             was_empty: false,
             flip_tracker: ModListFlipTracker::default(),
             status_tracker: ModStatusTransitionTracker::default(),
-            group_list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(160.)),
-            list_viewport: Rc::new(RefCell::new(None)),
+            row_list: gpui_kit::ListState::new(0, gpui_kit::ListAlignment::Top, px(160.)),
             batch_bar_presence: PresenceTransition::new(
                 MOTION_BATCH_BAR_IN,
                 MotionCurve::MotionSettle,
@@ -519,7 +514,7 @@ impl ModLibraryState {
             self.batch_bar_presence.close(now, reduced_motion);
             self.batch_invalid_menu.close(now, reduced_motion);
         } else {
-            let snapshot: Vec<String> = self.selected_batch.iter().cloned().collect();
+            let snapshot: Rc<[String]> = self.selected_batch.iter().cloned().collect();
             self.batch_bar_presence.open(snapshot, now, reduced_motion);
         }
     }
@@ -648,7 +643,7 @@ impl ModLibraryState {
             })
             .collect();
 
-        let visible_names: Vec<String> = visible.iter().map(|m| m.name.clone()).collect();
+        let visible_names: Rc<[String]> = visible.iter().map(|m| m.name.clone()).collect();
         let groups = group_by_secondary_name(&visible, &normalized);
         let show_heading = category != OTHER_CATEGORY;
         let prefix = if category != ALL_CATEGORY {
@@ -657,11 +652,11 @@ impl ModLibraryState {
             None
         };
 
-        let mut cached_groups = Vec::with_capacity(groups.len());
+        let mut rows = Vec::with_capacity(visible.len());
         let mut flip_positions = Vec::with_capacity(visible_names.len());
         let mut cursor_y = 0.0_f32;
 
-        for group in groups {
+        for (group_index, group) in groups.into_iter().enumerate() {
             let label = if group.secondary.is_empty() {
                 "其他模组".to_string()
             } else {
@@ -670,8 +665,9 @@ impl ModLibraryState {
             if show_heading {
                 cursor_y += ESTIMATED_GROUP_HEADING_H;
             }
-            let mut rows = Vec::with_capacity(group.mods.len());
-            for item in group.mods {
+            let mut heading = show_heading.then_some(label);
+            let row_count = group.mods.len();
+            for (position, item) in group.mods.into_iter().enumerate() {
                 flip_positions.push((item.name.clone(), cursor_y));
                 cursor_y += ESTIMATED_ROW_H;
 
@@ -692,6 +688,10 @@ impl ModLibraryState {
                     .map(|subs| format!("整合包  ·  {} 个子模组", subs.len()));
 
                 rows.push(CachedModRow {
+                    group: group_index,
+                    position,
+                    heading: heading.take(),
+                    last: position + 1 == row_count,
                     name: item.name.clone(),
                     display_name,
                     installed: item.installed,
@@ -701,14 +701,13 @@ impl ModLibraryState {
                 });
             }
             cursor_y += ESTIMATED_GROUP_GAP;
-            cached_groups.push(CachedModGroup { label, rows });
         }
 
-        let filter_switched = self.cache.valid
+        let filter_switched = self.cache.status_filter.is_some()
             && self.cache.selected_category == self.selected_category
             && (self.cache.status_filter != Some(self.status_filter)
                 || self.cache.search_lower != search_lower);
-        let now_empty = cached_groups.is_empty();
+        let now_empty = rows.is_empty();
         if now_empty && (!self.was_empty || filter_switched) && !reduced_motion {
             self.empty_enter = OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut);
         } else if !now_empty && filter_switched && !reduced_motion {
@@ -725,14 +724,33 @@ impl ModLibraryState {
         self.flip_tracker
             .sync_positions(category, flip_positions, now, reduced_motion);
 
-        let offset = self.group_list.logical_scroll_top();
-        self.group_list.reset(cached_groups.len());
+        let mut offset = self.row_list.logical_scroll_top();
+        // 未测量的行也要占用滚动范围，首个长滚轮事件才不会被预绘距离截断。
+        let estimate = (cursor_y / rows.len().max(1) as f32).max(ESTIMATED_ROW_H);
+        self.row_list
+            .reset_with_uniform_height(rows.len(), px(estimate));
         if self.cache.selected_category == self.selected_category
-            && self.cache.search_lower == search_lower
-            && self.cache.status_filter == Some(self.status_filter)
-            && offset.item_ix < cached_groups.len()
+            && !filter_switched
+            && !rows.is_empty()
+            && let Some(previous) = self.cache.rows.get(offset.item_ix)
         {
-            self.group_list.scroll_to(offset);
+            // 同一筛选条件下重扫，优先跟随原来的模组。条目已删除时停在最近的行。
+            offset.item_ix = rows
+                .iter()
+                .position(|row| row.name == previous.name)
+                .unwrap_or_else(|| offset.item_ix.min(rows.len() - 1));
+            let current = &rows[offset.item_ix];
+            if previous.heading.is_some() != current.heading.is_some()
+                && current.name == previous.name
+            {
+                let delta = if current.heading.is_some() {
+                    ESTIMATED_GROUP_HEADING_H
+                } else {
+                    -ESTIMATED_GROUP_HEADING_H
+                };
+                offset.offset_in_item = (offset.offset_in_item + px(delta)).max(px(0.0));
+            }
+            self.row_list.scroll_to(offset);
         }
         self.cache = ModLibraryDerivedCache {
             valid: true,
@@ -758,7 +776,7 @@ impl ModLibraryState {
             count_not_installed,
             count_invalid,
             visible_names,
-            grouped: cached_groups,
+            rows,
         };
     }
 }
@@ -1191,8 +1209,6 @@ fn render_mod_list(
         cx,
     );
 
-    let group_state = app.mod_lib.group_list.clone();
-    let list_viewport_writer = Rc::clone(&app.mod_lib.list_viewport);
     let mut scroll = div()
         .id("mod-list-scroll")
         .relative()
@@ -1202,17 +1218,7 @@ fn render_mod_list(
         .pt(px(3.0))
         .pb(if selection_mode { px(110.0) } else { px(20.0) })
         .flex()
-        .flex_col()
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds: Bounds<Pixels>, _, _, _| {
-                    *list_viewport_writer.borrow_mut() = Some(bounds);
-                },
-            )
-            .absolute()
-            .inset_0(),
-        );
+        .flex_col();
 
     let empty_p = app
         .mod_lib
@@ -1254,7 +1260,7 @@ fn render_mod_list(
             empty_p,
             reduced,
         ));
-    } else if cache.grouped.is_empty() {
+    } else if cache.rows.is_empty() {
         let filtered = !search.is_empty() || status_filter != StatusFilter::All;
         let action_btn = if filtered {
             div()
@@ -1316,13 +1322,25 @@ fn render_mod_list(
             reduced,
         ));
     } else {
-        let app = cx.entity().downgrade();
+        let state = app.mod_lib.row_list.clone();
+        let view = cx.weak_entity();
+        let borders = GroupBorders::default();
+        let segments = borders.clone();
         scroll = scroll.child(
-            gpui_kit::list(group_state, move |index, _, cx| {
-                app.update(cx, |view, cx| render_mod_group(view, index, cx))
-                    .unwrap_or_else(|_| div().into_any_element())
-            })
-            .size_full(),
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    gpui_kit::list(state, move |index, _, cx| {
+                        view.update(cx, |view, cx| {
+                            render_mod_row(view, index, segments.clone(), cx)
+                        })
+                        .unwrap_or_else(|_| div().into_any_element())
+                    })
+                    .size_full(),
+                )
+                .child(borders.overlay()),
         );
     }
 
@@ -1373,7 +1391,7 @@ fn render_mod_list(
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.mod_lib
                                     .close_batch_invalid_menu(Instant::now(), this.reduced_motion);
-                                this.start_batch_action(action, targets.clone(), cx);
+                                this.start_batch_action(action, targets.to_vec(), cx);
                             }))
                     })
                     .flex()
@@ -1414,7 +1432,7 @@ fn render_mod_list(
                             if all_visible_selected {
                                 this.mod_lib.selected_batch.clear();
                             } else {
-                                for n in &visible_for_all {
+                                for n in visible_for_all.iter() {
                                     this.mod_lib.selected_batch.insert(n.clone());
                                 }
                             }
@@ -1563,7 +1581,7 @@ fn render_mod_list(
                                 .close_batch_invalid_menu(Instant::now(), this.reduced_motion);
                             this.open_modal(
                                 ActiveModal::ConfirmBatchDelete {
-                                    mod_names: names_for_del.clone(),
+                                    mod_names: names_for_del.to_vec(),
                                 },
                                 cx,
                             );
@@ -1772,349 +1790,343 @@ fn render_mod_list(
         .when_some(batch_bar, |root, bar| root.child(bar))
 }
 
-fn render_mod_group(
+fn render_mod_row(
     app: &ModStudioApp,
-    g_idx: usize,
+    index: usize,
+    borders: GroupBorders,
     cx: &mut Context<ModStudioApp>,
 ) -> gpui_kit::AnyElement {
-    let Some(group) = app.mod_lib.cache.grouped.get(g_idx) else {
+    let Some(item) = app.mod_lib.cache.rows.get(index) else {
         return div().into_any_element();
     };
     let now = app.frame_now;
     let reduced = app.reduced_motion;
     let selected_batch = &app.mod_lib.selected_batch;
-    let show_heading = app.mod_lib.selected_category != OTHER_CATEGORY;
     let selected_mod = app.mod_lib.selected_mod_name.clone();
     let detail_open = app.mod_lib.is_detail_open();
     let busy = app.busy_activity.is_some();
-    let group_alpha = stagger_delay(g_idx)
+    let group_alpha = stagger_delay(item.group)
         .map(|delay| clamp_opacity(app.mod_lib.list_enter.sample(now, delay, reduced).0))
         .unwrap_or(1.0);
-    let row_count = group.rows.len();
+    let is_last = item.last;
+    let is_active = detail_open && selected_mod.as_deref() == Some(item.name.as_str());
+    let is_checked = selected_batch.contains(&item.name);
 
-    let mut group_rows = div()
+    let row_hover_key = format!("mod-row::{}", item.name);
+    let row_sample = app.interaction_sample(&row_hover_key);
+
+    // 列表错峰入场与同分类 FLIP 位移补间（FLIP 优先，避免叠加跳动）
+    let (row_offset_y, row_alpha) = if let Some((flip_dy, flip_op)) =
+        app.mod_lib.flip_tracker.sample(&item.name, now, reduced)
+    {
+        (flip_dy, flip_op)
+    } else if let Some(delay) = stagger_delay(item.position) {
+        let p = app.mod_lib.list_enter.sample(now, delay, reduced).0;
+        let dy = if reduced { 0.0 } else { content_in_offset_y(p) };
+        (dy, clamp_opacity(p))
+    } else {
+        (0.0, 1.0)
+    };
+
+    // 原版 `.mod-row` 240ms 平滑背景过渡
+    let row_bg = if is_active || is_checked {
+        theme::mod_row_active()
+    } else {
+        theme::lerp_hsla(
+            theme::mod_row_bg(),
+            theme::mod_row_hover(),
+            row_sample.hover_normal,
+        )
+    };
+
+    // 原版 `.mod-status` 状态变更 240ms 淡入与 140ms 颜色平滑过渡
+    let status_kind = ModStatusKind::from_flags(item.installed, item.invalid);
+    let (status_icon, status_text, target_status_color) = status_visual(status_kind);
+    let (status_color, status_alpha) = if let Some((prev_kind, color_t, fade_alpha)) =
+        app.mod_lib.status_tracker.sample(&item.name, now, reduced)
+    {
+        let (_, _, prev_color) = status_visual(prev_kind);
+        (
+            theme::lerp_hsla(prev_color, target_status_color, color_t),
+            fade_alpha,
+        )
+    } else {
+        (target_status_color, 1.0)
+    };
+
+    let name_for_open = item.name.clone();
+    let name_for_check = item.name.clone();
+    let name_for_action = item.name.clone();
+    let name_for_ctx = item.name.clone();
+    let installed = item.installed;
+    let invalid = item.invalid;
+
+    let act_key = format!("mod-act::{}", item.name);
+    let act_sample = app.interaction_sample(&act_key);
+    let install_btn_base_bg = if installed || invalid {
+        theme::cream()
+    } else {
+        theme::vermilion()
+    };
+    let install_btn_fg = if installed || invalid {
+        theme::ink()
+    } else {
+        theme::cream()
+    };
+    let install_btn_border = if installed || invalid {
+        theme::border_control()
+    } else {
+        theme::vermilion()
+    };
+    let install_btn_hover = if installed || invalid {
+        theme::sand_pill()
+    } else {
+        theme::vermilion_hover()
+    };
+    let install_btn_bg = theme::lerp_hsla(
+        install_btn_base_bg,
+        install_btn_hover,
+        act_sample.hover_fast,
+    );
+    let install_btn_inset = act_sample.press_inset(reduced);
+    let install_label = if installed {
+        "卸载"
+    } else if invalid {
+        "仍要安装"
+    } else {
+        "安装"
+    };
+
+    let action_btn = div()
+        .id(gpui_kit::SharedString::from(act_key.clone()))
         .relative()
-        .w_full()
-        .p(px(2.0))
-        .rounded(px(8.0))
-        .overflow_hidden()
+        .h(px(32.0))
+        .min_w(px(64.0))
+        .px(px(12.0))
+        .flex_shrink_0()
+        .cursor_pointer()
+        .on_hover(ModStudioApp::bind_hover(cx, act_key.clone()))
+        .on_mouse_down(
+            MouseButton::Left,
+            ModStudioApp::bind_press_down(cx, act_key.clone()),
+        )
+        .on_mouse_up(MouseButton::Left, ModStudioApp::bind_press_up(cx, act_key))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if busy {
+                return;
+            }
+            if installed {
+                this.start_uninstall_mod(name_for_action.clone(), cx);
+            } else {
+                this.start_install_mod(name_for_action.clone(), cx);
+            }
+        }))
         .flex()
-        .flex_col();
-
-    for (m_idx, item) in group.rows.iter().enumerate() {
-        let is_last = m_idx + 1 == row_count;
-        let is_active = detail_open && selected_mod.as_deref() == Some(item.name.as_str());
-        let is_checked = selected_batch.contains(&item.name);
-
-        let row_hover_key = format!("mod-row::{}", item.name);
-        let row_sample = app.interaction_sample(&row_hover_key);
-
-        // 列表错峰入场与同分类 FLIP 位移补间（FLIP 优先，避免叠加跳动）
-        let (row_offset_y, row_alpha) = if let Some((flip_dy, flip_op)) =
-            app.mod_lib.flip_tracker.sample(&item.name, now, reduced)
-        {
-            (flip_dy, flip_op)
-        } else if let Some(delay) = stagger_delay(m_idx) {
-            let p = app.mod_lib.list_enter.sample(now, delay, reduced).0;
-            let dy = if reduced { 0.0 } else { content_in_offset_y(p) };
-            (dy, clamp_opacity(p))
-        } else {
-            (0.0, 1.0)
-        };
-
-        // 原版 `.mod-row` 240ms 平滑背景过渡
-        let row_bg = if is_active || is_checked {
-            theme::mod_row_active()
-        } else {
-            theme::lerp_hsla(
-                theme::mod_row_bg(),
-                theme::mod_row_hover(),
-                row_sample.hover_normal,
-            )
-        };
-
-        // 原版 `.mod-status` 状态变更 240ms 淡入与 140ms 颜色平滑过渡
-        let status_kind = ModStatusKind::from_flags(item.installed, item.invalid);
-        let (status_icon, status_text, target_status_color) = status_visual(status_kind);
-        let (status_color, status_alpha) = if let Some((prev_kind, color_t, fade_alpha)) =
-            app.mod_lib.status_tracker.sample(&item.name, now, reduced)
-        {
-            let (_, _, prev_color) = status_visual(prev_kind);
-            (
-                theme::lerp_hsla(prev_color, target_status_color, color_t),
-                fade_alpha,
-            )
-        } else {
-            (target_status_color, 1.0)
-        };
-
-        let name_for_open = item.name.clone();
-        let name_for_check = item.name.clone();
-        let name_for_action = item.name.clone();
-        let name_for_ctx = item.name.clone();
-        let installed = item.installed;
-        let invalid = item.invalid;
-
-        let act_key = format!("mod-act::{}", item.name);
-        let act_sample = app.interaction_sample(&act_key);
-        let install_btn_base_bg = if installed || invalid {
-            theme::cream()
-        } else {
-            theme::vermilion()
-        };
-        let install_btn_fg = if installed || invalid {
-            theme::ink()
-        } else {
-            theme::cream()
-        };
-        let install_btn_border = if installed || invalid {
-            theme::border_control()
-        } else {
-            theme::vermilion()
-        };
-        let install_btn_hover = if installed || invalid {
-            theme::sand_pill()
-        } else {
-            theme::vermilion_hover()
-        };
-        let install_btn_bg = theme::lerp_hsla(
-            install_btn_base_bg,
-            install_btn_hover,
-            act_sample.hover_fast,
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .absolute()
+                .inset(px(install_btn_inset))
+                .rounded(px(6.0))
+                .bg(install_btn_bg)
+                .border_1()
+                .border_color(install_btn_border),
+        )
+        .child(
+            div()
+                .relative()
+                .text_size(px(12.0))
+                .font_semibold()
+                .text_color(install_btn_fg)
+                .child(install_label),
         );
-        let install_btn_inset = act_sample.press_inset(reduced);
-        let install_label = if installed {
-            "卸载"
-        } else if invalid {
-            "仍要安装"
-        } else {
-            "安装"
-        };
 
-        let action_btn = div()
-            .id(("mod-act", g_idx * 10000 + m_idx))
-            .relative()
-            .h(px(32.0))
-            .min_w(px(64.0))
-            .px(px(12.0))
-            .flex_shrink_0()
-            .cursor_pointer()
-            .on_hover(ModStudioApp::bind_hover(cx, act_key.clone()))
-            .on_mouse_down(
-                MouseButton::Left,
-                ModStudioApp::bind_press_down(cx, act_key.clone()),
-            )
-            .on_mouse_up(MouseButton::Left, ModStudioApp::bind_press_up(cx, act_key))
-            .on_click(cx.listener(move |this, _, _, cx| {
+    // 原版复选框：批量模式或已选中常显，平时随行悬停 140ms 平滑渐显
+    let checkbox_alpha = if !selected_batch.is_empty() || is_checked {
+        1.0
+    } else {
+        row_sample.hover_fast
+    };
+    let checkbox = Toggle::new(
+        gpui_kit::SharedString::from(format!("mod-check-{}", item.name)),
+        ToggleKind::Checkbox,
+        item.display_name.clone(),
+    )
+    .checked(is_checked)
+    .row_reveal(checkbox_alpha)
+    .on_change(cx.listener(move |this, &checked, _, cx| {
+        if checked {
+            this.mod_lib.selected_batch.insert(name_for_check.clone());
+        } else {
+            this.mod_lib.selected_batch.remove(&name_for_check);
+        }
+        this.mod_lib
+            .sync_batch_presence(Instant::now(), this.reduced_motion);
+        cx.notify();
+    }));
+
+    // 原版 `.mod-package-icon`（37×40px 框线包裹／整合包图标，悬停行 240ms --motion-out 上浮 -1px）
+    let pkg_icon_shift_y = if reduced {
+        0.0
+    } else {
+        -row_sample.hover_normal
+    };
+    let pkg_icon_path = if item.bundle_badge.is_some() {
+        "icons/layers.svg"
+    } else {
+        "icons/package.svg"
+    };
+    let package_icon = div()
+        .relative()
+        .top(px(pkg_icon_shift_y))
+        .w(px(37.0))
+        .h(px(40.0))
+        .flex_shrink_0()
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(theme::mod_package_border())
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(svg_icon(pkg_icon_path, 23.0, theme::ink()));
+
+    let row_el = div()
+        .id(gpui_kit::SharedString::from(row_hover_key.clone()))
+        .debug_selector(|| format!("mod-row-{}", item.name))
+        .relative()
+        .top(px(row_offset_y))
+        .opacity(row_alpha)
+        .w_full()
+        .min_h(px(66.0))
+        .px(px(9.0))
+        .py(px(10.0))
+        .bg(row_bg)
+        .cursor_pointer()
+        .on_hover(ModStudioApp::bind_hover(cx, row_hover_key))
+        .flex()
+        .items_center()
+        .gap(px(9.0))
+        .when(!is_last, |el| el.border_b_1().border_color(theme::rule()))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, ev: &gpui_kit::MouseDownEvent, window, cx| {
                 if busy {
                     return;
                 }
-                if installed {
-                    this.start_uninstall_mod(name_for_action.clone(), cx);
-                } else {
-                    this.start_install_mod(name_for_action.clone(), cx);
+                let vp = window.viewport_size();
+                let max_x = (f32::from(vp.width) - 210.0).max(8.0);
+                let max_y = (f32::from(vp.height) - 390.0).max(40.0);
+                let x = f32::from(ev.position.x).clamp(8.0, max_x);
+                let y = f32::from(ev.position.y).clamp(40.0, max_y);
+                this.mod_lib.open_context_menu(
+                    name_for_ctx.clone(),
+                    x,
+                    y,
+                    Instant::now(),
+                    this.reduced_motion,
+                );
+                cx.notify();
+            }),
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let click_now = Instant::now();
+            this.mod_lib
+                .close_context_menu(click_now, this.reduced_motion);
+            if !this.mod_lib.selected_batch.is_empty() {
+                if !this.mod_lib.selected_batch.remove(&name_for_open) {
+                    this.mod_lib.selected_batch.insert(name_for_open.clone());
                 }
-            }))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
+                this.mod_lib
+                    .sync_batch_presence(click_now, this.reduced_motion);
+            } else {
+                this.mod_lib
+                    .open_detail(name_for_open.clone(), click_now, this.reduced_motion);
+            }
+            cx.notify();
+        }))
+        .when(is_active, |el| {
+            el.child(
                 div()
                     .absolute()
-                    .inset(px(install_btn_inset))
-                    .rounded(px(6.0))
-                    .bg(install_btn_bg)
-                    .border_1()
-                    .border_color(install_btn_border),
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(3.0))
+                    .bg(theme::vermilion()),
             )
-            .child(
-                div()
-                    .relative()
-                    .text_size(px(12.0))
-                    .font_semibold()
-                    .text_color(install_btn_fg)
-                    .child(install_label),
-            );
-
-        // 原版复选框：批量模式或已选中常显，平时随行悬停 140ms 平滑渐显
-        let checkbox_alpha = if !selected_batch.is_empty() || is_checked {
-            1.0
-        } else {
-            row_sample.hover_fast
-        };
-        let checkbox = Toggle::new(
-            gpui_kit::SharedString::from(format!("mod-check-{}", item.name)),
-            ToggleKind::Checkbox,
-            item.display_name.clone(),
-        )
-        .checked(is_checked)
-        .row_reveal(checkbox_alpha)
-        .on_change(cx.listener(move |this, &checked, _, cx| {
-            if checked {
-                this.mod_lib.selected_batch.insert(name_for_check.clone());
-            } else {
-                this.mod_lib.selected_batch.remove(&name_for_check);
-            }
-            this.mod_lib
-                .sync_batch_presence(Instant::now(), this.reduced_motion);
-            cx.notify();
-        }));
-
-        // 原版 `.mod-package-icon`（37×40px 框线包裹／整合包图标，悬停行 240ms --motion-out 上浮 -1px）
-        let pkg_icon_shift_y = if reduced {
-            0.0
-        } else {
-            -row_sample.hover_normal
-        };
-        let pkg_icon_path = if item.bundle_badge.is_some() {
-            "icons/layers.svg"
-        } else {
-            "icons/package.svg"
-        };
-        let package_icon = div()
-            .relative()
-            .top(px(pkg_icon_shift_y))
-            .w(px(37.0))
-            .h(px(40.0))
-            .flex_shrink_0()
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(theme::mod_package_border())
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(svg_icon(pkg_icon_path, 23.0, theme::ink()));
-
-        let row_el = div()
-            .id(("mod-row", g_idx * 10000 + m_idx))
-            .debug_selector(|| format!("mod-row-{}", item.name))
-            .relative()
-            .top(px(row_offset_y))
-            .opacity(row_alpha)
-            .w_full()
-            .min_h(px(66.0))
-            .px(px(9.0))
-            .py(px(10.0))
-            .bg(row_bg)
-            .cursor_pointer()
-            .on_hover(ModStudioApp::bind_hover(cx, row_hover_key))
-            .flex()
-            .items_center()
-            .gap(px(9.0))
-            .when(!is_last, |el| el.border_b_1().border_color(theme::rule()))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, ev: &gpui_kit::MouseDownEvent, window, cx| {
-                    if busy {
-                        return;
-                    }
-                    let vp = window.viewport_size();
-                    let max_x = (f32::from(vp.width) - 210.0).max(8.0);
-                    let max_y = (f32::from(vp.height) - 390.0).max(40.0);
-                    let x = f32::from(ev.position.x).clamp(8.0, max_x);
-                    let y = f32::from(ev.position.y).clamp(40.0, max_y);
-                    this.mod_lib.open_context_menu(
-                        name_for_ctx.clone(),
-                        x,
-                        y,
-                        Instant::now(),
-                        this.reduced_motion,
-                    );
-                    cx.notify();
-                }),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let click_now = Instant::now();
-                this.mod_lib
-                    .close_context_menu(click_now, this.reduced_motion);
-                if !this.mod_lib.selected_batch.is_empty() {
-                    if !this.mod_lib.selected_batch.remove(&name_for_open) {
-                        this.mod_lib.selected_batch.insert(name_for_open.clone());
-                    }
-                    this.mod_lib
-                        .sync_batch_presence(click_now, this.reduced_motion);
-                } else {
-                    this.mod_lib
-                        .open_detail(name_for_open.clone(), click_now, this.reduced_motion);
-                }
-                cx.notify();
-            }))
-            .when(is_active, |el| {
-                el.child(
+        })
+        .child(checkbox)
+        .child(package_icon)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .ml(px(3.0))
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(
                     div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .bottom_0()
-                        .w(px(3.0))
-                        .bg(theme::vermilion()),
+                        .text_size(px(15.0))
+                        .font_bold()
+                        .text_color(theme::ink())
+                        .truncate()
+                        .child(item.display_name.clone()),
                 )
-            })
-            .child(checkbox)
-            .child(package_icon)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .ml(px(3.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .text_size(px(15.0))
-                            .font_bold()
-                            .text_color(theme::ink())
-                            .truncate()
-                            .child(item.display_name.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .text_size(px(10.0))
-                            .text_color(theme::muted_ink())
-                            .when_some(item.bundle_badge.clone(), |meta, badge| {
-                                meta.child(
-                                    div()
-                                        .font_extrabold()
-                                        .text_color(theme::vermilion())
-                                        .child(badge),
-                                )
-                            })
-                            .child(item.meta_line.clone()),
-                    ),
-            )
-            .child(
-                div()
-                    .opacity(status_alpha)
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .flex_shrink_0()
-                    .text_size(px(11.0))
-                    .font_semibold()
-                    .text_color(status_color)
-                    .child(svg_icon(status_icon, 14.0, status_color))
-                    .child(status_text),
-            )
-            .child(action_btn);
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .text_size(px(10.0))
+                        .text_color(theme::muted_ink())
+                        .when_some(item.bundle_badge.clone(), |meta, badge| {
+                            meta.child(
+                                div()
+                                    .font_extrabold()
+                                    .text_color(theme::vermilion())
+                                    .child(badge),
+                            )
+                        })
+                        .child(item.meta_line.clone()),
+                ),
+        )
+        .child(
+            div()
+                .opacity(status_alpha)
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .flex_shrink_0()
+                .text_size(px(11.0))
+                .font_semibold()
+                .text_color(status_color)
+                .child(svg_icon(status_icon, 14.0, status_color))
+                .child(status_text),
+        )
+        .child(action_btn);
 
-        group_rows = group_rows.child(row_el);
-    }
+    let body = div()
+        .w_full()
+        .relative()
+        .px(px(2.0))
+        .when(item.position == 0, |el| el.pt(px(2.0)))
+        .when(item.last, |el| el.pb(px(2.0)))
+        .child(row_el)
+        .child(borders.segment(item.group, group_alpha));
 
-    // 视口贴边动态裁剪 8px 圆角棕色边框叠层
-    group_rows = group_rows.child(mod_group_viewport_border_overlay(Rc::clone(
-        &app.mod_lib.list_viewport,
-    )));
-
-    let mut group_box = div().w_full().opacity(group_alpha).flex().flex_col();
-    if show_heading {
-        group_box = group_box.child(trapezoid_group_heading(group.label.clone()));
-    }
-    group_box = group_box.child(group_rows);
-    group_box.pb(px(10.)).into_any_element()
+    div()
+        .w_full()
+        .opacity(group_alpha)
+        .flex()
+        .flex_col()
+        .when_some(item.heading.clone(), |el, label| {
+            el.child(trapezoid_group_heading(label))
+        })
+        .child(body)
+        .when(item.last, |el| el.pb(px(ESTIMATED_GROUP_GAP)))
+        .into_any_element()
 }
 
 fn render_empty_library_state(
@@ -3187,7 +3199,7 @@ pub fn render_batch_menu_overlay(
         cx.listener(move |this, _, _, cx| {
             this.mod_lib
                 .close_batch_invalid_menu(Instant::now(), this.reduced_motion);
-            this.start_batch_action(BatchModAction::MarkInvalid, names_mark_inv.clone(), cx);
+            this.start_batch_action(BatchModAction::MarkInvalid, names_mark_inv.to_vec(), cx);
         }),
         cx,
     );
@@ -3201,7 +3213,7 @@ pub fn render_batch_menu_overlay(
         cx.listener(move |this, _, _, cx| {
             this.mod_lib
                 .close_batch_invalid_menu(Instant::now(), this.reduced_motion);
-            this.start_batch_action(BatchModAction::UnmarkInvalid, names_unmark_inv.clone(), cx);
+            this.start_batch_action(BatchModAction::UnmarkInvalid, names_unmark_inv.to_vec(), cx);
         }),
         cx,
     );

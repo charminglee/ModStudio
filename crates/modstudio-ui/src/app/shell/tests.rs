@@ -699,6 +699,44 @@ fn virtual_list_scrolls_and_filters(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn large_single_group_virtualizes_rows_and_preserves_rescan_anchor(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    cx.update(|_, c| c.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1152.), px(800.)));
+    populate_library(&window, cx);
+    window.edit(cx, |app, _, _| {
+        let sample = app.mod_lib.mods[0].clone();
+        app.mod_lib.mods = (0..5000)
+            .map(|i| modstudio_mods::ModInfo {
+                name: format!("角色-同组-{i:04}"),
+                ..sample.clone()
+            })
+            .collect();
+        app.mod_lib.mark_filter_changed();
+    });
+    let first = cx.debug_bounds("mod-row-角色-同组-0000").unwrap();
+    for id in ["mod-row-角色-同组-0100", "mod-row-角色-同组-4999"] {
+        assert!(cx.debug_bounds(id).is_none());
+    }
+    cx.simulate_event(ScrollEvent {
+        position: first.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-620.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let id = "mod-row-角色-同组-0011";
+    let before = cx.debug_bounds(id).unwrap();
+    assert!(cx.debug_bounds("mod-row-角色-同组-0000").is_none());
+    window.edit(cx, |app, _, _| {
+        let mut inserted = app.mod_lib.mods[0].clone();
+        inserted.name = "角色-同组-新增".into();
+        app.mod_lib.mods.insert(0, inserted);
+        app.mod_lib.mark_filter_changed();
+    });
+    assert_eq!(cx.debug_bounds(id).unwrap().top(), before.top());
+}
+
+#[gpui::test]
 fn context_menu_blocks_input_and_escape_closes_one_layer(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
     populate_library(&window, cx);

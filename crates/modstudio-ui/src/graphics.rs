@@ -411,82 +411,60 @@ pub fn popup_menu_separator() -> impl IntoElement + use<> {
         .bg(theme::border_control())
 }
 
-/// 模组分组 `.mod-group-surface` 随滚动视口边缘动态收口裁剪的 8px 圆角棕色描边叠层
-/// （1:1 复刻原版 `motion.css:55-80` + `index.css:1231-1243` 的视口贴边圆角边框效果）。
-pub fn mod_group_viewport_border_overlay(
-    viewport_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
-) -> impl IntoElement + use<> {
-    let border_color = theme::card_border();
-    canvas(
-        |_, _, _| (),
-        move |bounds: Bounds<Pixels>, _, window, _| {
-            let bx = f32::from(bounds.origin.x);
-            let by = f32::from(bounds.origin.y);
-            let bw = f32::from(bounds.size.width);
-            let bh = f32::from(bounds.size.height);
-            if bw <= 4.0 || bh <= 4.0 {
-                return;
-            }
-            let (vis_top, vis_bottom) = if let Some(vp) = *viewport_bounds.borrow() {
-                let vp_top = f32::from(vp.origin.y);
-                let vp_bottom = vp_top + f32::from(vp.size.height);
-                (by.max(vp_top), (by + bh).min(vp_bottom))
-            } else {
-                (by, by + bh)
-            };
-            let vis_h = vis_bottom - vis_top;
-            if vis_h < 6.0 {
-                return;
-            }
-            // 以 2px 描边居于 `[bx + 1, vis_top + 1, bw - 2, vis_h - 2]`，圆角半径 7px（对应外径 8px）
-            let x0 = bx + 1.0;
-            let y0 = vis_top + 1.0;
-            let w = (bw - 2.0).max(2.0);
-            let h = (vis_h - 2.0).max(2.0);
-            let r = 7.0_f32.min(w * 0.5).min(h * 0.5);
-            if let Ok(path) = build_rounded_rect_stroke_path(x0, y0, w, h, r, 2.0) {
-                window.paint_path(path, border_color);
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
+struct GroupBounds {
+    index: usize,
+    bounds: Bounds<Pixels>,
+    opacity: f32,
 }
 
-fn build_rounded_rect_stroke_path(
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    r: f32,
-    stroke_width: f32,
-) -> anyhow::Result<gpui_kit::Path> {
-    const ARC_STEPS: usize = 6;
-    let mut pts = Vec::with_capacity((ARC_STEPS + 1) * 4);
-    let corners = [
-        (x + w - r, y + r, -std::f32::consts::FRAC_PI_2, 0.0_f32),
-        (x + w - r, y + h - r, 0.0_f32, std::f32::consts::FRAC_PI_2),
-        (
-            x + r,
-            y + h - r,
-            std::f32::consts::FRAC_PI_2,
-            std::f32::consts::PI,
-        ),
-        (
-            x + r,
-            y + r,
-            std::f32::consts::PI,
-            std::f32::consts::PI * 1.5,
-        ),
-    ];
-    for (cx, cy, start, end) in corners {
-        for i in 0..=ARC_STEPS {
-            let t = i as f32 / ARC_STEPS as f32;
-            let a = start + (end - start) * t;
-            pts.push(point(px(cx + r * a.cos()), px(cy + r * a.sin())));
-        }
+/// 每帧只合并实际绘制的行，分组跨越视口时在可见边缘闭合。
+#[derive(Clone, Default)]
+pub(crate) struct GroupBorders(Rc<RefCell<Vec<GroupBounds>>>);
+
+impl GroupBorders {
+    pub(crate) fn segment(self, index: usize, opacity: f32) -> impl IntoElement {
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, _, _| {
+                let mut groups = self.0.borrow_mut();
+                if let Some(group) = groups.last_mut()
+                    && group.index == index
+                {
+                    group.bounds = group.bounds.union(&bounds);
+                } else {
+                    groups.push(GroupBounds {
+                        index,
+                        bounds,
+                        opacity,
+                    });
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
     }
-    let mut pb = PathBuilder::stroke(px(stroke_width));
-    pb.add_polygon(&pts, true);
-    pb.build()
+
+    pub(crate) fn overlay(self) -> impl IntoElement {
+        canvas(
+            |_, _, _| (),
+            move |viewport, _, window, _| {
+                for group in self.0.borrow_mut().drain(..) {
+                    let bounds = group.bounds.intersect(&viewport);
+                    if bounds.size.height >= px(6.) && bounds.size.width > px(4.) {
+                        window.paint_quad(
+                            gpui::outline(
+                                bounds,
+                                theme::card_border().opacity(group.opacity),
+                                Default::default(),
+                            )
+                            .border_widths(px(2.))
+                            .corner_radii(px(8.)),
+                        );
+                    }
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
 }
