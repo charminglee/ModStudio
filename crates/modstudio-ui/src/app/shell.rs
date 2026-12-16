@@ -256,7 +256,7 @@ impl ModStudioApp {
     fn advance_fast_motion(&mut self, now: Instant, cx: &mut Context<Self>) -> bool {
         let reduced = self.reduced_motion;
         let mut active = false;
-        active |= self.bg_layer.tick_fade(now, reduced);
+        active |= self.bg_layer.tick_fade(now);
         active |= self.shell_enter.advance(now, reduced);
         active |= self.shell_opacity.advance(now, reduced);
         active |= self.mask_visibility.advance(now, reduced);
@@ -331,7 +331,7 @@ impl Render for ModStudioApp {
         let vp = window.viewport_size();
         let vw = f32::from(vp.width);
         let vh = f32::from(vp.height);
-        let bg_element = self.bg_layer.render(vw, vh, now, self.reduced_motion);
+        let bg_element = self.bg_layer.render(vw, vh, now);
         let mask_opacity = self.mask_visibility.value(now, self.reduced_motion);
         let shell_enter_alpha = self
             .shell_enter

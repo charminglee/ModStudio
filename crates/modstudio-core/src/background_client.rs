@@ -22,8 +22,8 @@ pub struct DecodedBackgroundFrame {
     pub width: u32,
     pub height: u32,
     pub crop: BackgroundRect,
-    /// BGRA8 像素缓冲（按 EXIF 转正后的尺寸排列）。
-    pub bgra_pixels: Vec<u8>,
+    /// 首帧提供按 EXIF 转正的 BGRA8 缓冲。同一连接内同代、同路径的后续帧复用已送达的图片。
+    pub bgra_pixels: Option<Vec<u8>>,
     pub debug_overlay_png: Option<Vec<u8>>,
     pub debug_status: String,
 }
@@ -196,7 +196,7 @@ async fn receive_frames(
 ) -> Result<()> {
     let mut decoding = tokio::task::JoinSet::new();
     let mut pending: Option<DecodedBackgroundFrame> = None;
-    let mut cache: Option<DecodedBackgroundFrame> = None;
+    let mut delivered: Option<(u64, PathBuf, u32, u32)> = None;
     let mut ticket = 0u64;
     loop {
         let frame = read_frame::<_, ServerEvent>(&mut reader);
@@ -217,8 +217,8 @@ async fn receive_frames(
                             Ok((width, height, pixels)) => {
                                 update.width = width;
                                 update.height = height;
-                                update.bgra_pixels = pixels;
-                                cache = Some(update.clone());
+                                update.bgra_pixels = Some(pixels);
+                                delivered = Some((update.generation, update.path.clone(), width, height));
                                 events.send(BackgroundClientEvent::Frame(update)).await?;
                             }
                             Err(error) => warn!("解码背景图失败：{error:#}"),
@@ -260,15 +260,14 @@ async fn receive_frames(
                     debug_status,
                     width: 0,
                     height: 0,
-                    bgra_pixels: Vec::new(),
+                    bgra_pixels: None,
                 };
-                if let Some(last) = &cache
-                    && last.generation == generation
-                    && last.path == update.path
+                if let Some((id, file, width, height)) = &delivered
+                    && *id == generation
+                    && *file == update.path
                 {
-                    update.width = last.width;
-                    update.height = last.height;
-                    update.bgra_pixels = last.bgra_pixels.clone();
+                    update.width = *width;
+                    update.height = *height;
                     pending = None;
                     events.send(BackgroundClientEvent::Frame(update)).await?;
                 } else {
@@ -282,7 +281,7 @@ async fn receive_frames(
             }
             Some(ServerEvent::Cleared) => {
                 pending = None;
-                cache = None;
+                delivered = None;
                 ticket = ticket.wrapping_add(1);
                 events.send(BackgroundClientEvent::Cleared).await?;
             }
@@ -328,4 +327,50 @@ async fn control_messages_preserve_partial_frames() {
         assert!(matches!(rx.try_recv(), Ok(BackgroundClientEvent::Cleared)));
         assert!(rx.try_recv().is_err());
     }
+}
+
+#[tokio::test]
+async fn crop_updates_reuse_only_frames_delivered_on_this_connection() {
+    let (reader, mut writer) = tokio::io::duplex(4096);
+    let (tx, mut rx) = mpsc::channel(4);
+    let task = tokio::spawn(async move { receive_frames(reader, &tx).await });
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/ui/gamebanana.png");
+    let frame = |generation, x| ServerEvent::BackgroundUpdated {
+        generation,
+        path: path.clone(),
+        image_size: (1, 1),
+        crop: BackgroundRect {
+            x,
+            y: 0,
+            width: 1,
+            height: 1,
+        },
+        debug_overlay_png: None,
+        debug_status: String::new(),
+    };
+    for (id, x, expect_pixels) in [(3, 0, true), (3, 1, false), (4, 2, true), (4, 3, true)] {
+        if x == 3 {
+            write_frame(&mut writer, &ServerEvent::Cleared)
+                .await
+                .unwrap();
+            assert!(matches!(
+                rx.recv().await,
+                Some(BackgroundClientEvent::Cleared)
+            ));
+        }
+        write_frame(&mut writer, &frame(id, x)).await.unwrap();
+        let Some(BackgroundClientEvent::Frame(update)) =
+            tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .unwrap()
+        else {
+            panic!("没有收到背景帧")
+        };
+        assert_eq!(update.generation, id);
+        assert_eq!(update.crop.x, x);
+        assert!(update.width > 0 && update.height > 0);
+        assert_eq!(update.bgra_pixels.is_some(), expect_pixels);
+    }
+    drop(writer);
+    task.await.unwrap().unwrap();
 }

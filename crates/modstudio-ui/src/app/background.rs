@@ -1,11 +1,14 @@
 use super::{ModStudioApp, Session};
-use gpui::Context;
+use crate::integrations::background::decode_debug_overlay;
+use gpui::{Context, RenderImage};
 use modstudio_core::background_client::{BackgroundClientEvent, spawn_background_client};
 use modstudio_core::logger::AppLogger;
+use modstudio_ui_kit::theme::ThemeManager;
 use smart_background_protocol::ViewportSize;
 use std::os::windows::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::Instant;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -147,15 +150,26 @@ impl ModStudioApp {
         self.bg_handle = Some(handle);
 
         cx.spawn(async move |this, cx| {
-            while let Some(event) = rx.recv().await {
+            while let Some(mut event) = rx.recv().await {
+                let overlay = if let BackgroundClientEvent::Frame(frame) = &mut event
+                    && let Some(bytes) = frame.debug_overlay_png.take()
+                {
+                    cx.background_executor()
+                        .spawn(async move { decode_debug_overlay(bytes) })
+                        .await
+                } else {
+                    None
+                };
                 let updated = this.update(cx, |view, cx| {
                     if view.bg_epoch != epoch {
-                        return;
+                        return false;
                     }
-                    view.apply_background_event(event, cx);
-                    cx.notify();
+                    if view.apply_background_event(event, overlay, cx) && view.window_visible {
+                        cx.notify();
+                    }
+                    true
                 });
-                if updated.is_err() {
+                if !matches!(updated, Ok(true)) {
                     break;
                 }
             }
@@ -163,7 +177,12 @@ impl ModStudioApp {
         .detach();
     }
 
-    fn apply_background_event(&mut self, event: BackgroundClientEvent, cx: &mut Context<Self>) {
+    fn apply_background_event(
+        &mut self,
+        event: BackgroundClientEvent,
+        overlay: Option<Arc<RenderImage>>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         match event {
             BackgroundClientEvent::Connected {
                 model_ready,
@@ -189,10 +208,14 @@ impl ModStudioApp {
             }
             BackgroundClientEvent::Frame(frame) => {
                 cx.global_mut::<Session>().bg_connected = true;
-                let _ = self
-                    .bg_layer
-                    .apply_frame(frame, Instant::now(), self.reduced_motion);
+                return self.bg_layer.apply_frame(
+                    frame,
+                    overlay,
+                    Instant::now(),
+                    ThemeManager::current(cx).motion.background,
+                );
             }
         }
+        true
     }
 }
