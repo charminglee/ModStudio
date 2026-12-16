@@ -56,13 +56,19 @@ impl SplitStory {
             this.split.upper = height;
             cx.notify();
         }));
-        let main = SplitPane::horizontal("workspace", panel("目录", "拖动竖线调整宽度。"), right)
-            .minimums(px(120.0), px(220.0))
-            .first_size(self.left)
-            .on_resize(cx.listener(|this, &width, _, cx| {
-                this.split.left = width;
-                cx.notify();
-            }));
+        let main = SplitPane::horizontal(
+            "workspace",
+            panel("目录", "拖动右边缘调整宽度，双击还原。"),
+            right,
+        )
+        .minimums(px(120.0), px(220.0))
+        .first_size(self.left)
+        .first_max(px(320.0))
+        .edge_divider(Self::default().left)
+        .on_resize(cx.listener(|this, &width, _, cx| {
+            this.split.left = width;
+            cx.notify();
+        }));
         let left = f32::from(self.left);
         let upper = f32::from(self.upper);
         let sample = format!(
@@ -70,6 +76,7 @@ impl SplitStory {
     .first_size(px({upper:.1})).minimums(px(96.0), px(80.0));
 SplitPane::horizontal("workspace", tree, right)
     .first_size(px({left:.1})).minimums(px(120.0), px(220.0))
+    .first_max(px(320.0)).edge_divider(px(180.0))
     .on_resize(cx.listener(|this, &width, _, cx| {{
         this.split.left = width;
         cx.notify();

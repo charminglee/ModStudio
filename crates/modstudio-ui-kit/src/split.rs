@@ -1,4 +1,5 @@
 use crate::theme::ThemeManager;
+use gpui::base::InteractiveElementExt as _;
 use gpui::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -6,11 +7,12 @@ use gpui::{
     RenderOnce, SharedString, Styled as _, Window, div, px,
 };
 use std::cell::Cell;
+use std::rc::Rc;
 
 #[cfg(test)]
 mod tests;
 
-type OnResize = Box<dyn Fn(&Pixels, &mut Window, &mut App)>;
+type OnResize = Rc<dyn Fn(&Pixels, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub struct SplitPane {
@@ -20,6 +22,8 @@ pub struct SplitPane {
     second: AnyElement,
     preferred: Option<Pixels>,
     minimums: [Pixels; 2],
+    first_max: Pixels,
+    edge_reset: Option<Pixels>,
     on_resize: Option<OnResize>,
 }
 
@@ -36,6 +40,8 @@ impl SplitPane {
             second: second.into_any_element(),
             preferred: None,
             minimums: [px(48.0); 2],
+            first_max: Pixels::MAX,
+            edge_reset: None,
             on_resize: None,
         }
     }
@@ -61,11 +67,21 @@ impl SplitPane {
         self
     }
 
+    pub fn first_max(mut self, maximum: Pixels) -> Self {
+        self.first_max = maximum;
+        self
+    }
+
+    pub fn edge_divider(mut self, reset_size: Pixels) -> Self {
+        self.edge_reset = Some(reset_size);
+        self
+    }
+
     pub fn on_resize(
         mut self,
         callback: impl Fn(&Pixels, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.on_resize = Some(Box::new(callback));
+        self.on_resize = Some(Rc::new(callback));
         self
     }
 }
@@ -83,7 +99,11 @@ impl RenderOnce for SplitPane {
         } else {
             window.viewport_size().height
         };
-        let gap = ThemeManager::current(cx).dimensions.gap.min(span * 0.25);
+        let gap = if self.edge_reset.is_some() {
+            px(0.0)
+        } else {
+            ThemeManager::current(cx).dimensions.gap.min(span * 0.25)
+        };
         let available = span - gap * 2.0;
         let [a, b] = self.minimums.map(|v| {
             if f32::from(v).is_finite() {
@@ -96,7 +116,7 @@ impl RenderOnce for SplitPane {
         let shrink = (f32::from(available) / f32::from(a + b).max(1.0)).min(1.0);
         let first_min = a * shrink + gap;
         let second_min = b * shrink + gap;
-        let first_max = (span - second_min).max(first_min);
+        let first_max = (span - second_min).min(self.first_max + gap).max(first_min);
         let preferred = self
             .preferred
             .filter(|n| f32::from(*n).is_finite() && *n > px(0.0));
@@ -125,6 +145,45 @@ impl RenderOnce for SplitPane {
         } else {
             v_resizable("panels")
         }
+        .when_some(self.edge_reset, |group, reset| {
+            let on_resize = self.on_resize.clone();
+            let theme = ThemeManager::current(cx);
+            let color = theme.colors.accent.opacity(0.55);
+            let thickness = theme.dimensions.border * 3.;
+            group.with_handle_appearance(Rc::new(move |handle, _, _| {
+                let on_resize = on_resize.clone();
+                let half = px(4.);
+                let line = div()
+                    .absolute()
+                    .when(horizontal, |el| el.right(half).h_full().w(thickness))
+                    .when(!horizontal, |el| el.bottom(half).w_full().h(thickness))
+                    .when(handle.is_active(), |el| el.bg(color))
+                    .group_hover("edge-divider", |el| el.bg(color));
+                let edge = div()
+                    .id("edge-divider")
+                    .group("edge-divider")
+                    .flex_shrink_0()
+                    .when(horizontal, |el| el.w(half * 2.).h_full())
+                    .when(!horizontal, |el| el.h(half * 2.).w_full())
+                    .on_double_click(move |_, window, cx| {
+                        if let Some(callback) = &on_resize {
+                            callback(&reset, window, cx);
+                        }
+                    })
+                    .child(line);
+                // GPUI 在两侧热区之间另留一像素细线，贴边模式只保留两侧热区。
+                Some(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .when(!horizontal, |el| el.flex_col())
+                        .child(edge)
+                        .child(div().flex_1().occlude().cursor_default())
+                        .into_any_element(),
+                )
+            }))
+        })
         .with_state(&state)
         .child(
             resizable_panel()
@@ -144,7 +203,9 @@ impl RenderOnce for SplitPane {
             {
                 let next = (size - gap).max(px(0.0));
                 applied.read(cx).set(None);
-                callback(&next, window, cx);
+                if self.edge_reset.is_none() || next != first_size {
+                    callback(&next, window, cx);
+                }
             }
         });
         div()

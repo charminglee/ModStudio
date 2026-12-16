@@ -20,8 +20,7 @@ fn split_layout_reset_at_minimum_size(cx: &mut TestAppContext) {
     cx.update(|_, cx| assert_eq!(view.read(cx).story, Story::Split));
     let reset = cx.debug_bounds("reset-split").unwrap();
     let area = cx.debug_bounds("workspace").unwrap();
-    let divider =
-        cx.update(|_, cx| view.read(cx).split.left + ThemeManager::current(cx).dimensions.gap);
+    let divider = cx.update(|_, cx| view.read(cx).split.left);
     let origin = point(area.left() + divider, area.center().y);
     let end = origin + point(px(44.0), px(0.0));
     cx.simulate_mouse_down(origin, MouseButton::Left, mods);

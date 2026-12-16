@@ -1,11 +1,15 @@
 use super::*;
 use crate::theme::{NTE, ThemeRegistry};
-use gpui::{Context, Modifiers, MouseButton, Render, TestAppContext, point, size};
+use gpui::{
+    Context, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Render, TestAppContext, point,
+    size,
+};
 
 struct Fixture {
     width: Pixels,
     height: Pixels,
     changes: [usize; 2],
+    edge: bool,
 }
 
 impl Render for Fixture {
@@ -21,6 +25,9 @@ impl Render for Fixture {
             }));
         SplitPane::horizontal("horizontal", pane("left"), right)
             .first_size(self.width)
+            .when(self.edge, |split| {
+                split.first_max(px(400.)).edge_divider(px(205.))
+            })
             .minimums(px(120.0), px(180.0))
             .on_resize(cx.listener(|this, &width, _, cx| {
                 this.width = width;
@@ -40,6 +47,7 @@ fn nested_drags_commit_once_and_window_changes_keep_preferences(cx: &mut TestApp
         width: px(240.0),
         height: px(160.0),
         changes: [0; 2],
+        edge: false,
     });
     let full = size(px(800.0), px(480.0));
     cx.simulate_resize(full);
@@ -98,4 +106,73 @@ fn nested_drags_commit_once_and_window_changes_keep_preferences(cx: &mut TestApp
     cx.run_until_parked();
     assert_eq!(cx.debug_bounds("left").unwrap().size.width, px(240.0));
     assert_eq!(cx.debug_bounds("top").unwrap().size.height, px(160.0));
+}
+
+#[gpui::test]
+fn edge_drag_obeys_limits_and_double_click_restores_preference(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui::init(cx);
+        ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).unwrap();
+    });
+    let (view, cx) = cx.add_window_view(|_, _| Fixture {
+        width: px(205.),
+        height: px(160.),
+        changes: [0; 2],
+        edge: true,
+    });
+    let full = size(px(800.), px(480.));
+    cx.simulate_resize(full);
+    cx.run_until_parked();
+    let button = MouseButton::Left;
+    let modifiers = Modifiers::default();
+    for x in [200.5, 209.5] {
+        let end = point(px(250.), px(70.));
+        cx.simulate_mouse_down(point(px(x), end.y), button, modifiers);
+        cx.simulate_mouse_move(end, button, modifiers);
+        cx.simulate_mouse_up(end, button, modifiers);
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(view.read(cx).changes, [0, 0]));
+    }
+    for (index, (start, end, expected)) in
+        [(202., 520., 400.), (403., 70., 120.), (120., 300., 300.)]
+            .into_iter()
+            .enumerate()
+    {
+        let start = point(px(start), px(70.));
+        let end = point(px(end), px(70.));
+        cx.simulate_mouse_down(start, button, modifiers);
+        cx.simulate_mouse_move(end, button, modifiers);
+        cx.run_until_parked();
+        let left = cx.debug_bounds("left").unwrap();
+        assert_eq!(left.size.width, px(expected));
+        assert_eq!(left.right(), cx.debug_bounds("top").unwrap().left());
+        cx.update(|_, cx| assert_eq!(view.read(cx).changes, [index, 0]));
+        cx.simulate_mouse_up(end, button, modifiers);
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(view.read(cx).changes, [index + 1, 0]));
+    }
+    cx.simulate_resize(size(px(350.), px(480.)));
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("left").unwrap().size.width, px(170.));
+    let position = point(px(168.), px(80.));
+    cx.simulate_click(position, modifiers);
+    cx.update(|_, cx| assert_eq!(view.read(cx).changes, [3, 0]));
+    cx.simulate_event(MouseDownEvent {
+        position,
+        button,
+        modifiers,
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_event(MouseUpEvent {
+        position,
+        button,
+        modifiers,
+        click_count: 2,
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| assert_eq!(view.read(cx).changes, [4, 0]));
+    cx.simulate_resize(full);
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("left").unwrap().size.width, px(205.));
 }
