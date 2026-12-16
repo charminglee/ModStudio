@@ -3,7 +3,7 @@ use gpui::{App, Context, Global, Window};
 use modstudio_core::config::{AppConfigData, GameRules};
 use modstudio_core::logger::AppLogger;
 use modstudio_core::paths::{config_file_path, config_root};
-use modstudio_ui_kit::theme::{ThemeId, ThemeManager, ThemeRegistry};
+use modstudio_ui_kit::theme::{ThemeId, ThemeManager};
 use std::sync::Arc;
 use tokio::runtime::Handle;
 
@@ -27,7 +27,7 @@ impl Global for Session {}
 
 impl Session {
     pub(crate) fn start(runtime: Handle, cx: &mut App) {
-        let registry = ThemeRegistry::builtins();
+        let registry = crate::themes::registry();
         let root = config_root();
         let mut rules = if cfg!(test) {
             GameRules::builtins()
@@ -50,7 +50,10 @@ impl Session {
             rules.push(Arc::new(
                 GameRules::parse(
                     "unconfigured",
-                    "[Game]\r\nversion=1\r\nname=未配置游戏\r\ntheme=NTE",
+                    &format!(
+                        "[Game]\r\nversion=1\r\nname=未配置游戏\r\ntheme={}",
+                        crate::themes::DEFAULT_THEME.0
+                    ),
                 )
                 .expect("无法初始化空游戏配置"),
             ));

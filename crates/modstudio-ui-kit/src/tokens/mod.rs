@@ -1,5 +1,5 @@
 mod component;
-pub(crate) mod primitive;
+pub mod primitive;
 mod semantic;
 
 pub use component::{ButtonOverride, ButtonTokens, CategoryPaint, ComponentTokens};

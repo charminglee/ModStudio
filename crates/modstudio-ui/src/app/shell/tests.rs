@@ -481,7 +481,7 @@ fn activate_game_button(cx: &mut VisualTestContext, key: &str) {
 
 #[gpui::test]
 fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::TestAppContext) {
-    use modstudio_ui_kit::theme::{NTE, SP, ThemeManager};
+    use modstudio_ui_kit::theme::{ThemeId, ThemeManager};
     let (window, cx) = TestWindow::open(cx);
     let click = |id: &'static str, cx: &mut VisualTestContext| {
         let bounds = cx
@@ -519,7 +519,7 @@ fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::Test
         assert_eq!(Session::config(c).game.id, "sp");
         assert!(!Session::config(c).library_ready());
         assert!(Session::config(c).game_launcher.is_empty());
-        assert_eq!(ThemeManager::target(c), SP);
+        assert_eq!(ThemeManager::target(c), ThemeId("SP"));
         assert!(!app.game_picker.is_mounted());
     });
     cx.update(|w, c| assert!(window.app.read(c).game_focus.is_focused(w)));
@@ -535,7 +535,7 @@ fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::Test
     cx.simulate_keystrokes("up enter");
     window.settle(cx);
     cx.update(|_, c| {
-        assert_eq!(ThemeManager::target(c), NTE);
+        assert_eq!(ThemeManager::target(c), ThemeId("NTE"));
         assert_eq!(Session::config(c).game.id, "nte");
         assert!(Session::config(c).game.supports_library());
         let defaults = modstudio_core::config::AppConfigData::default();

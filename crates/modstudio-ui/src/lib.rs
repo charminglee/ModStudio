@@ -7,6 +7,9 @@ mod assets;
 mod features;
 mod graphics;
 mod integrations;
+#[cfg(test)]
+mod theme_tests;
+mod themes;
 
 pub use app::{AppPage, ModStudioApp};
 use assets::ModStudioAssets;

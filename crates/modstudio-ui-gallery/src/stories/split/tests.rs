@@ -1,13 +1,13 @@
 use super::*;
 use crate::app::Story;
 use gpui::{Modifiers, MouseButton, TestAppContext, point, size};
-use modstudio_ui_kit::theme::{NTE, ThemeManager, ThemeRegistry};
+use modstudio_ui_kit::theme::ThemeManager;
 
 #[gpui::test]
 fn split_layout_reset_at_minimum_size(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui::init(cx);
-        ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).unwrap();
+        ThemeManager::install(crate::themes::registry(), crate::themes::DEFAULT_THEME, cx).unwrap();
     });
     let (view, cx) = cx.add_window_view(|_, _| Gallery::default());
     cx.simulate_resize(size(px(840.0), px(540.0)));

@@ -1,5 +1,5 @@
 use super::*;
-use crate::theme::{NTE, ThemeRegistry};
+use crate::theme::fixture;
 use gpui::{
     Context, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Render, TestAppContext, point,
     size,
@@ -41,7 +41,7 @@ impl Render for Fixture {
 fn nested_drags_commit_once_and_window_changes_keep_preferences(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui::init(cx);
-        ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).unwrap();
+        ThemeManager::install(fixture::registry(), fixture::BASE, cx).unwrap();
     });
     let (view, cx) = cx.add_window_view(|_, _| Fixture {
         width: px(240.0),
@@ -112,7 +112,7 @@ fn nested_drags_commit_once_and_window_changes_keep_preferences(cx: &mut TestApp
 fn edge_drag_obeys_limits_and_double_click_restores_preference(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui::init(cx);
-        ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).unwrap();
+        ThemeManager::install(fixture::registry(), fixture::BASE, cx).unwrap();
     });
     let (view, cx) = cx.add_window_view(|_, _| Fixture {
         width: px(205.),

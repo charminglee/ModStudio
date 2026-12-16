@@ -1,5 +1,5 @@
 use super::*;
-use crate::theme::{NTE, ThemeRegistry};
+use crate::theme::fixture;
 use gpui::{Context, KeyUpEvent, Keystroke, Render, TestAppContext, point, px};
 
 #[derive(Default)]
@@ -35,7 +35,7 @@ impl Render for Fixture {
 fn keyboard_and_pointer_use_local_coordinates_and_respect_disabled(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui::init(cx);
-        ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).unwrap();
+        ThemeManager::install(fixture::registry(), fixture::BASE, cx).unwrap();
     });
     let (view, cx) = cx.add_window_view(|_, _| Fixture::default());
     cx.run_until_parked();

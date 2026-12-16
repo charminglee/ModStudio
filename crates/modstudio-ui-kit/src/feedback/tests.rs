@@ -1,6 +1,6 @@
 use super::*;
 use crate::button::Button;
-use crate::theme::{NTE, ThemeRegistry};
+use crate::theme::fixture;
 use gpui::{Context, Render, TestAppContext, px};
 
 #[derive(Default)]
@@ -46,7 +46,7 @@ impl Render for Fixture {
 fn long_dialog_keeps_actions_visible_and_toast_respects_host_dismissal(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui::init(cx);
-        ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).unwrap();
+        ThemeManager::install(fixture::registry(), fixture::BASE, cx).unwrap();
     });
     let (view, cx) = cx.add_window_view(|_, _| Fixture::default());
     cx.simulate_resize(size(px(420.0), px(360.0)));
@@ -87,7 +87,7 @@ fn inline_notice_stays_one_line_with_a_long_path(cx: &mut TestAppContext) {
     }
     cx.update(|cx| {
         gpui::init(cx);
-        ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).unwrap();
+        ThemeManager::install(fixture::registry(), fixture::BASE, cx).unwrap();
     });
     let (_, cx) = cx.add_window_view(|_, _| Notice);
     cx.run_until_parked();

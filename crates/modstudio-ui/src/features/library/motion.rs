@@ -163,12 +163,16 @@ impl ModStatusTransitionTracker {
 mod tests {
     use super::*;
 
-    use modstudio_ui_kit::theme::nte;
+    use crate::themes;
     use std::time::Duration;
     #[test]
     fn mod_list_flip_clamps_travel_and_resets_across_categories() {
         let t0 = Instant::now();
-        let reorder = nte().motion.reorder;
+        let reorder = themes::registry()
+            .get(themes::DEFAULT_THEME)
+            .unwrap()
+            .motion
+            .reorder;
         let mut flip = ModListFlipTracker::new(reorder);
 
         flip.sync_positions("娜娜莉", vec![("a".into(), 0.0), ("b".into(), 120.0)], t0);
@@ -192,7 +196,10 @@ mod tests {
     #[test]
     fn mod_status_tracker_triggers_only_on_status_change() {
         let t0 = Instant::now();
-        let motion = nte().motion;
+        let motion = themes::registry()
+            .get(themes::DEFAULT_THEME)
+            .unwrap()
+            .motion;
         let mut tracker = ModStatusTransitionTracker::new(&motion);
         tracker.sync_mods(vec![("m1".into(), ModStatusKind::Uninstalled)], t0);
         assert!(tracker.sample("m1", t0).is_none());

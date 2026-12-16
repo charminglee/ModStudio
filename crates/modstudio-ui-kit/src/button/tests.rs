@@ -1,5 +1,5 @@
 use super::*;
-use crate::theme::{NTE, ThemeRegistry};
+use crate::theme::fixture;
 use gpui::{Context, KeyUpEvent, Keystroke, ParentElement as _, Render, TestAppContext};
 
 #[derive(Default)]
@@ -28,7 +28,7 @@ impl Render for Fixture {
 fn pointer_keyboard_and_blocked_states(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui::init(cx);
-        ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).unwrap();
+        ThemeManager::install(fixture::registry(), fixture::BASE, cx).unwrap();
     });
     let (view, cx) = cx.add_window_view(|_, _| Fixture::default());
     cx.run_until_parked();

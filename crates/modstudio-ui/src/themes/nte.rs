@@ -2,16 +2,16 @@ use std::time::Duration;
 
 use gpui::{BoxShadow, FontWeight, hsla, px, rgb, rgba};
 
-use super::{ThemeDefinition, ThemeId};
-use crate::motion::{Easing, Motion, PresenceMotion, Stagger};
-use crate::tokens::{
+use modstudio_ui_kit::motion::{Easing, Motion, PresenceMotion, Stagger};
+use modstudio_ui_kit::theme::{ThemeDefinition, ThemeId};
+use modstudio_ui_kit::tokens::{
     ButtonOverride, CategoryPaint, Colors, Dimensions, Elevation, MotionTokens, Typography,
     primitive::*,
 };
 
-pub const NTE: ThemeId = ThemeId("NTE");
+pub const ID: ThemeId = ThemeId("NTE");
 
-pub fn nte() -> ThemeDefinition {
+pub fn definition() -> ThemeDefinition {
     let categories = [
         ("娜娜莉", [0xf56b85, 0xbf254c, 0xfff1e4, 0xa298a7]),
         ("九原", [0x9789ec, 0x645b7a, 0xf0d8cf, 0x8b879b]),
@@ -44,7 +44,7 @@ pub fn nte() -> ThemeDefinition {
     .collect();
 
     ThemeDefinition {
-        id: NTE,
+        id: ID,
         colors: Colors {
             canvas: rgb(PAPER).into(),
             page: rgba((PAPER << 8) | 0x66).into(),

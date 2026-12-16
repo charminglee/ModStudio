@@ -1,12 +1,12 @@
 use super::*;
 use gpui::{ListOffset, Modifiers, TestAppContext, VisualTestContext, size};
-use modstudio_ui_kit::theme::{NTE, ThemeManager, ThemeRegistry};
+use modstudio_ui_kit::theme::ThemeManager;
 
 #[gpui::test]
 fn newest_first_follow_and_pause_preserve_the_reading_anchor(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui::init(cx);
-        ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).unwrap();
+        ThemeManager::install(crate::themes::registry(), crate::themes::DEFAULT_THEME, cx).unwrap();
     });
     let history = cx.new(LogHistory::new);
     let (page, cx) = cx.add_window_view(|w, cx| {

@@ -3,6 +3,7 @@ name = "modstudio-ui-gallery"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+build = "../modstudio-ui/build.rs"
 
 [dependencies]
 gpui-kit = { workspace = true }

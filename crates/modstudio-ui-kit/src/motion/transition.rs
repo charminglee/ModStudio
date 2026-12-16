@@ -457,7 +457,7 @@ mod tests {
     #[test]
     fn stagger_caps_delays_and_stops_after_the_last_item() {
         let start = Instant::now();
-        let stagger = crate::theme::nte().motion.stagger;
+        let stagger = crate::theme::fixture::definition().motion.stagger;
         let mut list = OneShotTransition::staggered(start, stagger);
         for (index, delay) in [0, 24, 48, 72, 72, 72].into_iter().enumerate() {
             let now = start + Duration::from_millis(delay);

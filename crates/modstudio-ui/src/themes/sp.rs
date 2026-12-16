@@ -2,14 +2,14 @@ use std::time::Duration;
 
 use gpui::{BoxShadow, FontWeight, Hsla, px, rgb, rgba};
 
-use super::{ThemeDefinition, ThemeId};
-use crate::motion::{Easing, Motion, PresenceMotion, Stagger};
-use crate::tokens::{
+use modstudio_ui_kit::motion::{Easing, Motion, PresenceMotion, Stagger};
+use modstudio_ui_kit::theme::{ThemeDefinition, ThemeId};
+use modstudio_ui_kit::tokens::{
     ButtonOverride, CategoryPaint, Colors, Dimensions, Elevation, MotionTokens, Typography,
     primitive::*,
 };
 
-pub const SP: ThemeId = ThemeId("SP");
+pub const ID: ThemeId = ThemeId("SP");
 
 const SILVER_50: u32 = 0xf6f7fb;
 const SILVER_100: u32 = 0xe6e6ec;
@@ -33,7 +33,7 @@ const VERDIGRIS_600: u32 = 0x2b6e56;
 const AMBER_GOLD: u32 = 0x996617;
 
 /// 白银之城档案主题：冷银石膏档案纸面、午夜靛蓝壳体、皇家钴蓝主强调与古铜香槟金焦点。
-pub fn sp() -> ThemeDefinition {
+pub fn definition() -> ThemeDefinition {
     let categories = [
         ("侦探", [0xdde1f0, 0x6f57b8, 0x2f54bd, 0xe8d5a3]),
         ("阿芙", [0xf095a8, 0xc8524b, 0xf2e4d8, 0x6e554d]),
@@ -50,7 +50,7 @@ pub fn sp() -> ThemeDefinition {
     .collect();
 
     ThemeDefinition {
-        id: SP,
+        id: ID,
         colors: Colors {
             canvas: rgb(SILVER_100).into(),
             page: rgba((SILVER_100 << 8) | 0x66).into(),

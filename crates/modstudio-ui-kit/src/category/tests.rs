@@ -1,5 +1,5 @@
 use super::*;
-use crate::theme::{NTE, ThemeRegistry};
+use crate::theme::fixture;
 use gpui::{Context, ParentElement as _, Render, TestAppContext, div, rgb};
 
 struct Preview {
@@ -25,7 +25,7 @@ impl Render for Preview {
 fn only_visible_animation_requests_frames(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui::init(cx);
-        ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).unwrap();
+        ThemeManager::install(fixture::registry(), fixture::BASE, cx).unwrap();
     });
     let a = rgb(0x435678).into();
     let b = rgb(0xed8756).into();

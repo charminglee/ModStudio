@@ -1,5 +1,5 @@
 use super::*;
-use crate::theme::{NTE, ThemeRegistry};
+use crate::theme::fixture;
 use gpui::{AppContext as _, Context, KeyUpEvent, Keystroke, Render, TestAppContext, point, px};
 
 struct Fixture {
@@ -50,7 +50,7 @@ impl Render for Fixture {
 fn controlled_fields_preserve_text_and_ignore_disabled_clicks(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui::init(cx);
-        ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).unwrap();
+        ThemeManager::install(fixture::registry(), fixture::BASE, cx).unwrap();
     });
     let mut handles = None;
     let (_, cx) = cx.add_window_view(|w, cx| {

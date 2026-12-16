@@ -1,5 +1,5 @@
 use super::*;
-use crate::theme::{NTE, ThemeId, ThemeRegistry, nte};
+use crate::theme::{ThemeId, fixture};
 use gpui::{Context, Focusable as _, Render, TestAppContext, px};
 use std::time::Duration;
 
@@ -23,12 +23,12 @@ fn editor_recolors_existing_ranges_without_replacing_the_selection_or_history(
     let other = ThemeId("test");
     cx.update(|cx| {
         gpui::init(cx);
-        let mut registry = ThemeRegistry::builtins();
-        let mut target = nte();
+        let mut registry = fixture::registry();
+        let mut target = fixture::definition();
         target.id = other;
         target.colors.syntax_string = target.colors.success;
         registry.register(target).unwrap();
-        ThemeManager::install(registry, NTE, cx).unwrap();
+        ThemeManager::install(registry, fixture::BASE, cx).unwrap();
     });
     let mut handles = None;
     let (_, cx) = cx.add_window_view(|window, cx| {

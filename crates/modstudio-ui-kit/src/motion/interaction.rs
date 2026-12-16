@@ -174,7 +174,7 @@ mod tests {
     #[test]
     fn interaction_bank_transitions_and_prunes_idle_slots() {
         let t0 = Instant::now();
-        let motion = crate::theme::nte().motion;
+        let motion = crate::theme::fixture::definition().motion;
         let mut bank = InteractionMotionBank::default();
 
         bank.set_hover("btn-a", true, motion.hover, motion.slide, t0);

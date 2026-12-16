@@ -2,16 +2,19 @@ extern crate gpui_kit as gpui;
 
 mod app;
 mod stories;
+#[path = "../../modstudio-ui/src/themes.rs"]
+mod themes;
 
 use gpui::{AppContext as _, TitlebarOptions, WindowBounds, WindowOptions, px, size};
-use modstudio_ui_kit::theme::{NTE, ThemeManager, ThemeRegistry};
+use modstudio_ui_kit::theme::ThemeManager;
 
 fn main() {
     gpui::application()
         .with_assets(gpui::assets::AllAssets)
         .run(|cx| {
             gpui::init(cx);
-            ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).expect("无法应用 NTE 主题");
+            ThemeManager::install(crate::themes::registry(), crate::themes::DEFAULT_THEME, cx)
+                .expect("无法应用 NTE 主题");
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use crate::motion::mix_color;
-use crate::theme::{NTE, SP, nte};
+use crate::theme::fixture::{BASE, definition};
 use crate::tokens::{ButtonOverride, CategoryPaint};
 use gpui::component::theme::Theme;
 use gpui::{TestAppContext, px, rgb};
@@ -12,8 +12,8 @@ const FIXTURE: ThemeId = ThemeId("fixture");
 
 fn registry() -> ThemeRegistry {
     let mut registry = ThemeRegistry::default();
-    registry.register(nte()).unwrap();
-    let mut fixture = nte();
+    registry.register(definition()).unwrap();
+    let mut fixture = definition();
     fixture.id = FIXTURE;
     fixture.colors.accent = rgb(0x2366cc).into();
     fixture.colors.background_mask = fixture.colors.inverse.opacity(0.2);
@@ -43,7 +43,7 @@ fn switching_preserves_composition_text_and_focus(cx: &mut TestAppContext) {
 
     cx.update(|cx| {
         gpui::init(cx);
-        ThemeManager::install(registry(), NTE, cx).unwrap();
+        ThemeManager::install(registry(), BASE, cx).unwrap();
     });
     let mut handles = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
@@ -102,13 +102,13 @@ fn switching_preserves_composition_text_and_focus(cx: &mut TestAppContext) {
 #[test]
 fn registration_rejects_invalid_and_duplicate_definitions_without_replacement() {
     let mut registry = registry();
-    let mut invalid = nte();
+    let mut invalid = definition();
     invalid.id = ThemeId("");
     assert_eq!(
         registry.register(invalid),
         Err(ThemeError::Invalid(ThemeId("")))
     );
-    let mut invalid = nte();
+    let mut invalid = definition();
     invalid.id = ThemeId("invalid");
     invalid.dimensions.control_height = px(f32::NAN);
     assert_eq!(
@@ -116,7 +116,7 @@ fn registration_rejects_invalid_and_duplicate_definitions_without_replacement() 
         Err(ThemeError::Invalid(ThemeId("invalid")))
     );
     for i in 0..6 {
-        let mut theme = nte();
+        let mut theme = definition();
         theme.id = ThemeId("invalid");
         match i {
             0 => theme.typography.bold = gpui::FontWeight(0.),
@@ -131,23 +131,26 @@ fn registration_rejects_invalid_and_duplicate_definitions_without_replacement() 
             Err(ThemeError::Invalid(ThemeId("invalid")))
         );
     }
-    let mut duplicate = nte();
+    let mut duplicate = definition();
     duplicate.colors.canvas = duplicate.colors.text;
     assert_eq!(
         registry.register(duplicate),
-        Err(ThemeError::Duplicate(NTE))
+        Err(ThemeError::Duplicate(BASE))
     );
-    let nte = registry.get(NTE).unwrap();
-    assert_eq!(nte.colors.canvas, rgb(0xf3efe6).into());
-    assert!(std::ptr::eq(nte, registry.get(NTE).unwrap()));
+    let base = registry.get(BASE).unwrap();
+    assert_eq!(base.colors.canvas, rgb(0xf3efe6).into());
+    assert!(std::ptr::eq(base, registry.get(BASE).unwrap()));
     assert_eq!(registry.ids().len(), 2);
 }
 
 #[test]
 fn button_inherits_then_respects_component_and_instance_overrides() {
     let registry = registry();
-    let nte = registry.get(NTE).unwrap();
-    assert_eq!(nte.components.primary_button.background, nte.colors.accent);
+    let base = registry.get(BASE).unwrap();
+    assert_eq!(
+        base.components.primary_button.background,
+        base.colors.accent
+    );
     let fixture = registry.get(FIXTURE).unwrap();
     let button = fixture.components.primary_button;
     assert_eq!(button.background, fixture.colors.success);
@@ -163,17 +166,16 @@ fn button_inherits_then_respects_component_and_instance_overrides() {
 
 #[test]
 fn category_paint_is_optional_and_does_not_override_the_accent() {
-    let mut theme = nte();
+    let mut theme = definition();
     let a = theme.colors.success;
     let b = theme.colors.warning;
     let mut registry = ThemeRegistry::default();
-    assert_eq!(theme.categories.len(), 20);
     theme.categories.insert("材质", CategoryPaint::Static(a));
     theme
         .categories
         .insert("界面", CategoryPaint::Gradient(a, b));
     registry.register(theme).unwrap();
-    let theme = registry.get(NTE).unwrap();
+    let theme = registry.get(BASE).unwrap();
     assert_eq!(theme.category("其他"), None);
     for (name, stops) in [("材质", [a, a]), ("界面", [a, b])] {
         let paint = theme.category(name).unwrap();
@@ -181,7 +183,7 @@ fn category_paint_is_optional_and_does_not_override_the_accent() {
         assert_eq!(paint.stops(0.7), stops);
         assert!(!paint.is_animated());
     }
-    let cycle = theme.category("娜娜莉").unwrap();
+    let cycle = theme.category("循环").unwrap();
     assert!(cycle.is_animated());
     for (i, hex) in [0xf56b85, 0xbf254c, 0xfff1e4, 0xa298a7]
         .into_iter()
@@ -198,7 +200,7 @@ fn category_paint_is_optional_and_does_not_override_the_accent() {
 fn shared_progress_reversal_discrete_boundary_and_idle(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui::init(cx);
-        ThemeManager::install(registry(), NTE, cx).unwrap();
+        ThemeManager::install(registry(), BASE, cx).unwrap();
     });
     let cx = cx.add_empty_window();
     cx.update(|window, cx| {
@@ -213,7 +215,7 @@ fn shared_progress_reversal_discrete_boundary_and_idle(cx: &mut TestAppContext) 
             ThemeManager::switch_to(unknown, window, cx),
             Err(ThemeError::Unknown(unknown))
         );
-        assert_eq!(ThemeManager::target(cx), NTE);
+        assert_eq!(ThemeManager::target(cx), BASE);
         ThemeManager::switch_to(FIXTURE, window, cx).unwrap();
         let t = cx.global::<ThemeManager>().transition.as_ref().unwrap();
         let mid = t.sample(t.start + Duration::from_millis(250)).unwrap();
@@ -247,7 +249,7 @@ fn shared_progress_reversal_discrete_boundary_and_idle(cx: &mut TestAppContext) 
             frame.components.primary_button.background
         );
         assert_eq!(Theme::global(cx).font_size, old.typography.base);
-        ThemeManager::switch_to(NTE, window, cx).unwrap();
+        ThemeManager::switch_to(BASE, window, cx).unwrap();
         let reversed = cx.global::<ThemeManager>().transition.as_ref().unwrap();
         assert_eq!(reversed.from, frame);
         assert_eq!(reversed.sample(reversed.start), Some(frame));
@@ -263,33 +265,5 @@ fn shared_progress_reversal_discrete_boundary_and_idle(cx: &mut TestAppContext) 
         assert_eq!(window.simulate_next_frame(cx), 0);
         ThemeManager::switch_to(FIXTURE, window, cx).unwrap();
         assert_eq!(window.simulate_next_frame(cx), 0);
-    });
-}
-
-#[gpui::test]
-fn builtins_include_silver_palace_and_switch_smoothly(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        gpui::init(cx);
-        let registry = ThemeRegistry::builtins();
-        let ids: Vec<_> = registry.ids().collect();
-        assert_eq!(ids, vec![NTE, SP]);
-        let sp = registry.get(SP).unwrap();
-        assert_eq!(sp.dimensions, registry.get(NTE).unwrap().dimensions);
-        assert_eq!(sp.categories().len(), 4);
-        assert!(sp.category("侦探").unwrap().is_animated());
-        assert_ne!(sp.colors.accent, sp.colors.focus);
-        ThemeManager::install(registry, NTE, cx).unwrap();
-    });
-    let cx = cx.add_empty_window();
-    cx.update(|window, cx| {
-        ThemeManager::switch_to(SP, window, cx).unwrap();
-        assert_eq!(ThemeManager::target(cx), SP);
-        cx.background_executor()
-            .advance_clock(Duration::from_secs(1));
-        window.simulate_next_frame(cx);
-        let current = ThemeManager::current(cx);
-        assert_eq!(current.id, SP);
-        assert_eq!(Theme::global(cx).colors.primary, current.colors.accent);
-        assert_eq!(Theme::global(cx).radius, current.dimensions.control_radius);
     });
 }

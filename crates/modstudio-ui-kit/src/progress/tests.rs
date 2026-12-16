@@ -1,5 +1,5 @@
 use super::*;
-use crate::theme::{NTE, ThemeRegistry};
+use crate::theme::fixture;
 use gpui::{Context, Render, TestAppContext};
 use std::time::Duration;
 
@@ -27,7 +27,7 @@ impl Render for Preview {
 fn sweep_and_interpolation_stop_when_clipped_or_finished(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui::init(cx);
-        ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).unwrap();
+        ThemeManager::install(fixture::registry(), fixture::BASE, cx).unwrap();
     });
     let (view, cx) = cx.add_window_view(|_, _| Preview {
         ratio: Some(0.),

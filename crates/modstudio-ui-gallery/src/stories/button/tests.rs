@@ -1,7 +1,7 @@
 use super::*;
 use crate::app::Story;
 use gpui::{TestAppContext, VisualTestContext};
-use modstudio_ui_kit::theme::{NTE, ThemeManager, ThemeRegistry};
+use modstudio_ui_kit::theme::ThemeManager;
 
 fn click(cx: &mut VisualTestContext, id: &'static str) {
     let bounds = cx
@@ -15,7 +15,7 @@ fn click(cx: &mut VisualTestContext, id: &'static str) {
 fn inspector_updates_preview_and_preserves_state_across_stories(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui::init(cx);
-        ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).unwrap();
+        ThemeManager::install(crate::themes::registry(), crate::themes::DEFAULT_THEME, cx).unwrap();
     });
     let (view, cx) = cx.add_window_view(|_, _| Gallery::default());
     cx.run_until_parked();

@@ -6,6 +6,7 @@ use std::time::Duration;
 macro_rules! semantic_colors {
     ($($name:ident),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq)]
+        #[cfg_attr(test, derive(Default))]
         pub struct Colors {
             $(pub $name: Hsla,)+
         }
