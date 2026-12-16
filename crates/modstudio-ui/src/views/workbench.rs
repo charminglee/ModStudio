@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::{Context, IntoElement, ParentElement as _, Styled as _, Window, div, px};
+use modstudio_core::config::{AppConfigPatch, LayoutChange};
+use modstudio_core::logger::AppLogger;
 
 use crate::motion::{
     MOTION_SLOW, MotionCurve, OneShotTransition, clamp_opacity, content_in_offset_y,
@@ -86,6 +88,25 @@ impl WorkbenchState {
     /// 供主壳判断当前是否应显示底层离线 3D `model-viewer` WebView2。
     pub fn should_show_model_webview(&self) -> bool {
         self.tab == WorkbenchSubTab::Assets && self.assets.is_showing_3d_model()
+    }
+}
+
+impl ModStudioApp {
+    pub(crate) fn save_split_layout(
+        &mut self,
+        change: LayoutChange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        AppLogger::global().info("正在保存工作台分栏布局。");
+        self.apply_config_patch(
+            AppConfigPatch {
+                split_layout: Some(change),
+                ..Default::default()
+            },
+            window,
+            cx,
+        );
     }
 }
 

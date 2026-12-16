@@ -17,7 +17,9 @@ use gpui_kit::{
 };
 use image::{Frame, RgbaImage};
 use modstudio_core::cache::format_bytes;
+use modstudio_core::config::{LayoutChange, SplitLayout};
 use modstudio_core::logger::AppLogger;
+use modstudio_ui_kit::split::SplitPane;
 use modstudio_workbench::assets::{
     AssetDirectory, AssetEntry, AssetIndexCache, AssetMode, AssetPreviewFormat, AssetPreviewMode,
     AssetQuery, export_assets, list_snapshots, preview_asset,
@@ -973,7 +975,8 @@ pub fn render_assets_view(
     }
 
     let mut left_col = div()
-        .w(px(320.0))
+        .debug_selector(|| "asset-tree-pane".into())
+        .w_full()
         .h_full()
         .flex_shrink_0()
         .rounded(px(8.0))
@@ -1029,15 +1032,17 @@ pub fn render_assets_view(
         );
     }
 
-    root.child(
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .gap(px(16.0))
-            .child(left_col)
-            .child(right_col),
-    )
+    let split = SplitPane::horizontal("workbench-assets", left_col, right_col)
+        .first_size(px(f32::from(app.config.split_layout.assets_tree_width)))
+        .minimums(px(f32::from(SplitLayout::TREE_MIN)), px(300.0))
+        .on_resize(cx.listener(|this, &width, window, cx| {
+            this.save_split_layout(
+                LayoutChange::AssetsTree(f32::from(width).round() as u16),
+                window,
+                cx,
+            );
+        }));
+    root.child(div().flex_1().min_h_0().child(split))
 }
 
 fn render_preview_pane(

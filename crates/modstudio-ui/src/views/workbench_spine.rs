@@ -15,8 +15,10 @@ use gpui_kit::{
     img, px,
 };
 use image::{Frame, RgbaImage};
+use modstudio_core::config::{LayoutChange, SplitLayout};
 use modstudio_core::logger::AppLogger;
 use modstudio_render::{SpineOffscreenRenderer, SpineVertex};
+use modstudio_ui_kit::split::SplitPane;
 use modstudio_workbench::spine_native::{
     SolvedBone, SpineFile, SpineJsonDocument, load_game_spine, save_spine_files, skeleton_files,
     solve_spine_json_pose,
@@ -591,97 +593,96 @@ pub fn render_spine_editor_view(
         st.last_render_ms
     );
 
-    root.child(
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .gap(px(16.0))
-            .child(
-                div()
-                    .w(px(280.0))
-                    .h_full()
-                    .flex_shrink_0()
-                    .p_3()
-                    .rounded(px(8.0))
-                    .bg(theme::cream())
-                    .border_1()
-                    .border_color(theme::rule())
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_semibold()
-                                    .child("骨骼世界姿态（IceBone）"),
-                            )
-                            .child(export_btn),
-                    )
-                    .child(bone_list),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .h_full()
-                    .p_3()
-                    .rounded(px(8.0))
-                    .bg(theme::cream())
-                    .border_1()
-                    .border_color(theme::rule())
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme::muted_ink())
-                                    .child(info_line),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(step_btn)
-                                    .child(zoom_out)
-                                    .child(zoom_in),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .rounded(px(8.0))
-                            .bg(theme::surface_ink())
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .overflow_hidden()
-                            .child(match st.frame.clone() {
-                                Some(frame) => {
-                                    img(frame).w(px(680.0)).h(px(420.0)).into_any_element()
-                                }
-                                None => div()
-                                    .text_xs()
-                                    .text_color(theme::ink_muted())
-                                    .child(if st.rendering {
-                                        "正在渲染骨架……"
-                                    } else {
-                                        "暂无可显示的离屏骨骼帧"
-                                    })
-                                    .into_any_element(),
-                            }),
-                    ),
-            ),
-    )
+    let bones = div()
+        .debug_selector(|| "spine-bones-pane".into())
+        .w_full()
+        .h_full()
+        .flex_shrink_0()
+        .p_3()
+        .rounded(px(8.0))
+        .bg(theme::cream())
+        .border_1()
+        .border_color(theme::rule())
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .child("骨骼世界姿态（IceBone）"),
+                )
+                .child(export_btn),
+        )
+        .child(bone_list);
+    let preview = div()
+        .flex_1()
+        .h_full()
+        .p_3()
+        .rounded(px(8.0))
+        .bg(theme::cream())
+        .border_1()
+        .border_color(theme::rule())
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::muted_ink())
+                        .child(info_line),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(step_btn)
+                        .child(zoom_out)
+                        .child(zoom_in),
+                ),
+        )
+        .child(
+            div()
+                .flex_1()
+                .rounded(px(8.0))
+                .bg(theme::surface_ink())
+                .flex()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .child(match st.frame.clone() {
+                    Some(frame) => img(frame).w(px(680.0)).h(px(420.0)).into_any_element(),
+                    None => div()
+                        .text_xs()
+                        .text_color(theme::ink_muted())
+                        .child(if st.rendering {
+                            "正在渲染骨架……"
+                        } else {
+                            "暂无可显示的离屏骨骼帧"
+                        })
+                        .into_any_element(),
+                }),
+        );
+    let split = SplitPane::horizontal("workbench-spine", bones, preview)
+        .first_size(px(f32::from(app.config.split_layout.spine_bones_width)))
+        .minimums(px(f32::from(SplitLayout::BONES_MIN)), px(300.0))
+        .on_resize(cx.listener(|this, &width, window, cx| {
+            this.save_split_layout(
+                LayoutChange::SpineBones(f32::from(width).round() as u16),
+                window,
+                cx,
+            );
+        }));
+    root.child(div().flex_1().min_h_0().child(split))
 }

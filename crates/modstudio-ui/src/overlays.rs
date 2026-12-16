@@ -378,6 +378,35 @@ mod tests {
     }
 
     #[gpui::test]
+    fn workbench_split_restores_preferred_width_after_resize_and_navigation(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (window, cx) = TestWindow::open(cx);
+        cx.simulate_resize(size(px(1440.), px(800.)));
+        window.edit(cx, |a, _, _| {
+            a.active_page = AppPage::Workbench;
+            a.config.split_layout.assets_tree_width = 540;
+        });
+        let tree = |cx: &mut VisualTestContext| cx.debug_bounds("asset-tree-pane").unwrap();
+        assert_eq!(tree(cx).size.width, px(540.));
+        assert!(tree(cx).size.height > px(120.));
+        cx.simulate_resize(size(px(940.), px(700.)));
+        cx.run_until_parked();
+        let bounds = cx.debug_bounds("workbench-assets").unwrap();
+        assert!(tree(cx).right() + px(315.) <= bounds.right());
+        window.edit(cx, |a, _, _| {
+            a.active_page = AppPage::Settings;
+            a.settings.section = SettingsSection::Workbench;
+        });
+        assert!(cx.debug_bounds("reset-workbench-layout").is_some());
+        cx.simulate_resize(size(px(1440.), px(800.)));
+        window.edit(cx, |a, _, _| a.active_page = AppPage::Workbench);
+        assert_eq!(tree(cx).size.width, px(540.));
+        window.edit(cx, |a, _, _| a.config.split_layout = Default::default());
+        assert_eq!(tree(cx).size.width, px(320.));
+    }
+
+    #[gpui::test]
     fn toolbar_fits_after_display_scale_and_width_changes(cx: &mut gpui::TestAppContext) {
         let (window, cx) = TestWindow::open(cx);
         for (width, scale, expected_wrap) in [

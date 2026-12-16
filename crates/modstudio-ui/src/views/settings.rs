@@ -21,7 +21,8 @@ use modstudio_community::YoudaoCredentialsStatus;
 use modstudio_community::youdao::{clear_credentials, get_credentials_status, save_credentials};
 use modstudio_core::cache::{CacheKind, CacheSizes, format_bytes};
 use modstudio_core::config::{
-    AppConfigData, AppConfigPatch, ConfigFileConflict, read_config_file, save_config_file,
+    AppConfigData, AppConfigPatch, ConfigFileConflict, LayoutChange, SplitLayout, read_config_file,
+    save_config_file,
 };
 use modstudio_core::logger::AppLogger;
 use modstudio_mods::logic::{normalize_categories, secondary_name_for_mod};
@@ -1038,6 +1039,20 @@ fn render_workbench_section(
                     .child(TextInput::new(&app.settings.mapping_input))
                     .child(browse_mapping),
             ),
+        ))
+        .child(stagger_settings_item(
+            app,
+            2,
+            FormField::new(
+                "工作台分栏",
+                Button::new("reset-workbench-layout")
+                    .label("恢复默认布局")
+                    .disabled(app.config.split_layout == SplitLayout::default())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.save_split_layout(LayoutChange::Reset, window, cx);
+                    })),
+            )
+            .help("还原原生资源目录和 Spine 骨骼列表的默认宽度。"),
         ))
 }
 

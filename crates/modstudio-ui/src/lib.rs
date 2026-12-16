@@ -1053,8 +1053,14 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let saving_layout = patch.split_layout.is_some();
         match update_config(patch) {
-            Ok(next) => self.apply_saved_config(next, window, cx),
+            Ok(next) => {
+                if saving_layout {
+                    AppLogger::global().info("工作台分栏布局已保存。");
+                }
+                self.apply_saved_config(next, window, cx);
+            }
             Err(error) => {
                 self.settings.sync_from_config(&self.config, window, cx);
                 let message = format!("更新配置失败：{error:#}");
