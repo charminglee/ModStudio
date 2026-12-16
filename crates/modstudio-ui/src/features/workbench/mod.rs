@@ -70,7 +70,7 @@ impl WorkbenchPage {
         let assets = AssetBrowserState::new(window, cx);
         let search = cx.subscribe(&assets.search_input, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                this.wb_refresh_asset_query(cx);
+                this.refresh_query(cx);
                 cx.notify();
             }
         });
@@ -134,8 +134,9 @@ impl WorkbenchPage {
         if !self.visible || self.tab != WorkbenchSubTab::Assets {
             return;
         }
+        self.start_preview(cx);
         if self.assets.query_dirty {
-            self.wb_refresh_asset_query(cx);
+            self.refresh_query(cx);
         }
         let config = Session::config(cx).clone();
         let read = cx
@@ -156,7 +157,7 @@ impl WorkbenchPage {
                 assets.selected_snapshot_idx = next;
                 assets.snapshots = snapshots;
                 if changed && assets.total_count > 0 {
-                    page.wb_refresh_asset_query(cx);
+                    page.refresh_query(cx);
                 }
                 cx.notify();
             });
@@ -165,7 +166,7 @@ impl WorkbenchPage {
 
     pub(crate) fn invalidate_index(&mut self, cx: &mut Context<Self>) {
         self.snapshots_read = None;
-        self.assets.invalidate_index();
+        self.assets.invalidate_index(cx);
         self.resume_tab(cx);
         cx.notify();
     }

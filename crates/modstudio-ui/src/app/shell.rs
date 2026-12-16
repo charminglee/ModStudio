@@ -327,9 +327,8 @@ impl Render for ModStudioApp {
         if self.last_webview_airspace == Some((false, true)) {
             if let Some(hosted) = &self.model_webview {
                 if let Some(page) = &self.pages.workbench
-                    && page.read(cx).assets.pending_glb.is_some()
                     && let Some((name, bytes)) =
-                        page.update(cx, |page, _| page.assets.pending_glb.take())
+                        page.update(cx, |page, _| page.assets.take_pending_glb())
                 {
                     hosted.load_glb_bytes(&name, bytes, cx);
                 }

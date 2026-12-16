@@ -1,4 +1,4 @@
-use super::{AssetBrowserState, WorkbenchPage, entry_key, render_preview_pane};
+use super::{AssetBrowserState, AssetJob, WorkbenchPage, entry_key, render_preview_pane};
 use crate::app::Session;
 use crate::assets::svg_icon;
 use crate::features::workbench::WorkbenchEvent;
@@ -47,21 +47,23 @@ pub(crate) fn render_assets_toolbar(
                 .label(st.mode.label())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.assets.mode = next_mode;
-                    this.wb_refresh_asset_query(cx);
+                    this.refresh_query(cx);
                     cx.notify();
                 })),
         )
         .child(
             Button::new("wb-idx-rebuild")
                 .label("加载")
-                .loading(st.busy)
-                .on_click(cx.listener(|this, _, _, cx| this.wb_rebuild_asset_index(cx))),
+                .loading(st.job == Some(AssetJob::Rebuild))
+                .disabled(st.job.is_some())
+                .on_click(cx.listener(|this, _, _, cx| this.rebuild_index(cx))),
         )
         .child(
             Button::new("wb-idx-snap")
                 .label("保存快照")
-                .disabled(st.busy || st.effective_count == 0)
-                .on_click(cx.listener(|this, _, _, cx| this.wb_save_snapshot(cx))),
+                .loading(st.job == Some(AssetJob::Snapshot))
+                .disabled(st.job.is_some() || st.effective_count == 0)
+                .on_click(cx.listener(|this, _, _, cx| this.save_snapshot(cx))),
         )
         .child(
             Button::new("wb-only-ht")
@@ -80,7 +82,7 @@ pub(crate) fn render_assets_toolbar(
                 })
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.assets.only_ht_content = !this.assets.only_ht_content;
-                    this.wb_refresh_asset_query(cx);
+                    this.refresh_query(cx);
                     cx.notify();
                 })),
         );
@@ -89,8 +91,9 @@ pub(crate) fn render_assets_toolbar(
             Button::new("wb-idx-export")
                 .label(format!("导出（{}）", st.selected.len()))
                 .variant(ButtonVariant::Primary)
-                .disabled(st.busy)
-                .on_click(cx.listener(|this, _, window, cx| this.wb_export_selected(window, cx))),
+                .loading(st.job == Some(AssetJob::Export))
+                .disabled(st.job.is_some())
+                .on_click(cx.listener(|this, _, window, cx| this.export_selected(window, cx))),
         );
     }
     row
@@ -126,7 +129,7 @@ fn render_asset_row(
             .child(div().flex_1().truncate().child(name))
             .on_click(cx.listener(move |page, _, _, cx| {
                 page.assets.current_dir = target.clone();
-                page.wb_refresh_asset_query(cx);
+                page.refresh_query(cx);
             }));
     }
 
@@ -152,7 +155,7 @@ fn render_asset_row(
             gpui::transparent_black()
         })
         .on_click(cx.listener(move |page, _, _, cx| {
-            page.wb_preview_entry(preview.clone(), page.assets.preview_mode, cx);
+            page.preview_entry(preview.clone(), page.assets.preview_mode, cx);
         }))
         .child(
             Toggle::new(
@@ -197,7 +200,7 @@ pub(crate) fn render_assets_view(
             .label("↑ 返回上级")
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.assets.current_dir = parent.clone();
-                this.wb_refresh_asset_query(cx);
+                this.refresh_query(cx);
             }))
     });
 
@@ -310,7 +313,7 @@ pub(crate) fn render_assets_view(
                 let st = &mut page.assets;
                 if st.snapshots.len() > 1 {
                     st.selected_snapshot_idx = (st.selected_snapshot_idx + 1) % st.snapshots.len();
-                    page.wb_refresh_asset_query(cx);
+                    page.refresh_query(cx);
                 }
             }));
         left_col = left_col.child(

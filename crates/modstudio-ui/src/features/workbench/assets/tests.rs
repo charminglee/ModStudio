@@ -127,13 +127,13 @@ fn virtual_tree_retains_position_and_only_resumes_the_latest_query(cx: &mut Test
     cx.update(|w, cx| {
         view.update(cx, |page, cx| {
             page.assets.current_dir = "empty".into();
-            page.wb_refresh_asset_query(cx);
+            page.refresh_query(cx);
             page.hide();
             page.assets.current_dir = "D".into();
             page.assets
                 .search_input
                 .update(cx, |input, cx| input.set_value("file0987", w, cx));
-            page.wb_refresh_asset_query(cx);
+            page.refresh_query(cx);
             assert!(page.assets.query_task.is_none());
         })
     });
@@ -152,5 +152,41 @@ fn virtual_tree_retains_position_and_only_resumes_the_latest_query(cx: &mut Test
         assert_eq!(state.directory_view.rows.len(), 1);
         assert_eq!(state.directory_view.rows[0].path, "D/file0987.uasset");
         assert!(!state.query_dirty);
+    });
+}
+
+#[gpui::test]
+fn late_previews_cannot_restore_a_different_model(cx: &mut TestAppContext) {
+    let (_runtime, view, cx) = open(cx);
+    cx.update(|_, cx| {
+        view.update(cx, |page, cx| {
+            let model = || RenderedAssetPreview::Model {
+                name: "A".into(),
+                pending: Some(vec![1, 2]),
+            };
+            page.assets.preview = model();
+            assert_eq!(
+                page.assets.take_pending_glb(),
+                Some(("A".into(), vec![1, 2]))
+            );
+            assert!(page.assets.take_pending_glb().is_none());
+            page.assets.preview = model();
+            page.assets.preview_running = true;
+            page.preview_entry(entry("x", "B"), AssetPreviewMode::Auto, cx);
+            page.preview_entry(entry("y", "C"), AssetPreviewMode::Json, cx);
+            assert!(page.assets.take_pending_glb().is_none());
+            assert!(!page.should_show_model_webview());
+            page.hide();
+            page.finish_preview(Ok(model()), cx);
+            assert_eq!(page.assets.active_entry.as_ref().unwrap().path, "C");
+            assert_eq!(page.assets.preview_mode, AssetPreviewMode::Json);
+            assert!(page.assets.preview_pending);
+            assert!(!page.assets.preview_running);
+            assert!(page.assets.take_pending_glb().is_none());
+            page.invalidate_index(cx);
+            page.finish_preview(Ok(model()), cx);
+            assert!(page.assets.active_entry.is_none());
+            assert!(page.assets.take_pending_glb().is_none());
+        })
     });
 }
