@@ -5,8 +5,8 @@ use crate::integrations::webview::WebViewSlot;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Anchor, Context, InteractiveElement as _, IntoElement, MouseButton, ObjectFit,
-    ParentElement as _, Pixels, Role, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Window, anchored, div, img, point, px, relative,
+    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Window, anchored, div, img, point, px, relative,
 };
 use modstudio_community::DownloadTaskStatus;
 use modstudio_core::{config::AppConfigData, logger::AppLogger};
@@ -14,16 +14,15 @@ use modstudio_ui_kit::motion::{InteractionHost as _, mix_color};
 use modstudio_ui_kit::theme::ThemeManager;
 
 impl GameChoice {
-    fn logo(&self, height: Pixels, scale: f32, cx: &gpui::App) -> gpui::Div {
+    fn logo(&self, scale: f32, cx: &gpui::App) -> gpui::Div {
         let colors = ThemeManager::current(cx).colors;
         div()
             .flex()
             .items_center()
-            .h(height)
+            .justify_center()
             .child(match &self.logo {
                 Some(image) => img(image.clone())
-                    .h(height * scale)
-                    .max_w(relative(scale))
+                    .size(relative(scale))
                     .object_fit(ObjectFit::Contain)
                     .into_any_element(),
                 None => svg_icon("icons/gamepad-2.svg", 22., colors.canvas).into_any_element(),
@@ -65,9 +64,9 @@ impl ModStudioApp {
             .justify_center()
             .gap(d.compact_gap)
             .child(
-                game.logo(px(32.), sample.press_scale(), cx)
+                game.logo(sample.press_scale(), cx)
                     .w(px(72.))
-                    .justify_center()
+                    .h(px(32.))
                     .flex_shrink_0(),
             )
             .child(svg_icon(
@@ -116,8 +115,6 @@ impl ModStudioApp {
             .line_height(theme.typography.caption_line)
             .font_weight(theme.typography.semibold)
             .child("切换游戏");
-        let option_height = px(52.);
-        let option_border = d.border * 2.;
         let options = div()
             .id("game-options")
             .debug_selector(|| "game-options".into())
@@ -125,8 +122,9 @@ impl ModStudioApp {
             .aria_label("切换游戏")
             .flex()
             .flex_col()
-            .gap(d.compact_gap)
-            .px(d.compact_gap)
+            .gap(d.gap)
+            .px(d.gap)
+            .pb(d.compact_gap)
             .max_h(px(320.))
             .overflow_y_scroll()
             .track_scroll(&self.game_scroll)
@@ -139,36 +137,38 @@ impl ModStudioApp {
                     .role(Role::MenuItemRadio)
                     .aria_label(game.rules.name.clone())
                     .aria_toggled(checked.into())
-                    .h(option_height)
+                    .h(px(52.))
                     .w_full()
                     .flex_shrink_0()
-                    .rounded(d.control_radius)
-                    .border(option_border)
-                    .border_color(if focused {
-                        colors.focus
-                    } else {
-                        colors.inverse_panel
-                    })
-                    .bg(if focused {
-                        colors.inverse_hover
-                    } else {
-                        colors.inverse_panel
-                    })
                     .flex()
                     .items_center()
-                    .px(d.gap)
-                    .gap(d.gap)
+                    .pl(d.small_gap)
+                    .gap(d.small_gap)
                     .child(div().w(d.check_size).flex_shrink_0().when(checked, |slot| {
                         slot.child(svg_icon(
                             "icons/check.svg",
                             d.check_size.into(),
-                            colors.canvas,
+                            colors.text,
                         ))
                     }))
                     .child(
-                        game.logo(option_height - option_border * 2., 1., cx)
+                        game.logo(1., cx)
+                            .h_full()
                             .w_0()
-                            .flex_1(),
+                            .flex_1()
+                            .px(d.compact_gap)
+                            .rounded(d.control_radius)
+                            .border(d.border * 2.)
+                            .border_color(if focused {
+                                colors.focus
+                            } else {
+                                colors.inverse_panel
+                            })
+                            .bg(if focused {
+                                colors.inverse_hover
+                            } else {
+                                colors.inverse_panel
+                            }),
                     )
                     .when(!frame.exiting, |row| {
                         row.cursor_pointer()
