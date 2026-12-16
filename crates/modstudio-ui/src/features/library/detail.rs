@@ -5,21 +5,19 @@ use std::time::{Duration, Instant};
 use super::{LibraryEvent, LibraryPage, format_imported_at};
 use crate::app::{Session, modals::ActiveModal};
 use crate::assets::{svg_icon, svg_icon_transformed};
-use crate::motion::{
-    InteractionHost as _, InteractionSample, ScalarTransition, clamp_opacity, content_in_offset_y,
-};
+use crate::motion::{ScalarTransition, clamp_opacity, content_in_offset_y};
 use crate::theme;
 use gpui::base::motion::MotionReveal;
 use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Transformation, Window, div, px, radians, rgb,
-    size,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Transformation, div, px, radians, rgb,
 };
 use modstudio_core::cache::format_bytes;
 use modstudio_mods::logic::{category_for_mod, normalize_categories};
 use modstudio_mods::{Installation, ModFileEntry};
+use modstudio_ui_kit::button::{Button, ButtonVariant};
 
 /// 顶层渲染右侧通顶 440px 暗墨详情抽屉（支持 180ms 滑入／150ms 滑出退场与可中断反向过渡）。
 pub(crate) fn render_mod_detail_overlay(
@@ -46,7 +44,7 @@ fn render_mod_detail_drawer(
     let now = app.frame_now;
     let reduced = app.reduced_motion;
     let frame = app.detail_presence.sample(now, reduced)?;
-    let item = frame.value.clone();
+    let item = frame.value;
     let interactive = !frame.exiting;
     let busy = cx.global::<Session>().busy_activity.is_some();
 
@@ -78,7 +76,7 @@ fn render_mod_detail_drawer(
     };
 
     let file_count = count_files(&item.files);
-    let mod_category = category_for_mod(&item, categories);
+    let mod_category = category_for_mod(item, categories);
 
     let name_rename = item.name.clone();
     let rename_btn = div()
@@ -276,7 +274,6 @@ fn render_mod_detail_drawer(
         .child(drawer_meta_row("角色分类", mod_category.to_string()))
         .child(drawer_meta_row("源目录", item.source_path.clone()));
 
-    // 底部 2 列 6 按钮网格 + 底部 43px 主按钮
     let n_repack = item.name.clone();
     let n_reins = item.name.clone();
     let n_add = item.name.clone();
@@ -284,175 +281,71 @@ fn render_mod_detail_drawer(
     let ins_open = Session::config(cx).mods_directory.clone();
     let installed = item.installed;
 
-    let b_repack = drawer_white_btn(
-        "d-act-repack",
-        "icons/package.svg",
-        "重新打包",
-        busy || !interactive,
-        app.interaction_sample("d-act-repack"),
-        reduced,
-        cx.listener(move |_, _, _, cx| cx.emit(LibraryEvent::Repackage(n_repack.clone()))),
-        cx,
-    );
-    let b_reins = drawer_white_btn(
-        "d-act-reins",
-        "icons/refresh-cw.svg",
-        if item.installation == Some(Installation::NeedsRepair) {
+    let b_repack = Button::new("d-act-repack")
+        .icon("icons/package.svg")
+        .label("重新打包")
+        .disabled(busy || !interactive)
+        .on_click(
+            cx.listener(move |_, _, _, cx| cx.emit(LibraryEvent::Repackage(n_repack.clone()))),
+        );
+    let b_reins = Button::new("d-act-reins")
+        .icon("icons/refresh-cw.svg")
+        .label(if item.installation == Some(Installation::NeedsRepair) {
             "修复安装"
         } else {
             "重新安装"
-        },
-        busy || !installed || !interactive,
-        app.interaction_sample("d-act-reins"),
-        reduced,
-        cx.listener(move |_, _, _, cx| cx.emit(LibraryEvent::Reinstall(n_reins.clone()))),
-        cx,
-    );
-    let b_add = drawer_white_btn(
-        "d-act-add",
-        "icons/folder-input.svg",
-        "添加",
-        busy || !interactive,
-        app.interaction_sample("d-act-add"),
-        reduced,
-        cx.listener(move |_, _, _, cx| cx.emit(LibraryEvent::AddArchive(n_add.clone()))),
-        cx,
-    );
-    let b_open_src = drawer_white_btn(
-        "d-act-open-src",
-        "icons/folder-open.svg",
-        "打开源目录",
-        !interactive,
-        app.interaction_sample("d-act-open-src"),
-        reduced,
-        move |_, _, _| {
+        })
+        .disabled(busy || !installed || !interactive)
+        .on_click(
+            cx.listener(move |_, _, _, cx| cx.emit(LibraryEvent::Reinstall(n_reins.clone()))),
+        );
+    let b_add = Button::new("d-act-add")
+        .icon("icons/folder-input.svg")
+        .label("添加")
+        .disabled(busy || !interactive)
+        .on_click(cx.listener(move |_, _, _, cx| cx.emit(LibraryEvent::AddArchive(n_add.clone()))));
+    let b_open_src = Button::new("d-act-open-src")
+        .icon("icons/folder-open.svg")
+        .label("打开源目录")
+        .disabled(!interactive)
+        .on_click(move |_, _, _| {
             crate::open_path_detached(src_open.clone());
-        },
-        cx,
-    );
-    let b_open_ins = drawer_white_btn(
-        "d-act-open-ins",
-        "icons/folder-open.svg",
-        "打开安装目录",
-        !installed || !interactive,
-        app.interaction_sample("d-act-open-ins"),
-        reduced,
-        move |_, _, _| {
+        });
+    let b_open_ins = Button::new("d-act-open-ins")
+        .icon("icons/folder-open.svg")
+        .label("打开安装目录")
+        .disabled(!installed || !interactive)
+        .on_click(move |_, _, _| {
             crate::open_path_detached(ins_open.clone());
-        },
-        cx,
-    );
-    let b_more = drawer_white_btn(
-        "d-act-more",
-        "icons/ellipsis.svg",
-        "更多操作",
-        !interactive,
-        app.interaction_sample("d-act-more"),
-        reduced,
-        cx.listener(|this, _, _, cx| {
+        });
+    let b_more = Button::new("d-act-more")
+        .icon("icons/ellipsis.svg")
+        .label("更多操作")
+        .disabled(!interactive)
+        .on_click(cx.listener(|this, _, _, cx| {
             this.toggle_detail_more(Instant::now(), this.reduced_motion);
             cx.notify();
-        }),
-        cx,
-    );
+        }));
 
     let more_anchor = app.more_anchor.clone();
     let n_primary = item.name.clone();
-    let primary_s = app.interaction_sample("d-act-primary");
-    let primary_bg = if installed {
-        theme::lerp_hsla(
-            theme::cream(),
-            theme::sand_pill(),
-            if interactive {
-                primary_s.hover_fast
-            } else {
-                0.0
-            },
-        )
-    } else {
-        theme::lerp_hsla(
-            theme::vermilion(),
-            theme::vermilion_hover(),
-            if interactive {
-                primary_s.hover_fast
-            } else {
-                0.0
-            },
-        )
-    };
-    let primary_inset = if interactive {
-        primary_s.press_inset(reduced)
-    } else {
-        0.0
-    };
-    let primary_scale = if interactive {
-        primary_s.press_scale(reduced)
-    } else {
-        1.0
-    };
-    let primary_btn = div()
-        .id("d-act-primary")
-        .relative()
-        .mt(px(8.0))
-        .w_full()
-        .h(px(43.0))
-        .when(interactive, |b| {
-            b.cursor_pointer()
-                .on_hover(LibraryPage::bind_hover(cx, "d-act-primary"))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    LibraryPage::bind_press_down(cx, "d-act-primary"),
-                )
-                .on_mouse_up(
-                    MouseButton::Left,
-                    LibraryPage::bind_press_up(cx, "d-act-primary"),
-                )
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    if busy {
-                        return;
-                    }
-                    if installed {
-                        cx.emit(LibraryEvent::Uninstall(n_primary.clone()));
-                    } else {
-                        cx.emit(LibraryEvent::Install(n_primary.clone()));
-                    }
-                }))
+    let primary_btn = Button::new("d-act-primary")
+        .icon("icons/package-open.svg")
+        .label(if installed { "卸载" } else { "安装" })
+        .variant(if installed {
+            ButtonVariant::Secondary
+        } else {
+            ButtonVariant::Primary
         })
-        .child(
-            div()
-                .absolute()
-                .inset(px(primary_inset))
-                .rounded(px(6.0))
-                .bg(primary_bg)
-                .border_1()
-                .border_color(if installed {
-                    theme::border_control()
-                } else {
-                    theme::vermilion()
-                })
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(8.0))
-                .text_size(px(15.0))
-                .font_semibold()
-                .text_color(if installed {
-                    theme::ink()
-                } else {
-                    theme::cream()
-                })
-                .child(svg_icon_transformed(
-                    "icons/package-open.svg",
-                    17.0,
-                    if installed {
-                        theme::ink()
-                    } else {
-                        theme::cream()
-                    },
-                    Transformation::scale(size(primary_scale, primary_scale)),
-                ))
-                .child(if installed { "卸载" } else { "安装" }),
-        );
+        .disabled(busy || !interactive)
+        .on_click(cx.listener(move |_, _, _, cx| {
+            if installed {
+                cx.emit(LibraryEvent::Uninstall(n_primary.clone()));
+            } else {
+                cx.emit(LibraryEvent::Install(n_primary.clone()));
+            }
+        }));
+    let cell = |button| div().flex_1().min_w_0().flex().flex_col().child(button);
 
     Some(
         div()
@@ -563,18 +456,37 @@ fn render_mod_detail_drawer(
                             .border_color(theme::dark_rule())
                             .flex()
                             .flex_col()
-                            .on_children_prepainted(move |bounds, _, _| more_anchor.set(bounds[0]))
                             .child(
                                 div()
                                     .flex()
                                     .flex_col()
                                     .gap(px(8.0))
-                                    .child(div().flex().gap(px(8.0)).child(b_repack).child(b_reins))
-                                    .child(div().flex().gap(px(8.0)).child(b_add).child(b_open_src))
                                     .child(
-                                        div().flex().gap(px(8.0)).child(b_open_ins).child(b_more),
+                                        div()
+                                            .flex()
+                                            .gap(px(8.0))
+                                            .child(cell(b_repack))
+                                            .child(cell(b_reins)),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .gap(px(8.0))
+                                            .child(cell(b_add))
+                                            .child(cell(b_open_src)),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .gap(px(8.0))
+                                            .on_children_prepainted(move |bounds, _, _| {
+                                                more_anchor.set(bounds[1])
+                                            })
+                                            .child(cell(b_open_ins))
+                                            .child(cell(b_more)),
                                     ),
                             )
+                            .gap(px(8.0))
                             .child(primary_btn),
                     ),
             ),
@@ -616,76 +528,6 @@ fn drawer_meta_row(label: &'static str, value: String) -> impl IntoElement + use
                 .min_w_0()
                 .text_color(theme::paper())
                 .child(value),
-        )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn drawer_white_btn<F>(
-    id: &'static str,
-    icon_path: &'static str,
-    label: &'static str,
-    disabled: bool,
-    sample: InteractionSample,
-    reduced_motion: bool,
-    on_click: F,
-    cx: &mut Context<LibraryPage>,
-) -> impl IntoElement + use<F>
-where
-    F: Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-{
-    let bg = theme::lerp_hsla(
-        theme::cream(),
-        theme::sand_pill(),
-        if disabled { 0.0 } else { sample.hover_fast },
-    );
-    let inset = if disabled {
-        0.0
-    } else {
-        sample.press_inset(reduced_motion)
-    };
-    let icon_scale = if disabled {
-        1.0
-    } else {
-        sample.press_scale(reduced_motion)
-    };
-
-    div()
-        .id(id)
-        .relative()
-        .flex_1()
-        .min_w_0()
-        .h(px(36.0))
-        .opacity(if disabled { 0.45 } else { 1.0 })
-        .when(!disabled, |b| {
-            b.cursor_pointer()
-                .on_hover(LibraryPage::bind_hover(cx, id))
-                .on_mouse_down(MouseButton::Left, LibraryPage::bind_press_down(cx, id))
-                .on_mouse_up(MouseButton::Left, LibraryPage::bind_press_up(cx, id))
-                .on_click(on_click)
-        })
-        .child(
-            div()
-                .absolute()
-                .inset(px(inset))
-                .px(px(8.0))
-                .rounded(px(6.0))
-                .bg(bg)
-                .border_1()
-                .border_color(theme::border_control())
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(6.0))
-                .text_size(px(12.0))
-                .font_semibold()
-                .text_color(theme::ink())
-                .child(svg_icon_transformed(
-                    icon_path,
-                    15.0,
-                    theme::ink(),
-                    Transformation::scale(size(icon_scale, icon_scale)),
-                ))
-                .child(label),
         )
 }
 

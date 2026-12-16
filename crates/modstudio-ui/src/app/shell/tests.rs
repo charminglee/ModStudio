@@ -885,9 +885,27 @@ fn context_menu_blocks_input_and_escape_closes_one_layer(cx: &mut gpui::TestAppC
     });
     window.edit(cx, |a, _, c| {
         a.pages.library.update(c, |page, _| {
-            page.close_context_menu(Instant::now(), true);
-            page.toggle_detail_more(Instant::now(), true);
+            page.advance_motion(Instant::now(), true);
         });
+    });
+    let more = cx.debug_bounds("d-act-more").unwrap();
+    let source = cx.debug_bounds("d-act-open-ins").unwrap();
+    let primary = cx.debug_bounds("d-act-primary").unwrap();
+    assert_eq!(more.size, source.size);
+    assert!(more.left() > source.right());
+    assert_eq!(source.left(), primary.left());
+    assert_eq!(more.right(), primary.right());
+    cx.simulate_click(more.center(), Modifiers::default());
+    cx.update(|_, c| {
+        assert!(
+            window
+                .app
+                .read(c)
+                .pages
+                .library
+                .read(c)
+                .is_detail_more_open()
+        )
     });
     cx.simulate_keystrokes("escape");
     cx.update(|_, c| {
