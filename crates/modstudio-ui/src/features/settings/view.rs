@@ -18,7 +18,7 @@ use modstudio_ui_kit::theme::ThemeManager;
 
 use super::{PathField, SettingsEvent, SettingsPage, SettingsSection, set_input_if_changed};
 use crate::app::Session;
-use crate::app::sidebar::render_sidebar;
+use crate::app::sidebar::{render_sidebar, sidebar_layout};
 use crate::assets::svg_icon;
 use crate::graphics::{popup_menu_separator, popup_menu_surface};
 use modstudio_ui_kit::motion::{InteractionMotionBank, content_in_offset_y, fade};
@@ -124,7 +124,9 @@ fn render_settings_view(
         SettingsSection::Advanced => render_advanced_section(app, window, cx).into_any_element(),
     };
 
-    div().flex().size_full().min_h_0().child(sidebar).child(
+    sidebar_layout(
+        "settings-layout",
+        sidebar,
         div()
             .flex_1()
             .min_w_0()
@@ -172,6 +174,7 @@ fn render_settings_view(
                             .child(body),
                     ),
             ),
+        cx,
     )
 }
 
@@ -330,7 +333,12 @@ fn render_workbench_section(
                 "工作台分栏",
                 Button::new("reset-workbench-layout")
                     .label("恢复默认布局")
-                    .disabled(Session::config(cx).split_layout == SplitLayout::default())
+                    .disabled({
+                        let layout = Session::config(cx).split_layout;
+                        let defaults = SplitLayout::default();
+                        layout.assets_tree_width == defaults.assets_tree_width
+                            && layout.spine_bones_width == defaults.spine_bones_width
+                    })
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ResetLayout))),
             )
             .help("还原原生资源目录和 Spine 骨骼列表的默认宽度。"),

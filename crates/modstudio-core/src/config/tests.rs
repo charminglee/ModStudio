@@ -35,6 +35,13 @@ fn split_layout_rejects_invalid_versions_and_recovers_per_panel() {
         assert_eq!(SplitLayout::read(&ini), SplitLayout::default());
     }
     ini.set("SplitPane", "version", "1");
+    assert_eq!(SplitLayout::read(&ini).sidebar_width, 205);
+    for invalid in ["159", "401", "-1", "损坏"] {
+        ini.set("SplitPane", "sidebar_width", invalid);
+        let layout = SplitLayout::read(&ini);
+        assert_eq!(layout.sidebar_width, 205);
+        assert_eq!(layout.assets_tree_width, 360);
+    }
     for invalid in ["0", "199", "-5", "7681", "NaN", "300px"] {
         ini.set("SplitPane", "assets_tree_width", invalid);
         let layout = SplitLayout::read(&ini);
@@ -66,7 +73,13 @@ fn save_reopen_reset_and_conflict_preserve_unrelated_ini_data() {
     let first = save(LayoutChange::AssetsTree(446)).unwrap();
     assert_eq!(first.split_layout.assets_tree_width, 446);
     assert_eq!(first.split_layout.spine_bones_width, 280);
+    for (input, expected) in [(45, 160), (420, 400)] {
+        let config = save(LayoutChange::Sidebar(input)).unwrap();
+        assert_eq!(config.split_layout.sidebar_width, expected);
+        assert_eq!(config.reload().unwrap().split_layout, config.split_layout);
+    }
     let next = save(LayoutChange::SpineBones(302)).unwrap();
+    assert_eq!(next.split_layout.sidebar_width, 400);
     assert_eq!(next.split_layout.assets_tree_width, 446);
     assert_eq!(next.split_layout.spine_bones_width, 302);
     let before = read_config_at(&path).unwrap();
@@ -88,7 +101,7 @@ fn save_reopen_reset_and_conflict_preserve_unrelated_ini_data() {
             .share_mode(1)
             .open(&path)
             .unwrap();
-        assert!(save(LayoutChange::Reset).is_err());
+        assert!(save(LayoutChange::ResetWorkbench).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
         assert!(
             !path
@@ -97,7 +110,15 @@ fn save_reopen_reset_and_conflict_preserve_unrelated_ini_data() {
         );
         drop(held);
     }
-    let reset = save(LayoutChange::Reset).unwrap();
+    let workbench = save(LayoutChange::ResetWorkbench).unwrap();
+    assert_eq!(
+        workbench.split_layout,
+        SplitLayout {
+            sidebar_width: 400,
+            ..Default::default()
+        }
+    );
+    let reset = save(LayoutChange::Sidebar(205)).unwrap();
     assert_eq!(reset.split_layout, SplitLayout::default());
     assert_eq!(reset.game.id, "nte");
     fs::remove_file(path).unwrap();

@@ -1,3 +1,4 @@
+use super::sidebar::SidebarResize;
 use super::{AppPage, ModStudioApp};
 use crate::features::community::{CommunityEvent, CommunityPage};
 use crate::features::library::LibraryPage;
@@ -7,6 +8,10 @@ use crate::features::workbench::{WorkbenchEvent, WorkbenchPage, WorkbenchSubTab}
 use gpui::{App, AppContext as _, Context, Entity, Window};
 use modstudio_core::config::{AppConfigData, AppConfigPatch, LayoutChange};
 use modstudio_core::logger::AppLogger;
+
+impl gpui::EventEmitter<SidebarResize> for LibraryPage {}
+impl gpui::EventEmitter<SidebarResize> for WorkbenchPage {}
+impl gpui::EventEmitter<SidebarResize> for SettingsPage {}
 
 pub(crate) struct PageCache {
     pub(crate) library: Entity<LibraryPage>,
@@ -30,6 +35,7 @@ impl PageCache {
         let library = cx.new(|cx| LibraryPage::new(config, window, cx));
         let subscriptions = vec![
             cx.subscribe_in(&library, window, ModStudioApp::on_library_event),
+            cx.subscribe_in(&library, window, ModStudioApp::on_sidebar_resize),
             cx.observe(&library, |this: &mut ModStudioApp, _, cx| {
                 if this.visible_page() == Some(AppPage::Mods) {
                     cx.notify();
@@ -126,6 +132,11 @@ impl ModStudioApp {
                 self.pages.subscriptions.push(cx.subscribe_in(
                     &page,
                     window,
+                    Self::on_sidebar_resize,
+                ));
+                self.pages.subscriptions.push(cx.subscribe_in(
+                    &page,
+                    window,
                     |this, _, event, window, cx| match event {
                         WorkbenchEvent::Layout(change) => {
                             this.save_split_layout(*change, window, cx)
@@ -143,13 +154,23 @@ impl ModStudioApp {
             .clone()
     }
 
+    fn on_sidebar_resize<T: 'static>(
+        &mut self,
+        _: &Entity<T>,
+        resize: &SidebarResize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.save_split_layout(LayoutChange::Sidebar(resize.0), window, cx);
+    }
+
     fn save_split_layout(
         &mut self,
         change: LayoutChange,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        AppLogger::global().info("正在保存工作台分栏布局。");
+        AppLogger::global().info("正在保存分栏布局。");
         self.apply_config_patch(
             AppConfigPatch {
                 split_layout: Some(change),
@@ -221,6 +242,11 @@ impl ModStudioApp {
             .settings
             .get_or_insert_with(|| {
                 let page = cx.new(|cx| SettingsPage::new(window, cx));
+                self.pages.subscriptions.push(cx.subscribe_in(
+                    &page,
+                    window,
+                    Self::on_sidebar_resize,
+                ));
                 self.pages
                     .subscriptions
                     .push(cx.observe(&page, |this, _, cx| {
@@ -241,7 +267,7 @@ impl ModStudioApp {
                         SettingsEvent::Browse(field) => this.browse_setting(*field, window, cx),
                         SettingsEvent::ClearCache => this.open_clear_cache_modal(cx),
                         SettingsEvent::ResetLayout => {
-                            this.save_split_layout(LayoutChange::Reset, window, cx)
+                            this.save_split_layout(LayoutChange::ResetWorkbench, window, cx)
                         }
                     },
                 ));

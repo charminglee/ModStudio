@@ -2,19 +2,22 @@
 //!
 //! 复用于三大主工作区：模组库（角色分类）、工作台（3 项工具）、设置（5 项分组）。
 
+use super::Session;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
-use modstudio_ui_kit::motion::{NavHighlightState, content_in_offset_y, fade};
-
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    StatefulInteractiveElement as _, Styled as _, canvas, div, px,
+    Bounds, Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, StatefulInteractiveElement as _, Styled as _, canvas, div, px,
 };
+use modstudio_core::config::SplitLayout;
+use modstudio_core::window_state::MIN_WINDOW_WIDTH;
+use modstudio_ui_kit::motion::{NavHighlightState, content_in_offset_y, fade};
 use modstudio_ui_kit::navigation::NavigationItem;
+use modstudio_ui_kit::split::SplitPane;
 use modstudio_ui_kit::theme::ThemeManager;
 
 #[derive(Default)]
@@ -90,7 +93,32 @@ impl SidebarMotionState {
     }
 }
 
-/// 渲染原版统一墨黑左侧边栏（宽 `205px`、右边框 `3px solid #f3efe6`、`padding: 12px 10px`、360ms 侧栏入场、240ms 选中滑块与全套悬停位移动效）。
+pub(crate) struct SidebarResize(pub u16);
+
+pub(crate) fn sidebar_layout<T: EventEmitter<SidebarResize> + 'static>(
+    id: &'static str,
+    sidebar: impl IntoElement,
+    content: impl IntoElement,
+    cx: &Context<T>,
+) -> SplitPane {
+    let default = f32::from(SplitLayout::default().sidebar_width);
+    let width = Session::config(cx).split_layout.sidebar_width;
+    SplitPane::horizontal(id, sidebar, content)
+        .first_size(px(f32::from(width)))
+        .minimums(
+            px(f32::from(SplitLayout::SIDEBAR_MIN)),
+            px(MIN_WINDOW_WIDTH - default),
+        )
+        .first_max(px(f32::from(SplitLayout::SIDEBAR_MAX)))
+        .edge_divider(px(default))
+        .on_resize(cx.listener(move |_, &size, _, cx| {
+            let next = f32::from(size).round() as u16;
+            if next != width {
+                cx.emit(SidebarResize(next));
+            }
+        }))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn render_sidebar<T: 'static>(
     scroll_id: &'static str,
@@ -136,7 +164,8 @@ pub fn render_sidebar<T: 'static>(
     let rendered_footer = footer_items.into_iter().map(|item| row(item, false));
     let colors = theme.colors;
     div()
-        .w(px(205.0))
+        .debug_selector(|| "sidebar".into())
+        .w_full()
         .flex_shrink_0()
         .h_full()
         .px(d.control_gap)
@@ -162,7 +191,8 @@ pub fn render_sidebar<T: 'static>(
                         |_, _, _| (),
                         move |bounds: Bounds<Pixels>, _, window, _| {
                             bounds_container.borrow_mut().container = Some(bounds);
-                            if let Some(rect) = highlight_rect {
+                            if let Some((x, y, _, height)) = highlight_rect {
+                                let rect = (x, y, f32::from(bounds.size.width), height);
                                 crate::graphics::paint_nav_highlight(
                                     window,
                                     bounds,

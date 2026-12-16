@@ -6,7 +6,7 @@ mod spine;
 
 use crate::app::{
     Session,
-    sidebar::{SidebarMotionState, render_sidebar},
+    sidebar::{SidebarMotionState, render_sidebar, sidebar_layout},
 };
 use crate::integrations::webview::WebViewSlot;
 use assets::{AssetBrowserState, render_assets_toolbar, render_assets_view};
@@ -276,7 +276,9 @@ fn render_workbench_page(
         WorkbenchSubTab::Projects => render_projects_view(app, cx).into_any_element(),
     };
 
-    div().flex().size_full().min_h_0().child(sidebar).child(
+    sidebar_layout(
+        "workbench-layout",
+        sidebar,
         div()
             .flex_1()
             .min_w_0()
@@ -329,6 +331,7 @@ fn render_workbench_page(
                     .py(px(24.0))
                     .child(content),
             ),
+        cx,
     )
 }
 

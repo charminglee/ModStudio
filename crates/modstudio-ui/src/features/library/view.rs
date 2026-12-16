@@ -1,6 +1,10 @@
 use super::motion::ModStatusKind;
 use super::{ESTIMATED_GROUP_GAP, LibraryEvent, LibraryPage, StatusFilter};
-use crate::app::{Session, modals::ActiveModal, sidebar::render_sidebar};
+use crate::app::{
+    Session,
+    modals::ActiveModal,
+    sidebar::{render_sidebar, sidebar_layout},
+};
 use crate::assets::svg_icon;
 use crate::graphics::{GroupBorders, trapezoid_group_heading};
 use gpui::prelude::FluentBuilder as _;
@@ -70,13 +74,7 @@ fn render_mod_library_view(
             .into_any_element()
     };
 
-    div()
-        .relative()
-        .flex()
-        .size_full()
-        .min_h_0()
-        .child(sidebar)
-        .child(library)
+    sidebar_layout("library-layout", sidebar, library, cx)
 }
 
 fn render_category_sidebar(

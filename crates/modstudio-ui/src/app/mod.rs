@@ -439,7 +439,7 @@ impl ModStudioApp {
         match update_config(Session::config(cx), patch.clone()) {
             Ok(next) => {
                 if saving_layout {
-                    AppLogger::global().info("工作台分栏布局已保存。");
+                    AppLogger::global().info("分栏布局已保存。");
                 }
                 self.apply_saved_config(next, window, cx);
                 true

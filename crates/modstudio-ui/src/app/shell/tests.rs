@@ -132,6 +132,119 @@ fn startup_defers_workbench(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn sidebar_width_is_shared_and_saved_only_on_release(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    let full = size(px(1440.), px(800.));
+    cx.simulate_resize(full);
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp")
+        .join(format!("sidebar-{}.ini", std::process::id()));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let original = "[SplitPane]\r\nversion=1\r\nassets_tree_width=320\r\n";
+    std::fs::write(&path, original).unwrap();
+    window.edit(cx, |a, _, c| {
+        a.active_page = AppPage::Mods;
+        let config = &mut c.global_mut::<Session>().config;
+        config.config_path = path.clone();
+        *config = config.reload().unwrap();
+        config.categories = (0..24).map(|n| format!("分类{n:02}")).collect();
+        config.category_order.clone_from(&config.categories);
+    });
+    window.settle(cx);
+    let sidebar = |cx: &mut VisualTestContext| cx.debug_bounds("sidebar").unwrap();
+    let button = MouseButton::Left;
+    let mods = Modifiers::default();
+    assert_eq!(sidebar(cx).size.width, px(205.));
+    let footer = cx.debug_bounds("cat-footer-all").unwrap();
+    let category = "cat-item-分类04";
+    let row = cx.debug_bounds(category).unwrap();
+    cx.simulate_event(ScrollEvent {
+        position: row.center(),
+        delta: ScrollDelta::Lines(point(0., -2.)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let scrolled = cx.debug_bounds(category).unwrap().top();
+    assert!(scrolled < row.top());
+    let start = point(sidebar(cx).right() - px(2.), footer.center().y);
+    let end = point(px(350.), start.y);
+    cx.simulate_mouse_down(start, button, mods);
+    cx.simulate_mouse_move(end, button, mods);
+    cx.run_until_parked();
+    assert_eq!(sidebar(cx).size.width, px(350.));
+    assert_eq!(
+        cx.debug_bounds("cat-footer-all").unwrap().bottom(),
+        footer.bottom()
+    );
+    assert_eq!(cx.debug_bounds(category).unwrap().top(), scrolled);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    cx.simulate_mouse_up(end, button, mods);
+    cx.run_until_parked();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("sidebar_width=350"));
+    window.edit(cx, |a, _, _| a.active_page = AppPage::Workbench);
+    assert_eq!(sidebar(cx).size.width, px(350.));
+    let tree = cx.debug_bounds("asset-tree-pane").unwrap();
+    assert_eq!(tree.size.width, px(320.));
+    let inner = point(tree.right() + px(8.), tree.center().y);
+    let target = inner + point(px(45.), px(0.));
+    cx.simulate_mouse_down(inner, button, mods);
+    cx.simulate_mouse_move(target, button, mods);
+    cx.simulate_mouse_up(target, button, mods);
+    cx.run_until_parked();
+    assert_eq!(sidebar(cx).size.width, px(350.));
+    assert_eq!(
+        cx.debug_bounds("asset-tree-pane").unwrap().size.width,
+        px(365.)
+    );
+    window.edit(cx, |a, w, c| {
+        a.active_page = AppPage::Settings;
+        a.settings_page(w, c)
+            .update(c, |page, _| page.section = SettingsSection::Workbench);
+    });
+    window.settle(cx);
+    assert_eq!(sidebar(cx).size.width, px(350.));
+    let reset = cx.debug_bounds("reset-workbench-layout").unwrap();
+    cx.simulate_click(reset.center(), mods);
+    cx.run_until_parked();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("assets_tree_width=320"));
+    assert!(saved.contains("sidebar_width=350"));
+    cx.simulate_resize(size(px(940.), px(660.)));
+    cx.run_until_parked();
+    assert_eq!(sidebar(cx).size.width, px(205.));
+    cx.simulate_resize(full);
+    cx.run_until_parked();
+    assert_eq!(sidebar(cx).size.width, px(350.));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+    let position = point(sidebar(cx).right(), sidebar(cx).center().y);
+    cx.simulate_click(position, mods);
+    cx.simulate_event(gpui::MouseDownEvent {
+        position,
+        button,
+        modifiers: mods,
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        position,
+        button,
+        modifiers: mods,
+        click_count: 2,
+    });
+    cx.run_until_parked();
+    assert_eq!(sidebar(cx).size.width, px(205.));
+    window.edit(cx, |a, _, _| a.active_page = AppPage::Mods);
+    assert_eq!(sidebar(cx).size.width, px(205.));
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("sidebar_width=205")
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
 fn workbench_split_restores_preferred_width_after_resize_and_navigation(
     cx: &mut gpui::TestAppContext,
 ) {
