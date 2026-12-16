@@ -151,25 +151,49 @@ fn read_local_binding(directory: &Path) -> LocalBindingFile {
     LocalBindingFile::default()
 }
 
+fn retry_project_io<T>(mut op: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let mut delays = [40, 120, 240].into_iter();
+    loop {
+        match op() {
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock
+                ) || matches!(error.raw_os_error(), Some(32 | 33)) =>
+            {
+                let Some(delay) = delays.next() else {
+                    return Err(error);
+                };
+                AppLogger::global().warning("项目文件暂时被占用，正在重试。");
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            result => return result,
+        }
+    }
+}
+
 fn write_json_atomically<T: Serialize>(path: &Path, data: &T) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let body = serde_json::to_string_pretty(data)?;
-    let tmp = path.with_extension(format!("json.{}.tmp", Uuid::new_v4()));
-    fs::write(&tmp, body.as_bytes())?;
-    if let Err(error) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        bail!("保存 JSON 文件失败：{error}");
-    }
-    Ok(())
+    write_atomically(path, &serde_json::to_vec_pretty(data)?)
+}
+
+fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let parent = path.parent().context("项目文件路径无效。")?;
+    fs::create_dir_all(parent)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    let tmp = file.into_temp_path();
+    retry_project_io(|| fs::rename(&tmp, path))
+        .with_context(|| format!("保存项目文件失败：{}", path.display()))
 }
 
 fn refresh_files(project: &mut WorkbenchProject) -> Result<()> {
     let files_dir = project.directory.join("Files");
     fs::create_dir_all(&files_dir)?;
     let mut names = Vec::new();
-    for entry in fs::read_dir(&files_dir)?.flatten() {
+    for entry in fs::read_dir(&files_dir)? {
+        let entry = entry?;
         if entry.path().is_file() {
             names.push(entry.file_name().to_string_lossy().to_string());
         }
@@ -202,8 +226,11 @@ pub fn create_project(directory: &Path) -> Result<WorkbenchProject> {
         assets: Vec::new(),
         files: Vec::new(),
     };
-    save_project(&project)?;
     refresh_files(&mut project)?;
+    if let Err(error) = save_project(&project) {
+        let _ = fs::remove_dir(directory.join("Files"));
+        return Err(error);
+    }
     AppLogger::global().info(format!("已新建工作台模组项目：{}", directory.display()));
     Ok(project)
 }
@@ -239,23 +266,54 @@ pub fn open_project(directory: &Path) -> Result<WorkbenchProject> {
 }
 
 pub fn save_project(project: &WorkbenchProject) -> Result<()> {
-    let manifest = ProjectManifestFile {
-        version: 1,
-        assets: project.assets.clone(),
+    let manifest_path = project.directory.join(PROJECT_MANIFEST_NAME);
+    let previous = match retry_project_io(|| fs::read(&manifest_path)) {
+        Ok(bytes) => Some(bytes),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err.into()),
     };
-    write_json_atomically(&project.directory.join(PROJECT_MANIFEST_NAME), &manifest)?;
+    save_manifest(&project.directory, &project.assets)?;
+    if let Err(error) = save_binding(project) {
+        let restored = match previous {
+            Some(bytes) => write_atomically(&manifest_path, &bytes),
+            None => {
+                retry_project_io(|| fs::remove_file(&manifest_path)).map_err(anyhow::Error::from)
+            }
+        };
+        if let Err(rollback) = restored {
+            bail!("{error:#}。撤回项目清单失败：{rollback}");
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn save_manifest(directory: &Path, assets: &[String]) -> Result<()> {
+    write_json_atomically(
+        &directory.join(PROJECT_MANIFEST_NAME),
+        &ProjectManifestFile {
+            version: 1,
+            assets: assets.to_vec(),
+        },
+    )
+}
+
+fn save_binding(project: &WorkbenchProject) -> Result<()> {
     let binding = LocalBindingFile {
         engine: project.engine.clone(),
         uproject: project.uproject.clone(),
     };
-    write_json_atomically(&new_binding_path(&project.directory), &binding)?;
-    Ok(())
+    write_json_atomically(&new_binding_path(&project.directory), &binding)
 }
 
 pub fn bind_engine(project: &mut WorkbenchProject, engine_dir: &Path) -> Result<()> {
     validate_ue56_editor(engine_dir)?;
-    project.engine = engine_dir.display().to_string();
-    save_project(project)
+    let before = std::mem::replace(&mut project.engine, engine_dir.display().to_string());
+    if let Err(error) = save_binding(project) {
+        project.engine = before;
+        return Err(error);
+    }
+    Ok(())
 }
 
 pub fn bind_uproject(project: &mut WorkbenchProject, uproject_path: &Path) -> Result<()> {
@@ -269,8 +327,12 @@ pub fn bind_uproject(project: &mut WorkbenchProject, uproject_path: &Path) -> Re
     if !project.uproject.is_empty() && !project.assets.is_empty() {
         bail!("请先从打包清单中移除旧工程的资源。");
     }
-    project.uproject = next;
-    save_project(project)
+    let before = std::mem::replace(&mut project.uproject, next);
+    if let Err(error) = save_binding(project) {
+        project.uproject = before;
+        return Err(error);
+    }
+    Ok(())
 }
 
 pub fn add_project_assets(project: &mut WorkbenchProject, files: &[PathBuf]) -> Result<()> {
@@ -297,40 +359,66 @@ pub fn add_project_assets(project: &mut WorkbenchProject, files: &[PathBuf]) -> 
         validate_asset_rel_path(&rel_str)?;
         set.insert(rel_str);
     }
-    project.assets = set.into_iter().collect();
-    save_project(project)
+    let next: Vec<_> = set.into_iter().collect();
+    save_manifest(&project.directory, &next)?;
+    project.assets = next;
+    Ok(())
 }
 
 pub fn remove_project_asset(project: &mut WorkbenchProject, asset: &str) -> Result<()> {
-    project.assets.retain(|a| a != asset);
-    save_project(project)
+    let mut next = project.assets.clone();
+    next.retain(|a| a != asset);
+    save_manifest(&project.directory, &next)?;
+    project.assets = next;
+    Ok(())
 }
 
-/// 将外部素材文件原子导入项目 `Files/` 目录（任一冲突或失败回滚本次已拷贝文件）。
+/// 在同卷暂存完整批次。发布时不覆盖同名文件，失败只撤回本次新建的条目。
 pub fn import_project_files(project: &mut WorkbenchProject, files: &[PathBuf]) -> Result<()> {
     let folder = project.directory.join("Files");
     fs::create_dir_all(&folder)?;
-    let mut copied = Vec::new();
+    let stage = tempfile::Builder::new()
+        .prefix(".import-")
+        .tempdir_in(&folder)?;
+    let mut items = Vec::with_capacity(files.len());
     for src in files {
-        let Some(name) = src.file_name() else {
-            continue;
-        };
+        let name = src.file_name().context("素材文件名无效。")?;
         let dst = folder.join(name);
-        if dst.exists() {
-            for done in copied {
-                let _ = fs::remove_file(done);
-            }
+        if dst.try_exists()? {
             bail!("Files 目录中已存在同名文件：{}", name.to_string_lossy());
         }
-        if let Err(error) = fs::copy(src, &dst) {
-            for done in copied {
-                let _ = fs::remove_file(done);
-            }
-            bail!("导入素材失败：{error}");
-        }
-        copied.push(dst);
+        let mut file = tempfile::NamedTempFile::new_in(stage.path())?;
+        let mut source = retry_project_io(|| fs::File::open(src))
+            .with_context(|| format!("打开素材失败：{}", src.display()))?;
+        std::io::copy(&mut source, &mut file)
+            .with_context(|| format!("复制素材失败：{}", src.display()))?;
+        file.as_file().sync_all()?;
+        items.push((file.into_temp_path(), dst));
     }
-    refresh_files(project)
+    let mut published = Vec::new();
+    let result = (|| -> Result<()> {
+        for (tmp, dst) in items {
+            tmp.persist_noclobber(&dst)
+                .with_context(|| format!("写入素材失败，请检查是否重名：{}", dst.display()))?;
+            published.push(dst);
+        }
+        refresh_files(project)
+    })();
+    if let Err(error) = result {
+        let mut failed = Vec::new();
+        for path in published.into_iter().rev() {
+            if let Err(cleanup) = retry_project_io(|| fs::remove_file(&path))
+                && cleanup.kind() != std::io::ErrorKind::NotFound
+            {
+                failed.push(format!("{}（{cleanup}）", path.display()));
+            }
+        }
+        if !failed.is_empty() {
+            bail!("{error:#}。以下文件回滚失败：{}", failed.join("、"));
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 /// 使用 Win32 Shell `FO_DELETE` ＋ `FOF_ALLOWUNDO` 将项目素材文件安全移入系统回收站。
@@ -365,6 +453,9 @@ fn move_to_recycle_bin(path: &Path) -> Result<()> {
         ..Default::default()
     };
     let code = unsafe { SHFileOperationW(&mut op) };
+    if op.fAnyOperationsAborted.as_bool() {
+        bail!("移动文件到回收站已取消。");
+    }
     if code != 0 {
         bail!("移动文件到回收站失败（Win32 错误码 {code}）。");
     }
@@ -626,5 +717,70 @@ mod tests {
         let reopened = open_project(&dir).unwrap();
         assert_eq!(reopened.directory, created.directory);
         assert!(reopened.assets.is_empty());
+    }
+    #[test]
+    fn importing_files_preserves_existing_data_and_rolls_back_publish_conflicts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut project = create_project(&tmp.path().join("Project")).unwrap();
+        let src = tmp.path().join("a.txt");
+        fs::write(&src, "原文").unwrap();
+        let next = tmp.path().join("b.txt");
+        fs::write(&next, "新增").unwrap();
+        import_project_files(&mut project, std::slice::from_ref(&src)).unwrap();
+        fs::write(&src, "替换").unwrap();
+        for bad in [src.clone(), next.clone(), tmp.path().join("missing.txt")] {
+            assert!(import_project_files(&mut project, &[next.clone(), bad]).is_err());
+            assert_eq!(project.files, ["a.txt"]);
+            let folder = project.directory.join("Files");
+            assert_eq!(fs::read_to_string(folder.join("a.txt")).unwrap(), "原文");
+            assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+        }
+        import_project_files(&mut project, &[next]).unwrap();
+        assert_eq!(
+            open_project(&project.directory).unwrap().files,
+            ["a.txt", "b.txt"]
+        );
+    }
+
+    #[test]
+    fn sharing_violation_retries_are_bounded() {
+        let mut attempts = 0;
+        let file = retry_project_io(|| {
+            attempts += 1;
+            if attempts > 1 {
+                Ok("已读取")
+            } else {
+                Err(std::io::Error::from_raw_os_error(32))
+            }
+        })
+        .unwrap();
+        assert_eq!(file, "已读取");
+        assert_eq!(attempts, 2);
+        let err =
+            retry_project_io(|| Err::<(), _>(std::io::Error::from_raw_os_error(33))).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(33));
+    }
+    #[test]
+    fn failed_binding_restores_manifest_without_reformatting_it() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let temp = tempfile::tempdir().unwrap();
+        let mut project = create_project(&temp.path().join("Mod")).unwrap();
+        let manifest = project.directory.join(PROJECT_MANIFEST_NAME);
+        let original = r#"{"version":1,"assets":[]}"#;
+        fs::write(&manifest, original).unwrap();
+        let locked = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(new_binding_path(&project.directory))
+            .unwrap();
+        project.assets.push("Game/Test.uasset".into());
+        assert!(save_project(&project).is_err());
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), original);
+        drop(locked);
+        save_project(&project).unwrap();
+        assert_eq!(
+            open_project(&project.directory).unwrap().assets,
+            project.assets
+        );
     }
 }
