@@ -267,21 +267,11 @@ impl ModStudioApp {
         // 订阅各页面实时搜索框内容变化与焦点高亮（光标闪烁不触发重绘）。
         subscriptions.push(cx.subscribe(
             &mod_lib.search_input,
-            |this, _, event: &InputEvent, cx| match event {
-                InputEvent::Change => {
+            |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
                     this.mod_lib.mark_filter_changed();
                     cx.notify();
                 }
-                InputEvent::Focus | InputEvent::Blur => {
-                    this.interactions.set_focus(
-                        "input-mod-search",
-                        matches!(event, InputEvent::Focus),
-                        Instant::now(),
-                        this.reduced_motion,
-                    );
-                    cx.notify();
-                }
-                _ => {}
             },
         ));
         subscriptions.push(cx.subscribe(

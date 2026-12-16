@@ -675,6 +675,42 @@ fn batch_check_does_not_trigger_row_or_open_details(cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
+fn batch_buttons_stay_in_bounds_and_cancel_without_opening_a_row(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    cx.update(|_, c| c.set_reduce_motion(true));
+    cx.simulate_resize(size(px(940.), px(660.)));
+    populate_library(&window, cx);
+    let click = |id: &'static str, cx: &mut VisualTestContext| {
+        let bounds = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("缺少按钮：{id}"));
+        assert!(
+            bounds.left() >= px(205.) && bounds.right() <= px(940.),
+            "{id} {bounds:?}"
+        );
+        cx.simulate_click(bounds.center(), Modifiers::default());
+        cx.run_until_parked();
+    };
+    click("mod-check-角色-组000-A", cx);
+    click("batch-select-all", cx);
+    click("batch-inv-trigger", cx);
+    cx.update(|_, c| {
+        let app = window.app.read(c);
+        assert_eq!(app.mod_lib.selected_batch.len(), 100);
+        assert!(app.top_overlay == Some(Overlay::BatchMenu));
+    });
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    click("batch-cancel", cx);
+    cx.update(|_, c| {
+        let app = window.app.read(c);
+        assert!(app.top_overlay.is_none());
+        assert!(app.mod_lib.selected_batch.is_empty());
+        assert!(!app.mod_lib.is_detail_open());
+    });
+}
+
+#[gpui::test]
 fn virtual_list_scrolls_and_filters(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
     populate_library(&window, cx);

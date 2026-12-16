@@ -15,7 +15,6 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::motion::MotionReveal;
 use gpui_kit::component::StyledExt as _;
-use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
@@ -31,13 +30,14 @@ use modstudio_mods::logic::{
 };
 use modstudio_mods::scanner::{LibraryScan, scan_for_display};
 use modstudio_mods::{BatchModAction, Installation, ModFileEntry, ModInfo};
+use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
 use modstudio_ui_kit::category::Ripple;
-use modstudio_ui_kit::form::{Toggle, ToggleKind};
+use modstudio_ui_kit::form::{InputState, TextInput, Toggle, ToggleKind};
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeId, ThemeManager};
 use modstudio_ui_kit::tokens::CategoryPaint;
 
 use crate::app::sidebar::{SidebarMotionState, render_sidebar};
-use crate::assets::{spinning_icon, svg_icon, svg_icon_transformed};
+use crate::assets::{svg_icon, svg_icon_transformed};
 use crate::graphics::{
     GroupBorders, popup_menu_separator, popup_menu_surface, trapezoid_group_heading,
 };
@@ -953,166 +953,30 @@ fn render_mod_list(
         content_in_offset_y(header_p)
     };
 
-    let install_all_s = app.interaction_sample("mod-install-all");
-    let install_all_bg = theme::lerp_hsla(
-        theme::vermilion(),
-        theme::vermilion_hover(),
-        install_all_s.hover_fast,
-    );
-    let install_all_inset = install_all_s.press_inset(reduced);
-    let install_all_btn = div()
-        .id("mod-install-all")
-        .relative()
-        .h(px(36.0))
-        .w(px(88.0))
-        .flex_shrink_0()
-        .cursor_pointer()
-        .on_hover(ModStudioApp::bind_hover(cx, "mod-install-all"))
-        .on_mouse_down(
-            MouseButton::Left,
-            ModStudioApp::bind_press_down(cx, "mod-install-all"),
-        )
-        .on_mouse_up(
-            MouseButton::Left,
-            ModStudioApp::bind_press_up(cx, "mod-install-all"),
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.start_install_or_uninstall_all(true, cx);
-        }))
-        .child(
-            div()
-                .absolute()
-                .inset(px(install_all_inset))
-                .rounded(px(6.0))
-                .bg(install_all_bg)
-                .border_1()
-                .border_color(theme::vermilion())
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(14.0))
-                .font_semibold()
-                .text_color(theme::cream())
-                .child("全部安装"),
-        );
-
-    let uninstall_all_s = app.interaction_sample("mod-uninstall-all");
-    let uninstall_all_bg = theme::lerp_hsla(
-        theme::cream(),
-        theme::sand_pill(),
-        uninstall_all_s.hover_fast,
-    );
-    let uninstall_all_inset = uninstall_all_s.press_inset(reduced);
-    let uninstall_all_btn = div()
-        .id("mod-uninstall-all")
-        .relative()
-        .h(px(36.0))
-        .w(px(88.0))
-        .flex_shrink_0()
-        .cursor_pointer()
-        .on_hover(ModStudioApp::bind_hover(cx, "mod-uninstall-all"))
-        .on_mouse_down(
-            MouseButton::Left,
-            ModStudioApp::bind_press_down(cx, "mod-uninstall-all"),
-        )
-        .on_mouse_up(
-            MouseButton::Left,
-            ModStudioApp::bind_press_up(cx, "mod-uninstall-all"),
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.start_install_or_uninstall_all(false, cx);
-        }))
-        .child(
-            div()
-                .absolute()
-                .inset(px(uninstall_all_inset))
-                .rounded(px(6.0))
-                .bg(uninstall_all_bg)
-                .border_1()
-                .border_color(theme::border_control())
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(14.0))
-                .font_semibold()
-                .text_color(theme::ink())
-                .child("全部卸载"),
-        );
-
-    let refresh_s = app.interaction_sample("mod-rescan");
-    let refresh_bg = theme::lerp_hsla(theme::cream(), theme::sand_pill(), refresh_s.hover_fast);
-    let refresh_inset = refresh_s.press_inset(reduced);
-    let refresh_spinning = app.mod_lib.is_rescan_spinning(now, reduced);
-    let refresh_btn = div()
-        .id("mod-rescan")
-        .relative()
-        .w(px(36.0))
-        .h(px(36.0))
-        .flex_shrink_0()
-        .cursor_pointer()
-        .on_hover(ModStudioApp::bind_hover(cx, "mod-rescan"))
-        .on_mouse_down(
-            MouseButton::Left,
-            ModStudioApp::bind_press_down(cx, "mod-rescan"),
-        )
-        .on_mouse_up(
-            MouseButton::Left,
-            ModStudioApp::bind_press_up(cx, "mod-rescan"),
-        )
+    let busy = app.busy_activity.is_some();
+    let install_all_btn = Button::new("mod-install-all")
+        .variant(ButtonVariant::Primary)
+        .label("全部安装")
+        .disabled(busy)
+        .on_click(cx.listener(|this, _, _, cx| this.start_install_or_uninstall_all(true, cx)));
+    let uninstall_all_btn = Button::new("mod-uninstall-all")
+        .label("全部卸载")
+        .disabled(busy)
+        .on_click(cx.listener(|this, _, _, cx| this.start_install_or_uninstall_all(false, cx)));
+    let refresh_btn = Button::new("mod-rescan")
+        .icon_only("icons/refresh-cw.svg", "重新扫描模组库")
+        .spin_icon(app.mod_lib.is_rescan_spinning(now, reduced))
         .on_click(cx.listener(|this, _, _, cx| {
             this.mod_lib
                 .trigger_rescan_spin(Instant::now(), this.reduced_motion);
             this.refresh_mod_library(None, cx);
             cx.notify();
-        }))
-        .child(
-            div()
-                .absolute()
-                .inset(px(refresh_inset))
-                .rounded(px(6.0))
-                .bg(refresh_bg)
-                .border_1()
-                .border_color(theme::border_control())
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(spinning_icon(
-                    "icons/refresh-cw.svg",
-                    16.0,
-                    theme::ink(),
-                    refresh_spinning,
-                )),
-        );
-
-    // 搜索框（原版：左放大镜图标 + 全宽米白输入框，高 36px，聚焦 140ms 朱红边框平滑高亮）
-    let search_focus_t = app.interaction_sample("input-mod-search").hover_fast;
-    let search_border =
-        theme::lerp_hsla(theme::border_control(), theme::vermilion(), search_focus_t);
+        }));
     let search_row = div()
         .flex()
         .items_center()
         .gap(px(8.0))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .h(px(36.0))
-                .px(px(10.0))
-                .rounded(px(6.0))
-                .bg(theme::cream())
-                .border_1()
-                .border_color(search_border)
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(svg_icon("icons/search.svg", 15.0, theme::muted_ink()))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Input::new(&app.mod_lib.search_input).appearance(false)),
-                ),
-        )
+        .child(TextInput::new(&app.mod_lib.search_input).leading_icon("icons/search.svg"))
         .child(install_all_btn)
         .child(uninstall_all_btn)
         .child(refresh_btn);
@@ -1263,21 +1127,8 @@ fn render_mod_list(
     } else if cache.rows.is_empty() {
         let filtered = !search.is_empty() || status_filter != StatusFilter::All;
         let action_btn = if filtered {
-            div()
-                .id("empty-clear-filter")
-                .h(px(36.0))
-                .px(px(16.0))
-                .rounded(px(6.0))
-                .bg(theme::cream())
-                .border_1()
-                .border_color(theme::border_control())
-                .cursor_pointer()
-                .hover(|s| s.bg(theme::sand_pill()))
-                .flex()
-                .items_center()
-                .text_size(px(14.0))
-                .font_semibold()
-                .text_color(theme::ink())
+            Button::new("empty-clear-filter")
+                .label("清空筛选")
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.mod_lib
                         .search_input
@@ -1286,25 +1137,14 @@ fn render_mod_list(
                     this.mod_lib.mark_filter_changed();
                     cx.notify();
                 }))
-                .child("清空筛选")
         } else {
-            div()
-                .id("empty-import-mod")
-                .h(px(36.0))
-                .px(px(16.0))
-                .rounded(px(6.0))
-                .bg(theme::vermilion())
-                .cursor_pointer()
-                .hover(|s| s.bg(theme::vermilion_hover()))
-                .flex()
-                .items_center()
-                .text_size(px(14.0))
-                .font_semibold()
-                .text_color(theme::cream())
+            Button::new("empty-import-mod")
+                .label("导入模组")
+                .variant(ButtonVariant::Primary)
+                .disabled(busy)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.pick_and_enqueue_archives(window, cx);
                 }))
-                .child("导入模组")
         };
         scroll = scroll.child(render_empty_library_state(
             if filtered {
@@ -1361,317 +1201,83 @@ fn render_mod_list(
             };
             let visible_for_all = visible_names.clone();
 
-            let make_batch_btn = |id: &'static str,
-                                  icon: &'static str,
-                                  label: &'static str,
-                                  action: BatchModAction,
-                                  sample: InteractionSample,
-                                  cx: &mut Context<ModStudioApp>| {
-                let targets = names.clone();
-                let bg = theme::lerp_hsla(
-                    theme::cream(),
-                    theme::sand_pill(),
-                    if interactive { sample.hover_fast } else { 0.0 },
-                );
-                let inset = if interactive {
-                    sample.press_inset(reduced)
-                } else {
-                    0.0
-                };
-                div()
-                    .id(id)
-                    .relative()
-                    .h(px(30.0))
-                    .px(px(10.0))
-                    .when(interactive, |b| {
-                        b.cursor_pointer()
-                            .on_hover(ModStudioApp::bind_hover(cx, id))
-                            .on_mouse_down(MouseButton::Left, ModStudioApp::bind_press_down(cx, id))
-                            .on_mouse_up(MouseButton::Left, ModStudioApp::bind_press_up(cx, id))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.mod_lib
-                                    .close_batch_invalid_menu(Instant::now(), this.reduced_motion);
-                                this.start_batch_action(action, targets.to_vec(), cx);
-                            }))
-                    })
-                    .flex()
-                    .items_center()
-                    .child(div().absolute().inset(px(inset)).rounded(px(6.0)).bg(bg))
-                    .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .items_center()
-                            .gap(px(5.0))
-                            .text_size(px(11.0))
-                            .font_semibold()
-                            .text_color(theme::ink())
-                            .child(svg_icon(icon, 13.0, theme::ink()))
-                            .child(label),
-                    )
+            let button = |id: &'static str, icon: &'static str, label: &'static str| {
+                Button::new(id)
+                    .label(label)
+                    .icon(icon)
+                    .size(ButtonSize::Small)
+                    .disabled(!interactive || busy)
             };
-
-            let all_s = app.interaction_sample("batch-select-all");
-            let b_all = div()
-                .id("batch-select-all")
-                .relative()
-                .h(px(30.0))
-                .px(px(10.0))
-                .when(interactive, |b| {
-                    b.cursor_pointer()
-                        .on_hover(ModStudioApp::bind_hover(cx, "batch-select-all"))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            ModStudioApp::bind_press_down(cx, "batch-select-all"),
-                        )
-                        .on_mouse_up(
-                            MouseButton::Left,
-                            ModStudioApp::bind_press_up(cx, "batch-select-all"),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if all_visible_selected {
-                                this.mod_lib.selected_batch.clear();
-                            } else {
-                                for n in visible_for_all.iter() {
-                                    this.mod_lib.selected_batch.insert(n.clone());
-                                }
-                            }
-                            this.mod_lib
-                                .sync_batch_presence(Instant::now(), this.reduced_motion);
-                            cx.notify();
-                        }))
-                })
-                .flex()
-                .items_center()
-                .child(
-                    div()
-                        .absolute()
-                        .inset(px(if interactive {
-                            all_s.press_inset(reduced)
-                        } else {
-                            0.0
-                        }))
-                        .rounded(px(6.0))
-                        .bg(theme::lerp_hsla(
-                            theme::cream(),
-                            theme::sand_pill(),
-                            if interactive { all_s.hover_fast } else { 0.0 },
-                        )),
-                )
-                .child(
-                    div()
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .gap(px(5.0))
-                        .text_size(px(11.0))
-                        .font_semibold()
-                        .text_color(theme::ink())
-                        .child(svg_icon("icons/list-checks.svg", 13.0, theme::ink()))
-                        .child("全选"),
-                );
-
-            let b_ins = make_batch_btn(
+            let batch = |id, icon, label, action| {
+                let targets = names.clone();
+                button(id, icon, label).on_click(cx.listener(move |this, _, _, cx| {
+                    this.mod_lib
+                        .close_batch_invalid_menu(Instant::now(), this.reduced_motion);
+                    this.start_batch_action(action, targets.to_vec(), cx);
+                }))
+            };
+            let b_all = button("batch-select-all", "icons/list-checks.svg", "全选")
+                .disabled(!interactive)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if all_visible_selected {
+                        this.mod_lib.selected_batch.clear();
+                    } else {
+                        this.mod_lib
+                            .selected_batch
+                            .extend(visible_for_all.iter().cloned());
+                    }
+                    this.mod_lib
+                        .sync_batch_presence(Instant::now(), this.reduced_motion);
+                    cx.notify();
+                }));
+            let b_ins = batch(
                 "batch-ins",
                 "icons/download.svg",
                 "安装",
                 BatchModAction::Install,
-                app.interaction_sample("batch-ins"),
-                cx,
             );
-            let b_un = make_batch_btn(
+            let b_un = batch(
                 "batch-un",
                 "icons/package-open.svg",
                 "卸载",
                 BatchModAction::Uninstall,
-                app.interaction_sample("batch-un"),
-                cx,
             );
-            let b_re = make_batch_btn(
+            let b_re = batch(
                 "batch-re",
                 "icons/refresh-ccw.svg",
                 "重新安装",
                 BatchModAction::Reinstall,
-                app.interaction_sample("batch-re"),
-                cx,
             );
-
-            // 批量「标记失效」按钮＋原版 `.menu-surface` 暖白黑框下拉菜单（200ms 弹出／120ms 退场）
-            let inv_s = app.interaction_sample("batch-inv-trigger");
             let batch_anchor = app.mod_lib.batch_anchor.clone();
             let b_inv_group = div()
-                .relative()
                 .child(
-                    div()
-                        .id("batch-inv-trigger")
-                        .relative()
-                        .h(px(30.0))
-                        .px(px(10.0))
-                        .when(interactive, |b| {
-                            b.cursor_pointer()
-                                .on_hover(ModStudioApp::bind_hover(cx, "batch-inv-trigger"))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    ModStudioApp::bind_press_down(cx, "batch-inv-trigger"),
-                                )
-                                .on_mouse_up(
-                                    MouseButton::Left,
-                                    ModStudioApp::bind_press_up(cx, "batch-inv-trigger"),
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.mod_lib.toggle_batch_invalid_menu(
-                                        Instant::now(),
-                                        this.reduced_motion,
-                                    );
-                                    cx.notify();
-                                }))
-                        })
-                        .flex()
-                        .items_center()
-                        .child(
-                            div()
-                                .absolute()
-                                .inset(px(if interactive {
-                                    inv_s.press_inset(reduced)
-                                } else {
-                                    0.0
-                                }))
-                                .rounded(px(6.0))
-                                .bg(theme::lerp_hsla(
-                                    theme::cream(),
-                                    theme::sand_pill(),
-                                    if interactive { inv_s.hover_fast } else { 0.0 },
-                                )),
-                        )
-                        .child(
-                            div()
-                                .relative()
-                                .flex()
-                                .items_center()
-                                .gap(px(5.0))
-                                .text_size(px(11.0))
-                                .font_semibold()
-                                .text_color(theme::ink())
-                                .child(svg_icon("icons/triangle-alert.svg", 13.0, theme::ink()))
-                                .child("标记失效"),
-                        ),
+                    button("batch-inv-trigger", "icons/triangle-alert.svg", "标记失效")
+                        .disclosure("批量标记失效", app.mod_lib.is_batch_invalid_menu_open())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.mod_lib
+                                .toggle_batch_invalid_menu(Instant::now(), this.reduced_motion);
+                            cx.notify();
+                        })),
                 )
                 .on_children_prepainted(move |bounds, _, _| batch_anchor.set(bounds[0]));
-
-            let names_for_del = names.clone();
-            let del_s = app.interaction_sample("batch-del");
-            let b_del = div()
-                .id("batch-del")
-                .relative()
-                .h(px(30.0))
-                .px(px(10.0))
-                .when(interactive, |b| {
-                    b.cursor_pointer()
-                        .on_hover(ModStudioApp::bind_hover(cx, "batch-del"))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            ModStudioApp::bind_press_down(cx, "batch-del"),
-                        )
-                        .on_mouse_up(
-                            MouseButton::Left,
-                            ModStudioApp::bind_press_up(cx, "batch-del"),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.mod_lib
-                                .close_batch_invalid_menu(Instant::now(), this.reduced_motion);
-                            this.open_modal(
-                                ActiveModal::ConfirmBatchDelete {
-                                    mod_names: names_for_del.to_vec(),
-                                },
-                                cx,
-                            );
-                        }))
-                })
-                .flex()
-                .items_center()
-                .child(
-                    div()
-                        .absolute()
-                        .inset(px(if interactive {
-                            del_s.press_inset(reduced)
-                        } else {
-                            0.0
-                        }))
-                        .rounded(px(6.0))
-                        .bg(theme::lerp_hsla(
-                            theme::destructive(),
-                            theme::vermilion_hover(),
-                            if interactive { del_s.hover_fast } else { 0.0 },
-                        )),
-                )
-                .child(
-                    div()
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .gap(px(5.0))
-                        .text_size(px(11.0))
-                        .font_semibold()
-                        .text_color(theme::cream())
-                        .child(svg_icon("icons/trash.svg", 13.0, theme::cream()))
-                        .child("删除"),
-                );
-
-            let cancel_s = app.interaction_sample("batch-cancel");
-            let b_cancel = div()
-                .id("batch-cancel")
-                .relative()
-                .h(px(30.0))
-                .px(px(10.0))
-                .when(interactive, |b| {
-                    b.cursor_pointer()
-                        .on_hover(ModStudioApp::bind_hover(cx, "batch-cancel"))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            ModStudioApp::bind_press_down(cx, "batch-cancel"),
-                        )
-                        .on_mouse_up(
-                            MouseButton::Left,
-                            ModStudioApp::bind_press_up(cx, "batch-cancel"),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.mod_lib.clear_batch_selection(this.reduced_motion);
-                            cx.notify();
-                        }))
-                })
-                .flex()
-                .items_center()
-                .child(
-                    div()
-                        .absolute()
-                        .inset(px(if interactive {
-                            cancel_s.press_inset(reduced)
-                        } else {
-                            0.0
-                        }))
-                        .rounded(px(6.0))
-                        .bg(theme::lerp_hsla(
-                            theme::cream(),
-                            theme::sand_pill(),
-                            if interactive {
-                                cancel_s.hover_fast
-                            } else {
-                                0.0
-                            },
-                        )),
-                )
-                .child(
-                    div()
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .gap(px(5.0))
-                        .text_size(px(11.0))
-                        .font_semibold()
-                        .text_color(theme::ink())
-                        .child(svg_icon("icons/x.svg", 13.0, theme::ink()))
-                        .child("取消"),
-                );
+            let b_del = button("batch-del", "icons/trash.svg", "删除")
+                .variant(ButtonVariant::Danger)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.mod_lib
+                        .close_batch_invalid_menu(Instant::now(), this.reduced_motion);
+                    this.open_modal(
+                        ActiveModal::ConfirmBatchDelete {
+                            mod_names: names.to_vec(),
+                        },
+                        cx,
+                    );
+                }));
+            let b_cancel = button("batch-cancel", "icons/x.svg", "取消")
+                .disabled(!interactive)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.mod_lib.clear_batch_selection(this.reduced_motion);
+                    cx.notify();
+                }));
 
             div()
                 .absolute()
@@ -1684,6 +1290,9 @@ fn render_mod_list(
                 .child(
                     div()
                         .occlude()
+                        .max_w_full()
+                        .flex_wrap()
+                        .justify_center()
                         .p(px(10.0))
                         .rounded(px(12.0))
                         .bg(theme::ink())
@@ -1861,34 +1470,6 @@ fn render_mod_row(
     let installed = item.installed;
     let invalid = item.invalid;
 
-    let act_key = format!("mod-act::{}", item.name);
-    let act_sample = app.interaction_sample(&act_key);
-    let install_btn_base_bg = if installed || invalid {
-        theme::cream()
-    } else {
-        theme::vermilion()
-    };
-    let install_btn_fg = if installed || invalid {
-        theme::ink()
-    } else {
-        theme::cream()
-    };
-    let install_btn_border = if installed || invalid {
-        theme::border_control()
-    } else {
-        theme::vermilion()
-    };
-    let install_btn_hover = if installed || invalid {
-        theme::sand_pill()
-    } else {
-        theme::vermilion_hover()
-    };
-    let install_btn_bg = theme::lerp_hsla(
-        install_btn_base_bg,
-        install_btn_hover,
-        act_sample.hover_fast,
-    );
-    let install_btn_inset = act_sample.press_inset(reduced);
     let install_label = if installed {
         "卸载"
     } else if invalid {
@@ -1897,50 +1478,23 @@ fn render_mod_row(
         "安装"
     };
 
-    let action_btn = div()
-        .id(gpui_kit::SharedString::from(act_key.clone()))
-        .relative()
-        .h(px(32.0))
-        .min_w(px(64.0))
-        .px(px(12.0))
-        .flex_shrink_0()
-        .cursor_pointer()
-        .on_hover(ModStudioApp::bind_hover(cx, act_key.clone()))
-        .on_mouse_down(
-            MouseButton::Left,
-            ModStudioApp::bind_press_down(cx, act_key.clone()),
-        )
-        .on_mouse_up(MouseButton::Left, ModStudioApp::bind_press_up(cx, act_key))
+    let action_btn = Button::new(gpui::SharedString::from(format!("mod-act-{}", item.name)))
+        .size(ButtonSize::Small)
+        .variant(if installed || invalid {
+            ButtonVariant::Secondary
+        } else {
+            ButtonVariant::Primary
+        })
+        .label(install_label)
+        .disabled(busy)
         .on_click(cx.listener(move |this, _, _, cx| {
-            if busy {
-                return;
-            }
+            cx.stop_propagation();
             if installed {
                 this.start_uninstall_mod(name_for_action.clone(), cx);
             } else {
                 this.start_install_mod(name_for_action.clone(), cx);
             }
-        }))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .absolute()
-                .inset(px(install_btn_inset))
-                .rounded(px(6.0))
-                .bg(install_btn_bg)
-                .border_1()
-                .border_color(install_btn_border),
-        )
-        .child(
-            div()
-                .relative()
-                .text_size(px(12.0))
-                .font_semibold()
-                .text_color(install_btn_fg)
-                .child(install_label),
-        );
+        }));
 
     // 原版复选框：批量模式或已选中常显，平时随行悬停 140ms 平滑渐显
     let checkbox_alpha = if !selected_batch.is_empty() || is_checked {
@@ -2105,7 +1659,14 @@ fn render_mod_row(
                 .child(svg_icon(status_icon, 14.0, status_color))
                 .child(status_text),
         )
-        .child(action_btn);
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .w(px(72.))
+                .child(action_btn),
+        );
 
     let body = div()
         .w_full()
@@ -2132,7 +1693,7 @@ fn render_mod_row(
 fn render_empty_library_state(
     title: &'static str,
     description: &'static str,
-    action: Option<gpui_kit::Stateful<gpui_kit::Div>>,
+    action: Option<Button>,
     enter_progress: f32,
     reduced_motion: bool,
 ) -> impl IntoElement + use<> {
