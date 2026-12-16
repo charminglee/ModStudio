@@ -110,14 +110,19 @@ impl WorkbenchPage {
 
     pub(crate) fn hide(&mut self) {
         self.visible = false;
+        self.pause_tab();
+    }
+
+    fn pause_tab(&mut self) {
         self.snapshots_read = None;
+        self.assets.query_task = None;
     }
 
     fn select_tab(&mut self, tab: WorkbenchSubTab, cx: &mut Context<Self>) {
         if self.tab == tab {
             return;
         }
-        self.snapshots_read = None;
+        self.pause_tab();
         self.tab = tab;
         self.trigger_entry_motion(Instant::now(), cx.reduce_motion());
         self.resume_tab(cx);
@@ -128,6 +133,9 @@ impl WorkbenchPage {
     fn resume_tab(&mut self, cx: &mut Context<Self>) {
         if !self.visible || self.tab != WorkbenchSubTab::Assets {
             return;
+        }
+        if self.assets.query_dirty {
+            self.wb_refresh_asset_query(cx);
         }
         let config = Session::config(cx).clone();
         let read = cx

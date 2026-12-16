@@ -13,12 +13,9 @@ use gpui_kit::{
     RenderImage, StatefulInteractiveElement as _, Styled as _, Window, div, img, px,
 };
 use image::{Frame, RgbaImage};
-use modstudio_core::cache::format_bytes;
-use modstudio_core::config::{LayoutChange, SplitLayout};
 use modstudio_core::logger::AppLogger;
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
-use modstudio_ui_kit::form::{TextInput, Toggle, ToggleKind};
-use modstudio_ui_kit::split::SplitPane;
+use modstudio_ui_kit::form::TextInput;
 use modstudio_workbench::assets::{
     AssetDirectory, AssetEntry, AssetIndexCache, AssetMode, AssetPreviewFormat, AssetPreviewMode,
     AssetQuery, export_assets, list_snapshots, preview_asset,
@@ -35,7 +32,9 @@ use crate::motion::{
 };
 use modstudio_ui_kit::theme::ThemeManager;
 
-const PAGE_LIMIT: usize = 200;
+mod tree;
+
+pub(super) use tree::{render_assets_toolbar, render_assets_view};
 
 pub enum RenderedAssetPreview {
     Empty,
@@ -55,7 +54,10 @@ pub enum RenderedAssetPreview {
 
 pub struct AssetBrowserState {
     index_cache: Arc<AssetIndexCache>,
-    query_generation: u64,
+    pub(super) query_task: Option<gpui::Task<()>>,
+    pub(super) query_dirty: bool,
+    query_error: Option<String>,
+    tree_scroll: gpui::UniformListScrollHandle,
     pub total_count: usize,
     pub effective_count: usize,
     pub snapshots: Vec<String>,
@@ -68,7 +70,6 @@ pub struct AssetBrowserState {
     pub code_find_case_sensitive: bool,
     pub code_find_cursor: usize,
     pub directory_view: AssetDirectory,
-    pub visible_limit: usize,
     selected: BTreeMap<String, AssetEntry>,
     pub active_entry: Option<AssetEntry>,
     pub preview_mode: AssetPreviewMode,
@@ -88,7 +89,10 @@ impl AssetBrowserState {
             cx.new(|cx| InputState::new(window, cx).placeholder("在预览文本中查找……"));
         Self {
             index_cache: Arc::default(),
-            query_generation: 0,
+            query_task: None,
+            query_dirty: false,
+            query_error: None,
+            tree_scroll: gpui::UniformListScrollHandle::new(),
             total_count: 0,
             effective_count: 0,
             snapshots: Vec::new(),
@@ -101,7 +105,6 @@ impl AssetBrowserState {
             code_find_case_sensitive: false,
             code_find_cursor: 0,
             directory_view: AssetDirectory::default(),
-            visible_limit: PAGE_LIMIT,
             selected: BTreeMap::new(),
             active_entry: None,
             preview_mode: AssetPreviewMode::Auto,
@@ -117,6 +120,9 @@ impl AssetBrowserState {
 
     pub fn invalidate_index(&mut self) {
         self.index_cache = Arc::default();
+        self.query_task = None;
+        self.query_dirty = false;
+        self.query_error = None;
         self.total_count = 0;
         self.effective_count = 0;
         self.snapshots.clear();
@@ -199,7 +205,6 @@ impl WorkbenchPage {
                         view.assets.effective_count = summary.effective_count;
                         view.assets.snapshots = summary.snapshots;
                         view.assets.current_dir.clear();
-                        view.assets.visible_limit = PAGE_LIMIT;
                         view.assets.status_notice = Some(format!(
                             "索引已就绪：总计 {} 条，当前生效 {} 条，挂载容器 {} 个。",
                             summary.total_count,
@@ -255,8 +260,15 @@ impl WorkbenchPage {
         .detach();
     }
 
-    /// 按当前筛选条件刷新内存目录树视图（毫秒级本地查询）。
-    pub(crate) fn wb_refresh_asset_query(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn wb_refresh_asset_query(&mut self, cx: &mut Context<Self>) {
+        self.assets.query_task = None;
+        self.assets.query_error = None;
+        self.assets.query_dirty = true;
+        cx.notify();
+        if !self.visible || self.tab != super::WorkbenchSubTab::Assets {
+            return;
+        }
+
         let snapshot = self
             .assets
             .snapshots
@@ -274,48 +286,36 @@ impl WorkbenchPage {
         };
         let cfg = Session::config(cx).clone();
         let state = &mut self.assets;
-        state.query_generation = state.query_generation.wrapping_add(1);
-        let generation = state.query_generation;
-        let original = state.index_cache.clone();
-        let runtime = Session::runtime(cx);
-        cx.spawn(async move |this, cx| {
+        let index = state.index_cache.clone();
+        state.query_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(60))
                 .await;
-            if !this
-                .read_with(cx, |view, _| {
-                    view.assets.query_generation == generation
-                        && Arc::ptr_eq(&view.assets.index_cache, &original)
-                })
-                .unwrap_or(false)
-            {
-                return;
-            }
-            let index = original.clone();
-            let result = runtime
-                .spawn_blocking(move || index.query(&cfg, &query))
-                .await
-                .map_err(anyhow::Error::from)
-                .and_then(|r| r);
+            let result = cx
+                .background_executor()
+                .spawn(async move { index.query(&cfg, &query) })
+                .await;
             let _ = this.update(cx, |view, cx| {
                 let state = &mut view.assets;
-                if generation != state.query_generation
-                    || !Arc::ptr_eq(&original, &state.index_cache)
-                {
-                    return;
-                }
+                state.query_dirty = false;
                 match result {
                     Ok(dir) => {
                         state.directory_view = dir;
-                        state.visible_limit = PAGE_LIMIT;
+                        state
+                            .tree_scroll
+                            .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
                         state.trigger_list_enter(Instant::now(), view.reduced_motion);
                     }
-                    Err(error) => state.status_notice = Some(format!("查询失败：{error:#}")),
+                    Err(error) => {
+                        let message = format!("查询失败：{error:#}");
+                        AppLogger::global().warning(&message);
+                        state.directory_view = AssetDirectory::default();
+                        state.query_error = Some(message);
+                    }
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     /// 预览选中的游戏资源（贴图／离线 3D GLB／JSON／蓝图伪代码）。
@@ -493,331 +493,6 @@ fn decode_png_to_render_image(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     }
     let buf = RgbaImage::from_raw(w, h, bgra)?;
     Some(Arc::new(RenderImage::new(smallvec![Frame::new(buf)])))
-}
-
-/// 工作台标题栏右侧内嵌的原生资源工具栏（严格对齐原版 `workbench-assets-toolbar`）。
-pub fn render_assets_toolbar(
-    app: &WorkbenchPage,
-    cx: &mut Context<WorkbenchPage>,
-) -> impl IntoElement + use<> {
-    let st = &app.assets;
-    let next_mode = match st.mode {
-        AssetMode::Effective => AssetMode::All,
-        AssetMode::All => AssetMode::New,
-        AssetMode::New => AssetMode::Modified,
-        AssetMode::Modified => AssetMode::Effective,
-    };
-    let mut row = div()
-        .flex()
-        .items_center()
-        .justify_end()
-        .w_full()
-        .min_w_0()
-        .gap(px(8.0))
-        .child(
-            div()
-                .flex_1()
-                .max_w(px(290.0))
-                .min_w_0()
-                .child(TextInput::new(&st.search_input).leading_icon("icons/search.svg")),
-        )
-        .child(
-            Button::new("wb-mode-cycle")
-                .label(st.mode.label())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.assets.mode = next_mode;
-                    this.wb_refresh_asset_query(cx);
-                    cx.notify();
-                })),
-        )
-        .child(
-            Button::new("wb-idx-rebuild")
-                .label("加载")
-                .loading(st.busy)
-                .on_click(cx.listener(|this, _, _, cx| this.wb_rebuild_asset_index(cx))),
-        )
-        .child(
-            Button::new("wb-idx-snap")
-                .label("保存快照")
-                .disabled(st.busy || st.effective_count == 0)
-                .on_click(cx.listener(|this, _, _, cx| this.wb_save_snapshot(cx))),
-        )
-        .child(
-            Button::new("wb-only-ht")
-                .icon_only(
-                    "icons/funnel.svg",
-                    if st.only_ht_content {
-                        "显示全部目录"
-                    } else {
-                        "只显示 HT 内容"
-                    },
-                )
-                .variant(if st.only_ht_content {
-                    ButtonVariant::Secondary
-                } else {
-                    ButtonVariant::Primary
-                })
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.assets.only_ht_content = !this.assets.only_ht_content;
-                    this.wb_refresh_asset_query(cx);
-                    cx.notify();
-                })),
-        );
-    if !st.selected.is_empty() {
-        row = row.child(
-            Button::new("wb-idx-export")
-                .label(format!("导出（{}）", st.selected.len()))
-                .variant(ButtonVariant::Primary)
-                .disabled(st.busy)
-                .on_click(cx.listener(|this, _, window, cx| this.wb_export_selected(window, cx))),
-        );
-    }
-    row
-}
-
-pub fn render_assets_view(
-    app: &WorkbenchPage,
-    cx: &mut Context<WorkbenchPage>,
-) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
-    let st = &app.assets;
-    let cur_dir = st.current_dir.clone();
-    let up_btn = (!cur_dir.is_empty()).then(|| {
-        let parent = cur_dir
-            .rsplit_once('/')
-            .map(|(p, _)| p.to_string())
-            .unwrap_or_default();
-        Button::new("wb-dir-up")
-            .size(ButtonSize::Small)
-            .label("↑ 返回上级")
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.assets.current_dir = parent.clone();
-                this.wb_refresh_asset_query(cx);
-            }))
-    });
-
-    let list_p = st
-        .list_enter
-        .sample(app.frame_now, Duration::ZERO, app.reduced_motion)
-        .0;
-    let list_dy = if app.reduced_motion {
-        0.0
-    } else {
-        content_in_offset_y(list_p)
-    };
-    let mut tree_list = div()
-        .id("wb-asset-tree-scroll")
-        .relative()
-        .top(px(list_dy))
-        .opacity(clamp_opacity(list_p))
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p(px(8.0))
-        .flex()
-        .flex_col()
-        .gap_1();
-
-    if st.total_count == 0 {
-        tree_list = tree_list.child(
-            div()
-                .size_full()
-                .min_h(px(260.0))
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(10.0))
-                .p(px(16.0))
-                .child(svg_icon("icons/folder.svg", 24.0, colors.text_muted))
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .text_color(colors.text_muted)
-                        .child("选择包体，或点击「加载」读取游戏资源。"),
-                ),
-        );
-    } else {
-        for (idx, folder) in st.directory_view.folders.iter().enumerate() {
-            let target_dir = folder.clone();
-            let display_name = folder.rsplit('/').next().unwrap_or(folder).to_string();
-            tree_list = tree_list.child(
-                div()
-                    .id(("wb-folder", idx))
-                    .px_2()
-                    .py_1()
-                    .rounded(px(5.0))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(colors.highlight))
-                    .text_xs()
-                    .font_semibold()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.assets.current_dir = target_dir.clone();
-                        this.wb_refresh_asset_query(cx);
-                    }))
-                    .child(format!("▸ {display_name}")),
-            );
-        }
-
-        let visible_rows = st.directory_view.rows.len().min(st.visible_limit);
-        let active_key = st.active_entry.as_ref().map(entry_key);
-        for (idx, entry) in st.directory_view.rows.iter().take(visible_rows).enumerate() {
-            let key = entry_key(entry);
-            let is_active = active_key.as_deref() == Some(key.as_str());
-            let is_checked = st.selected.contains_key(&key);
-            let file_name = entry
-                .path
-                .rsplit('/')
-                .next()
-                .unwrap_or(&entry.path)
-                .to_string();
-            let class_tag = entry.asset_class.clone().unwrap_or_default();
-            let entry_click = entry.clone();
-            let entry_toggle = entry.clone();
-
-            tree_list = tree_list.child(
-                div()
-                    .id(("wb-row", idx))
-                    .px_2()
-                    .py_1()
-                    .rounded(px(5.0))
-                    .cursor_pointer()
-                    .bg(if is_active {
-                        colors.highlight
-                    } else {
-                        gpui_kit::transparent_black()
-                    })
-                    .hover(move |s| s.bg(colors.highlight))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .text_xs()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.wb_preview_entry(entry_click.clone(), this.assets.preview_mode, cx);
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .min_w_0()
-                            .flex_1()
-                            .child(
-                                Toggle::new(
-                                    gpui::SharedString::from(format!("wb-chk-{key}")),
-                                    ToggleKind::Checkbox,
-                                    file_name.clone(),
-                                )
-                                .checked(is_checked)
-                                .on_change(cx.listener(
-                                    move |this, &checked, _, cx| {
-                                        if checked {
-                                            this.assets
-                                                .selected
-                                                .insert(key.clone(), entry_toggle.clone());
-                                        } else {
-                                            this.assets.selected.remove(&key);
-                                        }
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                            .child(div().truncate().child(file_name)),
-                    )
-                    .child(div().flex_shrink_0().text_color(colors.text_muted).child(
-                        if class_tag.is_empty() {
-                            format_bytes(entry.size)
-                        } else {
-                            format!("{class_tag} · {}", format_bytes(entry.size))
-                        },
-                    )),
-            );
-        }
-
-        if st.directory_view.rows.len() > visible_rows {
-            let remaining = st.directory_view.rows.len() - visible_rows;
-            tree_list = tree_list.child(
-                Button::new("wb-load-more-rows")
-                    .size(ButtonSize::Small)
-                    .label(format!("加载更多（剩余 {remaining} 项）"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.assets.visible_limit += PAGE_LIMIT;
-                        cx.notify();
-                    })),
-            );
-        }
-    }
-
-    let mut left_col = div()
-        .debug_selector(|| "asset-tree-pane".into())
-        .w_full()
-        .h_full()
-        .flex_shrink_0()
-        .rounded(px(8.0))
-        .overflow_hidden()
-        .bg(colors.surface)
-        .border_1()
-        .border_color(colors.rule)
-        .flex()
-        .flex_col();
-
-    if st.total_count > 0 {
-        let mut left_header =
-            div()
-                .px_3()
-                .py_2()
-                .border_b_1()
-                .border_color(colors.rule)
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .text_xs()
-                .child(div().truncate().text_color(colors.text_muted).child(
-                    if cur_dir.is_empty() {
-                        format!("根目录（匹配 {} 项）", st.directory_view.total_matches)
-                    } else {
-                        format!("{cur_dir}（匹配 {} 项）", st.directory_view.total_matches)
-                    },
-                ));
-        if let Some(btn) = up_btn {
-            left_header = left_header.child(btn);
-        }
-        left_col = left_col.child(left_header);
-    }
-    left_col = left_col.child(tree_list);
-
-    let right_col = render_preview_pane(app, cx);
-
-    let mut root = div().flex().flex_col().size_full().gap(px(12.0));
-
-    if let Some(notice) = st.status_notice.clone() {
-        root = root.child(
-            div()
-                .px(px(14.0))
-                .py(px(8.0))
-                .rounded(px(6.0))
-                .bg(colors.highlight)
-                .border_1()
-                .border_color(colors.rule)
-                .text_xs()
-                .text_color(colors.text)
-                .child(notice),
-        );
-    }
-
-    let split = SplitPane::horizontal("workbench-assets", left_col, right_col)
-        .first_size(px(f32::from(
-            Session::config(cx).split_layout.assets_tree_width,
-        )))
-        .minimums(px(f32::from(SplitLayout::TREE_MIN)), px(300.0))
-        .on_resize(cx.listener(|_, &width, _, cx| {
-            cx.emit(super::WorkbenchEvent::Layout(LayoutChange::AssetsTree(
-                f32::from(width).round() as u16,
-            )));
-        }));
-    root.child(div().flex_1().min_h_0().child(split))
 }
 
 fn render_preview_pane(
