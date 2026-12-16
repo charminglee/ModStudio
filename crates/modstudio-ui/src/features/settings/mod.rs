@@ -37,6 +37,8 @@ pub(crate) enum PathField {
     Paks,
     Backups,
     Mapping,
+    Exports,
+    LastAssetExport,
     Background,
 }
 
@@ -49,6 +51,8 @@ impl PathField {
             Self::Paks => "游戏资源目录（Paks）",
             Self::Backups => "模组备份目录",
             Self::Mapping => "属性映射文件",
+            Self::Exports => "工作台导出目录",
+            Self::LastAssetExport => "上次资源导出目录",
             Self::Background => "SmartBackground 背景服务程序",
         }
     }
@@ -61,6 +65,8 @@ impl PathField {
             Self::Paks => &config.paks_directory,
             Self::Backups => &config.backups_directory,
             Self::Mapping => &config.workbench_mapping,
+            Self::Exports => &config.workbench_exports,
+            Self::LastAssetExport => &config.last_asset_export_directory,
             Self::Background => &config.bg_service_exe,
         }
     }
@@ -73,6 +79,8 @@ impl PathField {
             Self::Paks => patch.paks_directory = Some(path),
             Self::Backups => patch.backups_directory = Some(path),
             Self::Mapping => patch.workbench_mapping = Some(path),
+            Self::Exports => patch.workbench_exports = Some(path),
+            Self::LastAssetExport => patch.last_asset_export_directory = Some(path),
             Self::Background => patch.bg_service_exe = Some(path),
         }
     }
@@ -146,7 +154,7 @@ pub(crate) struct SettingsPage {
     pub(crate) section: SettingsSection,
     pub(crate) group_picker: PresenceTransition<InteractionMotionBank>,
     group_anchor: Rc<Cell<Bounds<Pixels>>>,
-    path_inputs: [(PathField, Entity<InputState>); 7],
+    path_inputs: [(PathField, Entity<InputState>); 9],
     aes_key_input: Entity<InputState>,
     youdao_id_input: Entity<InputState>,
     youdao_secret_input: Entity<InputState>,
@@ -178,12 +186,16 @@ impl SettingsPage {
             PathField::Paks,
             PathField::Backups,
             PathField::Mapping,
+            PathField::Exports,
+            PathField::LastAssetExport,
             PathField::Background,
         ]
         .map(|field| {
             let input = cx.new(|cx| {
                 let placeholder = match field {
                     PathField::Mapping => "留空则使用默认映射文件",
+                    PathField::Exports => "留空使用系统默认目录",
+                    PathField::LastAssetExport => "留空使用工作台导出目录",
                     PathField::Background => "选择程序，留空则不启用",
                     _ => "请输入绝对路径",
                 };
@@ -370,6 +382,8 @@ impl SettingsPage {
                 PathField::Paks => p.paks_directory.is_some(),
                 PathField::Backups => p.backups_directory.is_some(),
                 PathField::Mapping => p.workbench_mapping.is_some(),
+                PathField::Exports => p.workbench_exports.is_some(),
+                PathField::LastAssetExport => p.last_asset_export_directory.is_some(),
                 PathField::Background => p.bg_service_exe.is_some(),
             });
             if reset || field.value(next) != field.value(Session::config(cx)) {
@@ -477,7 +491,13 @@ impl SettingsPage {
                     if value == current {
                         set_input_if_changed(input, &value, window, cx);
                     } else if value.is_empty()
-                        && !matches!(field, PathField::Mapping | PathField::Background)
+                        && !matches!(
+                            field,
+                            PathField::Mapping
+                                | PathField::Exports
+                                | PathField::LastAssetExport
+                                | PathField::Background
+                        )
                     {
                         AppLogger::global()
                             .warning(format!("{}不能为空，已恢复为原配置。", field.label()));

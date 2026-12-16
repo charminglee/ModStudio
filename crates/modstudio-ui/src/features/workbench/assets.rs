@@ -77,7 +77,6 @@ pub struct AssetBrowserState {
     preview: RenderedAssetPreview,
     preview_running: bool,
     preview_pending: bool,
-    pub last_export_dir: Option<PathBuf>,
     job: Option<AssetJob>,
     pub status_notice: Option<String>,
     list_enter: OneShotTransition,
@@ -112,7 +111,6 @@ impl AssetBrowserState {
             preview: RenderedAssetPreview::Empty,
             preview_running: false,
             preview_pending: false,
-            last_export_dir: None,
             job: None,
             status_notice: None,
             list_enter: OneShotTransition::settled(),
@@ -282,8 +280,15 @@ impl WorkbenchPage {
         let mut dlg = rfd::AsyncFileDialog::new()
             .set_parent(window)
             .set_title("选择资源导出目录");
-        if let Some(prev) = &self.assets.last_export_dir {
-            dlg = dlg.set_directory(prev);
+        let config = Session::config(cx);
+        if let Some(directory) = [
+            &config.last_asset_export_directory,
+            &config.workbench_exports,
+        ]
+        .into_iter()
+        .find(|path| !path.is_empty() && std::path::Path::new(path).is_dir())
+        {
+            dlg = dlg.set_directory(directory);
         }
         Session::run_file_dialog(
             window,
@@ -294,12 +299,16 @@ impl WorkbenchPage {
                     return;
                 }
                 let dest_dir = PathBuf::from(handle);
-                page.assets.last_export_dir = Some(dest_dir.clone());
                 page.run_asset_job(
                     AssetJob::Export,
                     cx,
                     move |cfg| export_assets(&cfg, &targets, &dest_dir),
-                    |page, report, _| {
+                    |page, report, cx| {
+                        if report.exported > 0 {
+                            cx.emit(super::WorkbenchEvent::AssetsExported(
+                                report.directory.clone(),
+                            ));
+                        }
                         let message = if report.failures.is_empty() {
                             format!(
                                 "已导出 {} 项资源到 {}。",

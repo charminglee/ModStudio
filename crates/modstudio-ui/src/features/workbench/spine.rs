@@ -377,9 +377,13 @@ impl WorkbenchPage {
             return;
         };
         let files = document.files.clone();
-        let dialog = rfd::AsyncFileDialog::new()
+        let mut dialog = rfd::AsyncFileDialog::new()
             .set_parent(window)
             .set_title("选择 Spine 导出保存目录");
+        let directory = &Session::config(cx).workbench_exports;
+        if !directory.is_empty() {
+            dialog = dialog.set_directory(directory);
+        }
         Session::run_file_dialog(
             window,
             cx,

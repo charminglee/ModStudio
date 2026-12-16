@@ -32,6 +32,8 @@ fn general_paths_flush_independently_and_only_failed_edits_reset(cx: &mut TestAp
                 (PathField::Paks, r"F:\Game Data\Paks"),
                 (PathField::Backups, r"G:\Backups"),
                 (PathField::Mapping, r" C:\Data\local.usmap "),
+                (PathField::Exports, r" F:\Exports\ "),
+                (PathField::LastAssetExport, r" F:\Exports\真红猎龙者 "),
             ] {
                 set_input_if_changed(&input(field), path, window, cx);
             }
@@ -44,6 +46,11 @@ fn general_paths_flush_independently_and_only_failed_edits_reset(cx: &mut TestAp
             assert_eq!(
                 patch.workbench_mapping.as_deref(),
                 Some("C:/Data/local.usmap")
+            );
+            assert_eq!(patch.workbench_exports.as_deref(), Some("F:/Exports"));
+            assert_eq!(
+                patch.last_asset_export_directory.as_deref(),
+                Some("F:/Exports/真红猎龙者")
             );
             assert!(patch.workbench_aes_key.is_none());
             let mut next = Session::config(cx).clone();

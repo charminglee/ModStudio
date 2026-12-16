@@ -233,6 +233,14 @@ fn render_general_section(
                             "set-browse-mapping",
                             "选择与游戏版本匹配的 .usmap 文件，留空使用默认映射。",
                         ),
+                        PathField::Exports => (
+                            "set-browse-exports",
+                            "导出工作台资源或 Spine 骨架时默认打开的目录。",
+                        ),
+                        PathField::LastAssetExport => (
+                            "set-browse-last-asset-export",
+                            "成功导出资源后自动更新。清空后使用工作台导出目录。",
+                        ),
                         PathField::Background => ("set-browse-bg-exe", bg_help),
                     };
                     stagger_settings_item(

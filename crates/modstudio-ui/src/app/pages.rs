@@ -141,6 +141,21 @@ impl ModStudioApp {
                         WorkbenchEvent::Layout(change) => {
                             this.save_split_layout(*change, window, cx)
                         }
+                        WorkbenchEvent::AssetsExported(directory) => {
+                            let path = modstudio_core::config::normalize_path_input(
+                                &directory.to_string_lossy(),
+                            );
+                            if path != super::Session::config(cx).last_asset_export_directory {
+                                this.apply_config_patch(
+                                    AppConfigPatch {
+                                        last_asset_export_directory: Some(path),
+                                        ..Default::default()
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            }
+                        }
                         WorkbenchEvent::ModelChanged => {
                             if this.visible_page() == Some(AppPage::Workbench) {
                                 this.sync_webview_airspace(cx);
@@ -324,6 +339,8 @@ impl ModStudioApp {
             PathField::Mods => dialog.set_title("选择模组安装目录"),
             PathField::Paks => dialog.set_title("选择游戏资源目录（Paks）"),
             PathField::Backups => dialog.set_title("选择模组备份目录"),
+            PathField::Exports => dialog.set_title("选择工作台导出目录"),
+            PathField::LastAssetExport => dialog.set_title("选择上次资源导出目录"),
             PathField::Background => dialog
                 .set_title("选择 SmartBackground 背景服务程序（.exe）")
                 .add_filter("可执行文件", &["exe"]),
@@ -336,9 +353,12 @@ impl ModStudioApp {
             cx,
             || async move {
                 match field {
-                    PathField::Game | PathField::Mods | PathField::Paks | PathField::Backups => {
-                        dialog.pick_folder().await
-                    }
+                    PathField::Game
+                    | PathField::Mods
+                    | PathField::Paks
+                    | PathField::Backups
+                    | PathField::Exports
+                    | PathField::LastAssetExport => dialog.pick_folder().await,
                     _ => dialog.pick_file().await,
                 }
             },

@@ -795,6 +795,52 @@ fn locked_and_exiting_dialogs_block_input(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn asset_export_updates_only_the_current_game_and_refreshes_settings(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::features::workbench::WorkbenchEvent;
+    use modstudio_core::config::{AppConfigData, GameRules};
+    use std::{fs, path::PathBuf};
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp")
+        .join(format!("export-dialog-{}", std::process::id()));
+    let games = GameRules::discover(&root).unwrap();
+    let global = root.join("config.ini");
+    let config = AppConfigData::load(&global, &games).unwrap();
+    let original = fs::read_to_string(&global).unwrap();
+    let other = root.join("games/sp/game.ini");
+    let unchanged = fs::read_to_string(&other).unwrap();
+    let (window, cx) = TestWindow::open(cx);
+    window.edit(cx, |app, w, c| {
+        c.global_mut::<Session>().config = config;
+        app.settings_page(w, c);
+        app.workbench_page(w, c).update(c, |_, cx| {
+            cx.emit(WorkbenchEvent::AssetsExported(PathBuf::from(
+                r"F:\Exports\新目录",
+            )));
+        });
+    });
+    window.edit(cx, |app, w, c| {
+        assert_eq!(
+            Session::config(c).last_asset_export_directory,
+            "F:/Exports/新目录"
+        );
+        assert!(
+            app.settings_page(w, c)
+                .update(c, |page, cx| page.flush(w, cx))
+                .is_none()
+        );
+    });
+    let loaded = AppConfigData::load(&global, &games).unwrap();
+    assert_eq!(loaded.last_asset_export_directory, "F:/Exports/新目录");
+    assert_eq!(loaded.workbench_exports, "E:/NteMod/Exports");
+    assert_eq!(fs::read_to_string(global).unwrap(), original);
+    assert_eq!(fs::read_to_string(other).unwrap(), unchanged);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
 fn settings_are_created_on_demand_and_restore_the_same_section(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
     cx.simulate_resize(size(px(1280.), px(800.)));
@@ -814,6 +860,8 @@ fn settings_are_created_on_demand_and_restore_the_same_section(cx: &mut gpui::Te
         "set-browse-paks",
         "set-browse-backups",
         "set-browse-mapping",
+        "set-browse-exports",
+        "set-browse-last-asset-export",
         "set-browse-bg-exe",
     ] {
         let bounds = cx

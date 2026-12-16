@@ -25,6 +25,7 @@ use std::time::Instant;
 
 pub(crate) enum WorkbenchEvent {
     Layout(LayoutChange),
+    AssetsExported(std::path::PathBuf),
     ModelChanged,
 }
 
