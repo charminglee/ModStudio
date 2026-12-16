@@ -1,26 +1,23 @@
 //! 工作台原生资源浏览器：CUE4Parse 百万级目录索引、快照差异对比、四合一预览（贴图／离线 3D／JSON／蓝图高亮）与批量导出。
 
 use crate::app::Session;
-use crate::motion::InteractionHost as _;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::StyledExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::input::InputState;
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, RenderImage, StatefulInteractiveElement as _, Styled as _, Window, div,
-    img, px, rgb,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderImage, StatefulInteractiveElement as _, Styled as _, Window, div, img, px, rgb,
 };
 use image::{Frame, RgbaImage};
 use modstudio_core::cache::format_bytes;
 use modstudio_core::config::{LayoutChange, SplitLayout};
 use modstudio_core::logger::AppLogger;
+use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
+use modstudio_ui_kit::form::TextInput;
 use modstudio_ui_kit::split::SplitPane;
 use modstudio_workbench::assets::{
     AssetDirectory, AssetEntry, AssetIndexCache, AssetMode, AssetPreviewFormat, AssetPreviewMode,
@@ -31,7 +28,7 @@ use modstudio_workbench::blueprint_lex::{
 };
 use smallvec::smallvec;
 
-use crate::assets::{spinning_loader_icon, svg_icon};
+use crate::assets::svg_icon;
 use crate::motion::{
     MOTION_NORMAL, MotionCurve, OneShotTransition, clamp_opacity, content_in_offset_y,
 };
@@ -527,264 +524,77 @@ pub fn render_assets_toolbar(
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
     let st = &app.workbench.assets;
-    let mode = st.mode;
-    let only_ht = st.only_ht_content;
-    let busy = st.busy;
-    let reduced = app.reduced_motion;
-
-    let search_border = theme::lerp_hsla(
-        theme::border_control(),
-        theme::vermilion(),
-        app.interaction_sample("input-wb-search").hover_fast,
-    );
-    let search_box = div()
-        .w(px(290.0))
-        .h(px(36.0))
-        .px(px(10.0))
-        .rounded(px(6.0))
-        .bg(theme::cream())
-        .border_1()
-        .border_color(search_border)
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .child(svg_icon("icons/search.svg", 15.0, theme::muted_ink()))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(Input::new(&st.search_input).appearance(false)),
-        );
-
-    let mode_label = if st.total_count == 0 {
-        "选择包体"
-    } else {
-        mode.label()
-    };
-    let next_mode = match mode {
+    let next_mode = match st.mode {
         AssetMode::Effective => AssetMode::All,
         AssetMode::All => AssetMode::New,
         AssetMode::New => AssetMode::Modified,
         AssetMode::Modified => AssetMode::Effective,
     };
-    let mode_s = app.interaction_sample("wb-mode-cycle");
-    let mode_btn = div()
-        .id("wb-mode-cycle")
-        .relative()
-        .h(px(36.0))
-        .px(px(12.0))
-        .cursor_pointer()
-        .on_hover(ModStudioApp::bind_hover(cx, "wb-mode-cycle"))
-        .on_mouse_down(
-            MouseButton::Left,
-            ModStudioApp::bind_press_down(cx, "wb-mode-cycle"),
-        )
-        .on_mouse_up(
-            MouseButton::Left,
-            ModStudioApp::bind_press_up(cx, "wb-mode-cycle"),
-        )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.workbench.assets.mode = next_mode;
-            this.wb_refresh_asset_query(cx);
-        }))
-        .flex()
-        .items_center()
-        .child(
-            div()
-                .absolute()
-                .inset(px(mode_s.press_inset(reduced)))
-                .rounded(px(6.0))
-                .bg(theme::lerp_hsla(
-                    theme::cream(),
-                    theme::sand_pill(),
-                    mode_s.hover_fast,
-                ))
-                .border_1()
-                .border_color(theme::border_control()),
-        )
-        .child(
-            div()
-                .relative()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .text_size(px(13.0))
-                .font_semibold()
-                .text_color(theme::ink())
-                .child(mode_label)
-                .child(svg_icon("icons/chevron-down.svg", 14.0, theme::muted_ink())),
-        );
-
-    // 「加载」＋ 下拉保存快照组合按钮（加载中显示零重绘旋转图标）
-    let rebuild_s = app.interaction_sample("wb-idx-rebuild");
-    let snap_s = app.interaction_sample("wb-idx-snap");
-    let load_group = div()
-        .h(px(36.0))
-        .rounded(px(6.0))
-        .overflow_hidden()
-        .bg(theme::cream())
-        .border_1()
-        .border_color(theme::border_control())
-        .flex()
-        .items_center()
-        .child(
-            div()
-                .id("wb-idx-rebuild")
-                .h_full()
-                .px(px(14.0))
-                .bg(theme::lerp_hsla(
-                    theme::cream(),
-                    theme::sand_pill(),
-                    rebuild_s.hover_fast,
-                ))
-                .cursor_pointer()
-                .on_hover(ModStudioApp::bind_hover(cx, "wb-idx-rebuild"))
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .text_size(px(13.0))
-                .font_semibold()
-                .text_color(theme::ink())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.wb_rebuild_asset_index(cx);
-                }))
-                .when(busy, |el| {
-                    el.child(spinning_loader_icon(14.0, theme::ink(), !reduced))
-                })
-                .child(if busy { "加载中……" } else { "加载" }),
-        )
-        .child(div().w(px(1.0)).h_full().bg(theme::rule()))
-        .child(
-            div()
-                .id("wb-idx-snap")
-                .w(px(30.0))
-                .h_full()
-                .bg(theme::lerp_hsla(
-                    theme::cream(),
-                    theme::sand_pill(),
-                    snap_s.hover_fast,
-                ))
-                .cursor_pointer()
-                .on_hover(ModStudioApp::bind_hover(cx, "wb-idx-snap"))
-                .flex()
-                .items_center()
-                .justify_center()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.wb_save_snapshot(cx);
-                }))
-                .child(svg_icon("icons/chevron-down.svg", 14.0, theme::muted_ink())),
-        );
-
-    let filter_s = app.interaction_sample("wb-only-ht");
-    let filter_bg = if only_ht {
-        theme::lerp_hsla(theme::cream(), theme::sand_pill(), filter_s.hover_fast)
-    } else {
-        theme::lerp_hsla(
-            theme::vermilion(),
-            theme::vermilion_hover(),
-            filter_s.hover_fast,
-        )
-    };
-    let filter_btn = div()
-        .id("wb-only-ht")
-        .relative()
-        .w(px(36.0))
-        .h(px(36.0))
-        .cursor_pointer()
-        .on_hover(ModStudioApp::bind_hover(cx, "wb-only-ht"))
-        .on_mouse_down(
-            MouseButton::Left,
-            ModStudioApp::bind_press_down(cx, "wb-only-ht"),
-        )
-        .on_mouse_up(
-            MouseButton::Left,
-            ModStudioApp::bind_press_up(cx, "wb-only-ht"),
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.workbench.assets.only_ht_content = !this.workbench.assets.only_ht_content;
-            this.wb_refresh_asset_query(cx);
-        }))
-        .child(
-            div()
-                .absolute()
-                .inset(px(filter_s.press_inset(reduced)))
-                .rounded(px(6.0))
-                .bg(filter_bg)
-                .border_1()
-                .border_color(if only_ht {
-                    theme::border_control()
-                } else {
-                    theme::vermilion()
-                })
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(svg_icon(
-                    "icons/funnel.svg",
-                    15.0,
-                    if only_ht {
-                        theme::ink()
-                    } else {
-                        theme::cream()
-                    },
-                )),
-        );
-
     let mut row = div()
         .flex()
         .items_center()
+        .justify_end()
+        .w_full()
+        .min_w_0()
         .gap(px(8.0))
-        .child(search_box)
-        .child(mode_btn)
-        .child(load_group)
-        .child(filter_btn);
-
-    if !st.selected_keys.is_empty() {
-        let count = st.selected_keys.len();
-        let exp_s = app.interaction_sample("wb-idx-export");
-        row = row.child(
+        .child(
             div()
-                .id("wb-idx-export")
-                .relative()
-                .h(px(36.0))
-                .px(px(14.0))
-                .cursor_pointer()
-                .on_hover(ModStudioApp::bind_hover(cx, "wb-idx-export"))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    ModStudioApp::bind_press_down(cx, "wb-idx-export"),
+                .flex_1()
+                .max_w(px(290.0))
+                .min_w_0()
+                .child(TextInput::new(&st.search_input).leading_icon("icons/search.svg")),
+        )
+        .child(
+            Button::new("wb-mode-cycle")
+                .label(st.mode.label())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.workbench.assets.mode = next_mode;
+                    this.wb_refresh_asset_query(cx);
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("wb-idx-rebuild")
+                .label("加载")
+                .loading(st.busy)
+                .on_click(cx.listener(|this, _, _, cx| this.wb_rebuild_asset_index(cx))),
+        )
+        .child(
+            Button::new("wb-idx-snap")
+                .label("保存快照")
+                .disabled(st.busy || st.effective_count == 0)
+                .on_click(cx.listener(|this, _, _, cx| this.wb_save_snapshot(cx))),
+        )
+        .child(
+            Button::new("wb-only-ht")
+                .icon_only(
+                    "icons/funnel.svg",
+                    if st.only_ht_content {
+                        "显示全部目录"
+                    } else {
+                        "只显示 HT 内容"
+                    },
                 )
-                .on_mouse_up(
-                    MouseButton::Left,
-                    ModStudioApp::bind_press_up(cx, "wb-idx-export"),
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.wb_export_selected(window, cx);
-                }))
-                .flex()
-                .items_center()
-                .child(
-                    div()
-                        .absolute()
-                        .inset(px(exp_s.press_inset(reduced)))
-                        .rounded(px(6.0))
-                        .bg(theme::lerp_hsla(
-                            theme::vermilion(),
-                            theme::vermilion_hover(),
-                            exp_s.hover_fast,
-                        )),
-                )
-                .child(
-                    div()
-                        .relative()
-                        .text_size(px(13.0))
-                        .font_semibold()
-                        .text_color(theme::cream())
-                        .child(format!("导出（{count}）")),
-                ),
+                .variant(if st.only_ht_content {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::Primary
+                })
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.workbench.assets.only_ht_content = !this.workbench.assets.only_ht_content;
+                    this.wb_refresh_asset_query(cx);
+                    cx.notify();
+                })),
+        );
+    if !st.selected_keys.is_empty() {
+        row = row.child(
+            Button::new("wb-idx-export")
+                .label(format!("导出（{}）", st.selected_keys.len()))
+                .variant(ButtonVariant::Primary)
+                .disabled(st.busy)
+                .on_click(cx.listener(|this, _, window, cx| this.wb_export_selected(window, cx))),
         );
     }
-
     row
 }
 
@@ -800,8 +610,7 @@ pub fn render_assets_view(
             .map(|(p, _)| p.to_string())
             .unwrap_or_default();
         Button::new("wb-dir-up")
-            .secondary()
-            .xsmall()
+            .size(ButtonSize::Small)
             .label("↑ 返回上级")
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.workbench.assets.current_dir = parent.clone();
@@ -970,8 +779,7 @@ pub fn render_assets_view(
             let remaining = st.directory_view.rows.len() - visible_rows;
             tree_list = tree_list.child(
                 Button::new("wb-load-more-rows")
-                    .secondary()
-                    .xsmall()
+                    .size(ButtonSize::Small)
                     .label(format!("加载更多（剩余 {remaining} 项）"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.workbench.assets.visible_limit += PAGE_LIMIT;
@@ -1067,11 +875,11 @@ fn render_preview_pane(
                      target: AssetPreviewMode,
                      cx: &mut Context<ModStudioApp>| {
         let entry_opt = active_entry.clone();
-        let b = Button::new(id).xsmall().label(label);
+        let b = Button::new(id).size(ButtonSize::Small).label(label);
         let b = if mode == target {
-            b.primary()
+            b.variant(ButtonVariant::Primary)
         } else {
-            b.secondary()
+            b
         };
         b.on_click(cx.listener(move |this, _, _, cx| {
             this.workbench.assets.preview_mode = target;
@@ -1155,11 +963,13 @@ fn render_preview_pane(
                 .copied();
 
             let case_btn = {
-                let b = Button::new("wb-find-case").xsmall().label("区分大小写");
+                let b = Button::new("wb-find-case")
+                    .size(ButtonSize::Small)
+                    .label("区分大小写");
                 let b = if case_sensitive {
-                    b.primary()
+                    b.variant(ButtonVariant::Primary)
                 } else {
-                    b.secondary()
+                    b
                 };
                 b.on_click(cx.listener(|this, _, _, cx| {
                     this.workbench.assets.code_find_case_sensitive =
@@ -1169,8 +979,7 @@ fn render_preview_pane(
                 }))
             };
             let prev_hit = Button::new("wb-find-prev")
-                .secondary()
-                .xsmall()
+                .size(ButtonSize::Small)
                 .label("↑")
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if match_count > 0 {
@@ -1181,8 +990,7 @@ fn render_preview_pane(
                     }
                 }));
             let next_hit = Button::new("wb-find-next")
-                .secondary()
-                .xsmall()
+                .size(ButtonSize::Small)
                 .label("↓")
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if match_count > 0 {
@@ -1271,7 +1079,11 @@ fn render_preview_pane(
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(div().w(px(200.0)).child(Input::new(&st.code_find_input)))
+                                .child(
+                                    div()
+                                        .w(px(200.0))
+                                        .child(TextInput::new(&st.code_find_input)),
+                                )
                                 .child(case_btn)
                                 .child(prev_hit)
                                 .child(next_hit)

@@ -1,17 +1,15 @@
 //! 工作台 UE 5.6 模组项目视图：项目创建／打开、引擎与工程绑定、资产清单、Files 素材库回收站与异步烘焙校验。
 
 use crate::app::Session;
-use crate::motion::InteractionHost as _;
 use std::path::PathBuf;
 
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::StyledExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
+use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
 use modstudio_workbench::projects::{
     WorkbenchProject, add_project_assets, bind_engine, bind_uproject, build_project,
     create_project, import_project_files, open_project, remove_project_asset, trash_project_file,
@@ -261,121 +259,44 @@ pub fn render_projects_toolbar(
     let st = &app.workbench.projects;
     let building = st.building;
     let has_project = st.project.is_some();
-    let reduced = app.reduced_motion;
-
-    let open_s = app.interaction_sample("wb-proj-open");
-    let btn_open = div()
-        .id("wb-proj-open")
-        .relative()
-        .h(px(36.0))
-        .px(px(14.0))
-        .cursor_pointer()
-        .on_hover(ModStudioApp::bind_hover(cx, "wb-proj-open"))
-        .on_mouse_down(
-            MouseButton::Left,
-            ModStudioApp::bind_press_down(cx, "wb-proj-open"),
-        )
-        .on_mouse_up(
-            MouseButton::Left,
-            ModStudioApp::bind_press_up(cx, "wb-proj-open"),
-        )
-        .on_click(cx.listener(|this, _, window, cx| this.wb_open_project(window, cx)))
+    let btn_open = Button::new("wb-proj-open")
+        .label("打开项目")
+        .icon("icons/folder-open.svg")
+        .disabled(building)
+        .on_click(cx.listener(|this, _, window, cx| this.wb_open_project(window, cx)));
+    let btn_new = Button::new("wb-proj-new")
+        .label("新建项目")
+        .disabled(building)
+        .variant(ButtonVariant::Primary)
+        .on_click(cx.listener(|this, _, window, cx| this.wb_create_project(window, cx)));
+    let mut row = div()
         .flex()
+        .flex_wrap()
         .items_center()
-        .child(
-            div()
-                .absolute()
-                .inset(px(open_s.press_inset(reduced)))
-                .rounded(px(6.0))
-                .bg(theme::lerp_hsla(
-                    theme::cream(),
-                    theme::sand_pill(),
-                    open_s.hover_fast,
-                ))
-                .border_1()
-                .border_color(theme::border_control()),
-        )
-        .child(
-            div()
-                .relative()
-                .flex()
-                .items_center()
-                .gap(px(7.0))
-                .text_size(px(14.0))
-                .font_semibold()
-                .text_color(theme::ink())
-                .child(svg_icon("icons/folder-open.svg", 15.0, theme::ink()))
-                .child("打开项目"),
-        );
-
-    let new_s = app.interaction_sample("wb-proj-new");
-    let btn_new = div()
-        .id("wb-proj-new")
-        .relative()
-        .h(px(36.0))
-        .px(px(16.0))
-        .cursor_pointer()
-        .on_hover(ModStudioApp::bind_hover(cx, "wb-proj-new"))
-        .on_mouse_down(
-            MouseButton::Left,
-            ModStudioApp::bind_press_down(cx, "wb-proj-new"),
-        )
-        .on_mouse_up(
-            MouseButton::Left,
-            ModStudioApp::bind_press_up(cx, "wb-proj-new"),
-        )
-        .on_click(cx.listener(|this, _, window, cx| this.wb_create_project(window, cx)))
-        .flex()
-        .items_center()
-        .child(
-            div()
-                .absolute()
-                .inset(px(new_s.press_inset(reduced)))
-                .rounded(px(6.0))
-                .bg(theme::lerp_hsla(
-                    theme::vermilion(),
-                    theme::vermilion_hover(),
-                    new_s.hover_fast,
-                ))
-                .border_1()
-                .border_color(theme::vermilion()),
-        )
-        .child(
-            div()
-                .relative()
-                .text_size(px(14.0))
-                .font_semibold()
-                .text_color(theme::cream())
-                .child("新建项目"),
-        );
-
-    let mut row = div().flex().items_center().gap(px(8.0));
-
+        .justify_end()
+        .gap(px(8.0));
     if has_project {
         row = row
             .child(
                 Button::new("wb-proj-engine")
-                    .secondary()
-                    .small()
+                    .disabled(building)
+                    .size(ButtonSize::Small)
                     .label("绑定 UE 5.6")
                     .on_click(cx.listener(|this, _, window, cx| this.wb_bind_engine(window, cx))),
             )
             .child(
                 Button::new("wb-proj-uproj")
-                    .secondary()
-                    .small()
+                    .disabled(building)
+                    .size(ButtonSize::Small)
                     .label("绑定 .uproject")
                     .on_click(cx.listener(|this, _, window, cx| this.wb_bind_uproject(window, cx))),
             )
             .child(
                 Button::new("wb-proj-build")
-                    .primary()
-                    .small()
-                    .label(if building {
-                        "烘焙构建中……"
-                    } else {
-                        "烘焙并校验容器"
-                    })
+                    .variant(ButtonVariant::Primary)
+                    .size(ButtonSize::Small)
+                    .label("烘焙并校验容器")
+                    .loading(building)
                     .on_click(cx.listener(|this, _, _, cx| this.wb_build_project(cx))),
             );
     }
@@ -390,8 +311,8 @@ pub fn render_projects_view(
     let st = &app.workbench.projects;
     let mut root = div().flex().flex_col().size_full().gap(px(12.0));
 
+    let building = st.building;
     if let Some(notice) = st.notice.clone() {
-        let building = st.building;
         root = root.child(
             div()
                 .px(px(14.0))
@@ -451,15 +372,13 @@ pub fn render_projects_view(
     let open_proj_dir = project.directory.clone();
     let open_builds_dir = project.directory.join("Builds");
     let open_proj_btn = Button::new("wb-open-proj-dir")
-        .secondary()
-        .xsmall()
+        .size(ButtonSize::Small)
         .label("打开项目目录")
         .on_click(move |_, _, _| {
             crate::open_path_detached(open_proj_dir.clone());
         });
     let open_builds_btn = Button::new("wb-open-builds-dir")
-        .secondary()
-        .xsmall()
+        .size(ButtonSize::Small)
         .label("打开 Builds")
         .on_click(move |_, _, _| {
             let _ = std::fs::create_dir_all(&open_builds_dir);
@@ -467,8 +386,9 @@ pub fn render_projects_view(
         });
 
     let add_asset_btn = Button::new("wb-add-assets")
-        .primary()
-        .xsmall()
+        .disabled(building)
+        .variant(ButtonVariant::Primary)
+        .size(ButtonSize::Small)
         .label("添加资源")
         .on_click(cx.listener(|this, _, window, cx| this.wb_add_project_assets(window, cx)));
 
@@ -506,8 +426,8 @@ pub fn render_projects_view(
                     .child(div().truncate().flex_1().child(asset.clone()))
                     .child(
                         Button::new(("wb-rem-asset", idx))
-                            .secondary()
-                            .xsmall()
+                            .disabled(building)
+                            .size(ButtonSize::Small)
                             .label("移除")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(mut proj) = this.workbench.projects.project.clone()
@@ -523,8 +443,9 @@ pub fn render_projects_view(
     }
 
     let import_files_btn = Button::new("wb-import-files")
-        .primary()
-        .xsmall()
+        .disabled(building)
+        .variant(ButtonVariant::Primary)
+        .size(ButtonSize::Small)
         .label("导入素材")
         .on_click(cx.listener(|this, _, window, cx| this.wb_import_project_files(window, cx)));
 
@@ -562,8 +483,8 @@ pub fn render_projects_view(
                     .child(div().truncate().flex_1().child(file.clone()))
                     .child(
                         Button::new(("wb-trash-file", idx))
-                            .secondary()
-                            .xsmall()
+                            .disabled(building)
+                            .size(ButtonSize::Small)
                             .label("移入回收站")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(mut proj) = this.workbench.projects.project.clone() {

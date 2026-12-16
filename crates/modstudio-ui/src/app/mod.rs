@@ -264,21 +264,11 @@ impl ModStudioApp {
         }));
         subscriptions.push(cx.subscribe(
             &workbench.assets.search_input,
-            |this, _, event: &InputEvent, cx| match event {
-                InputEvent::Change => {
+            |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
                     this.wb_refresh_asset_query(cx);
                     cx.notify();
                 }
-                InputEvent::Focus | InputEvent::Blur => {
-                    this.interactions.set_focus(
-                        "input-wb-search",
-                        matches!(event, InputEvent::Focus),
-                        Instant::now(),
-                        this.reduced_motion,
-                    );
-                    cx.notify();
-                }
-                _ => {}
             },
         ));
         subscriptions.push(cx.subscribe(

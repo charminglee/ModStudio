@@ -1,25 +1,22 @@
 //! 工作台 Spine 2D 编辑器：游戏内提取、UE 二进制解析、IceBone 骨骼姿态检查器与 wgpu 2D 实时离屏画布。
 
 use crate::app::Session;
-use crate::motion::InteractionHost as _;
 use std::fs;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::StyledExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::input::InputState;
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, RenderImage, StatefulInteractiveElement as _, Styled as _, Window, div,
-    img, px,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderImage, StatefulInteractiveElement as _, Styled as _, Window, div, img, px,
 };
 use image::{Frame, RgbaImage};
 use modstudio_core::config::{LayoutChange, SplitLayout};
 use modstudio_core::logger::AppLogger;
 use modstudio_render::{SpineOffscreenRenderer, SpineVertex};
+use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
+use modstudio_ui_kit::form::TextInput;
 use modstudio_ui_kit::split::SplitPane;
 use modstudio_workbench::spine_native::{
     SolvedBone, SpineFile, SpineJsonDocument, load_game_spine, save_spine_files, skeleton_files,
@@ -27,7 +24,7 @@ use modstudio_workbench::spine_native::{
 };
 use smallvec::smallvec;
 
-use crate::assets::{spinning_loader_icon, svg_icon};
+use crate::assets::svg_icon;
 use crate::{ModStudioApp, theme};
 
 enum SpineDocument {
@@ -338,130 +335,36 @@ pub fn render_spine_toolbar(
 ) -> impl IntoElement + use<> {
     let st = &app.workbench.spine;
     let busy = matches!(st.document, SpineDocument::Loading);
-
-    let query_box = div()
-        .w(px(195.0))
-        .h(px(36.0))
-        .px(px(10.0))
-        .rounded(px(6.0))
-        .bg(theme::cream())
-        .border_1()
-        .border_color(theme::border_control())
-        .flex()
-        .items_center()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(Input::new(&st.skeleton_query_input).appearance(false)),
-        );
-
-    let reduced = app.reduced_motion;
-    let ext_s = app.interaction_sample("wb-spine-extract");
-    let extract_btn = div()
-        .id("wb-spine-extract")
-        .relative()
-        .h(px(36.0))
-        .px(px(16.0))
-        .cursor_pointer()
-        .on_hover(ModStudioApp::bind_hover(cx, "wb-spine-extract"))
-        .on_mouse_down(
-            MouseButton::Left,
-            ModStudioApp::bind_press_down(cx, "wb-spine-extract"),
-        )
-        .on_mouse_up(
-            MouseButton::Left,
-            ModStudioApp::bind_press_up(cx, "wb-spine-extract"),
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.wb_spine_load_from_game(cx);
-        }))
-        .flex()
-        .items_center()
-        .child(
-            div()
-                .absolute()
-                .inset(px(ext_s.press_inset(reduced)))
-                .rounded(px(6.0))
-                .bg(theme::lerp_hsla(
-                    theme::vermilion(),
-                    theme::vermilion_hover(),
-                    ext_s.hover_fast,
-                ))
-                .border_1()
-                .border_color(theme::vermilion()),
-        )
-        .child(
-            div()
-                .relative()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .text_size(px(14.0))
-                .font_semibold()
-                .text_color(theme::cream())
-                .when(busy, |el| {
-                    el.child(spinning_loader_icon(14.0, theme::cream(), !reduced))
-                })
-                .child(if busy {
-                    "载入中……"
-                } else {
-                    "从游戏载入"
-                }),
-        );
-
-    let imp_s = app.interaction_sample("wb-spine-import");
-    let import_btn = div()
-        .id("wb-spine-import")
-        .relative()
-        .h(px(36.0))
-        .px(px(14.0))
-        .cursor_pointer()
-        .on_hover(ModStudioApp::bind_hover(cx, "wb-spine-import"))
-        .on_mouse_down(
-            MouseButton::Left,
-            ModStudioApp::bind_press_down(cx, "wb-spine-import"),
-        )
-        .on_mouse_up(
-            MouseButton::Left,
-            ModStudioApp::bind_press_up(cx, "wb-spine-import"),
-        )
-        .on_click(cx.listener(|this, _, window, cx| this.wb_spine_import_local(window, cx)))
-        .flex()
-        .items_center()
-        .child(
-            div()
-                .absolute()
-                .inset(px(imp_s.press_inset(reduced)))
-                .rounded(px(6.0))
-                .bg(theme::lerp_hsla(
-                    theme::cream(),
-                    theme::sand_pill(),
-                    imp_s.hover_fast,
-                ))
-                .border_1()
-                .border_color(theme::border_control()),
-        )
-        .child(
-            div()
-                .relative()
-                .flex()
-                .items_center()
-                .gap(px(7.0))
-                .text_size(px(14.0))
-                .font_semibold()
-                .text_color(theme::ink())
-                .child(svg_icon("icons/folder-open.svg", 15.0, theme::ink()))
-                .child("打开本地骨架"),
-        );
-
     div()
         .flex()
         .items_center()
+        .justify_end()
+        .w_full()
+        .min_w_0()
         .gap(px(8.0))
-        .child(query_box)
-        .child(extract_btn)
-        .child(import_btn)
+        .child(
+            div()
+                .flex_1()
+                .max_w(px(320.0))
+                .min_w_0()
+                .child(TextInput::new(&st.skeleton_query_input)),
+        )
+        .child(
+            Button::new("wb-spine-extract")
+                .label("从游戏载入")
+                .variant(ButtonVariant::Primary)
+                .loading(busy)
+                .on_click(cx.listener(|this, _, _, cx| this.wb_spine_load_from_game(cx))),
+        )
+        .child(
+            Button::new("wb-spine-import")
+                .label("打开本地骨架")
+                .icon("icons/folder-open.svg")
+                .disabled(busy)
+                .on_click(
+                    cx.listener(|this, _, window, cx| this.wb_spine_import_local(window, cx)),
+                ),
+        )
 }
 
 pub fn render_spine_editor_view(
@@ -528,8 +431,7 @@ pub fn render_spine_editor_view(
     }
 
     let export_btn = Button::new("wb-spine-export")
-        .secondary()
-        .xsmall()
+        .size(ButtonSize::Small)
         .label("导出骨架文件")
         .on_click(cx.listener(|this, _, window, cx| this.wb_spine_export(window, cx)));
     if let SpineDocument::Files(files) = &st.document {
@@ -541,8 +443,7 @@ pub fn render_spine_editor_view(
             .child(export_btn);
     }
     let step_btn = Button::new("wb-spine-step")
-        .secondary()
-        .xsmall()
+        .size(ButtonSize::Small)
         .label("步进姿态")
         .on_click(cx.listener(|this, _, _, cx| {
             this.workbench.spine.anim_phase = (this.workbench.spine.anim_phase + 0.125) % 1.0;
@@ -550,8 +451,7 @@ pub fn render_spine_editor_view(
             cx.notify();
         }));
     let zoom_out = Button::new("wb-spine-zout")
-        .secondary()
-        .xsmall()
+        .size(ButtonSize::Small)
         .label("缩小")
         .on_click(cx.listener(|this, _, _, cx| {
             this.workbench.spine.zoom = (this.workbench.spine.zoom - 0.25).max(0.5);
@@ -559,8 +459,7 @@ pub fn render_spine_editor_view(
             cx.notify();
         }));
     let zoom_in = Button::new("wb-spine-zin")
-        .secondary()
-        .xsmall()
+        .size(ButtonSize::Small)
         .label("放大")
         .on_click(cx.listener(|this, _, _, cx| {
             this.workbench.spine.zoom = (this.workbench.spine.zoom + 0.25).min(2.5);
