@@ -8,8 +8,10 @@ use crate::tokens::{
 
 mod manager;
 mod nte;
+mod sp;
 pub use manager::ThemeManager;
 pub use nte::{NTE, nte};
+pub use sp::{SP, sp};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ThemeId(pub &'static str);
@@ -64,6 +66,7 @@ impl ThemeRegistry {
     pub fn builtins() -> Self {
         let mut registry = Self::default();
         registry.register(nte()).expect("内置 NTE 主题定义无效");
+        registry.register(sp()).expect("内置白银之城主题定义无效");
         registry
     }
 

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use crate::motion::mix_color;
-use crate::theme::{NTE, nte};
+use crate::theme::{NTE, SP, nte};
 use crate::tokens::{ButtonOverride, CategoryPaint};
 use gpui::component::theme::Theme;
 use gpui::{TestAppContext, px, rgb};
@@ -263,5 +263,33 @@ fn shared_progress_reversal_discrete_boundary_and_idle(cx: &mut TestAppContext) 
         assert_eq!(window.simulate_next_frame(cx), 0);
         ThemeManager::switch_to(FIXTURE, window, cx).unwrap();
         assert_eq!(window.simulate_next_frame(cx), 0);
+    });
+}
+
+#[gpui::test]
+fn builtins_include_silver_palace_and_switch_smoothly(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui::init(cx);
+        let registry = ThemeRegistry::builtins();
+        let ids: Vec<_> = registry.ids().collect();
+        assert_eq!(ids, vec![NTE, SP]);
+        let sp = registry.get(SP).unwrap();
+        assert_eq!(sp.dimensions, registry.get(NTE).unwrap().dimensions);
+        assert_eq!(sp.categories().len(), 4);
+        assert!(sp.category("侦探").unwrap().is_animated());
+        assert_ne!(sp.colors.accent, sp.colors.focus);
+        ThemeManager::install(registry, NTE, cx).unwrap();
+    });
+    let cx = cx.add_empty_window();
+    cx.update(|window, cx| {
+        ThemeManager::switch_to(SP, window, cx).unwrap();
+        assert_eq!(ThemeManager::target(cx), SP);
+        cx.background_executor()
+            .advance_clock(Duration::from_secs(1));
+        window.simulate_next_frame(cx);
+        let current = ThemeManager::current(cx);
+        assert_eq!(current.id, SP);
+        assert_eq!(Theme::global(cx).colors.primary, current.colors.accent);
+        assert_eq!(Theme::global(cx).radius, current.dimensions.control_radius);
     });
 }
