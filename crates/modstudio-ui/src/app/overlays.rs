@@ -407,6 +407,43 @@ mod tests {
     }
 
     #[gpui::test]
+    fn navigation_returns_focus_and_uses_shared_window_actions(cx: &mut gpui::TestAppContext) {
+        let (window, cx) = TestWindow::open(cx);
+        cx.simulate_resize(size(px(1440.), px(840.)));
+        window.edit(cx, |a, w, c| {
+            a.community.loaded_once = true;
+            a.webview_building = true;
+            a.settings.section = SettingsSection::Preferences;
+            w.focus(&a.mod_lib.search_input.focus_handle(c), c);
+        });
+        for page in [
+            AppPage::Logs,
+            AppPage::Workbench,
+            AppPage::Settings,
+            AppPage::GameBanana,
+            AppPage::AyakaMods,
+            AppPage::Mods,
+        ] {
+            let item = cx.debug_bounds(page.nav_key()).unwrap();
+            cx.simulate_click(item.center(), Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|w, c| {
+                let app = window.app.read(c);
+                assert_eq!(app.active_page, page);
+                assert!(app.focus_handle.is_focused(w));
+            });
+        }
+        cx.simulate_keystrokes("f12 f9");
+        cx.update(|_, c| {
+            let app = window.app.read(c);
+            assert!(app.chrome_hidden && app.debug_overlay_enabled);
+        });
+        let toggle = cx.debug_bounds("win-toggle-chrome").unwrap();
+        cx.simulate_click(toggle.center(), Modifiers::default());
+        cx.update(|_, c| assert!(!window.app.read(c).chrome_hidden));
+    }
+
+    #[gpui::test]
     fn toolbar_fits_after_display_scale_and_width_changes(cx: &mut gpui::TestAppContext) {
         let (window, cx) = TestWindow::open(cx);
         for (width, scale, expected_wrap) in [
