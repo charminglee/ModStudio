@@ -324,6 +324,20 @@ fn toolbar_fits_after_display_scale_and_width_changes(cx: &mut gpui::TestAppCont
         let settings =
             cx.update(|_, c| window.app.read(c).header_nav_bounds.borrow().items["nav-set"]);
         let import = cx.debug_bounds("hdr-import-mod").unwrap();
+        for (button, content) in [
+            ("hdr-import-mod", "hdr-import-content"),
+            ("hdr-package-mod", "hdr-package-content"),
+            ("hdr-launch-game", "hdr-launch-content"),
+        ] {
+            let bounds = cx.debug_bounds(button).unwrap();
+            let row = cx.debug_bounds(content).unwrap();
+            for side in [row.left() - bounds.left(), bounds.right() - row.right()] {
+                assert!(
+                    (side * scale - px(18. * scale)).abs() <= px(0.51),
+                    "{button}：{width}，{side:?}"
+                );
+            }
+        }
         for id in [
             "hdr-import-mod",
             "hdr-package-mod",

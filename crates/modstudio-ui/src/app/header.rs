@@ -91,6 +91,34 @@ impl ModStudioApp {
             self.toolbar_item(page, has_highlight_slider, nav_padding, cx)
         };
 
+        let action_button = |id: &'static str| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .relative()
+                .h(px(38.))
+                .px(d.border + px(17.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+        };
+        let action_content = |id: &'static str, icon, color, scale| {
+            div()
+                .debug_selector(move || id.into())
+                .relative()
+                .flex()
+                .items_center()
+                .gap(d.gap)
+                .text_size(ty.body)
+                .text_color(color)
+                .child(svg_icon_transformed(
+                    icon,
+                    16.,
+                    color,
+                    Transformation::scale(size(scale, scale)),
+                ))
+        };
+
         let import_sample = self.interaction_sample("hdr-import-mod");
         let package_sample = self.interaction_sample("hdr-package-mod");
         let actions_width_t = self.header_mod_actions_width.value(now).clamp(0.0, 1.0);
@@ -124,12 +152,7 @@ impl ModStudioApp {
                         .items_center()
                         .gap(d.control_gap)
                         .child(
-                            div()
-                                .id("hdr-import-mod")
-                                .debug_selector(|| "hdr-import-mod".into())
-                                .relative()
-                                .h(px(38.0))
-                                .w(px(88.0))
+                            action_button("hdr-import-mod")
                                 .opacity(if library_ready { 1. } else { 0.45 })
                                 .when(interactive && library_ready, |b| {
                                     b.cursor_pointer()
@@ -153,30 +176,21 @@ impl ModStudioApp {
                                         .rounded(d.control_radius)
                                         .bg(import_bg)
                                         .border(d.border)
-                                        .border_color(colors.border)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .gap(d.gap)
-                                        .text_size(ty.body)
-                                        .font_weight(ty.semibold)
-                                        .text_color(colors.surface)
-                                        .child(svg_icon_transformed(
-                                            "icons/import.svg",
-                                            16.0,
-                                            colors.surface,
-                                            Transformation::scale(size(import_scale, import_scale)),
-                                        ))
-                                        .child("导入"),
+                                        .border_color(colors.border),
+                                )
+                                .child(
+                                    action_content(
+                                        "hdr-import-content",
+                                        "icons/import.svg",
+                                        colors.surface,
+                                        import_scale,
+                                    )
+                                    .font_weight(ty.semibold)
+                                    .child("导入"),
                                 ),
                         )
                         .child(
-                            div()
-                                .id("hdr-package-mod")
-                                .debug_selector(|| "hdr-package-mod".into())
-                                .relative()
-                                .h(px(38.0))
-                                .w(px(88.0))
+                            action_button("hdr-package-mod")
                                 .opacity(if package_ready { 1. } else { 0.45 })
                                 .when(interactive && package_ready, |b| {
                                     b.cursor_pointer()
@@ -200,21 +214,17 @@ impl ModStudioApp {
                                         .rounded(d.control_radius)
                                         .bg(pkg_bg)
                                         .border(d.border)
-                                        .border_color(colors.border)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .gap(d.gap)
-                                        .text_size(ty.body)
-                                        .font_weight(ty.semibold)
-                                        .text_color(colors.text)
-                                        .child(svg_icon_transformed(
-                                            "icons/package.svg",
-                                            16.0,
-                                            colors.text,
-                                            Transformation::scale(size(pkg_scale, pkg_scale)),
-                                        ))
-                                        .child("打包"),
+                                        .border_color(colors.border),
+                                )
+                                .child(
+                                    action_content(
+                                        "hdr-package-content",
+                                        "icons/package.svg",
+                                        colors.text,
+                                        pkg_scale,
+                                    )
+                                    .font_weight(ty.semibold)
+                                    .child("打包"),
                                 ),
                         )
                         .child(toolbar_divider(colors.rule)),
@@ -243,13 +253,7 @@ impl ModStudioApp {
         } else {
             launch_sample.press_scale()
         };
-        let launch_btn = div()
-            .id("hdr-launch-game")
-            .debug_selector(|| "hdr-launch-game".into())
-            .relative()
-            .h(px(38.0))
-            .w(px(84.0))
-            .flex_shrink_0()
+        let launch_btn = action_button("hdr-launch-game")
             .opacity(if launch_disabled { 0.55 } else { 1.0 })
             .when(!launch_disabled, |b| {
                 b.cursor_pointer()
@@ -275,29 +279,21 @@ impl ModStudioApp {
                     .bg(launch_bg)
                     .border(d.border)
                     .border_color(colors.canvas)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(d.inline_gap)
                     .child(self.city_scroll.render(
                         colors.illustration,
                         ambient,
                         window.scale_factor(),
-                    ))
-                    .child(div().relative().child(svg_icon_transformed(
-                        "icons/play.svg",
-                        17.0,
-                        colors.text,
-                        Transformation::scale(size(launch_scale, launch_scale)),
-                    )))
-                    .child(
-                        div()
-                            .relative()
-                            .text_size(ty.body)
-                            .font_weight(ty.extrabold)
-                            .text_color(colors.text)
-                            .child("启动"),
-                    ),
+                    )),
+            )
+            .child(
+                action_content(
+                    "hdr-launch-content",
+                    "icons/play.svg",
+                    colors.text,
+                    launch_scale,
+                )
+                .font_weight(ty.extrabold)
+                .child("启动游戏"),
             );
 
         let anchor = self.game_anchor.clone();
