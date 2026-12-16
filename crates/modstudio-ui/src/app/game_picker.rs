@@ -153,13 +153,16 @@ impl ModStudioApp {
                     })
                     .flex()
                     .items_center()
-                    .pl(d.compact_gap)
-                    .pr(d.gap)
-                    .gap(d.compact_gap)
-                    .child(game.logo(1., cx).w_0().flex_1().h_full())
-                    .child(div().w(px(16.)).flex_shrink_0().when(checked, |slot| {
-                        slot.child(svg_icon("icons/check.svg", 16., colors.canvas))
+                    .px(d.gap)
+                    .gap(d.gap)
+                    .child(div().w(d.check_size).flex_shrink_0().when(checked, |slot| {
+                        slot.child(svg_icon(
+                            "icons/check.svg",
+                            d.check_size.into(),
+                            colors.canvas,
+                        ))
                     }))
+                    .child(game.logo(1., cx).w_0().flex_1().h_full())
                     .when(!frame.exiting, |row| {
                         row.cursor_pointer()
                             .on_hover(cx.listener(move |this, &hovered: &bool, _, cx| {
