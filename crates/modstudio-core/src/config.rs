@@ -1,4 +1,4 @@
-//! 全局配置共用一份 INI，游戏专属路径、分类和密钥按标识分区。
+//! 通用设置保存到全局配置，路径、分类与密钥保存到当前游戏的配置。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,12 +14,13 @@ use serde::{Deserialize, Serialize};
 mod games;
 pub use games::GameRules;
 mod layout;
+mod storage;
 pub use layout::{LayoutChange, SplitLayout};
+use storage::{ConfigWrite, load_game_settings, set_game_field};
 
 #[cfg(test)]
 mod tests;
 
-pub const DEFAULT_GAME_DIRECTORY: &str = "E:/Neverness To Everness";
 pub const DEFAULT_BACKUPS_DIRECTORY: &str = "E:/NteMod/Backups";
 
 /// 应用完整配置快照（与原 Electron 版 NteModManager.ini 字段兼容）。
@@ -53,9 +54,7 @@ pub struct AppConfigPatch {
     pub last_category: Option<String>,
     pub category_order: Option<Vec<String>>,
     pub game_directory: Option<String>,
-    pub mods_directory: Option<String>,
     pub backups_directory: Option<String>,
-    pub game_launcher: Option<String>,
     pub bg_service_exe: Option<String>,
     pub workbench_aes_key: Option<String>,
     pub workbench_mapping: Option<String>,
@@ -74,28 +73,22 @@ fn normalize_slashes(path: &str) -> String {
         .to_string()
 }
 
-/// 由模组目录或启动器路径反推游戏安装目录。
-fn derive_game_directory(game: &GameRules, mods_directory: &str, game_launcher: &str) -> String {
-    let mods = mods_directory.replace('\\', "/");
-    let mods_suffix = format!("/{}", game.mods).to_ascii_lowercase();
-    if !game.mods.is_empty() && mods.to_ascii_lowercase().ends_with(&mods_suffix) {
-        return mods[..mods.len() - mods_suffix.len()].to_string();
-    }
-    let launcher = game_launcher.replace('\\', "/");
-    let launcher_suffix = format!("/{}", game.launcher).to_ascii_lowercase();
-    if !game.launcher.is_empty() && launcher.to_ascii_lowercase().ends_with(&launcher_suffix) {
-        return launcher[..launcher.len() - launcher_suffix.len()].to_string();
-    }
-    match launcher.rfind('/') {
-        Some(idx) if idx > 0 => launcher[..idx].to_string(),
-        _ => String::new(),
+fn path_value(ini: &IniFile, key: &str) -> String {
+    ini.get("Paths", key)
+        .map(|v| unquote(v).trim().replace('\\', "/"))
+        .unwrap_or_default()
+}
+
+fn resolve_game_path(root: &str, relative: &str) -> String {
+    if root.is_empty() || relative.is_empty() {
+        String::new()
+    } else {
+        format!("{}/{}", root.trim_end_matches('/'), relative)
     }
 }
 
 fn default_ini() -> IniFile {
     let mut ini = IniFile::default();
-    ini.set("Game.nte", "game_directory", DEFAULT_GAME_DIRECTORY);
-    ini.set("Game.nte", "backups_directory", DEFAULT_BACKUPS_DIRECTORY);
     ini.set("Preferences", "last_game", "nte");
     ini.set("BgService", "exe_path", "");
     ini.set("Preferences", "auto_use_last_packaging_path", "1");
@@ -160,32 +153,6 @@ fn write_text_atomically(path: &Path, content: &str, expected: Option<&str>) -> 
     }
 }
 
-fn import_legacy_config(raw: &str) -> Result<String> {
-    let raw = raw.trim_start_matches('\u{feff}');
-    let mut ini = IniFile::default();
-    for (section, fields) in parse_ini(raw, false)?.sections() {
-        for (key, value) in fields {
-            let target = match (section.as_str(), key.as_str()) {
-                (
-                    "Paths",
-                    "game_directory" | "mods_directory" | "game_launcher" | "backups_directory"
-                    | "workbench_mapping",
-                )
-                | ("Workbench", "aes_key")
-                | ("Categories", "names")
-                | (
-                    "Preferences",
-                    "mod_category_order" | "last_category" | "exclusive_install_exempt_groups",
-                ) => "Game.nte",
-                _ => section,
-            };
-            ini.set(target, key, value);
-        }
-    }
-    ini.set("Preferences", "last_game", "nte");
-    Ok(update_ini_text(raw, &ini))
-}
-
 fn read_config_at(path: &Path) -> Result<String> {
     if !path.try_exists()? {
         let legacy = ntemm_home_dir().join("NteModManager.ini");
@@ -194,13 +161,16 @@ fn read_config_at(path: &Path) -> Result<String> {
             && std::env::var_os("NTEMM_CONFIG").is_none()
             && legacy.try_exists()?;
         let content = if migrate {
-            import_legacy_config(&fs::read_to_string(&legacy).context("读取旧配置失败")?)?
+            fs::read_to_string(&legacy)
+                .context("读取旧配置失败")?
+                .trim_start_matches('\u{feff}')
+                .to_owned()
         } else {
             serialize_ini(&default_ini())
         };
         write_text_atomically(path, &content, None)?;
         if migrate {
-            AppLogger::global().info("已将原配置导入全局配置，保留旧文件。");
+            AppLogger::global().info("已读取原异环配置，保留旧文件。");
         }
         return Ok(content);
     }
@@ -246,13 +216,6 @@ fn get_bool(ini: &IniFile, section: &str, key: &str, fallback: bool) -> bool {
     }
 }
 
-fn get_list(ini: &IniFile, section: &str, key: &str, fallback: &[String]) -> Vec<String> {
-    match ini.get(section, key) {
-        Some(raw) => split_list(Some(&unquote(raw))),
-        None => fallback.to_vec(),
-    }
-}
-
 impl Default for AppConfigData {
     fn default() -> Self {
         Self::defaults(Arc::default())
@@ -261,24 +224,40 @@ impl Default for AppConfigData {
 
 impl AppConfigData {
     pub fn defaults(game: Arc<GameRules>) -> Self {
-        build_config_from_ini(&default_ini(), config_file_path(), game)
+        let local = parse_ini(game.template(), true).expect("内置游戏配置无效");
+        build_config_from_ini(&default_ini(), &local, config_file_path(), game)
     }
 
     /// 从候选游戏中恢复上次选择，指定单款游戏时原子写回选择。
     pub fn load(path: &Path, games: &[Arc<GameRules>]) -> Result<Self> {
         let raw = read_config_at(path)?;
-        let mut ini = parse_ini(&raw, false)?;
+        let mut ini = parse_ini(raw.trim_start_matches('\u{feff}'), false)?;
         let last = unquote(ini.get("Preferences", "last_game").unwrap_or(""));
         let game = games
             .iter()
             .find(|g| g.id == last)
             .or_else(|| games.first())
             .context("没有可用的游戏规则")?;
+        let mut changes = Vec::new();
+        let global = ini.clone();
+        let local = load_game_settings(&mut ini, games, game, &mut changes)?;
+        let migrated = changes.len();
         if last != game.id {
             ini.set("Preferences", "last_game", &game.id);
-            write_text_atomically(path, &update_ini_text(&raw, &ini), Some(&raw))?;
         }
-        Ok(build_config_from_ini(&ini, path.to_owned(), game.clone()))
+        if ini != global {
+            changes.push(ConfigWrite::new(path, raw, &ini));
+        }
+        ConfigWrite::commit(&changes)?;
+        if migrated > 0 {
+            AppLogger::global().info(format!("已更新 {migrated} 款游戏的专属配置。"));
+        }
+        Ok(build_config_from_ini(
+            &ini,
+            &local,
+            path.to_owned(),
+            game.clone(),
+        ))
     }
 
     pub fn read_config_file(&self) -> Result<String> {
@@ -287,7 +266,11 @@ impl AppConfigData {
 
     pub fn reload(&self) -> Result<Self> {
         Ok(build_config_from_ini(
-            &parse_ini(&self.read_config_file()?, false)?,
+            &parse_ini(
+                self.read_config_file()?.trim_start_matches('\u{feff}'),
+                false,
+            )?,
+            &self.game.read_ini()?.1,
             self.config_path.clone(),
             self.game.clone(),
         ))
@@ -307,44 +290,44 @@ impl AppConfigData {
     }
 }
 
-// 显式指定旧 INI 时兼容原节名，其他游戏只读自己的区段。
-fn game_section(ini: &IniFile, game: &GameRules) -> Option<String> {
-    let section = format!("Game.{}", game.id);
-    (game.id != "nte" || ini.has_section(&section)).then_some(section)
-}
-
-fn build_config_from_ini(ini: &IniFile, path: PathBuf, game: Arc<GameRules>) -> AppConfigData {
-    let section = game_section(ini, &game);
-    let section = section.as_deref();
-    let paths = section.unwrap_or("Paths");
-    let preferences = section.unwrap_or("Preferences");
-    let get_path = |key| {
-        ini.get(paths, key)
-            .map(|v| unquote(v).trim().replace('\\', "/"))
-            .unwrap_or_default()
-    };
-    let mods = get_path("mods_directory");
-    let launcher = get_path("game_launcher");
-    let mut game_directory = get_path("game_directory");
-    if game_directory.is_empty() {
-        game_directory = derive_game_directory(&game, &mods, &launcher);
-    }
-    if game_directory.is_empty() && game.id == "nte" && !ini.has_section(paths) {
-        game_directory = DEFAULT_GAME_DIRECTORY.to_owned();
-    }
-    let resolve = |explicit: String, relative: &str| {
-        if !explicit.is_empty() || game_directory.is_empty() || relative.is_empty() {
-            explicit
+fn build_config_from_ini(
+    ini: &IniFile,
+    local: &IniFile,
+    path: PathBuf,
+    game: Arc<GameRules>,
+) -> AppConfigData {
+    let game_directory = path_value(local, "game_directory");
+    let resolve = |relative: &str, legacy: &str| {
+        if game_directory.is_empty() {
+            path_value(local, legacy)
         } else {
-            format!("{}/{}", game_directory.trim_end_matches('/'), relative)
+            resolve_game_path(&game_directory, relative)
         }
     };
-    let mods_directory = resolve(mods, &game.mods);
-    let game_launcher = resolve(launcher, &game.launcher);
-    let mut backups_directory = get_path("backups_directory");
+    let mods_directory = resolve(&game.mods, "mods_directory");
+    let game_launcher = resolve(&game.launcher, "game_launcher");
+    let mut backups_directory = path_value(local, "backups_directory");
     if backups_directory.is_empty() && game.id == "nte" {
         backups_directory = DEFAULT_BACKUPS_DIRECTORY.to_string();
     }
+    let categories = split_list(local.get("Categories", "names").map(unquote).as_deref());
+    let mut category_order = split_list(
+        local
+            .get("Categories", "mod_category_order")
+            .or_else(|| local.get("Categories", "order"))
+            .map(unquote)
+            .as_deref(),
+    );
+    if category_order.is_empty() {
+        category_order.clone_from(&categories);
+    }
+    let exclusive_install_exempt_groups = split_list(
+        local
+            .get("Categories", "exclusive_install_exempt_groups")
+            .or_else(|| local.get("Categories", "exempt_groups"))
+            .map(unquote)
+            .as_deref(),
+    );
     let fps_forced = std::env::var("NTEMM_FPS").is_ok_and(|v| v.trim() == "1");
 
     AppConfigData {
@@ -357,33 +340,23 @@ fn build_config_from_ini(ini: &IniFile, path: PathBuf, game: Arc<GameRules>) -> 
             .get("BgService", "exe_path")
             .map(|v| unquote(v).trim().replace('\\', "/"))
             .unwrap_or_default(),
-        workbench_aes_key: ini
-            .get(section.unwrap_or("Workbench"), "aes_key")
+        workbench_aes_key: local
+            .get("Workbench", "aes_key")
             .map(unquote)
             .unwrap_or_default(),
-        workbench_mapping: get_path("workbench_mapping"),
+        workbench_mapping: path_value(local, "workbench_mapping"),
         auto_use_last_packaging_path: get_bool(
             ini,
             "Preferences",
             "auto_use_last_packaging_path",
             true,
         ),
-        exclusive_install_exempt_groups: get_list(
-            ini,
-            preferences,
-            "exclusive_install_exempt_groups",
-            &game.exempt_groups,
-        ),
-        categories: get_list(
-            ini,
-            section.unwrap_or("Categories"),
-            "names",
-            &game.categories,
-        ),
-        category_order: get_list(ini, preferences, "mod_category_order", &game.order),
+        exclusive_install_exempt_groups,
+        categories,
+        category_order,
         game,
-        last_category: ini
-            .get(preferences, "last_category")
+        last_category: local
+            .get("Categories", "last_category")
             .map(|v| unquote(v).trim().to_string())
             .unwrap_or_default(),
         restore_last_category: get_bool(ini, "Preferences", "restore_last_category", false),
@@ -401,37 +374,34 @@ fn build_config_from_ini(ini: &IniFile, path: PathBuf, game: Arc<GameRules>) -> 
 pub fn update_config(current: &AppConfigData, patch: AppConfigPatch) -> Result<AppConfigData> {
     let path = &current.config_path;
     let original = current.read_config_file()?;
-    let mut ini = parse_ini(&original, false)?;
-    let section = game_section(&ini, &current.game);
-    let section = section.as_deref();
-    let paths = section.unwrap_or("Paths");
-    let preferences = section.unwrap_or("Preferences");
+    let global = parse_ini(original.trim_start_matches('\u{feff}'), false)?;
+    let mut ini = global.clone();
+    let (game_raw, before) = current.game.read_ini()?;
+    let mut local = before.clone();
     if let Some(dir) = patch.game_directory {
         let base = normalize_slashes(&dir);
         if !base.is_empty() {
-            ini.set(paths, "game_directory", base);
-            ini.remove_key(paths, "mods_directory");
-            ini.remove_key(paths, "game_launcher");
+            local.set("Paths", "game_directory", base);
+            local.remove_key("Paths", "mods_directory");
+            local.remove_key("Paths", "game_launcher");
         }
     }
-    if let Some(mods_dir) = patch.mods_directory {
-        ini.set(paths, "mods_directory", normalize_slashes(&mods_dir));
-    }
     if let Some(backups_dir) = patch.backups_directory {
-        ini.set(paths, "backups_directory", normalize_slashes(&backups_dir));
-    }
-    if let Some(launcher) = patch.game_launcher {
-        ini.set(paths, "game_launcher", normalize_slashes(&launcher));
+        local.set(
+            "Paths",
+            "backups_directory",
+            normalize_slashes(&backups_dir),
+        );
     }
     if let Some(exe) = patch.bg_service_exe {
         ini.set("BgService", "exe_path", normalize_slashes(&exe));
     }
     remove_obsolete_keys(&mut ini);
     if let Some(aes) = patch.workbench_aes_key {
-        ini.set(section.unwrap_or("Workbench"), "aes_key", aes.trim());
+        local.set("Workbench", "aes_key", aes.trim());
     }
     if let Some(mapping) = patch.workbench_mapping {
-        ini.set(paths, "workbench_mapping", normalize_slashes(&mapping));
+        local.set("Paths", "workbench_mapping", normalize_slashes(&mapping));
     }
     if let Some(v) = patch.auto_use_last_packaging_path {
         ini.set(
@@ -441,8 +411,9 @@ pub fn update_config(current: &AppConfigData, patch: AppConfigPatch) -> Result<A
         );
     }
     if let Some(groups) = patch.exclusive_install_exempt_groups {
-        ini.set(
-            preferences,
+        set_game_field(
+            &mut local,
+            "Categories",
             "exclusive_install_exempt_groups",
             groups.join(","),
         );
@@ -469,15 +440,32 @@ pub fn update_config(current: &AppConfigData, patch: AppConfigPatch) -> Result<A
         change.apply(&mut ini);
     }
     if let Some(category) = patch.last_category {
-        ini.set(preferences, "last_category", category);
+        local.set("Categories", "last_category", category);
     }
     if let Some(order) = patch.category_order {
-        ini.set(preferences, "mod_category_order", order.join(","));
+        set_game_field(
+            &mut local,
+            "Categories",
+            "mod_category_order",
+            order.join(","),
+        );
     }
-    let next_text = update_ini_text(&original, &ini);
-    write_text_atomically(path, &next_text, Some(&original))?;
+    let mut changes = Vec::new();
+    if local != before {
+        let target = current
+            .game
+            .path
+            .as_deref()
+            .context("找不到当前游戏的配置文件")?;
+        changes.push(ConfigWrite::new(target, game_raw, &local));
+    }
+    if ini != global {
+        changes.push(ConfigWrite::new(path, original, &ini));
+    }
+    ConfigWrite::commit(&changes)?;
     Ok(build_config_from_ini(
-        &parse_ini(&next_text, false)?,
+        &ini,
+        &local,
         path.to_owned(),
         current.game.clone(),
     ))

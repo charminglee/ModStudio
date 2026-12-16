@@ -1,8 +1,8 @@
 use super::write_text_atomically;
-use crate::ini::{parse_ini, split_list, unquote};
+use crate::ini::{IniFile, parse_ini, split_list, unquote};
 use crate::logger::AppLogger;
 use crate::paths::config_root;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -14,6 +14,7 @@ const BUILTINS: [(&str, &str); 2] = [
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameRules {
+    pub(super) path: Option<PathBuf>,
     pub id: String,
     pub name: String,
     pub theme: String,
@@ -24,9 +25,6 @@ pub struct GameRules {
     pub process_fragments: Vec<String>,
     pub format: String,
     pub rename_suffix: String,
-    pub categories: Vec<String>,
-    pub order: Vec<String>,
-    pub exempt_groups: Vec<String>,
     pub gamebanana_id: Option<u64>,
     pub ayakamods_url: Option<String>,
     pub project: String,
@@ -102,12 +100,8 @@ impl GameRules {
                 .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_')),
             "包文件后缀无效"
         );
-        let categories = list("Categories", "names");
-        let mut order = list("Categories", "order");
-        if order.is_empty() {
-            order.clone_from(&categories);
-        }
         Ok(Self {
+            path: None,
             id: id.to_owned(),
             name,
             theme,
@@ -118,9 +112,6 @@ impl GameRules {
             process_fragments: list("Process", "contains"),
             format: get("Mods", "format"),
             rename_suffix,
-            categories,
-            order,
-            exempt_groups: list("Categories", "exempt_groups"),
             gamebanana_id: get("Community", "gamebanana_id")
                 .parse()
                 .ok()
@@ -132,6 +123,23 @@ impl GameRules {
             morph_patch: get("Workbench", "morph_patch"),
             default_mapping: filename("default_mapping")?,
         })
+    }
+
+    pub(super) fn template(&self) -> &'static str {
+        BUILTINS
+            .iter()
+            .find(|(id, _)| *id == self.id)
+            .map_or("", |(_, raw)| raw)
+    }
+
+    pub(super) fn read_ini(&self) -> Result<(String, IniFile)> {
+        let raw = match &self.path {
+            Some(path) => fs::read_to_string(path)
+                .with_context(|| format!("读取游戏配置失败：{}", path.display()))?,
+            None => self.template().to_owned(),
+        };
+        let ini = parse_ini(raw.trim_start_matches('\u{feff}'), true)?;
+        Ok((raw, ini))
     }
 
     pub fn supports_library(&self) -> bool {
@@ -187,7 +195,10 @@ impl GameRules {
                 .map_err(anyhow::Error::from)
                 .and_then(|raw| Self::parse(&id, &raw))
             {
-                Ok(game) => rules.push(Arc::new(game)),
+                Ok(mut game) => {
+                    game.path = Some(path);
+                    rules.push(Arc::new(game));
+                }
                 Err(error) => AppLogger::global().warning(format!(
                     "已跳过无效游戏规则「{}」：{error:#}",
                     path.display()

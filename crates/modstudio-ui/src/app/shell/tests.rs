@@ -51,6 +51,18 @@ impl TestWindow {
         cx.update(|cx| {
             gpui::init(cx);
             Session::start(rt.handle().clone(), cx);
+            let session = cx.global_mut::<Session>();
+            let config = &mut session.config;
+            config.game_directory = "D:/Test/NTE".into();
+            config.mods_directory = format!("{}/{}", config.game_directory, config.game.mods);
+            config.game_launcher = format!("{}/{}", config.game_directory, config.game.launcher);
+            session.games[1].rules = std::sync::Arc::new(
+                modstudio_core::config::GameRules::parse(
+                    "sp",
+                    "[Game]\r\nversion=1\r\nname=白银之城\r\ntheme=SP\r\n",
+                )
+                .unwrap(),
+            );
         });
         let mut handles = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
@@ -393,7 +405,9 @@ fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::Test
     cx.update(|_, c| {
         assert_eq!(ThemeManager::target(c), NTE);
         assert_eq!(Session::config(c).game.id, "nte");
-        assert!(Session::config(c).library_ready());
+        assert!(Session::config(c).game.supports_library());
+        assert!(Session::config(c).game_directory.is_empty());
+        assert!(!Session::config(c).library_ready());
     });
 }
 

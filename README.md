@@ -48,7 +48,7 @@ release.cmd
 
 点击「启动」左侧的 Logo 打开菜单，选中另一款游戏后，主题和可用功能随之更新。按钮和菜单只显示 PNG 标志，勾号表示当前游戏。也可以按方向键选择，按回车确认，按 Esc 关闭。切换不会启动游戏。
 
-内置异环和白银之城。白银之城暂时提供主题和示例分类，未核实的启动、模组、工作台和社区规则留空，对应操作不可用。
+内置异环和白银之城。切换到目标游戏后，在「设置 → 通用 → 游戏安装目录」选择安装根目录。异环选择包含 `NTELauncher.exe` 的目录。每款游戏分别保存自己的安装目录和模组备份目录。未填写的适配规则对应的操作不可用。
 
 | 配置文件 | 用途 |
 | --- | --- |
@@ -62,7 +62,7 @@ release.cmd
 要添加游戏，可参考[异环规则](assets/games/nte/game.ini)或[白银之城模板](assets/games/sp/game.ini)，在 `~/.mod_studio/games/` 下创建目录，放入 `game.ini` 和透明的 `logo.png` 后重启。目录名是游戏标识，可用小写英文字母、数字、连字符和下划线。规则用 UTF-8 编码，列表以英文逗号分隔。
 
 - `[Game]` 里填 `version=1`、名称和已注册的主题标识（`NTE` 或 `SP`）。名称供读屏和日志使用。
-- `[Paths]` 里的启动器、模组和资源路径相对游戏安装目录。同一节里的 `game_directory`、`backups_directory` 和 `workbench_mapping` 保存本机路径。`game_launcher` 和 `mods_directory` 的绝对路径优先。更改游戏安装目录后重新按规则推导。
+- `[Paths]` 里的 `game_directory` 保存游戏安装根目录。启动器 `launcher`、模组目录 `mods` 和资源目录 `paks` 都只填相对路径，移动游戏后只需更新根目录。`backups_directory` 和 `workbench_mapping` 单独填写本机路径。加载时会自动合并能按规则还原的旧版绝对路径。
 - `[Mods]` 和 `[Process]` 定义模组格式、包文件后缀和运行进程。当前支持 `ue_iostore`。安装前需配置进程名或名称片段，并为游戏选择独立的备份目录。
 - `[Categories]` 中的 `names`、`mod_category_order`、`exclusive_install_exempt_groups` 和 `last_category` 分别保存分类、显示顺序、豁免组和上次选择。旧版 `order`、`exempt_groups` 仍可读取。
 - `[Community]` 分别使用 GameBanana 的游戏编号和 AyakaMods 的站内路径。任一留空只关闭对应入口。
