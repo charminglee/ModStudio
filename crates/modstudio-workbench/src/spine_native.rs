@@ -13,6 +13,7 @@ use serde::Deserialize;
 
 use crate::assets::decode_game_texture;
 use crate::ice_bone::IceBone;
+use crate::retry_workbench_io;
 use crate::tools::retoc_executable;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -457,6 +458,22 @@ pub fn load_game_spine(config: &AppConfigData, skeleton_name: &str) -> Result<Ve
     Ok(result)
 }
 
+pub fn load_local_spine(paths: &[PathBuf]) -> Result<Vec<SpineFile>> {
+    paths
+        .iter()
+        .map(|path| {
+            let name = path
+                .file_name()
+                .context("无法识别骨架文件名。")?
+                .to_string_lossy()
+                .into_owned();
+            let bytes = retry_workbench_io(|| fs::read(path))
+                .with_context(|| format!("无法读取骨架文件「{}」", path.display()))?;
+            Ok(SpineFile { name, bytes })
+        })
+        .collect()
+}
+
 pub fn skeleton_files(files: Vec<SpineFile>) -> Result<Vec<SpineFile>> {
     let mut primary = None;
     let mut body = None;
@@ -500,30 +517,41 @@ pub fn save_spine_files(files: &[SpineFile], parent_dir: &Path) -> Result<PathBu
     if files.is_empty() || files.len() > 2 {
         bail!("Spine 导出文件数量无效（须为 1～2 个文件）。");
     }
-    fs::create_dir_all(parent_dir)?;
+    for file in files {
+        if Path::new(&file.name).file_name() != Some(file.name.as_ref())
+            || file.name.contains(['/', '\\', ':'])
+            || file.name.contains("..")
+        {
+            bail!("Spine 输出文件名无效：{}", file.name);
+        }
+    }
     let stem = Path::new(&files[0].name)
         .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "spine".to_string());
+        .unwrap_or_default()
+        .to_string_lossy();
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let stage = tempfile::Builder::new()
-        .prefix(&format!("{stem}-{ts}-"))
-        .tempdir_in(parent_dir)?;
-    for f in files {
-        if f.name.contains('/') || f.name.contains('\\') || f.name.contains("..") {
-            bail!("Spine 输出文件名无效：{}", f.name);
+    retry_workbench_io(|| {
+        use std::io::Write as _;
+        fs::create_dir_all(parent_dir)?;
+        let stage = tempfile::Builder::new()
+            .prefix(&format!("{stem}-{ts}-"))
+            .tempdir_in(parent_dir)?;
+        for f in files {
+            let mut file = fs::File::create_new(stage.path().join(&f.name))?;
+            file.write_all(&f.bytes)?;
+            file.sync_all()?;
         }
-        use std::io::Write;
-        let mut file =
-            fs::File::create_new(stage.path().join(&f.name)).context("无法创建 Spine 文件")?;
-        file.write_all(&f.bytes)
-            .context("写入 Spine 输出文件失败")?;
-    }
-    let out_dir = stage.keep();
-    Ok(out_dir)
+        Ok(stage.keep())
+    })
+    .with_context(|| {
+        format!(
+            "保存 Spine 骨架失败，目标目录为「{}」",
+            parent_dir.display()
+        )
+    })
 }
 
 /// 简化 Spine JSON 结构（用于工作台骨骼检查器与 IceBone 实时 2D 渲染预览）。
@@ -665,6 +693,16 @@ mod tests {
         let b = save_spine_files(&[file(2)], dir.path()).unwrap();
         assert_ne!(a, b);
         assert!(save_spine_files(&[file(3), file(4)], dir.path()).is_err());
+        for name in ["../outside.json", "bad:name.skel", "", "."] {
+            let invalid = SpineFile {
+                name: name.to_string(),
+                bytes: vec![],
+            };
+            assert!(save_spine_files(&[invalid], dir.path()).is_err());
+        }
+        let loaded = load_local_spine(&[a.join("pose.json")]).unwrap();
+        assert_eq!(loaded[0].bytes, [1]);
+        assert_eq!(loaded[0].name, "pose.json");
         assert_eq!(fs::read(a.join("pose.json")).unwrap(), [1]);
         assert_eq!(fs::read(b.join("pose.json")).unwrap(), [2]);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);

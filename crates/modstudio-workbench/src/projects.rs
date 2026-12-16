@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
+use crate::retry_workbench_io;
 use crate::tools::{repak_executable, retoc_executable};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -151,27 +152,6 @@ fn read_local_binding(directory: &Path) -> LocalBindingFile {
     LocalBindingFile::default()
 }
 
-fn retry_project_io<T>(mut op: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
-    let mut delays = [40, 120, 240].into_iter();
-    loop {
-        match op() {
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock
-                ) || matches!(error.raw_os_error(), Some(32 | 33)) =>
-            {
-                let Some(delay) = delays.next() else {
-                    return Err(error);
-                };
-                AppLogger::global().warning("项目文件暂时被占用，正在重试。");
-                std::thread::sleep(std::time::Duration::from_millis(delay));
-            }
-            result => return result,
-        }
-    }
-}
-
 fn write_json_atomically<T: Serialize>(path: &Path, data: &T) -> Result<()> {
     write_atomically(path, &serde_json::to_vec_pretty(data)?)
 }
@@ -184,7 +164,7 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
     file.write_all(bytes)?;
     file.as_file().sync_all()?;
     let tmp = file.into_temp_path();
-    retry_project_io(|| fs::rename(&tmp, path))
+    retry_workbench_io(|| fs::rename(&tmp, path))
         .with_context(|| format!("保存项目文件失败：{}", path.display()))
 }
 
@@ -267,7 +247,7 @@ pub fn open_project(directory: &Path) -> Result<WorkbenchProject> {
 
 pub fn save_project(project: &WorkbenchProject) -> Result<()> {
     let manifest_path = project.directory.join(PROJECT_MANIFEST_NAME);
-    let previous = match retry_project_io(|| fs::read(&manifest_path)) {
+    let previous = match retry_workbench_io(|| fs::read(&manifest_path)) {
         Ok(bytes) => Some(bytes),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
         Err(err) => return Err(err.into()),
@@ -277,7 +257,7 @@ pub fn save_project(project: &WorkbenchProject) -> Result<()> {
         let restored = match previous {
             Some(bytes) => write_atomically(&manifest_path, &bytes),
             None => {
-                retry_project_io(|| fs::remove_file(&manifest_path)).map_err(anyhow::Error::from)
+                retry_workbench_io(|| fs::remove_file(&manifest_path)).map_err(anyhow::Error::from)
             }
         };
         if let Err(rollback) = restored {
@@ -388,7 +368,7 @@ pub fn import_project_files(project: &mut WorkbenchProject, files: &[PathBuf]) -
             bail!("Files 目录中已存在同名文件：{}", name.to_string_lossy());
         }
         let mut file = tempfile::NamedTempFile::new_in(stage.path())?;
-        let mut source = retry_project_io(|| fs::File::open(src))
+        let mut source = retry_workbench_io(|| fs::File::open(src))
             .with_context(|| format!("打开素材失败：{}", src.display()))?;
         std::io::copy(&mut source, &mut file)
             .with_context(|| format!("复制素材失败：{}", src.display()))?;
@@ -407,7 +387,7 @@ pub fn import_project_files(project: &mut WorkbenchProject, files: &[PathBuf]) -
     if let Err(error) = result {
         let mut failed = Vec::new();
         for path in published.into_iter().rev() {
-            if let Err(cleanup) = retry_project_io(|| fs::remove_file(&path))
+            if let Err(cleanup) = retry_workbench_io(|| fs::remove_file(&path))
                 && cleanup.kind() != std::io::ErrorKind::NotFound
             {
                 failed.push(format!("{}（{cleanup}）", path.display()));
@@ -757,7 +737,7 @@ mod tests {
     #[test]
     fn sharing_violation_retries_are_bounded() {
         let mut attempts = 0;
-        let file = retry_project_io(|| {
+        let file = retry_workbench_io(|| {
             attempts += 1;
             if attempts > 1 {
                 Ok("已读取")
@@ -769,7 +749,7 @@ mod tests {
         assert_eq!(file, "已读取");
         assert_eq!(attempts, 2);
         let err =
-            retry_project_io(|| Err::<(), _>(std::io::Error::from_raw_os_error(33))).unwrap_err();
+            retry_workbench_io(|| Err::<(), _>(std::io::Error::from_raw_os_error(33))).unwrap_err();
         assert_eq!(err.raw_os_error(), Some(33));
     }
     #[test]
