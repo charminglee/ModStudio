@@ -1,12 +1,13 @@
 use gpui::{Context, Task};
 use modstudio_core::logger::{AppLogger, LogEntry};
 use std::collections::VecDeque;
+use std::rc::Rc;
 use tokio::sync::broadcast::error::RecvError;
 
 const MAX_ENTRIES: usize = 4000;
 
 pub(crate) struct LogHistory {
-    pub(super) entries: VecDeque<LogEntry>,
+    pub(super) entries: VecDeque<Rc<LogEntry>>,
     _receiver: Task<()>,
 }
 
@@ -39,7 +40,7 @@ impl LogHistory {
             }
         });
         Self {
-            entries: logger.snapshot().into(),
+            entries: logger.snapshot().into_iter().map(Rc::new).collect(),
             _receiver: receiver,
         }
     }
@@ -48,12 +49,16 @@ impl LogHistory {
         if self.entries.len() >= MAX_ENTRIES {
             self.entries.pop_front();
         }
-        self.entries.push_back(entry);
+        self.entries.push_back(Rc::new(entry));
         cx.notify();
     }
 
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
-        self.entries = AppLogger::global().snapshot().into();
+        self.entries = AppLogger::global()
+            .snapshot()
+            .into_iter()
+            .map(Rc::new)
+            .collect();
         cx.notify();
     }
 }

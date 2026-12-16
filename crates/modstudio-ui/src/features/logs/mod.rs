@@ -1,4 +1,6 @@
 mod history;
+#[cfg(test)]
+mod tests;
 pub(crate) use history::LogHistory;
 
 use crate::assets::spinning_icon;
@@ -62,7 +64,7 @@ pub(crate) struct LogsPage {
     entry: OneShotTransition,
     cached_filter: LogFilter,
     cached_query: String,
-    cached_visible: Rc<[LogEntry]>,
+    cached_visible: Rc<[Rc<LogEntry>]>,
     list_state: ListState,
     cache_valid: bool,
     was_empty: bool,
@@ -158,7 +160,7 @@ impl LogsPage {
             return;
         }
         let filter = self.filter;
-        self.cached_visible = self
+        let visible: Rc<[Rc<LogEntry>]> = self
             .history
             .read(cx)
             .entries
@@ -177,14 +179,25 @@ impl LogsPage {
             .take(500)
             .cloned()
             .collect();
-        let offset = self.list_state.logical_scroll_top();
-        self.list_state.reset(self.cached_visible.len());
-        if self.cached_filter == filter
-            && self.cached_query == query
-            && offset.item_ix < self.cached_visible.len()
-        {
-            self.list_state.scroll_to(offset);
+        let mut offset = self.list_state.logical_scroll_top();
+        self.list_state.reset(visible.len());
+        if self.cached_filter == filter && self.cached_query == query && !visible.is_empty() {
+            let unchanged = self
+                .cached_visible
+                .first()
+                .is_some_and(|first| Rc::ptr_eq(first, &visible[0]));
+            if !self.follow || unchanged {
+                if let Some(anchor) = self.cached_visible.get(offset.item_ix) {
+                    // 时间和内容相同的两条记录也能分别定位。
+                    offset.item_ix = visible
+                        .iter()
+                        .position(|row| Rc::ptr_eq(row, anchor))
+                        .unwrap_or_else(|| offset.item_ix.min(visible.len() - 1));
+                }
+                self.list_state.scroll_to(offset);
+            }
         }
+        self.cached_visible = visible;
         let now_empty = self.cached_visible.is_empty();
         if now_empty && !self.was_empty && !reduced_motion {
             self.empty_enter = OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut);
@@ -242,6 +255,9 @@ impl Render for LogsPage {
             })
             .on_click(cx.listener(|page, _, _, cx| {
                 page.follow = !page.follow;
+                if page.follow {
+                    page.list_state.scroll_to(Default::default());
+                }
                 cx.notify();
             }));
         let refresh_spinning = self.is_refresh_spinning(now, reduced);
