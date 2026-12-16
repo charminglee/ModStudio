@@ -1,7 +1,6 @@
 //! GameBanana 模组详情居中模态弹窗与截图预览灯箱（严格 1:1 对齐原版 `gamebanana-detail.tsx`、
 //! `gamebanana-translation.tsx`、`collapsible.tsx` 与 `index.css` 暗暖墨视觉规范）。
 
-use crate::app::Session;
 use std::collections::hash_map::DefaultHasher;
 use std::f32::consts::FRAC_PI_2;
 use std::hash::{Hash as _, Hasher as _};
@@ -26,9 +25,9 @@ use modstudio_core::cache::format_bytes;
 use modstudio_mods::repository::sanitize_directory_name;
 
 use super::CommunityPage;
+use super::DownloadFile;
 use super::rich_text::{open_external_url, render_rich_blocks};
 use super::{CommunityEvent, DetailRequest};
-use crate::app::modals::ActiveModal;
 use crate::assets::{spinning_loader_icon, svg_icon, svg_icon_transformed};
 use crate::motion::{MOTION_SHOT_HOVER, MotionCurve, clamp_opacity};
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
@@ -1000,17 +999,14 @@ fn render_file_list(
             .variant(ButtonVariant::Primary)
             .disabled(!interactive || f_url.is_empty())
             .on_click(cx.listener(move |_, _, _, cx| {
-                let auto_install = Session::config(cx).gamebanana_install_after_download;
                 cx.emit(CommunityEvent::ConfirmDownload(
-                    Box::new(ActiveModal::CommunityDownload {
+                    DownloadFile {
                         source: DownloadSource::GameBanana,
-                        mod_id: Some(mod_id),
-                        file_id: Some(f_id.clone()),
-                        file_name: f_name.clone(),
-                        download_url: f_url.clone(),
-                        size_bytes: Some(f_size),
-                        auto_install,
-                    }),
+                        gamebanana_mark: Some((mod_id, f_id.clone())),
+                        name: f_name.clone(),
+                        url: f_url.clone(),
+                        size: Some(f_size),
+                    },
                     mod_name_for_modal.clone(),
                 ));
             }));

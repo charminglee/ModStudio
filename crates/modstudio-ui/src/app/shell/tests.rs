@@ -1066,6 +1066,53 @@ fn both_communities_reuse_the_same_drawer_and_search_state(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn clearing_download_history_preserves_active_tasks(cx: &mut gpui::TestAppContext) {
+    use modstudio_community::{CommunityDownloadTask, DownloadSource, DownloadTaskStatus::*};
+    let (window, cx) = TestWindow::open(cx);
+    window.edit(cx, |a, w, c| {
+        a.active_page = AppPage::GameBanana;
+        a.community_page(w, c).update(c, |page, _| {
+            page.open_drawer(Instant::now(), true);
+            page.download_tasks = [
+                Queued,
+                Downloading,
+                Importing,
+                Installing,
+                Completed,
+                Partial,
+                Failed,
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, status)| CommunityDownloadTask {
+                id: i.to_string(),
+                source: DownloadSource::GameBanana,
+                mod_name: format!("模组 {i}"),
+                file_name: format!("{i}.zip"),
+                downloaded_bytes: 50,
+                total_bytes: Some(100),
+                status,
+                message: "任务状态".into(),
+            })
+            .collect();
+        });
+    });
+    let clear = cx.debug_bounds("drawer-clear-done").unwrap();
+    cx.simulate_click(clear.center(), Modifiers::default());
+    cx.update(|_, c| {
+        let page = window.app.read(c).pages.community.as_ref().unwrap().read(c);
+        assert_eq!(
+            page.download_tasks
+                .iter()
+                .map(|task| task.status)
+                .collect::<Vec<_>>(),
+            [Queued, Downloading, Importing, Installing]
+        );
+        assert!(page.is_drawer_open());
+    });
+}
+
+#[gpui::test]
 fn queued_downloads_prompt_in_order_with_focus(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
     window.edit(cx, |a, w, c| {
@@ -1083,11 +1130,10 @@ fn queued_downloads_prompt_in_order_with_focus(cx: &mut gpui::TestAppContext) {
     for expected in ["A.zip", "B.7z"] {
         cx.update(|w, c| {
             window.app.update(c, |a, c| {
-                let Some(ActiveModal::CommunityDownload { file_name, .. }) = a.modal.active_mut()
-                else {
+                let Some(ActiveModal::CommunityDownload { file, .. }) = a.modal.active_mut() else {
                     panic!()
                 };
-                assert_eq!(file_name, expected);
+                assert_eq!(file.name, expected);
                 assert!(a.modal.text_input.focus_handle(c).is_focused(w));
             })
         });

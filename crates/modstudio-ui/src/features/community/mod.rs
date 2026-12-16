@@ -7,10 +7,10 @@ mod rich_text;
 mod view;
 
 pub(crate) use detail::{render_gamebanana_detail_overlay, render_gamebanana_lightbox_overlay};
-pub(crate) use downloads::render_download_drawer;
+pub(crate) use downloads::{DownloadFile, render_download_drawer};
 pub(crate) use view::render_ayakamods_page;
 
-use crate::app::{AppPage, modals::ActiveModal};
+use crate::app::AppPage;
 use crate::assets::BrandImages;
 use crate::hosted_webview::InterceptedDownload;
 use crate::motion::{
@@ -38,7 +38,7 @@ use tokio::sync::mpsc;
 
 pub(crate) enum CommunityEvent {
     PendingDownload,
-    ConfirmDownload(Box<ActiveModal>, String),
+    ConfirmDownload(DownloadFile, String),
     Imported,
 }
 impl EventEmitter<CommunityEvent> for CommunityPage {}

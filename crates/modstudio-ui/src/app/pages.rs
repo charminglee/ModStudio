@@ -103,8 +103,18 @@ impl ModStudioApp {
                     window,
                     |this, _, event, window, cx| match event {
                         CommunityEvent::PendingDownload => cx.notify(),
-                        CommunityEvent::ConfirmDownload(modal, name) => {
-                            this.open_modal_with_text((**modal).clone(), name, window, cx)
+                        CommunityEvent::ConfirmDownload(file, name) => {
+                            let auto_install =
+                                super::Session::config(cx).gamebanana_install_after_download;
+                            this.open_modal_with_text(
+                                super::modals::ActiveModal::CommunityDownload {
+                                    file: file.clone(),
+                                    auto_install,
+                                },
+                                name,
+                                window,
+                                cx,
+                            )
                         }
                         CommunityEvent::Imported => this.refresh_mod_library(None, cx),
                     },

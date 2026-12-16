@@ -6,13 +6,13 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::Instant;
 
+use crate::features::community::DownloadFile;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use modstudio_community::DownloadSource;
 use modstudio_core::cache::{CacheKind, format_bytes};
 use modstudio_core::config::AppConfigPatch;
 use modstudio_mods::BatchModAction;
@@ -61,12 +61,7 @@ pub enum ActiveModal {
     ConfirmBatchDelete { mod_names: Vec<String> },
     /// 社区下载（GameBanana 与 AyakaMods 共享）命名与自动安装确认。
     CommunityDownload {
-        source: DownloadSource,
-        mod_id: Option<u64>,
-        file_id: Option<String>,
-        file_name: String,
-        download_url: String,
-        size_bytes: Option<u64>,
+        file: DownloadFile,
         auto_install: bool,
     },
     /// 清除应用缓存选择与确认（严格对齐原版 `SettingsView` 清除缓存对话框）。
@@ -588,16 +583,11 @@ pub fn render_active_modal(
                 .action(cancel_btn)
                 .action(confirm_btn)
         }
-        ActiveModal::CommunityDownload {
-            source,
-            mod_id,
-            file_id,
-            file_name,
-            download_url,
-            size_bytes,
-            auto_install,
-        } => {
-            let size_hint = size_bytes
+        ActiveModal::CommunityDownload { file, auto_install } => {
+            let source = file.source;
+            let file_name = &file.name;
+            let size_hint = file
+                .size
                 .map(|s| format!("（{}）", format_bytes(s)))
                 .unwrap_or_default();
             let desc = format!("即将下载 {file_name}{size_hint}，请输入保存到模组库的名称：");
@@ -630,9 +620,6 @@ pub fn render_active_modal(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.close_modal(cx);
                 }));
-            let f_id = file_id.clone();
-            let f_name = file_name.clone();
-            let dl_url = download_url.clone();
             let confirm_btn = Button::new("modal-community-dl-confirm")
                 .label("开始下载")
                 .variant(ButtonVariant::Primary)
@@ -644,17 +631,7 @@ pub fn render_active_modal(
                     }
                     this.close_modal(cx);
                     this.community_page(window, cx).update(cx, |page, cx| {
-                        page.start_community_download(
-                            source,
-                            mod_id,
-                            f_id.clone(),
-                            mod_name,
-                            f_name.clone(),
-                            dl_url.clone(),
-                            size_bytes,
-                            auto_install,
-                            cx,
-                        )
+                        page.start_community_download(file.clone(), mod_name, auto_install, cx)
                     });
                 }));
             Dialog::new("modal-download", format!("下载 {} 模组", source.label()))
