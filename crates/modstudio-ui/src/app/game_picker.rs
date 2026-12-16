@@ -137,7 +137,7 @@ impl ModStudioApp {
                     .role(Role::MenuItemRadio)
                     .aria_label(game.rules.name.clone())
                     .aria_toggled(checked.into())
-                    .h(px(52.))
+                    .h(px(44.))
                     .w_full()
                     .flex_shrink_0()
                     .flex()
