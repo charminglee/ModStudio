@@ -22,13 +22,15 @@ ModStudio 是基于 Rust 和 GPUI（`gpui-kit`）的 Windows 桌面模组管理�
 编译产物统一输出至 `build/`，绿色便携发布包输出至 `release/`。
 
 ```powershell
-# 静态检查与单元测试
+# 静态检查与工作区测试
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 
 # 日常调试运行
 cargo run
 ```
+
+单元测试统一放在各包的 `src/tests/` 下，目录与业务模块对应。例如 `src/app/shell.rs` 通过 `#[cfg(test)]` 和 `#[path = "../tests/app/shell/mod.rs"]` 声明 `mod tests;`，保留对所在模块私有成员的访问。只使用公开接口的集成测试放在各包的 `tests/` 下。工作区测试会自动检查目录规范，也可以单独运行 `cargo test --locked --test test_layout`。
 
 首次打包前，先在项目根目录准备 `libs/`。外部工具保存在本机，不随 Git 仓库分发。
 
