@@ -490,5 +490,14 @@ mod tests {
         city.set_running(false, at(70));
         assert_eq!(city.offset(period), -0.5);
         assert_eq!(city.offset(Duration::ZERO), 0.);
+
+        let mut inactive = CityScroll::new(start, false);
+        inactive.set_running(false, at(5));
+        assert_eq!(inactive.offset(period), 0.);
+        inactive.set_running(true, at(90));
+        inactive.set_running(true, at(95));
+        assert_eq!(inactive.paused, Duration::from_secs(90));
+        inactive.set_running(false, at(100));
+        assert_eq!(inactive.offset(period), -0.25);
     }
 }
