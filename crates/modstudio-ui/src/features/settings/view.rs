@@ -185,15 +185,12 @@ fn browse_button(id: &'static str, field: PathField, cx: &Context<SettingsPage>)
         .on_click(cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::Browse(field))))
 }
 
-fn render_general_section(
+fn render_path_rows(
     app: &SettingsPage,
-    cx: &mut Context<SettingsPage>,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
-    let ty = theme.typography;
-    let d = theme.dimensions;
-    let colors = theme.colors;
-    let total_cache = app.cache_sizes.format_total();
+    offset: usize,
+    cx: &Context<SettingsPage>,
+) -> Vec<gpui::AnyElement> {
+    let d = ThemeManager::current(cx).dimensions;
     let bg_configured = !Session::config(cx).bg_service_exe.trim().is_empty();
     let bg_help = if !bg_configured {
         "当前状态：未配置路径（纯底色降级中）。配置 .exe 路径后，启动管理器时自动启动背景服务；留空则使用暖白纸面底色。"
@@ -203,6 +200,62 @@ fn render_general_section(
         "当前状态：等待 SmartBackground 上线（纯底色降级中）。启动管理器时自动启动此程序；留空则使用暖白纸面底色。"
     };
 
+    app.section_paths()
+        .enumerate()
+        .map(|(index, &(field, ref input))| {
+            let (id, help) = match field {
+                PathField::Game => (
+                    "set-browse-game",
+                    "当前游戏的安装根目录。修改后不会联动其他路径。",
+                ),
+                PathField::Launcher => (
+                    "set-browse-launcher",
+                    "启动游戏时运行的可执行文件（.exe）。",
+                ),
+                PathField::Mods => ("set-browse-mods", "安装模组时，文件会复制到此目录。"),
+                PathField::Paks => ("set-browse-paks", "工作台从此目录读取游戏资源包。"),
+                PathField::Backups => ("set-browse-backups", "导入的模组保存在此目录。"),
+                PathField::Mapping => (
+                    "set-browse-mapping",
+                    "选择与游戏版本匹配的 .usmap 文件，留空使用默认映射。",
+                ),
+                PathField::Exports => (
+                    "set-browse-exports",
+                    "Spine 导出默认使用此目录。资源导出优先打开上次使用的目录。",
+                ),
+                PathField::Background => ("set-browse-bg-exe", bg_help),
+            };
+            stagger_settings_item(
+                app,
+                offset + index,
+                settings_field_row(
+                    field.label(),
+                    help,
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(d.control_gap)
+                        .w_full()
+                        .child(TextInput::new(input))
+                        .child(browse_button(id, field, cx)),
+                ),
+            )
+            .into_any_element()
+        })
+        .collect()
+}
+
+fn render_general_section(
+    app: &SettingsPage,
+    cx: &mut Context<SettingsPage>,
+) -> impl IntoElement + use<> {
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
+    let total_cache = app.cache_sizes.format_total();
+    let paths = render_path_rows(app, 0, cx);
+    let cache_index = paths.len();
     let clear_cache_btn = Button::new("set-clear-cache")
         .icon("icons/trash.svg")
         .label("清除缓存")
@@ -212,57 +265,10 @@ fn render_general_section(
         .flex()
         .flex_col()
         .gap(d.field_gap)
-        .children(
-            app.path_inputs
-                .iter()
-                .enumerate()
-                .map(|(index, &(field, ref input))| {
-                    let (id, help) = match field {
-                        PathField::Game => (
-                            "set-browse-game",
-                            "当前游戏的安装根目录。修改后不会联动其他路径。",
-                        ),
-                        PathField::Launcher => (
-                            "set-browse-launcher",
-                            "启动游戏时运行的可执行文件（.exe）。",
-                        ),
-                        PathField::Mods => ("set-browse-mods", "安装模组时，文件会复制到此目录。"),
-                        PathField::Paks => ("set-browse-paks", "工作台从此目录读取游戏资源包。"),
-                        PathField::Backups => ("set-browse-backups", "导入的模组保存在此目录。"),
-                        PathField::Mapping => (
-                            "set-browse-mapping",
-                            "选择与游戏版本匹配的 .usmap 文件，留空使用默认映射。",
-                        ),
-                        PathField::Exports => (
-                            "set-browse-exports",
-                            "导出工作台资源或 Spine 骨架时默认打开的目录。",
-                        ),
-                        PathField::LastAssetExport => (
-                            "set-browse-last-asset-export",
-                            "成功导出资源后自动更新。清空后使用工作台导出目录。",
-                        ),
-                        PathField::Background => ("set-browse-bg-exe", bg_help),
-                    };
-                    stagger_settings_item(
-                        app,
-                        index,
-                        settings_field_row(
-                            field.label(),
-                            help,
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(d.control_gap)
-                                .w_full()
-                                .child(TextInput::new(input))
-                                .child(browse_button(id, field, cx)),
-                        ),
-                    )
-                }),
-        )
+        .children(paths)
         .child(stagger_settings_item(
             app,
-            app.path_inputs.len(),
+            cache_index,
             div()
                 .flex()
                 .items_center()
@@ -297,6 +303,8 @@ fn render_workbench_section(
 ) -> impl IntoElement + use<> {
     let theme = ThemeManager::current(cx);
     let d = theme.dimensions;
+    let paths = render_path_rows(app, 1, cx);
+    let layout_index = 1 + paths.len();
     div()
         .flex()
         .flex_col()
@@ -310,9 +318,10 @@ fn render_workbench_section(
                 TextInput::new(&app.aes_key_input),
             ),
         ))
+        .children(paths)
         .child(stagger_settings_item(
             app,
-            1,
+            layout_index,
             FormField::new(
                 "工作台分栏",
                 Button::new("reset-workbench-layout")

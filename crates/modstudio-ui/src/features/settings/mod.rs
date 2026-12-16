@@ -39,11 +39,17 @@ pub(crate) enum PathField {
     Backups,
     Mapping,
     Exports,
-    LastAssetExport,
     Background,
 }
 
 impl PathField {
+    fn section(self) -> SettingsSection {
+        match self {
+            Self::Mapping | Self::Exports => SettingsSection::Workbench,
+            _ => SettingsSection::General,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Game => "游戏安装目录",
@@ -53,7 +59,6 @@ impl PathField {
             Self::Backups => "模组备份目录",
             Self::Mapping => "属性映射文件",
             Self::Exports => "工作台导出目录",
-            Self::LastAssetExport => "上次资源导出目录",
             Self::Background => "SmartBackground 背景服务程序",
         }
     }
@@ -67,7 +72,6 @@ impl PathField {
             Self::Backups => &config.backups_directory,
             Self::Mapping => &config.workbench_mapping,
             Self::Exports => &config.workbench_exports,
-            Self::LastAssetExport => &config.last_asset_export_directory,
             Self::Background => &config.bg_service_exe,
         }
     }
@@ -81,7 +85,6 @@ impl PathField {
             Self::Backups => patch.backups_directory = Some(path),
             Self::Mapping => patch.workbench_mapping = Some(path),
             Self::Exports => patch.workbench_exports = Some(path),
-            Self::LastAssetExport => patch.last_asset_export_directory = Some(path),
             Self::Background => patch.bg_service_exe = Some(path),
         }
     }
@@ -155,7 +158,7 @@ pub(crate) struct SettingsPage {
     pub(crate) section: SettingsSection,
     pub(crate) group_picker: PresenceTransition<InteractionMotionBank>,
     group_anchor: Rc<Cell<Bounds<Pixels>>>,
-    path_inputs: [(PathField, Entity<InputState>); 9],
+    path_inputs: [(PathField, Entity<InputState>); 8],
     aes_key_input: Entity<InputState>,
     youdao_id_input: Entity<InputState>,
     youdao_secret_input: Entity<InputState>,
@@ -188,7 +191,6 @@ impl SettingsPage {
             PathField::Backups,
             PathField::Mapping,
             PathField::Exports,
-            PathField::LastAssetExport,
             PathField::Background,
         ]
         .map(|field| {
@@ -196,7 +198,6 @@ impl SettingsPage {
                 let placeholder = match field {
                     PathField::Mapping => "留空则使用默认映射文件",
                     PathField::Exports => "留空使用系统默认目录",
-                    PathField::LastAssetExport => "留空使用工作台导出目录",
                     PathField::Background => "选择程序，留空则不启用",
                     _ => "请输入绝对路径",
                 };
@@ -248,7 +249,7 @@ impl SettingsPage {
         };
         let mut subscriptions: Vec<_> = path_inputs
             .iter()
-            .map(|(_, input)| on_commit(input, SettingsSection::General))
+            .map(|(field, input)| on_commit(input, field.section()))
             .collect();
         subscriptions.extend([
             on_commit(&aes_key_input, SettingsSection::Workbench),
@@ -384,7 +385,6 @@ impl SettingsPage {
                 PathField::Backups => p.backups_directory.is_some(),
                 PathField::Mapping => p.workbench_mapping.is_some(),
                 PathField::Exports => p.workbench_exports.is_some(),
-                PathField::LastAssetExport => p.last_asset_export_directory.is_some(),
                 PathField::Background => p.bg_service_exe.is_some(),
             });
             if reset || field.value(next) != field.value(Session::config(cx)) {
@@ -471,6 +471,12 @@ fn set_input_if_changed(
 }
 
 impl SettingsPage {
+    fn section_paths(&self) -> impl Iterator<Item = &(PathField, Entity<InputState>)> {
+        self.path_inputs
+            .iter()
+            .filter(|(field, _)| field.section() == self.section)
+    }
+
     fn commit_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(patch) = self.flush(window, cx) {
             cx.emit(SettingsEvent::Update(Box::new(patch)));
@@ -484,37 +490,31 @@ impl SettingsPage {
     ) -> Option<AppConfigPatch> {
         let mut patch = AppConfigPatch::default();
         let mut changed = false;
-        match self.section {
-            SettingsSection::General => {
-                for &(field, ref input) in &self.path_inputs {
-                    let value = normalize_path_input(&input.read(cx).value());
-                    let current = field.value(Session::config(cx));
-                    if value == current {
-                        set_input_if_changed(input, &value, window, cx);
-                    } else if value.is_empty()
-                        && !matches!(
-                            field,
-                            PathField::Mapping
-                                | PathField::Exports
-                                | PathField::LastAssetExport
-                                | PathField::Background
-                        )
-                    {
-                        AppLogger::global()
-                            .warning(format!("{}不能为空，已恢复为原配置。", field.label()));
-                        set_input_if_changed(input, &current.to_owned(), window, cx);
-                    } else if field == PathField::Background
-                        && !value.is_empty()
-                        && !Path::new(&value).is_file()
-                    {
-                        AppLogger::global()
-                            .warning(format!("指定的背景服务程序不存在，未保存：{value}"));
-                    } else {
-                        field.set(&mut patch, value);
-                        changed = true;
-                    }
-                }
+        for &(field, ref input) in self.section_paths() {
+            let value = normalize_path_input(&input.read(cx).value());
+            let current = field.value(Session::config(cx));
+            if value == current {
+                set_input_if_changed(input, &value, window, cx);
+            } else if value.is_empty()
+                && !matches!(
+                    field,
+                    PathField::Mapping | PathField::Exports | PathField::Background
+                )
+            {
+                AppLogger::global().warning(format!("{}不能为空，已恢复为原配置。", field.label()));
+                set_input_if_changed(input, &current.to_owned(), window, cx);
+            } else if field == PathField::Background
+                && !value.is_empty()
+                && !Path::new(&value).is_file()
+            {
+                AppLogger::global().warning(format!("指定的背景服务程序不存在，未保存：{value}"));
+            } else {
+                field.set(&mut patch, value);
+                changed = true;
             }
+        }
+        match self.section {
+            SettingsSection::General | SettingsSection::Preferences => {}
             SettingsSection::Workbench => {
                 let aes = self.aes_key_input.read(cx).value().trim().to_string();
                 if aes == Session::config(cx).workbench_aes_key {
@@ -524,7 +524,6 @@ impl SettingsPage {
                     changed = true;
                 }
             }
-            SettingsSection::Preferences => {}
             SettingsSection::Advanced => self.commit_ini_file(cx),
             SettingsSection::Translation => self.commit_youdao_credentials(window, cx),
         }

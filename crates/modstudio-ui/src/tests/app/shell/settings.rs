@@ -65,9 +65,6 @@ fn settings_are_created_on_demand_and_restore_the_same_section(cx: &mut gpui::Te
         "set-browse-mods",
         "set-browse-paks",
         "set-browse-backups",
-        "set-browse-mapping",
-        "set-browse-exports",
-        "set-browse-last-asset-export",
         "set-browse-bg-exe",
     ] {
         let bounds = cx
@@ -80,8 +77,17 @@ fn settings_are_created_on_demand_and_restore_the_same_section(cx: &mut gpui::Te
         previous_bottom = bounds.bottom();
     }
     let settings = cx.update(|_, c| window.app.read(c).pages.settings.as_ref().unwrap().clone());
-    click("set-nav-workbench", cx);
     assert!(cx.debug_bounds("set-browse-mapping").is_none());
+    assert!(cx.debug_bounds("set-browse-exports").is_none());
+    assert!(cx.debug_bounds("set-browse-last-asset-export").is_none());
+    click("set-nav-workbench", cx);
+    window.settle(cx);
+    let mapping = cx.debug_bounds("set-browse-mapping").unwrap();
+    let exports = cx.debug_bounds("set-browse-exports").unwrap();
+    assert!(mapping.bottom() <= exports.top());
+    assert!(exports.bottom() <= cx.debug_bounds("reset-workbench-layout").unwrap().top());
+    assert!(cx.debug_bounds("set-browse-last-asset-export").is_none());
+    assert!(cx.debug_bounds("set-browse-game").is_none());
     let count = cx.update(|_, c| window.app.read(c)._subscriptions.len());
     for _ in 0..3 {
         click("nav-logs", cx);

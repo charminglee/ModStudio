@@ -340,7 +340,6 @@ impl ModStudioApp {
             PathField::Paks => dialog.set_title("选择游戏资源目录（Paks）"),
             PathField::Backups => dialog.set_title("选择模组备份目录"),
             PathField::Exports => dialog.set_title("选择工作台导出目录"),
-            PathField::LastAssetExport => dialog.set_title("选择上次资源导出目录"),
             PathField::Background => dialog
                 .set_title("选择 SmartBackground 背景服务程序（.exe）")
                 .add_filter("可执行文件", &["exe"]),
@@ -357,8 +356,7 @@ impl ModStudioApp {
                     | PathField::Mods
                     | PathField::Paks
                     | PathField::Backups
-                    | PathField::Exports
-                    | PathField::LastAssetExport => dialog.pick_folder().await,
+                    | PathField::Exports => dialog.pick_folder().await,
                     _ => dialog.pick_file().await,
                 }
             },

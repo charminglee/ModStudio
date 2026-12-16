@@ -67,8 +67,8 @@ release.cmd
 要添加游戏，可参考[异环规则](assets/games/nte/game.ini)或[白银之城模板](assets/games/sp/game.ini)，在 `~/.mod_studio/games/` 下创建目录，放入 `game.ini` 和透明的 `logo.png` 后重启。目录名是游戏标识，可用小写英文字母、数字、连字符和下划线。规则用 UTF-8 编码，列表以英文逗号分隔。
 
 - `[Game]` 里填 `version=1`、名称和已注册的主题标识（`NTE` 或 `SP`）。名称供读屏和日志使用。
-- 在「设置」→「通用」中为当前游戏配置安装目录（`game_directory`）、启动器（`launcher`）、模组安装目录（`mods`）、资源目录（`paks`）、模组备份目录（`backups_directory`）和属性映射文件（`workbench_mapping`）。`[Paths]` 中的路径均为独立的绝对路径，映射文件留空时使用默认映射。加载旧配置时，程序会按原安装目录展开启动器、模组安装目录和资源目录的相对路径。此后移动游戏时，请分别更新受影响的路径。
-- 「通用」还列出工作台导出目录（`workbench_exports`）和上次资源导出目录（`last_asset_export_directory`）。两项都保存到当前游戏的 `game.ini`。资源导出优先打开上次成功导出的目录，清空后使用工作台导出目录。Spine 导出使用工作台导出目录。旧版全局导出路径在加载异环时迁入异环配置。
+- 在「设置」→「通用」中为当前游戏配置安装目录（`game_directory`）、启动器（`launcher`）、模组安装目录（`mods`）、资源目录（`paks`）和模组备份目录（`backups_directory`）。`[Paths]` 中的路径均为独立的绝对路径。加载旧配置时，程序会按原安装目录展开启动器、模组安装目录和资源目录的相对路径。此后移动游戏时，请分别更新受影响的路径。
+- 在「设置」→「工作台」中配置属性映射文件（`workbench_mapping`）和工作台导出目录（`workbench_exports`）。映射文件留空时使用默认映射。程序在各游戏的 `game.ini` 中自动记录上次资源导出目录（`last_asset_export_directory`）。资源导出优先打开上次成功导出的目录，目录不可用时使用工作台导出目录。Spine 导出使用工作台导出目录。旧版全局导出路径在加载异环时迁入异环配置。
 - `[Mods]` 和 `[Process]` 定义模组格式、包文件后缀和运行进程。当前支持 `ue_iostore`。安装前需配置进程名或名称片段，并为游戏选择独立的备份目录。
 - `[Categories]` 中的 `names`、`mod_category_order`、`exclusive_install_exempt_groups` 和 `last_category` 分别保存分类、显示顺序、豁免组和上次选择。
 - `[Community]` 分别使用 GameBanana 的游戏编号和 AyakaMods 的站内路径。任一留空只关闭对应入口。
