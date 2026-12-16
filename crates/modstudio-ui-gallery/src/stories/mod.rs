@@ -74,10 +74,10 @@ pub fn foundation(t: &ResolvedTheme) -> impl IntoElement + use<> {
                     .flex()
                     .flex_col()
                     .flex_1()
-                    .gap(d.gap)
+                    .gap(d.compact_gap)
                     .child(
                         div()
-                            .h(px(44.0))
+                            .h(d.control_height)
                             .bg(color)
                             .rounded(d.control_radius)
                             .border(d.border)
@@ -121,16 +121,16 @@ pub fn foundation(t: &ResolvedTheme) -> impl IntoElement + use<> {
     div()
         .flex()
         .flex_col()
-        .gap(px(20.0))
-        .child(panel(t, "语义色").children(swatches))
+        .gap(d.padding)
+        .child(panel(t, "语义色").gap(d.gap).children(swatches))
         .child(
             div()
                 .flex()
-                .gap(px(20.0))
+                .gap(d.padding)
                 .child(
                     panel(t, "文字层级")
                         .flex_1()
-                        .gap(d.gap)
+                        .gap(d.compact_gap)
                         .child(
                             div()
                                 .text_size(ty.heading)
@@ -143,7 +143,12 @@ pub fn foundation(t: &ResolvedTheme) -> impl IntoElement + use<> {
                                 .font_weight(ty.semibold)
                                 .child("已安装"),
                         )
-                        .child(div().text_size(ty.body).child("管理已安装的模组和资源。"))
+                        .child(
+                            div()
+                                .text_size(ty.body)
+                                .line_height(ty.body_line)
+                                .child("管理已安装的模组和资源。"),
+                        )
                         .child(
                             div()
                                 .text_size(ty.label)
@@ -177,43 +182,52 @@ pub fn foundation(t: &ResolvedTheme) -> impl IntoElement + use<> {
                             format!("背景遮罩不透明度　{:.0}％", c.background_mask.a * 100.0),
                         )),
                 )
-                .child(panel(t, "控件尺寸").flex_1().gap(d.gap).children(
-                    dimensions.into_iter().map(|(name, value)| {
-                        div()
-                            .flex()
-                            .justify_between()
-                            .items_center()
-                            .child(name)
-                            .child(
-                                div()
-                                    .font_family(ty.mono_family)
-                                    .text_color(c.text_muted)
-                                    .child(format!("{} px", f32::from(value))),
-                            )
-                    }),
-                )),
+                .child(
+                    panel(t, "控件尺寸")
+                        .flex_1()
+                        .gap(d.compact_gap)
+                        .text_size(ty.label)
+                        .line_height(ty.line_height)
+                        .children(dimensions.into_iter().map(|(name, value)| {
+                            div()
+                                .flex()
+                                .justify_between()
+                                .items_center()
+                                .child(name)
+                                .child(
+                                    div()
+                                        .font_family(ty.mono_family)
+                                        .text_color(c.text_muted)
+                                        .child(format!("{} px", f32::from(value))),
+                                )
+                        })),
+                ),
         )
         .child(
-            panel(t, "动效时长").child(div().flex().children(motion.into_iter().map(
-                |(label, motion)| {
+            panel(t, "动效时长")
+                .gap(d.gap)
+                .child(
                     div()
-                        .flex_1()
                         .flex()
-                        .flex_col()
-                        .gap(d.gap)
-                        .child(
+                        .children(motion.into_iter().map(|(label, motion)| {
                             div()
-                                .text_color(c.text_muted)
-                                .text_size(ty.caption)
-                                .child(label),
-                        )
-                        .child(
-                            div()
-                                .font_family(ty.mono_family)
-                                .font_weight(ty.bold)
-                                .child(format!("{} ms", motion.duration.as_millis())),
-                        )
-                },
-            ))),
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .gap(d.compact_gap)
+                                .child(
+                                    div()
+                                        .text_color(c.text_muted)
+                                        .text_size(ty.caption)
+                                        .child(label),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(ty.mono_family)
+                                        .font_weight(ty.bold)
+                                        .child(format!("{} ms", motion.duration.as_millis())),
+                                )
+                        })),
+                ),
         )
 }
