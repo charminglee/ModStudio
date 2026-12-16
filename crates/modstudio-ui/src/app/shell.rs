@@ -4,6 +4,7 @@ use super::{AppPage, FPS_PUBLISH_INTERVAL, ModStudioApp, Overlay, TOAST_AUTO_DIS
 use crate::app::Session;
 use crate::app::modals::ActiveModal;
 use crate::assets::svg_icon;
+use crate::features::community::render_ayakamods_page;
 use crate::features::library::{ActionBanner, BusyActivity};
 use crate::graphics::{operation_progress_bar, titlebar_tooltip_bubble};
 use crate::motion::InteractionHost as _;
@@ -11,7 +12,6 @@ use crate::motion::{
     MOTION_FAST, MOTION_TOAST_ICON, MotionCurve, OneShotTransition, clamp_opacity,
 };
 use crate::theme;
-use crate::views::community::{render_ayakamods_page, render_gamebanana_page};
 use crate::views::workbench::render_workbench_page;
 use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
@@ -279,8 +279,12 @@ impl ModStudioApp {
                 .library
                 .update(cx, |page, _| page.advance_motion(now, reduced)),
             Some(AppPage::GameBanana | AppPage::AyakaMods) => {
-                self.community
-                    .advance_motion(now, reduced, self.active_page == AppPage::GameBanana)
+                let entry_progress = self.page_enter_progress();
+                self.pages.community.as_ref().is_some_and(|page| {
+                    page.update(cx, |page, _| {
+                        page.advance_motion(now, reduced, entry_progress)
+                    })
+                })
             }
             Some(AppPage::Workbench) => self.workbench.advance_motion(now, reduced),
             Some(AppPage::Logs | AppPage::Settings) | None => false,
@@ -580,7 +584,10 @@ impl Render for ModStudioApp {
         let content_area = show_shell.then(|| match self.active_page {
             AppPage::Mods => self.pages.library.clone().into_any_element(),
             AppPage::Workbench => render_workbench_page(self, cx).into_any_element(),
-            AppPage::GameBanana => render_gamebanana_page(self, cx).into_any_element(),
+            AppPage::GameBanana => div()
+                .size_full()
+                .children(self.pages.community.clone())
+                .into_any_element(),
             AppPage::AyakaMods => render_ayakamods_page(self, cx).into_any_element(),
             AppPage::Logs => div()
                 .size_full()
@@ -605,11 +612,15 @@ impl Render for ModStudioApp {
             .is_active(now, self.reduced_motion);
         need_fast_frame |= self.titlebar_tooltip.is_animating(now, self.reduced_motion);
         need_fast_frame |= match self.visible_page() {
-            Some(AppPage::GameBanana | AppPage::AyakaMods) => self.community.has_pending_motion(
-                now,
-                self.reduced_motion,
-                self.active_page == AppPage::GameBanana,
-            ),
+            Some(AppPage::GameBanana | AppPage::AyakaMods) => {
+                self.pages.community.as_ref().is_some_and(|page| {
+                    page.read(cx).has_pending_motion(
+                        now,
+                        self.reduced_motion,
+                        self.active_page == AppPage::GameBanana,
+                    )
+                })
+            }
             Some(AppPage::Workbench) => self.workbench.has_pending_motion(now, self.reduced_motion),
             Some(AppPage::Mods | AppPage::Logs | AppPage::Settings) | None => false,
         };

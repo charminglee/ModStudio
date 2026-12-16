@@ -1,4 +1,5 @@
 use super::{AppPage, ModStudioApp};
+use crate::features::community::{CommunityEvent, CommunityPage};
 use crate::features::library::LibraryPage;
 use crate::features::logs::{LogHistory, LogsPage};
 use crate::features::settings::{CacheSizesState, PathField, SettingsEvent, SettingsPage};
@@ -7,6 +8,7 @@ use modstudio_core::config::{AppConfigData, LayoutChange};
 
 pub(crate) struct PageCache {
     pub(crate) library: Entity<LibraryPage>,
+    pub(crate) community: Option<Entity<CommunityPage>>,
     visible: Option<AppPage>,
     pub(super) logs: Option<Entity<LogsPage>>,
     pub(super) history: Entity<LogHistory>,
@@ -22,6 +24,7 @@ impl PageCache {
         Self {
             library: cx.new(|cx| LibraryPage::new(config, window, cx)),
             visible: None,
+            community: None,
             logs: None,
             settings: None,
             history: cx.new(LogHistory::new),
@@ -36,6 +39,11 @@ impl ModStudioApp {
             return;
         }
         match self.pages.visible {
+            Some(AppPage::GameBanana | AppPage::AyakaMods) => {
+                if let Some(page) = &self.pages.community {
+                    page.update(cx, |page, _| page.hide());
+                }
+            }
             Some(AppPage::Mods) => self.pages.library.update(cx, |page, _| page.hide()),
             Some(AppPage::Logs) => {
                 if let Some(logs) = &self.pages.logs {
@@ -51,6 +59,10 @@ impl ModStudioApp {
         }
         self.pages.visible = page;
         match page {
+            Some(route @ (AppPage::GameBanana | AppPage::AyakaMods)) => {
+                self.community_page(window, cx)
+                    .update(cx, |page, cx| page.show(route, cx));
+            }
             Some(AppPage::Mods) => self.pages.library.update(cx, |page, cx| {
                 page.show(std::time::Instant::now(), cx.reduce_motion())
             }),
@@ -67,6 +79,39 @@ impl ModStudioApp {
             }
             _ => {}
         }
+    }
+
+    pub(super) fn community_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<CommunityPage> {
+        self.pages
+            .community
+            .get_or_insert_with(|| {
+                let page = cx.new(|cx| CommunityPage::new(self.brand_images.clone(), window, cx));
+                self._subscriptions.push(cx.observe(&page, |this, _, cx| {
+                    if matches!(
+                        this.visible_page(),
+                        Some(AppPage::GameBanana | AppPage::AyakaMods)
+                    ) {
+                        cx.notify();
+                    }
+                }));
+                self._subscriptions.push(cx.subscribe_in(
+                    &page,
+                    window,
+                    |this, _, event, window, cx| match event {
+                        CommunityEvent::PendingDownload => cx.notify(),
+                        CommunityEvent::ConfirmDownload(modal, name) => {
+                            this.open_modal_with_text((**modal).clone(), name, window, cx)
+                        }
+                        CommunityEvent::Imported => this.refresh_mod_library(None, cx),
+                    },
+                ));
+                page
+            })
+            .clone()
     }
 
     pub(super) fn settings_page(

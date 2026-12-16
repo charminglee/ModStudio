@@ -161,8 +161,6 @@ impl ModStudioApp {
                 modstudio_workbench::assets::list_snapshots(Session::config(cx));
             self.workbench
                 .trigger_entry_motion(now, self.reduced_motion);
-        } else if page == AppPage::GameBanana && !self.community.loaded_once {
-            self.load_gamebanana_page(1, cx);
         }
         if (page == AppPage::AyakaMods && self.ayakamods_webview.is_none())
             || (page == AppPage::Workbench && self.model_webview.is_none())

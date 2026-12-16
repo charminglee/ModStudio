@@ -11,16 +11,17 @@ use gpui_kit::{
 };
 use modstudio_community::rich_html::{RichBlock, RichInline};
 
+use super::CommunityPage;
 use crate::assets::svg_icon;
-use crate::{ModStudioApp, theme};
+use crate::theme;
 
 /// 将安全 HTML AST 块列表渲染为对齐原版 `gamebanana-html.tsx` 的暗色纵向文档流。
 pub fn render_rich_blocks(
-    app: &mut ModStudioApp,
+    app: &mut CommunityPage,
     blocks: &[RichBlock],
     scope_prefix: &str,
     update_categories: Option<&[String]>,
-    cx: &mut Context<ModStudioApp>,
+    cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
     let mut col = div().w_full().min_w_0().flex().flex_col().gap(px(10.0));
     let mut prev_was_change = false;
@@ -39,12 +40,12 @@ pub fn render_rich_blocks(
 }
 
 fn render_block(
-    app: &mut ModStudioApp,
+    app: &mut CommunityPage,
     block: &RichBlock,
     key: &str,
     update_categories: Option<&[String]>,
     in_quote: bool,
-    cx: &mut Context<ModStudioApp>,
+    cx: &mut Context<CommunityPage>,
 ) -> AnyElement {
     let body_color = if in_quote {
         rgb(0xc9c0b3)
@@ -214,7 +215,7 @@ fn render_block(
             table.into_any_element()
         }
         RichBlock::Image { url, alt } => {
-            let cached = app.community.request_image(url, cx);
+            let cached = app.request_image(url, cx);
             match cached {
                 Some(image) => div()
                     .w_full()
@@ -318,7 +319,7 @@ fn render_block(
         }
         RichBlock::Spoiler { summary, body } => {
             let spoiler_key = key.to_string();
-            let revealed = app.community.revealed_spoilers.contains(&spoiler_key);
+            let revealed = app.revealed_spoilers.contains(&spoiler_key);
             let toggle_key = spoiler_key.clone();
             let btn_id = ElementId::from(format!("spoiler-{key}"));
 
@@ -347,8 +348,8 @@ fn render_block(
                         .font_semibold()
                         .text_color(rgb(0xf3e9dc))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if !this.community.revealed_spoilers.remove(&toggle_key) {
-                                this.community.revealed_spoilers.insert(toggle_key.clone());
+                            if !this.revealed_spoilers.remove(&toggle_key) {
+                                this.revealed_spoilers.insert(toggle_key.clone());
                             }
                             cx.notify();
                         }))

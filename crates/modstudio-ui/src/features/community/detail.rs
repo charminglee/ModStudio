@@ -24,12 +24,13 @@ use modstudio_community::{
 use modstudio_core::cache::format_bytes;
 use modstudio_mods::repository::sanitize_directory_name;
 
+use super::CommunityPage;
+use super::rich_text::{open_external_url, render_rich_blocks};
+use super::{CommunityEvent, DetailRequest};
 use crate::app::modals::ActiveModal;
 use crate::assets::{spinning_loader_icon, svg_icon, svg_icon_transformed};
 use crate::motion::{MOTION_SHOT_HOVER, MotionCurve, clamp_opacity};
-use crate::views::community::DetailRequest;
-use crate::views::rich_text::{open_external_url, render_rich_blocks};
-use crate::{ModStudioApp, theme};
+use crate::theme;
 
 /// 按 Windows 本地时区将 Unix 秒时间戳格式化为 `YYYY/M/D HH:MM:SS`（对齐 JS `toLocaleString('zh-CN', { hour12: false })`）。
 pub(crate) fn format_unix_timestamp(timestamp: u64) -> String {
@@ -90,14 +91,14 @@ pub(crate) fn hash_html(html: &str) -> u64 {
 
 /// 渲染 GameBanana 模组详情居中模态弹窗（覆盖整个窗口，位于顶层窗口控制按钮与通用弹窗之下）。
 pub fn render_gamebanana_detail_overlay(
-    app: &mut ModStudioApp,
+    app: &mut CommunityPage,
     vw: f32,
     vh: f32,
-    cx: &mut Context<ModStudioApp>,
+    cx: &mut Context<CommunityPage>,
 ) -> Option<impl IntoElement + use<>> {
     let now = app.frame_now;
     let reduced = app.reduced_motion;
-    let frame = app.community.detail_dialog_presence.sample(now, reduced)?;
+    let frame = app.detail_dialog_presence.sample(now, reduced)?;
     let initial = frame.value.clone();
     let interactive = !frame.exiting;
     let progress = clamp_opacity(frame.progress);
@@ -120,7 +121,7 @@ pub fn render_gamebanana_detail_overlay(
         940.0_f32.min((vh - 40.0).max(320.0))
     };
 
-    let profile_state = app.community.detail_profile.clone();
+    let profile_state = app.detail_profile.clone();
     let ready_mod = match &profile_state {
         DetailRequest::Ready(m) => Some(m.clone()),
         _ => None,
@@ -329,21 +330,21 @@ pub fn render_gamebanana_detail_overlay(
 }
 
 fn render_detail_ready_body(
-    app: &mut ModStudioApp,
+    app: &mut CommunityPage,
     detail: &GameBananaMod,
     narrow: bool,
     interactive: bool,
-    cx: &mut Context<ModStudioApp>,
+    cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let updates_state = app.community.detail_updates.clone();
+    let updates_state = app.detail_updates.clone();
     let has_updates = matches!(&updates_state, DetailRequest::Ready(list) if !list.is_empty());
     let show_updates_section =
         !matches!(&updates_state, DetailRequest::Ready(list) if list.is_empty());
-    let last_downloaded_file_id = app.community.download_marks.get(&detail.id).cloned();
+    let last_downloaded_file_id = app.download_marks.get(&detail.id).cloned();
 
     let mut scroll = div()
         .id("gb-detail-scroll")
-        .track_scroll(&app.community.detail_scroll)
+        .track_scroll(&app.detail_scroll)
         .flex_1()
         .min_h_0()
         .w_full()
@@ -412,11 +413,11 @@ fn render_detail_ready_body(
 }
 
 fn render_overview_section(
-    app: &mut ModStudioApp,
+    app: &mut CommunityPage,
     detail: &GameBananaMod,
     has_updates: bool,
     narrow: bool,
-    cx: &mut Context<ModStudioApp>,
+    cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
     let author_el = render_author(app, &detail.author, false, false, "overview", cx);
 
@@ -540,16 +541,16 @@ fn render_overview_section(
 }
 
 fn render_author(
-    app: &mut ModStudioApp,
+    app: &mut CommunityPage,
     author: &GameBananaAuthor,
     compact: bool,
     is_mod_author: bool,
     id_suffix: &str,
-    cx: &mut Context<ModStudioApp>,
+    cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
     let avatar_size = if compact { 34.0 } else { 42.0 };
     let avatar_img = (!author.avatar_url.is_empty())
-        .then(|| app.community.request_image(&author.avatar_url, cx))
+        .then(|| app.request_image(&author.avatar_url, cx))
         .flatten();
     let initial_char = author
         .name
@@ -621,11 +622,11 @@ fn render_author(
 }
 
 fn render_screenshots_section(
-    app: &mut ModStudioApp,
+    app: &mut CommunityPage,
     detail: &GameBananaMod,
     narrow: bool,
     interactive: bool,
-    cx: &mut Context<ModStudioApp>,
+    cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
     let heading =
         render_section_heading("模组截图", Some(detail.screenshots.len().to_string()), None);
@@ -640,9 +641,9 @@ fn render_screenshots_section(
             let mut row = div().w_full().flex().gap(px(12.0));
             for (col_idx, shot) in chunk.iter().enumerate() {
                 let idx = row_idx * cols + col_idx;
-                let image = app.community.request_image(&shot.url, cx).or_else(|| {
+                let image = app.request_image(&shot.url, cx).or_else(|| {
                     (!shot.thumbnail_url.is_empty() && shot.thumbnail_url != shot.url)
-                        .then(|| app.community.request_image(&shot.thumbnail_url, cx))
+                        .then(|| app.request_image(&shot.thumbnail_url, cx))
                         .flatten()
                 });
                 let shot_key = format!("gb-detail-shot::{}::{idx}", detail.id);
@@ -718,11 +719,11 @@ fn render_screenshots_section(
 }
 
 fn render_updates_section(
-    app: &mut ModStudioApp,
+    app: &mut CommunityPage,
     mod_id: u64,
     updates_state: &DetailRequest<Vec<GameBananaUpdate>>,
     interactive: bool,
-    cx: &mut Context<ModStudioApp>,
+    cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
     let count_badge = match updates_state {
         DetailRequest::Ready(list) => Some(list.len().to_string()),
@@ -815,10 +816,10 @@ fn render_updates_section(
 }
 
 fn render_description_section(
-    app: &mut ModStudioApp,
+    app: &mut CommunityPage,
     detail: &GameBananaMod,
     interactive: bool,
-    cx: &mut Context<ModStudioApp>,
+    cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
     let mod_updated_at = detail
         .uploaded_at
@@ -896,11 +897,11 @@ fn render_description_section(
 }
 
 fn render_files_section(
-    app: &mut ModStudioApp,
+    app: &mut CommunityPage,
     detail: &GameBananaMod,
     last_downloaded_file_id: Option<&str>,
     interactive: bool,
-    cx: &mut Context<ModStudioApp>,
+    cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
     let total_files = detail.files.len() + detail.archived_files.len();
     let heading = render_section_heading("模组文件", Some(total_files.to_string()), None);
@@ -957,7 +958,7 @@ fn render_file_list(
     last_downloaded_file_id: Option<&str>,
     group_tag: &str,
     interactive: bool,
-    cx: &mut Context<ModStudioApp>,
+    cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
     let mut list = div().w_full().min_w_0().flex().flex_col();
     let total = files.len();
@@ -1003,10 +1004,10 @@ fn render_file_list(
                 el.cursor_pointer()
                     .hover(|s| s.bg(theme::vermilion_hover()))
                     .active(|s| s.opacity(0.9))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |_, _, _, cx| {
                         let auto_install = Session::config(cx).gamebanana_install_after_download;
-                        this.open_modal_with_text(
-                            ActiveModal::CommunityDownload {
+                        cx.emit(CommunityEvent::ConfirmDownload(
+                            Box::new(ActiveModal::CommunityDownload {
                                 source: DownloadSource::GameBanana,
                                 mod_id: Some(mod_id),
                                 file_id: Some(f_id.clone()),
@@ -1014,11 +1015,9 @@ fn render_file_list(
                                 download_url: f_url.clone(),
                                 size_bytes: Some(f_size),
                                 auto_install,
-                            },
+                            }),
                             mod_name_for_modal.clone(),
-                            window,
-                            cx,
-                        );
+                        ));
                     }))
             })
             .flex()
@@ -1106,18 +1105,18 @@ fn render_file_list(
 }
 
 fn render_comments_section(
-    app: &mut ModStudioApp,
+    app: &mut CommunityPage,
     detail: &GameBananaMod,
     narrow: bool,
     interactive: bool,
-    cx: &mut Context<ModStudioApp>,
+    cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
     let heading = render_section_heading("用户评论", Some(format_number_zh(detail.comments)), None);
 
-    let comments = app.community.detail_comments.clone();
-    let next_page = app.community.detail_comments_next_page;
-    let loading = app.community.detail_comments_loading;
-    let error = app.community.detail_comments_error.clone();
+    let comments = app.detail_comments.clone();
+    let next_page = app.detail_comments_next_page;
+    let loading = app.detail_comments_loading;
+    let error = app.detail_comments_error.clone();
 
     let mut content = div().w_full().min_w_0().flex().flex_col();
     if !comments.is_empty() {
@@ -1207,13 +1206,13 @@ fn render_comments_section(
 }
 
 fn render_comment_thread(
-    app: &mut ModStudioApp,
+    app: &mut CommunityPage,
     mod_id: u64,
     mod_author_url: &str,
     comments: &[GameBananaComment],
     narrow: bool,
     interactive: bool,
-    cx: &mut Context<ModStudioApp>,
+    cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
     let mut thread = div().w_full().min_w_0().flex().flex_col();
     for (idx, comment) in comments.iter().enumerate() {
@@ -1321,7 +1320,7 @@ fn render_comment_thread(
 /// 渲染对齐原版 `AppCollapsible` 的暗色折叠面板（带 240ms `MotionOut` 箭头 90° 旋转）。
 #[allow(clippy::too_many_arguments)]
 fn render_collapsible(
-    app: &ModStudioApp,
+    app: &CommunityPage,
     collapse_key: &str,
     title: String,
     large_title: bool,
@@ -1331,12 +1330,10 @@ fn render_collapsible(
     default_open: bool,
     interactive: bool,
     body: AnyElement,
-    cx: &mut Context<ModStudioApp>,
+    cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let is_open = app
-        .community
-        .is_collapsible_open(collapse_key, default_open);
-    let progress = app.community.collapsible_progress(
+    let is_open = app.is_collapsible_open(collapse_key, default_open);
+    let progress = app.collapsible_progress(
         collapse_key,
         default_open,
         app.frame_now,
@@ -1360,7 +1357,7 @@ fn render_collapsible(
         .when(interactive, |el| {
             el.cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.community.toggle_collapsible(
+                    this.toggle_collapsible(
                         key_for_click.clone(),
                         default_open,
                         Instant::now(),
@@ -1438,18 +1435,18 @@ fn render_collapsible(
 
 /// 渲染独立区块地球翻译按钮（严格对齐原版 `gamebanana-translation.tsx`）。
 fn render_translation_button(
-    app: &ModStudioApp,
+    app: &CommunityPage,
     mod_id: u64,
     section_key: &str,
     updated_at: u64,
     html: &str,
     interactive: bool,
-    cx: &mut Context<ModStudioApp>,
+    cx: &mut Context<CommunityPage>,
 ) -> Option<AnyElement> {
     if extract_translatable_text(html).is_empty() {
         return None;
     }
-    let state = app.community.detail_translations.get(section_key);
+    let state = app.detail_translations.get(section_key);
     let loading = state.is_some_and(|s| s.loading);
     let is_translated = state.is_some_and(|s| s.translated_html.is_some() && s.show_translation);
 
@@ -1526,14 +1523,13 @@ fn render_translation_button(
 }
 
 fn render_translated_html_body(
-    app: &mut ModStudioApp,
+    app: &mut CommunityPage,
     section_key: &str,
     source_html: &str,
     update_categories: Option<&[String]>,
-    cx: &mut Context<ModStudioApp>,
+    cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
     let error = app
-        .community
         .detail_translations
         .get(section_key)
         .and_then(|s| s.error.clone());
@@ -1562,12 +1558,11 @@ fn render_translated_html_body(
 }
 
 fn get_or_parse_section_blocks(
-    app: &mut ModStudioApp,
+    app: &mut CommunityPage,
     section_key: &str,
     source_html: &str,
 ) -> Vec<RichBlock> {
     let entry = app
-        .community
         .detail_translations
         .entry(section_key.to_string())
         .or_default();
@@ -1725,15 +1720,15 @@ where
 
 /// 渲染 GameBanana 截图预览灯箱（位于模组详情弹窗之上，支持适应窗口／原始尺寸切换与键盘左右翻页）。
 pub fn render_gamebanana_lightbox_overlay(
-    app: &mut ModStudioApp,
+    app: &mut CommunityPage,
     vw: f32,
     vh: f32,
-    cx: &mut Context<ModStudioApp>,
+    cx: &mut Context<CommunityPage>,
 ) -> Option<impl IntoElement + use<>> {
     let now = app.frame_now;
     let reduced = app.reduced_motion;
-    let frame = app.community.lightbox_presence.sample(now, reduced)?;
-    let DetailRequest::Ready(detail) = app.community.detail_profile.clone() else {
+    let frame = app.lightbox_presence.sample(now, reduced)?;
+    let DetailRequest::Ready(detail) = app.detail_profile.clone() else {
         return None;
     };
     if detail.screenshots.is_empty() {
@@ -1751,8 +1746,8 @@ pub fn render_gamebanana_lightbox_overlay(
     } else {
         (1.0 - progress) * 8.0
     };
-    let original_size = app.community.lightbox_original_size;
-    let img_info = app.community.request_image_info(&shot.url, cx);
+    let original_size = app.lightbox_original_size;
+    let img_info = app.request_image_info(&shot.url, cx);
 
     let narrow = vw <= 720.0;
     let panel_w = 1800.0_f32.min((vw - 64.0).max(320.0));
@@ -1774,8 +1769,7 @@ pub fn render_gamebanana_lightbox_overlay(
                     .flex_shrink_0()
                     .when(interactive, |el| {
                         el.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
-                            this.community.lightbox_original_size =
-                                !this.community.lightbox_original_size;
+                            this.lightbox_original_size = !this.lightbox_original_size;
                             cx.notify();
                         }))
                     })
@@ -1791,7 +1785,7 @@ pub fn render_gamebanana_lightbox_overlay(
             .bg(rgb(0x121210))
             .when(interactive, |el| {
                 el.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
-                    this.community.lightbox_original_size = !this.community.lightbox_original_size;
+                    this.lightbox_original_size = !this.lightbox_original_size;
                     cx.notify();
                 }))
             })

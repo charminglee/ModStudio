@@ -1,13 +1,12 @@
 use crate::app::modals::render_active_modal;
+use crate::features::community::{
+    render_download_drawer, render_gamebanana_detail_overlay, render_gamebanana_lightbox_overlay,
+};
 use crate::features::library::{
     render_batch_menu_overlay, render_mod_context_menu_overlay, render_mod_detail_overlay,
     render_more_menu_overlay,
 };
 use crate::features::settings::{SettingsSection, render_group_picker};
-use crate::views::community::render_download_drawer;
-use crate::views::gamebanana_detail::{
-    render_gamebanana_detail_overlay, render_gamebanana_lightbox_overlay,
-};
 use crate::{AppPage, ModStudioApp};
 use gpui::base::FocusTrapElement as _;
 use gpui::prelude::FluentBuilder as _;
@@ -69,15 +68,21 @@ impl ModStudioApp {
         match self.top_overlay {
             Some(Overlay::Modal) => self.close_modal(cx),
             Some(Overlay::Downloads) => {
-                self.community.close_drawer(now, reduced);
+                if let Some(page) = &self.pages.community {
+                    page.update(cx, |page, _| page.close_drawer(now, reduced));
+                }
                 self.sync_webview_airspace(cx);
             }
             Some(Overlay::GameBananaLightbox) => {
-                self.close_gamebanana_lightbox(cx);
+                if let Some(page) = &self.pages.community {
+                    page.update(cx, |page, cx| page.close_gamebanana_lightbox(cx));
+                }
                 return;
             }
             Some(Overlay::GameBananaDetail) => {
-                self.close_gamebanana_detail(cx);
+                if let Some(page) = &self.pages.community {
+                    page.update(cx, |page, cx| page.close_gamebanana_detail(cx));
+                }
                 return;
             }
             Some(Overlay::GroupPicker) => {
@@ -118,13 +123,17 @@ impl ModStudioApp {
         if self.top_overlay == Some(Overlay::GameBananaLightbox) {
             match event.keystroke.key.as_str() {
                 "left" => {
-                    self.step_gamebanana_lightbox(-1, cx);
+                    if let Some(page) = &self.pages.community {
+                        page.update(cx, |page, cx| page.step_gamebanana_lightbox(-1, cx));
+                    }
                     window.prevent_default();
                     cx.stop_propagation();
                     return;
                 }
                 "right" => {
-                    self.step_gamebanana_lightbox(1, cx);
+                    if let Some(page) = &self.pages.community {
+                        page.update(cx, |page, cx| page.step_gamebanana_lightbox(1, cx));
+                    }
                     window.prevent_default();
                     cx.stop_propagation();
                     return;
@@ -180,34 +189,38 @@ impl ModStudioApp {
                 }
             });
         }
-        if !self.chrome_hidden && self.active_page == AppPage::GameBanana {
-            let vp = window.viewport_size();
-            let vw = f32::from(vp.width);
-            let vh = f32::from(vp.height);
-            if let Some(detail) = render_gamebanana_detail_overlay(self, vw, vh, cx) {
-                layers.push((
-                    Overlay::GameBananaDetail,
-                    !self.community.is_detail_open(),
-                    detail.into_any_element(),
-                ));
-            }
-            if let Some(lightbox) = render_gamebanana_lightbox_overlay(self, vw, vh, cx) {
-                layers.push((
-                    Overlay::GameBananaLightbox,
-                    !self.community.is_lightbox_open(),
-                    lightbox.into_any_element(),
-                ));
-            }
-        }
         if !self.chrome_hidden
             && matches!(self.active_page, AppPage::GameBanana | AppPage::AyakaMods)
-            && let Some(drawer) = render_download_drawer(self, cx)
+            && let Some(page) = &self.pages.community
         {
-            layers.push((
-                Overlay::Downloads,
-                !self.community.is_drawer_open(),
-                drawer.into_any_element(),
-            ));
+            page.update(cx, |page, cx| {
+                if self.active_page == AppPage::GameBanana {
+                    let vp = window.viewport_size();
+                    let vw = f32::from(vp.width);
+                    let vh = f32::from(vp.height);
+                    if let Some(detail) = render_gamebanana_detail_overlay(page, vw, vh, cx) {
+                        layers.push((
+                            Overlay::GameBananaDetail,
+                            !page.is_detail_open(),
+                            detail.into_any_element(),
+                        ));
+                    }
+                    if let Some(lightbox) = render_gamebanana_lightbox_overlay(page, vw, vh, cx) {
+                        layers.push((
+                            Overlay::GameBananaLightbox,
+                            !page.is_lightbox_open(),
+                            lightbox.into_any_element(),
+                        ));
+                    }
+                }
+                if let Some(drawer) = render_download_drawer(page, cx) {
+                    layers.push((
+                        Overlay::Downloads,
+                        !page.is_drawer_open(),
+                        drawer.into_any_element(),
+                    ));
+                }
+            });
         }
         if !self.chrome_hidden
             && self.active_page == AppPage::Settings

@@ -152,7 +152,6 @@ fn navigation_returns_focus_and_uses_shared_window_actions(cx: &mut gpui::TestAp
     let (window, cx) = TestWindow::open(cx);
     cx.simulate_resize(size(px(1440.), px(840.)));
     window.edit(cx, |a, w, c| {
-        a.community.loaded_once = true;
         a.webview_building = true;
         a.settings_page(w, c)
             .update(c, |page, _| page.section = SettingsSection::Preferences);
@@ -971,11 +970,55 @@ fn cancelling_second_install_choice_preserves_selection(cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
+fn both_communities_reuse_the_same_drawer_and_search_state(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    window.edit(cx, |a, w, c| {
+        assert!(a.pages.community.is_none());
+        a.webview_building = true;
+        a.dispatch(
+            crate::app::navigation::AppIntent::Navigate(AppPage::GameBanana),
+            w,
+            c,
+        );
+    });
+    let original = cx.update(|_, c| window.app.read(c).pages.community.clone().unwrap());
+    window.edit(cx, |_, w, c| {
+        original
+            .read(c)
+            .search_input
+            .clone()
+            .update(c, |input, c| input.set_value("示例作者", w, c));
+        original.update(c, |page, _| page.open_drawer(Instant::now(), true));
+    });
+    for page in [AppPage::Logs, AppPage::AyakaMods, AppPage::GameBanana] {
+        window.edit(cx, |a, w, c| {
+            a.dispatch(crate::app::navigation::AppIntent::Navigate(page), w, c)
+        });
+        cx.update(|_, c| {
+            let app = window.app.read(c);
+            assert_eq!(app.pages.community.as_ref(), Some(&original));
+            assert_eq!(
+                app.top_overlay == Some(Overlay::Downloads),
+                page != AppPage::Logs
+            );
+            assert_eq!(
+                original.read(c).search_input.read(c).value().as_str(),
+                "示例作者"
+            );
+            assert!(original.read(c).is_drawer_open());
+        });
+    }
+    cx.simulate_keystrokes("escape");
+    cx.update(|_, c| assert!(!original.read(c).is_drawer_open()));
+}
+
+#[gpui::test]
 fn queued_downloads_prompt_in_order_with_focus(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
-    window.edit(cx, |a, _, _| {
+    window.edit(cx, |a, w, c| {
         for name in ["A.zip", "B.7z"] {
-            a.community
+            a.community_page(w, c)
+                .read(c)
                 .ayaka_download_tx
                 .send(crate::hosted_webview::InterceptedDownload {
                     url: format!("https://example.invalid/{name}"),
@@ -1003,7 +1046,7 @@ fn queued_downloads_prompt_in_order_with_focus(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn gamebanana_detail_and_lightbox_stack_and_handle_keys(cx: &mut gpui::TestAppContext) {
-    use crate::views::community::DetailRequest;
+    use crate::features::community::DetailRequest;
     use modstudio_community::{GameBananaAuthor, GameBananaMod, GameBananaScreenshot};
 
     let (window, cx) = TestWindow::open(cx);
@@ -1037,16 +1080,17 @@ fn gamebanana_detail_and_lightbox_stack_and_handle_keys(cx: &mut gpui::TestAppCo
         ..GameBananaMod::default()
     };
 
-    window.edit(cx, |a, _, _| {
+    window.edit(cx, |a, w, c| {
         a.active_page = AppPage::GameBanana;
-        a.community.loaded_once = true;
-        a.community.detail_initial = Some(sample.clone());
-        a.community.detail_profile = DetailRequest::Ready(sample.clone());
-        a.community.detail_updates = DetailRequest::Ready(Vec::new());
-        a.community.detail_comments_next_page = None;
-        a.community
-            .detail_dialog_presence
-            .reopen(sample, Instant::now(), true);
+        a.community_page(w, c).update(c, |page, _| {
+            page.loaded_once = true;
+            page.detail_initial = Some(sample.clone());
+            page.detail_profile = DetailRequest::Ready(sample.clone());
+            page.detail_updates = DetailRequest::Ready(Vec::new());
+            page.detail_comments_next_page = None;
+            page.detail_dialog_presence
+                .reopen(sample, Instant::now(), true);
+        });
     });
 
     cx.update(|_, c| {
@@ -1056,20 +1100,49 @@ fn gamebanana_detail_and_lightbox_stack_and_handle_keys(cx: &mut gpui::TestAppCo
 
     // 打开灯箱：浮层应切到灯箱，左右方向键切换索引并重置原始尺寸标记。
     window.edit(cx, |a, _, c| {
-        a.open_gamebanana_lightbox(0, c);
-        a.community.lightbox_original_size = true;
+        a.pages.community.as_ref().unwrap().update(c, |page, c| {
+            page.open_gamebanana_lightbox(0, c);
+            page.lightbox_original_size = true;
+        });
     });
     cx.update(|_, c| {
         let app = window.app.read(c);
         assert!(app.top_overlay == Some(Overlay::GameBananaLightbox));
-        assert_eq!(app.community.lightbox_presence.value().copied(), Some(0));
+        assert_eq!(
+            app.pages
+                .community
+                .as_ref()
+                .unwrap()
+                .read(c)
+                .lightbox_presence
+                .value()
+                .copied(),
+            Some(0)
+        );
     });
 
     cx.simulate_keystrokes("right");
     cx.update(|_, c| {
         let app = window.app.read(c);
-        assert_eq!(app.community.lightbox_presence.value().copied(), Some(1));
-        assert!(!app.community.lightbox_original_size);
+        assert_eq!(
+            app.pages
+                .community
+                .as_ref()
+                .unwrap()
+                .read(c)
+                .lightbox_presence
+                .value()
+                .copied(),
+            Some(1)
+        );
+        assert!(
+            !app.pages
+                .community
+                .as_ref()
+                .unwrap()
+                .read(c)
+                .lightbox_original_size
+        );
     });
 
     cx.simulate_keystrokes("left");
@@ -1078,7 +1151,11 @@ fn gamebanana_detail_and_lightbox_stack_and_handle_keys(cx: &mut gpui::TestAppCo
             window
                 .app
                 .read(c)
+                .pages
                 .community
+                .as_ref()
+                .unwrap()
+                .read(c)
                 .lightbox_presence
                 .value()
                 .copied(),
@@ -1090,15 +1167,36 @@ fn gamebanana_detail_and_lightbox_stack_and_handle_keys(cx: &mut gpui::TestAppCo
     cx.simulate_keystrokes("escape");
     cx.update(|_, c| {
         let app = window.app.read(c);
-        assert!(!app.community.is_lightbox_open());
-        assert!(app.community.is_detail_open());
+        assert!(
+            !app.pages
+                .community
+                .as_ref()
+                .unwrap()
+                .read(c)
+                .is_lightbox_open()
+        );
+        assert!(
+            app.pages
+                .community
+                .as_ref()
+                .unwrap()
+                .read(c)
+                .is_detail_open()
+        );
         assert!(app.top_overlay == Some(Overlay::GameBananaDetail));
     });
 
     cx.simulate_keystrokes("escape");
     cx.update(|_, c| {
         let app = window.app.read(c);
-        assert!(!app.community.is_detail_open());
+        assert!(
+            !app.pages
+                .community
+                .as_ref()
+                .unwrap()
+                .read(c)
+                .is_detail_open()
+        );
         assert!(app.top_overlay.is_none());
     });
 }

@@ -637,23 +637,25 @@ pub fn render_active_modal(
                 .label("开始下载")
                 .variant(ButtonVariant::Primary)
                 .disabled(!interactive)
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     let mod_name = this.modal.text_input.read(cx).value().trim().to_string();
                     if mod_name.is_empty() {
                         return;
                     }
                     this.close_modal(cx);
-                    this.start_community_download(
-                        source,
-                        mod_id,
-                        f_id.clone(),
-                        mod_name,
-                        f_name.clone(),
-                        dl_url.clone(),
-                        size_bytes,
-                        auto_install,
-                        cx,
-                    );
+                    this.community_page(window, cx).update(cx, |page, cx| {
+                        page.start_community_download(
+                            source,
+                            mod_id,
+                            f_id.clone(),
+                            mod_name,
+                            f_name.clone(),
+                            dl_url.clone(),
+                            size_bytes,
+                            auto_install,
+                            cx,
+                        )
+                    });
                 }));
             Dialog::new("modal-download", format!("下载 {} 模组", source.label()))
                 .description(desc)

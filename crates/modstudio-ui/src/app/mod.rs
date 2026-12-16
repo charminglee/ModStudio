@@ -43,7 +43,6 @@ use crate::motion::{
     MOTION_TOAST, MOTION_TOOLTIP_IN, MOTION_TOOLTIP_OUT, MotionCurve, NavHighlightState,
     OneShotTransition, PresenceTransition, ScalarTransition,
 };
-use crate::views::community::CommunityState;
 use crate::views::workbench::{WorkbenchState, WorkbenchSubTab};
 use pages::PageCache;
 
@@ -91,7 +90,6 @@ pub struct ModStudioApp {
     _subscriptions: Vec<Subscription>,
     pub(crate) brand_images: BrandImages,
     pub(crate) pages: PageCache,
-    pub(crate) community: Box<CommunityState>,
     pub(crate) workbench: Box<WorkbenchState>,
     pub(crate) modal: ModalState,
     pub(crate) active_page: AppPage,
@@ -162,7 +160,6 @@ impl ModStudioApp {
         let focus_handle = cx.focus_handle();
         let brand_images = BrandImages::load();
         let pages = PageCache::new(&config, window, cx);
-        let community = CommunityState::new(window, cx);
         let mut workbench = WorkbenchState::new(window, cx);
         let modal = ModalState::new(window, cx);
         let fps_force_env = std::env::var("NTEMM_FPS")
@@ -267,24 +264,6 @@ impl ModStudioApp {
             }
         }));
         subscriptions.push(cx.subscribe(
-            &community.search_input,
-            |this, _, event: &InputEvent, cx| match event {
-                InputEvent::Change => {
-                    cx.notify();
-                }
-                InputEvent::Focus | InputEvent::Blur => {
-                    this.interactions.set_focus(
-                        "input-gb-search",
-                        matches!(event, InputEvent::Focus),
-                        Instant::now(),
-                        this.reduced_motion,
-                    );
-                    cx.notify();
-                }
-                _ => {}
-            },
-        ));
-        subscriptions.push(cx.subscribe(
             &workbench.assets.search_input,
             |this, _, event: &InputEvent, cx| match event {
                 InputEvent::Change => {
@@ -338,7 +317,6 @@ impl ModStudioApp {
             _subscriptions: subscriptions,
             brand_images,
             pages,
-            community: Box::new(community),
             workbench: Box::new(workbench),
             modal,
             active_page: initial_page,
@@ -418,10 +396,6 @@ impl ModStudioApp {
         let initial_page = self.active_page;
         self.refresh_mod_library(None, cx);
         self.reconnect_background(cx);
-        if initial_page == AppPage::GameBanana && std::env::var("MODSTUDIO_SMOKE_OFFLINE").is_err()
-        {
-            self.load_gamebanana_page(1, cx);
-        }
         if initial_page == AppPage::AyakaMods {
             self.ensure_active_webview(window, cx);
         }
@@ -471,14 +445,18 @@ impl ModStudioApp {
                 }
                 match res {
                     Ok(Ok(report)) => {
-                        if report.cleared.contains(&CacheKind::Runtime) {
-                            view.community.clear_download_marks();
-                        }
-                        if report.cleared.contains(&CacheKind::Image) {
-                            view.community.clear_image_cache();
-                        }
-                        if report.cleared.contains(&CacheKind::Translation) {
-                            view.community.clear_translation_cache();
+                        if let Some(page) = &view.pages.community {
+                            page.update(cx, |page, _| {
+                                if report.cleared.contains(&CacheKind::Runtime) {
+                                    page.clear_download_marks();
+                                }
+                                if report.cleared.contains(&CacheKind::Image) {
+                                    page.clear_image_cache();
+                                }
+                                if report.cleared.contains(&CacheKind::Translation) {
+                                    page.clear_translation_cache();
+                                }
+                            });
                         }
                         if let Some(err_msg) = report.error_message() {
                             view.show_toast(false, format!("清除应用缓存失败：{err_msg}"), cx);
@@ -782,7 +760,12 @@ impl ModStudioApp {
 
         let label = if is_ayaka { "AyakaMods" } else { "离线 3D" };
         let prepared = if is_ayaka {
-            HostedWebView::prepare_ayakamods(window, self.community.ayaka_download_tx.clone())
+            let tx = self
+                .community_page(window, cx)
+                .read(cx)
+                .ayaka_download_tx
+                .clone();
+            HostedWebView::prepare_ayakamods(window, tx)
         } else {
             HostedWebView::prepare_offline_model_viewer(window)
         };
@@ -838,7 +821,11 @@ impl ModStudioApp {
 
     pub(crate) fn sync_webview_airspace(&mut self, cx: &mut Context<Self>) {
         let modal_blocking = self.modal.is_mounted();
-        let drawer_blocking = self.community.is_drawer_mounted();
+        let drawer_blocking = self
+            .pages
+            .community
+            .as_ref()
+            .is_some_and(|page| page.read(cx).is_drawer_mounted());
         let drag_blocking = self.drag_overlay.is_mounted();
         let visible = self.visible_page();
         let show_ayaka = !modal_blocking
