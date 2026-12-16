@@ -235,7 +235,7 @@ impl RenderOnce for Toast {
                 el.cursor_pointer()
                     .focusable()
                     .tab_stop(true)
-                    .focus_visible(|s| s.border_2().border_color(c.focus))
+                    .focus_visible(|s| s.shadow(d.focus_ring(c.focus)))
                     .on_click(move |event, window, cx| {
                         cx.stop_propagation();
                         dismiss(event, window, cx);

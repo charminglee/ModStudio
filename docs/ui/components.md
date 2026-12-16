@@ -68,6 +68,21 @@ Toast::new("saved", ToastKind::Success, "已保存设置。")
     .icon("icons/circle-check.svg");
 ```
 
+## NavigationItem
+
+画廊目录使用编号型图标，“分类特效”显示标准、静态、渐变与循环四种选中项。正式侧栏可传入 `NavigationIcon::Svg` 或 `NavigationIcon::Avatar` 与数量。用稳定业务标识作为元素 ID，避免排序后移交错误的悬停状态。
+
+`on_select` 收到相对按钮左上角的坐标，回车和空格默认为中心。禁用项不参与键盘导航。外层使用滑动指示器时，先用 `standard_selection` 取得标准选中项标识，借助 `on_bounds` 记录位置，仅在指示器可见时设 `external_highlight(true)`。指定专属配色的分类只在选中时绘制特效。
+
+```rust
+use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
+
+NavigationItem::new("general", "通用")
+    .icon(NavigationIcon::Svg("icons/settings.svg"))
+    .selected(true)
+    .disabled(false)
+```
+
 ## CategoryEffect
 
 `category.rs` 展示标准、静态、渐变与循环色。选中按钮提供相对定位和裁剪，把特效放在文本与图标下方。传入的 `Ripple` 以按钮左上角为原点，保存真实点击位置和开始时间。没有配色时沿用标准选中样式。

@@ -121,7 +121,7 @@ impl RenderOnce for Toggle {
                 el.cursor_pointer()
                     .focusable()
                     .tab_stop(true)
-                    .focus_visible(|s| s.opacity(1.0).border_2().border_color(focus))
+                    .focus_visible(|s| s.opacity(1.0).shadow(d.focus_ring(focus)))
                     .hover(|s| s.opacity(0.85))
                     .active(|s| s.opacity(0.7))
                     .when_some(self.on_change, |el, change| {

@@ -196,7 +196,7 @@ impl RenderOnce for Button {
                 el.cursor_pointer()
                     .focusable()
                     .tab_stop(true)
-                    .focus_visible(|style| style.border_color(focus).border_2())
+                    .focus_visible(|style| style.shadow(d.focus_ring(focus)))
                     .active(|style| style.bg(down))
                     .on_hover(move |over, _, cx| {
                         state.update(cx, |value, cx| {

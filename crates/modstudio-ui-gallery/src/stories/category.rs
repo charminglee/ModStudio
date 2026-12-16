@@ -1,12 +1,12 @@
-use gpui::{ClickEvent, canvas};
-use std::{cell::Cell, rc::Rc, time::Instant};
+use std::time::Instant;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, point, px,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use modstudio_ui_kit::category::{CategoryEffect, Ripple};
+use modstudio_ui_kit::category::Ripple;
+use modstudio_ui_kit::navigation::NavigationItem;
 use modstudio_ui_kit::theme::ResolvedTheme;
 use modstudio_ui_kit::tokens::CategoryPaint;
 
@@ -38,7 +38,7 @@ impl CategoryStory {
             ("循环色", cycle.map(|(_, paint)| paint)),
         ];
         let examples = [
-            "标准样式沿用主题选中底色，不添加特效。",
+            r#"NavigationItem::new("standard", "标准样式").selected(true);"#,
             "let paint = CategoryPaint::Static(colors.warning);",
             "let paint = CategoryPaint::Gradient(\n    colors.highlight, colors.accent,\n);",
             "",
@@ -46,55 +46,27 @@ impl CategoryStory {
         let sample = match self.selected {
             0 => examples[0].to_owned(),
             3 => format!(
-                "if let Some(paint) = theme.category(\"{}\") {{\n    let effect = CategoryEffect::new(paint);\n}}",
+                "if let Some(paint) = theme.category(\"{}\") {{\n    let item = NavigationItem::new(\"preview\", \"分类\")\n        .selected(true).category(paint, None);\n}}",
                 cycle.map_or("", |(name, _)| name)
             ),
-            i => format!("{}\nlet effect = CategoryEffect::new(paint);", examples[i]),
+            i => format!(
+                "{}\nlet item = NavigationItem::new(\"preview\", \"分类\")\n        .selected(true).category(paint, None);",
+                examples[i]
+            ),
         };
         let buttons = items.into_iter().enumerate().map(|(idx, (label, paint))| {
-            let active = self.selected == idx;
-            let origin = Rc::new(Cell::new(point(px(0.0), px(0.0))));
-            let capture = origin.clone();
-            div()
-                .id(("paint", idx))
-                .debug_selector(|| format!("paint-{idx}"))
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_1()
-                .h(px(48.0))
-                .focusable()
-                .tab_stop(true)
-                .cursor_pointer()
-                .relative()
-                .overflow_hidden()
-                .rounded(d.panel_radius)
-                .focus_visible(|style| style.border_1().border_color(c.canvas))
-                .when(active && paint.is_none(), |el| el.bg(c.accent))
-                .when(!active, |el| el.hover(|s| s.bg(c.surface.opacity(0.1))))
-                .when_some(paint.filter(|_| active), |el, paint| {
-                    el.child(CategoryEffect::new(paint).ripple(self.ripple))
-                })
-                .child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, _, _, _| capture.set(bounds.origin),
-                    )
-                    .absolute()
-                    .inset_0(),
-                )
-                .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+            let item = NavigationItem::new(format!("paint-{idx}"), label)
+                .selected(self.selected == idx)
+                .when_some(paint, |el, paint| el.category(paint, self.ripple))
+                .on_select(cx.listener(move |this, &origin, _, cx| {
                     this.category.selected = idx;
                     this.category.ripple = paint.map(|_| Ripple {
-                        origin: match ev {
-                            ClickEvent::Keyboard(key) => key.bounds.center(),
-                            _ => ev.position(),
-                        } - origin.get(),
+                        origin,
                         start: Instant::now(),
                     });
                     cx.notify();
-                }))
-                .child(div().relative().child(label))
+                }));
+            div().flex_1().min_w_0().child(item)
         });
         let palettes = t.categories().enumerate().map(|(i, (name, paint))| {
             let active =

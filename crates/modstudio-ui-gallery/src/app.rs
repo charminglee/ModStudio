@@ -4,6 +4,7 @@ use gpui::{
     Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
+use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
 use modstudio_ui_kit::theme::ThemeManager;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -66,34 +67,13 @@ impl Render for Gallery {
         let d = theme.dimensions;
         let target = ThemeManager::target(cx);
         let menu = Story::ALL.into_iter().enumerate().map(|(idx, story)| {
-            let current = self.story == story;
-            div()
-                .id(("nav", idx))
-                .debug_selector(|| format!("nav-{idx}"))
-                .focusable()
-                .tab_stop(true)
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .h(px(44.0))
-                .px(d.padding)
-                .gap(d.padding)
-                .rounded(d.control_radius)
-                .when(current, |el| el.bg(c.accent).text_color(c.on_accent))
-                .when(!current, |el| el.hover(|s| s.bg(c.surface.opacity(0.10))))
-                .focus_visible(|s| s.border_1().border_color(c.surface))
-                .on_click(cx.listener(move |this, _, _, cx| {
+            NavigationItem::new(format!("nav-{idx}"), story.title())
+                .icon(NavigationIcon::Number(idx + 1))
+                .selected(self.story == story)
+                .on_select(cx.listener(move |this, _, _, cx| {
                     this.story = story;
                     cx.notify();
                 }))
-                .child(
-                    div()
-                        .font_family(ty.mono_family)
-                        .opacity(0.75)
-                        .text_size(ty.caption)
-                        .child(format!("{:02}", idx + 1)),
-                )
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(story.title()))
         });
         let themes = ThemeManager::registry(cx).ids().map(|id| {
             div()
@@ -161,8 +141,17 @@ impl Render for Gallery {
                     .opacity(0.7)
                     .child("组件画廊"),
             )
-            .children(menu)
-            .child(div().flex_1())
+            .child(
+                div()
+                    .id("gallery-menu")
+                    .min_h_0()
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(d.gap)
+                    .children(menu),
+            )
             .child(
                 div()
                     .px(d.padding)

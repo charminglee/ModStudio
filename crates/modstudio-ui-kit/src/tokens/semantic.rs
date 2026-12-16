@@ -44,6 +44,7 @@ semantic_colors!(
     success,
     warning,
     help,
+    inverse_hover,
     inverse_panel,
     inverse_header,
     inverse_footer,
@@ -75,6 +76,9 @@ pub struct Dimensions {
     pub gap: Pixels,
     pub padding: Pixels,
     pub control_height: Pixels,
+    pub navigation_height: Pixels,
+    pub navigation_icon: Pixels,
+    pub avatar: Pixels,
     pub icon: Pixels,
     pub switch_width: Pixels,
     pub switch_height: Pixels,
@@ -86,6 +90,15 @@ pub struct Dimensions {
     pub dialog_padding: Pixels,
     pub toast_width: Pixels,
     pub border: Pixels,
+}
+
+impl Dimensions {
+    pub(crate) fn focus_ring(self, color: Hsla) -> Vec<gpui::BoxShadow> {
+        vec![
+            gpui::BoxShadow::new(gpui::px(0.0), gpui::px(0.0), color)
+                .spread_radius(self.border * 2.0),
+        ]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

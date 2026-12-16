@@ -83,6 +83,9 @@ impl ThemeRegistry {
             ty.mono,
             ty.line_height,
             d.control_height,
+            d.navigation_height,
+            d.navigation_icon,
+            d.avatar,
             d.icon,
             d.switch_width,
             d.switch_height,
@@ -101,6 +104,7 @@ impl ThemeRegistry {
             theme.elevation.shadow_blur,
         ];
         if id.0.trim().is_empty()
+            || d.navigation_height < d.avatar
             || d.row_check_size < d.check_size
             || d.switch_width < d.switch_height
             || d.switch_height <= d.border * 4.0
