@@ -89,7 +89,7 @@ impl ModStudioApp {
                     }
                     WebViewSlot::Failed(_) => return,
                     WebViewSlot::Empty if self.webview_building => return,
-                    WebViewSlot::Empty => HostedWebView::prepare_offline_model_viewer(window),
+                    WebViewSlot::Empty => HostedWebView::prepare_offline_model_viewer(window, cx),
                 }
             }
         };
