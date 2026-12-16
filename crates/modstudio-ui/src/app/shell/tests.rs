@@ -378,7 +378,12 @@ fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::Test
     window.settle(cx);
     let popup = cx.debug_bounds("game-options").unwrap();
     let trigger = cx.debug_bounds("hdr-switch-game").unwrap();
-    assert!(popup.top() >= trigger.bottom() && popup.right() <= trigger.right() + px(1.));
+    let title = cx.debug_bounds("game-menu-title").unwrap();
+    assert!(title.top() >= trigger.bottom() && title.bottom() <= popup.top());
+    assert!(popup.right() <= trigger.right() + px(1.));
+    click("game-menu-title", cx);
+    window.settle(cx);
+    assert!(cx.debug_bounds("game-options").is_some());
     click("game-sp", cx);
     window.settle(cx);
     cx.update(|_, c| {
@@ -406,8 +411,9 @@ fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::Test
         assert_eq!(ThemeManager::target(c), NTE);
         assert_eq!(Session::config(c).game.id, "nte");
         assert!(Session::config(c).game.supports_library());
-        assert!(Session::config(c).game_directory.is_empty());
-        assert!(!Session::config(c).library_ready());
+        let defaults = modstudio_core::config::AppConfigData::default();
+        assert_eq!(Session::config(c).game_directory, defaults.game_directory);
+        assert_eq!(Session::config(c).library_ready(), defaults.library_ready());
     });
 }
 

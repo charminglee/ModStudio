@@ -106,6 +106,14 @@ impl ModStudioApp {
         let colors = theme.colors;
         let d = theme.dimensions;
         let session = cx.global::<Session>();
+        let title = div()
+            .debug_selector(|| "game-menu-title".into())
+            .px(d.block_gap)
+            .py(d.compact_gap)
+            .text_size(theme.typography.caption)
+            .line_height(theme.typography.caption_line)
+            .font_weight(theme.typography.semibold)
+            .child("切换游戏");
         let options = div()
             .id("game-options")
             .debug_selector(|| "game-options".into())
@@ -118,7 +126,6 @@ impl ModStudioApp {
             .max_h(px(320.))
             .overflow_y_scroll()
             .track_scroll(&self.game_scroll)
-            .on_click(|_, _, cx| cx.stop_propagation())
             .children(session.games.iter().enumerate().map(|(index, game)| {
                 let checked = index == session.game;
                 let focused = index == *frame.value;
@@ -180,7 +187,13 @@ impl ModStudioApp {
                     144.,
                     frame.progress,
                     frame.exiting,
-                    options,
+                    div()
+                        .id("game-menu")
+                        .flex()
+                        .flex_col()
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(title)
+                        .child(options),
                 )),
         )
     }
