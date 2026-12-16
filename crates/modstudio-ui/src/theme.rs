@@ -64,11 +64,6 @@ pub fn nav_hover() -> Hsla {
     rgb(0x393832).into()
 }
 
-/// 侧栏行未选中悬停底色（`#35342f`）。
-pub fn sidebar_hover() -> Hsla {
-    rgb(0x35342f).into()
-}
-
 /// 标题栏 6 键常规悬停底色（`#ffffff20`）。
 pub fn window_control_hover() -> Hsla {
     rgba(0xffffff20).into()

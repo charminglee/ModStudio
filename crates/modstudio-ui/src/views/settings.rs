@@ -35,8 +35,9 @@ use crate::motion::{
     MOTION_STAGGER_ITEM, MotionCurve, OneShotTransition, PresenceTransition, clamp_opacity,
     content_in_offset_y, stagger_delay,
 };
-use crate::views::sidebar::{SidebarEntry, SidebarIcon, SidebarMotionState, render_sidebar};
+use crate::views::sidebar::{SidebarMotionState, render_sidebar};
 use crate::{ModStudioApp, theme};
+use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
 
 const INI_AUTOSAVE_DELAY: Duration = Duration::from_millis(500);
 
@@ -698,10 +699,10 @@ pub fn render_settings_view(
         ),
     ];
 
-    let sidebar_items: Vec<SidebarEntry> = defs
+    let sidebar_items: Vec<NavigationItem> = defs
         .into_iter()
         .map(|(id, label, icon_path, target)| {
-            let on_select = cx.listener(move |this, _: &(), window, cx| {
+            let on_select = cx.listener(move |this, _, window, cx| {
                 let prev = this.settings.section;
                 let switched = prev != target;
                 if switched {
@@ -719,16 +720,10 @@ pub fn render_settings_view(
                 }
                 cx.notify();
             });
-            SidebarEntry {
-                id: id.into(),
-                label: label.into(),
-                icon: SidebarIcon::Svg(icon_path),
-                count: None,
-                active: active_section == target,
-                paint: None,
-                ripple: None,
-                on_click: Box::new(move |_, _, window, cx| on_select(&(), window, cx)),
-            }
+            NavigationItem::new(id, label)
+                .icon(NavigationIcon::Svg(icon_path))
+                .selected(active_section == target)
+                .on_select(on_select)
         })
         .collect();
 
@@ -740,7 +735,6 @@ pub fn render_settings_view(
         sidebar_enter,
         reduced,
         now,
-        &app.interactions,
         &mut app.settings.sidebar_motion,
         cx,
     );

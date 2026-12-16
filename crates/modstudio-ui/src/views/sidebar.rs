@@ -5,55 +5,23 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Instant;
 
-use gpui_kit::component::StyledExt as _;
+use crate::motion::{NavHighlightState, clamp_opacity, sidebar_in_offset_x};
+use crate::{ModStudioApp, theme};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Bounds, ClickEvent, Context, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, RenderImage, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Transformation, Window, canvas, div, img, px, size,
+    Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    StatefulInteractiveElement as _, Styled as _, canvas, div, px,
 };
-
-use crate::assets::svg_icon_transformed;
-use crate::motion::{
-    InteractionMotionBank, InteractionSample, NavHighlightState, clamp_opacity, sidebar_in_offset_x,
-};
-use crate::{ModStudioApp, theme};
-use modstudio_ui_kit::category::{CategoryEffect, Ripple};
-use modstudio_ui_kit::tokens::CategoryPaint;
-
-/// 侧栏单项图标来源。
-#[derive(Clone)]
-pub enum SidebarIcon {
-    /// Lucide SVG 图标路径（例如 `"icons/blocks.svg"`）。
-    Svg(&'static str),
-    /// 角色圆形头像位图。
-    Avatar(Arc<RenderImage>),
-}
-
-/// 侧栏行点击回调类型别名（附加点击点相对当前行的局部坐标，供角色涟漪从真实落点扩散）。
-pub type SidebarClickHandler =
-    Box<dyn Fn(&ClickEvent, (f32, f32), &mut Window, &mut App) + 'static>;
-
-/// 侧栏渲染条目描述。
-pub struct SidebarEntry {
-    pub id: SharedString,
-    pub label: SharedString,
-    pub icon: SidebarIcon,
-    pub count: Option<usize>,
-    pub active: bool,
-    pub paint: Option<CategoryPaint>,
-    pub ripple: Option<Ripple>,
-    pub on_click: SidebarClickHandler,
-}
+use modstudio_ui_kit::navigation::NavigationItem;
+use modstudio_ui_kit::theme::ThemeManager;
 
 #[derive(Default)]
 struct SidebarBoundsCollector {
     container: Option<Bounds<Pixels>>,
     scroll_viewport: Option<Bounds<Pixels>>,
-    rows: HashMap<String, (Bounds<Pixels>, bool)>,
+    rows: HashMap<gpui_kit::SharedString, (Bounds<Pixels>, bool)>,
 }
 
 impl SidebarBoundsCollector {
@@ -77,19 +45,6 @@ impl SidebarBoundsCollector {
             Some((x, top, w, h))
         } else {
             None
-        }
-    }
-
-    fn local_click(&self, id: &str, event: &ClickEvent) -> (f32, f32) {
-        if let Some(&(row, _)) = self.rows.get(id) {
-            let pos = event.position();
-            let lx = (f32::from(pos.x) - f32::from(row.origin.x))
-                .clamp(0.0, f32::from(row.size.width).max(1.0));
-            let ly = (f32::from(pos.y) - f32::from(row.origin.y))
-                .clamp(0.0, f32::from(row.size.height).max(1.0));
-            (lx, ly)
-        } else {
-            (92.0, 24.0)
         }
     }
 }
@@ -139,13 +94,12 @@ impl SidebarMotionState {
 #[allow(clippy::too_many_arguments)]
 pub fn render_sidebar(
     scroll_id: &'static str,
-    items: Vec<SidebarEntry>,
-    footer_items: Vec<SidebarEntry>,
+    items: Vec<NavigationItem>,
+    footer_items: Vec<NavigationItem>,
     empty_message: Option<&'static str>,
     enter_progress: f32,
     reduced_motion: bool,
     now: Instant,
-    interactions: &InteractionMotionBank,
     motion_state: &mut SidebarMotionState,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement + use<> {
@@ -155,8 +109,7 @@ pub fn render_sidebar(
     let active_plain_id = items
         .iter()
         .chain(footer_items.iter())
-        .find(|item| item.active && item.paint.is_none())
-        .map(|item| item.id.as_ref());
+        .find_map(NavigationItem::standard_selection);
     let highlight_rect = motion_state.sync_and_sample(active_plain_id, now, reduced_motion);
     let has_slider = highlight_rect.is_some();
 
@@ -174,43 +127,29 @@ pub fn render_sidebar(
         sidebar_in_offset_x(enter_progress)
     };
 
-    let mut rendered_items = Vec::with_capacity(items.len());
-    for item in items {
-        let sample = interactions.sample(item.id.as_ref(), now, reduced_motion);
-        rendered_items.push(render_sidebar_row(
-            item,
-            reduced_motion,
-            has_slider,
-            true,
-            sample,
-            Rc::clone(&motion_state.bounds),
-            cx,
-        ));
-    }
-    let mut rendered_footer = Vec::with_capacity(footer_items.len());
-    for item in footer_items {
-        let sample = interactions.sample(item.id.as_ref(), now, reduced_motion);
-        rendered_footer.push(render_sidebar_row(
-            item,
-            reduced_motion,
-            has_slider,
-            false,
-            sample,
-            Rc::clone(&motion_state.bounds),
-            cx,
-        ));
-    }
-
+    let row = |item: NavigationItem, in_scroll| {
+        let collector = motion_state.bounds.clone();
+        item.external_highlight(has_slider)
+            .on_bounds(move |id, bounds| {
+                collector
+                    .borrow_mut()
+                    .rows
+                    .insert(id.clone(), (bounds, in_scroll));
+            })
+    };
+    let rendered_items = items.into_iter().map(|item| row(item, true));
+    let rendered_footer = footer_items.into_iter().map(|item| row(item, false));
+    let colors = ThemeManager::current(cx).colors;
     div()
         .w(px(205.0))
         .flex_shrink_0()
         .h_full()
         .px(px(10.0))
         .py(px(12.0))
-        .bg(theme::surface_ink())
-        .text_color(theme::paper())
+        .bg(colors.inverse.opacity(0.65))
+        .text_color(colors.canvas)
         .border_r(px(3.0))
-        .border_color(theme::paper())
+        .border_color(colors.canvas)
         .flex()
         .flex_col()
         .child(
@@ -229,7 +168,12 @@ pub fn render_sidebar(
                         move |bounds: Bounds<Pixels>, _, window, _| {
                             bounds_container.borrow_mut().container = Some(bounds);
                             if let Some(rect) = highlight_rect {
-                                crate::graphics::paint_nav_highlight(window, bounds, rect);
+                                crate::graphics::paint_nav_highlight(
+                                    window,
+                                    bounds,
+                                    rect,
+                                    colors.accent,
+                                );
                             }
                         },
                     )
@@ -281,168 +225,6 @@ pub fn render_sidebar(
                             .flex()
                             .flex_col()
                             .children(rendered_footer),
-                    )
-                }),
-        )
-}
-
-fn render_sidebar_row(
-    entry: SidebarEntry,
-    reduced_motion: bool,
-    has_slider: bool,
-    in_scroll: bool,
-    sample: InteractionSample,
-    bounds_collector: Rc<RefCell<SidebarBoundsCollector>>,
-    cx: &mut Context<ModStudioApp>,
-) -> impl IntoElement + use<> {
-    let active = entry.active;
-    let paint = entry.paint;
-    let ripple = entry.ripple;
-    let on_click = entry.on_click;
-    let row_key = entry.id.to_string();
-    let row_key_paint = row_key.clone();
-    let row_key_hover = row_key.clone();
-    let row_key_down = row_key.clone();
-    let row_key_up = row_key.clone();
-    let collector_click = Rc::clone(&bounds_collector);
-
-    let radius = if paint.is_some() { px(10.0) } else { px(6.0) };
-    let surface_bg = if active {
-        if paint.is_none() && !has_slider {
-            theme::vermilion()
-        } else {
-            gpui_kit::transparent_black()
-        }
-    } else {
-        theme::sidebar_hover().opacity(sample.hover_fast)
-    };
-
-    let press_inset = sample.press_inset(reduced_motion);
-    let press_scale = sample.press_scale(reduced_motion);
-    let press_shift_y = if reduced_motion {
-        0.0
-    } else {
-        sample.press * 0.6
-    };
-    // 原版 `.sidebar-row:hover .sidebar-label { translate: 3px 0; }`（240ms --motion-out）
-    let label_shift_x = if reduced_motion {
-        0.0
-    } else {
-        sample.hover_normal * 3.0
-    };
-    // 原版 `.sidebar-row:hover .sidebar-icon { scale: 1.05; }`（240ms --motion-settle）
-    let icon_hover_scale = if reduced_motion {
-        1.0
-    } else {
-        (1.0 + 0.05 * sample.hover_settle).clamp(0.98, 1.08)
-    };
-    let icon_total_scale = icon_hover_scale * press_scale;
-
-    let icon_el = match entry.icon {
-        SidebarIcon::Avatar(image) => {
-            let img_size = 35.0 * icon_total_scale;
-            div()
-                .w(px(35.0))
-                .h(px(35.0))
-                .flex_shrink_0()
-                .rounded_full()
-                .overflow_hidden()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(img(image).w(px(img_size)).h(px(img_size)))
-                .into_any_element()
-        }
-        SidebarIcon::Svg(path) => div()
-            .w(px(35.0))
-            .h(px(35.0))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(svg_icon_transformed(
-                path,
-                20.0,
-                theme::paper(),
-                Transformation::scale(size(icon_total_scale, icon_total_scale)),
-            ))
-            .into_any_element(),
-    };
-
-    div()
-        .id(entry.id)
-        .relative()
-        .h(px(48.0))
-        .w_full()
-        .flex_shrink_0()
-        .px(px(8.0))
-        .rounded(radius)
-        .overflow_hidden()
-        .cursor_pointer()
-        .on_hover(ModStudioApp::bind_hover(cx, row_key_hover))
-        .on_mouse_down(
-            MouseButton::Left,
-            ModStudioApp::bind_press_down(cx, row_key_down),
-        )
-        .on_mouse_up(
-            MouseButton::Left,
-            ModStudioApp::bind_press_up(cx, row_key_up),
-        )
-        .on_click(move |ev, window, cx| {
-            let local = collector_click.borrow().local_click(&row_key, ev);
-            (on_click)(ev, local, window, cx)
-        })
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds: Bounds<Pixels>, _, _, _| {
-                    bounds_collector
-                        .borrow_mut()
-                        .rows
-                        .insert(row_key_paint.clone(), (bounds, in_scroll));
-                },
-            )
-            .absolute()
-            .inset_0(),
-        )
-        .child(
-            div()
-                .absolute()
-                .inset(px(press_inset))
-                .rounded(radius)
-                .bg(surface_bg),
-        )
-        .when_some(paint.filter(|_| active), |el, paint| {
-            el.child(CategoryEffect::new(paint).ripple(ripple))
-        })
-        .child(
-            div()
-                .relative()
-                .top(px(press_shift_y))
-                .size_full()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .child(icon_el)
-                .child(
-                    div()
-                        .relative()
-                        .left(px(label_shift_x))
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(15.0))
-                        .font_bold()
-                        .text_color(theme::paper())
-                        .child(entry.label),
-                )
-                .when_some(entry.count, |row, count| {
-                    row.child(
-                        div()
-                            .pr(px(2.0))
-                            .text_size(px(13.0))
-                            .text_color(theme::paper())
-                            .child(count.to_string()),
                     )
                 }),
         )

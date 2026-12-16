@@ -48,8 +48,9 @@ use crate::motion::{
     content_in_offset_y, stagger_delay,
 };
 use crate::views::modals::ActiveModal;
-use crate::views::sidebar::{SidebarEntry, SidebarIcon, SidebarMotionState, render_sidebar};
+use crate::views::sidebar::{SidebarMotionState, render_sidebar};
 use crate::{ModStudioApp, theme};
+use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
 
 const ESTIMATED_GROUP_HEADING_H: f32 = 39.0;
 const ESTIMATED_GROUP_GAP: f32 = 10.0;
@@ -804,7 +805,7 @@ fn render_category_sidebar(
     let ripple = app.mod_lib.ripple.as_ref();
     let entry = |id, name: &str, label: &str, icon, paint: Option<CategoryPaint>| {
         let target = name.to_owned();
-        let on_select = cx.listener(move |this, &(x, y): &(f32, f32), window, cx| {
+        let on_select = cx.listener(move |this, &origin: &gpui_kit::Point<Pixels>, window, cx| {
             let now = Instant::now();
             let changed = this.mod_lib.selected_category != target;
             this.mod_lib.selected_category.clone_from(&target);
@@ -815,15 +816,7 @@ fn render_category_sidebar(
             if changed {
                 this.mod_lib.trigger_entry_motion(now, this.reduced_motion);
             }
-            this.mod_lib.ripple = paint.map(|_| {
-                (
-                    target.clone(),
-                    Ripple {
-                        origin: point(px(x), px(y)),
-                        start: now,
-                    },
-                )
-            });
+            this.mod_lib.ripple = paint.map(|_| (target.clone(), Ripple { origin, start: now }));
             this.apply_config_patch(
                 AppConfigPatch {
                     last_category: Some(target.clone()),
@@ -834,47 +827,40 @@ fn render_category_sidebar(
             );
             cx.notify();
         });
-        SidebarEntry {
-            id,
-            label: label.to_owned().into(),
-            icon,
-            count: Some(cache.category_counts.get(name).copied().unwrap_or(0)),
-            active: selected == name,
-            paint,
-            ripple: ripple
-                .filter(|(key, _)| key == name)
-                .map(|(_, ripple)| *ripple),
-            on_click: Box::new(move |_, local, window, cx| on_select(&local, window, cx)),
-        }
+        NavigationItem::new(id, label.to_owned())
+            .icon(icon)
+            .count(cache.category_counts.get(name).copied().unwrap_or(0))
+            .selected(selected == name)
+            .when_some(paint, |item, paint| {
+                let ripple = ripple
+                    .filter(|(key, _)| key == name)
+                    .map(|(_, ripple)| *ripple);
+                item.category(paint, ripple)
+            })
+            .on_select(on_select)
     };
     let mut items = Vec::with_capacity(cache.ordered_categories.len());
-    for (idx, (name, paint)) in cache.ordered_categories.iter().enumerate() {
+    for (name, paint) in &cache.ordered_categories {
         let icon = match app.avatars.get_or_load(name) {
-            Some(img) => SidebarIcon::Avatar(img),
-            None => SidebarIcon::Svg("icons/blocks.svg"),
+            Some(img) => NavigationIcon::Avatar(img),
+            None => NavigationIcon::Svg("icons/blocks.svg"),
         };
-        items.push(entry(
-            format!("cat-char-{idx}").into(),
-            name,
-            name,
-            icon,
-            *paint,
-        ));
+        items.push(entry(format!("cat-item-{name}"), name, name, icon, *paint));
     }
 
     let footer_items = vec![
         entry(
-            "cat-footer-other".into(),
+            "cat-footer-other".to_owned(),
             OTHER_CATEGORY,
             OTHER_CATEGORY,
-            SidebarIcon::Svg("icons/blocks.svg"),
+            NavigationIcon::Svg("icons/blocks.svg"),
             cache.footer_paints[0],
         ),
         entry(
-            "cat-footer-all".into(),
+            "cat-footer-all".to_owned(),
             ALL_CATEGORY,
             "全部模组",
-            SidebarIcon::Svg("icons/blocks.svg"),
+            NavigationIcon::Svg("icons/blocks.svg"),
             cache.footer_paints[1],
         ),
     ];
@@ -887,7 +873,6 @@ fn render_category_sidebar(
         enter_progress,
         reduced,
         now,
-        &app.interactions,
         &mut app.mod_lib.sidebar_motion,
         cx,
     )

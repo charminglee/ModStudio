@@ -181,6 +181,7 @@ pub(crate) fn paint_nav_highlight(
     window: &mut gpui_kit::Window,
     bounds: Bounds<Pixels>,
     (x, y, w, h): (f32, f32, f32, f32),
+    accent: gpui_kit::Hsla,
 ) {
     let left = bounds.left() + px(x);
     let top = bounds.top() + px(y);
@@ -189,7 +190,7 @@ pub(crate) fn paint_nav_highlight(
     let r = px(6.0_f32.min(w * 0.5).min(h * 0.5));
     let rect = Bounds::from_corners(point(left, top), point(right, bottom));
     if rect == window.pixel_snap_bounds(rect) {
-        window.paint_quad(fill(rect, theme::vermilion()).corner_radii(r));
+        window.paint_quad(fill(rect, accent).corner_radii(r));
         return;
     }
     let radii = point(r, r);
@@ -205,7 +206,7 @@ pub(crate) fn paint_nav_highlight(
     path.arc_to(radii, px(0.), false, true, point(left + r, top));
     path.close();
     if let Ok(path) = path.build() {
-        window.paint_path(path, theme::vermilion());
+        window.paint_path(path, accent);
     }
 }
 

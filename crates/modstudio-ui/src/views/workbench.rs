@@ -8,7 +8,7 @@ use gpui_kit::{Context, IntoElement, ParentElement as _, Styled as _, Window, di
 use crate::motion::{
     MOTION_SLOW, MotionCurve, OneShotTransition, clamp_opacity, content_in_offset_y,
 };
-use crate::views::sidebar::{SidebarEntry, SidebarIcon, SidebarMotionState, render_sidebar};
+use crate::views::sidebar::{SidebarMotionState, render_sidebar};
 use crate::views::workbench_assets::{
     AssetBrowserState, render_assets_toolbar, render_assets_view,
 };
@@ -19,6 +19,7 @@ use crate::views::workbench_spine::{
     SpineEditorState, render_spine_editor_view, render_spine_toolbar,
 };
 use crate::{ModStudioApp, theme};
+use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkbenchSubTab {
@@ -130,10 +131,10 @@ pub fn render_workbench_page(
         ),
     ];
 
-    let sidebar_items: Vec<SidebarEntry> = defs
+    let sidebar_items: Vec<NavigationItem> = defs
         .into_iter()
         .map(|(id, label, icon_path, target)| {
-            let on_select = cx.listener(move |this, _: &(), window, cx| {
+            let on_select = cx.listener(move |this, _, window, cx| {
                 if this.workbench.tab != target {
                     this.workbench.tab = target;
                     this.workbench
@@ -143,16 +144,10 @@ pub fn render_workbench_page(
                     cx.notify();
                 }
             });
-            SidebarEntry {
-                id: id.into(),
-                label: label.into(),
-                icon: SidebarIcon::Svg(icon_path),
-                count: None,
-                active: active == target,
-                paint: None,
-                ripple: None,
-                on_click: Box::new(move |_, _, window, cx| on_select(&(), window, cx)),
-            }
+            NavigationItem::new(id, label)
+                .icon(NavigationIcon::Svg(icon_path))
+                .selected(active == target)
+                .on_select(on_select)
         })
         .collect();
 
@@ -164,7 +159,6 @@ pub fn render_workbench_page(
         sidebar_enter,
         reduced,
         now,
-        &app.interactions,
         &mut app.workbench.sidebar_motion,
         cx,
     );

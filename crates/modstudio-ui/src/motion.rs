@@ -878,8 +878,6 @@ pub struct InteractionSample {
     pub hover_fast: f32,
     /// 标准悬停过渡（默认 `240ms --motion-out`，用于侧栏文字右移、模组行底色、包图标上浮）。
     pub hover_normal: f32,
-    /// 弹性悬停过渡（默认 `240ms --motion-settle`，用于侧栏图标轻微放大回弹）。
-    pub hover_settle: f32,
     /// 按压反馈进度（按下 `70ms ease-out -> 1.0`，松开 `140ms ease-out -> 0.0`）。
     pub press: f32,
 }
@@ -912,7 +910,6 @@ struct InteractionSlot {
     pressed: bool,
     hover_fast: ScalarTransition,
     hover_normal: ScalarTransition,
-    hover_settle: ScalarTransition,
     press: ScalarTransition,
 }
 
@@ -923,7 +920,6 @@ impl InteractionSlot {
             pressed: false,
             hover_fast: ScalarTransition::new(0.0),
             hover_normal: ScalarTransition::new(0.0),
-            hover_settle: ScalarTransition::new(0.0),
             press: ScalarTransition::new(0.0),
         }
     }
@@ -933,11 +929,9 @@ impl InteractionSlot {
             && !self.pressed
             && !self.hover_fast.is_active(now, reduced_motion)
             && !self.hover_normal.is_active(now, reduced_motion)
-            && !self.hover_settle.is_active(now, reduced_motion)
             && !self.press.is_active(now, reduced_motion)
             && self.hover_fast.target().abs() < 1e-4
             && self.hover_normal.target().abs() < 1e-4
-            && self.hover_settle.target().abs() < 1e-4
             && self.press.target().abs() < 1e-4
     }
 }
@@ -996,13 +990,6 @@ impl InteractionMotionBank {
             .set_target(target, fast_dur, fast_curve, now, reduced_motion);
         slot.hover_normal
             .set_target(target, normal_dur, normal_curve, now, reduced_motion);
-        slot.hover_settle.set_target(
-            target,
-            MOTION_NORMAL,
-            MotionCurve::MotionSettle,
-            now,
-            reduced_motion,
-        );
     }
 
     /// 设置元素按压状态（按下 `70ms ease-out`，松开 `140ms ease-out` 柔和弹回）。
@@ -1080,7 +1067,6 @@ impl InteractionMotionBank {
         InteractionSample {
             hover_fast: slot.hover_fast.value(now, reduced_motion).clamp(0.0, 1.0),
             hover_normal: slot.hover_normal.value(now, reduced_motion).clamp(0.0, 1.0),
-            hover_settle: slot.hover_settle.value(now, reduced_motion),
             press: slot.press.value(now, reduced_motion).clamp(0.0, 1.0),
         }
     }
@@ -1092,7 +1078,6 @@ impl InteractionMotionBank {
             let mut running = false;
             running |= slot.hover_fast.advance(now, reduced_motion);
             running |= slot.hover_normal.advance(now, reduced_motion);
-            running |= slot.hover_settle.advance(now, reduced_motion);
             running |= slot.press.advance(now, reduced_motion);
             if running {
                 active = true;
@@ -1108,7 +1093,6 @@ impl InteractionMotionBank {
         self.slots.values().any(|slot| {
             slot.hover_fast.is_active(now, reduced_motion)
                 || slot.hover_normal.is_active(now, reduced_motion)
-                || slot.hover_settle.is_active(now, reduced_motion)
                 || slot.press.is_active(now, reduced_motion)
         })
     }

@@ -1861,10 +1861,15 @@ impl ModStudioApp {
                     .child(
                         canvas(
                             |_, _, _| (),
-                            move |bounds: Bounds<Pixels>, _, window, _| {
+                            move |bounds: Bounds<Pixels>, _, window, cx| {
                                 container_collector.borrow_mut().container = Some(bounds);
                                 if let Some(rect) = nav_highlight_rect {
-                                    crate::graphics::paint_nav_highlight(window, bounds, rect);
+                                    let accent = modstudio_ui_kit::theme::ThemeManager::current(cx)
+                                        .colors
+                                        .accent;
+                                    crate::graphics::paint_nav_highlight(
+                                        window, bounds, rect, accent,
+                                    );
                                 }
                             },
                         )
