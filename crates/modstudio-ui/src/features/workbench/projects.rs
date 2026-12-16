@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 
 use super::WorkbenchPage;
 use crate::assets::{spinning_loader_icon, svg_icon};
-use crate::theme;
+use modstudio_ui_kit::theme::ThemeManager;
 
 #[derive(Default)]
 pub struct ProjectsViewState {
@@ -307,6 +307,7 @@ pub fn render_projects_view(
     app: &WorkbenchPage,
     cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
+    let colors = ThemeManager::current(cx).colors;
     let st = &app.projects;
     let mut root = div().flex().flex_col().size_full().gap(px(12.0));
 
@@ -317,18 +318,18 @@ pub fn render_projects_view(
                 .px(px(14.0))
                 .py(px(8.0))
                 .rounded(px(6.0))
-                .bg(theme::peach())
+                .bg(colors.highlight)
                 .border_1()
-                .border_color(theme::rule())
+                .border_color(colors.rule)
                 .flex()
                 .items_center()
                 .gap(px(8.0))
                 .text_xs()
-                .text_color(theme::ink())
+                .text_color(colors.text)
                 .when(building, |el| {
                     el.child(spinning_loader_icon(
                         14.0,
-                        theme::vermilion(),
+                        colors.accent,
                         !app.reduced_motion,
                     ))
                 })
@@ -342,27 +343,27 @@ pub fn render_projects_view(
                 .w_full()
                 .h(px(280.0))
                 .rounded(px(8.0))
-                .bg(theme::cream())
+                .bg(colors.surface)
                 .border_1()
-                .border_color(theme::rule())
+                .border_color(colors.rule)
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
                 .gap(px(12.0))
                 .p(px(24.0))
-                .child(svg_icon("icons/folder.svg", 32.0, theme::muted_ink()))
+                .child(svg_icon("icons/folder.svg", 32.0, colors.text_muted))
                 .child(
                     div()
                         .text_size(px(18.0))
                         .font_bold()
-                        .text_color(theme::ink())
+                        .text_color(colors.text)
                         .child("尚未打开模组项目"),
                 )
                 .child(
                     div()
                         .text_size(px(12.0))
-                        .text_color(theme::muted_ink())
+                        .text_color(colors.text_muted)
                         .child("新建或打开模组目录，关联虚幻工程后即可选择资源、烘焙并打包。"),
                 ),
         );
@@ -403,7 +404,7 @@ pub fn render_projects_view(
         assets_list = assets_list.child(
             div()
                 .text_xs()
-                .text_color(theme::muted_ink())
+                .text_color(colors.text_muted)
                 .child("尚未添加待烘焙的 .uasset ／ .umap 资源。"),
         );
     } else {
@@ -414,9 +415,9 @@ pub fn render_projects_view(
                     .px_2()
                     .py_1()
                     .rounded(px(4.0))
-                    .bg(theme::paper())
+                    .bg(colors.canvas)
                     .border_1()
-                    .border_color(theme::rule())
+                    .border_color(colors.rule)
                     .flex()
                     .items_center()
                     .justify_between()
@@ -460,7 +461,7 @@ pub fn render_projects_view(
         files_list = files_list.child(
             div()
                 .text_xs()
-                .text_color(theme::muted_ink())
+                .text_color(colors.text_muted)
                 .child("Files 素材目录为空。"),
         );
     } else {
@@ -471,9 +472,9 @@ pub fn render_projects_view(
                     .px_2()
                     .py_1()
                     .rounded(px(4.0))
-                    .bg(theme::paper())
+                    .bg(colors.canvas)
                     .border_1()
-                    .border_color(theme::rule())
+                    .border_color(colors.rule)
                     .flex()
                     .items_center()
                     .justify_between()
@@ -518,9 +519,9 @@ pub fn render_projects_view(
                 div()
                     .p_3()
                     .rounded(px(8.0))
-                    .bg(theme::surface_cream())
+                    .bg(colors.surface_translucent)
                     .border_1()
-                    .border_color(theme::rule())
+                    .border_color(colors.rule)
                     .flex()
                     .items_center()
                     .justify_between()
@@ -569,9 +570,9 @@ pub fn render_projects_view(
                             .h_full()
                             .p_3()
                             .rounded(px(8.0))
-                            .bg(theme::surface_cream())
+                            .bg(colors.surface_translucent)
                             .border_1()
-                            .border_color(theme::rule())
+                            .border_color(colors.rule)
                             .flex()
                             .flex_col()
                             .gap_2()
@@ -594,9 +595,9 @@ pub fn render_projects_view(
                             .h_full()
                             .p_3()
                             .rounded(px(8.0))
-                            .bg(theme::surface_cream())
+                            .bg(colors.surface_translucent)
                             .border_1()
-                            .border_color(theme::rule())
+                            .border_color(colors.rule)
                             .flex()
                             .flex_col()
                             .gap_2()

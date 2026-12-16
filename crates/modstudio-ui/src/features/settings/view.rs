@@ -7,7 +7,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Anchor, Context, FontStyle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, UnderlineStyle, Window, anchored, div, point, px, relative, rgb,
+    Styled as _, UnderlineStyle, Window, anchored, div, point, px, relative,
 };
 use modstudio_community::youdao::clear_credentials;
 use modstudio_core::config::{AppConfigPatch, SplitLayout};
@@ -745,7 +745,7 @@ fn render_advanced_section(
                                 .line_height(relative(1.65))
                                 .gutter_style(
                                     GutterStyle::default()
-                                        .with_line_number_color(rgb(0x625b51).into()),
+                                        .with_line_number_color(colors.syntax_comment),
                                 )
                                 .aria_label("NteModManager.ini 配置文件"),
                         )
@@ -783,7 +783,7 @@ pub(super) fn ini_decorations(
         let end = start + line.len();
         let style = if line.starts_with([';', '#']) {
             HighlightStyle {
-                color: Some(rgb(0x625b51).into()),
+                color: Some(colors.syntax_comment),
                 font_style: Some(FontStyle::Italic),
                 ..Default::default()
             }
@@ -792,7 +792,7 @@ pub(super) fn ini_decorations(
             && !line[1..line.len() - 1].trim().is_empty()
         {
             HighlightStyle {
-                color: Some(rgb(0x9c362c).into()),
+                color: Some(colors.syntax_keyword),
                 font_weight: Some(FontWeight::BOLD),
                 ..Default::default()
             }
@@ -803,7 +803,7 @@ pub(super) fn ini_decorations(
             decorations.push(TextDecoration::new(
                 start..separator,
                 HighlightStyle {
-                    color: Some(rgb(0x244e76).into()),
+                    color: Some(colors.syntax_property),
                     ..Default::default()
                 },
             ));
@@ -811,7 +811,7 @@ pub(super) fn ini_decorations(
                 decorations.push(TextDecoration::new(
                     separator + 1..end,
                     HighlightStyle {
-                        color: Some(rgb(0x316149).into()),
+                        color: Some(colors.syntax_string),
                         ..Default::default()
                     },
                 ));

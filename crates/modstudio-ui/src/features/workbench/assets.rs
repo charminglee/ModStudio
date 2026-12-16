@@ -10,7 +10,7 @@ use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderImage, StatefulInteractiveElement as _, Styled as _, Window, div, img, px, rgb,
+    RenderImage, StatefulInteractiveElement as _, Styled as _, Window, div, img, px,
 };
 use image::{Frame, RgbaImage};
 use modstudio_core::cache::format_bytes;
@@ -33,7 +33,7 @@ use crate::assets::svg_icon;
 use crate::motion::{
     MOTION_NORMAL, MotionCurve, OneShotTransition, clamp_opacity, content_in_offset_y,
 };
-use crate::theme;
+use modstudio_ui_kit::theme::ThemeManager;
 
 const PAGE_LIMIT: usize = 200;
 
@@ -579,6 +579,7 @@ pub fn render_assets_view(
     app: &WorkbenchPage,
     cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
+    let colors = ThemeManager::current(cx).colors;
     let st = &app.assets;
     let cur_dir = st.current_dir.clone();
     let up_btn = (!cur_dir.is_empty()).then(|| {
@@ -628,11 +629,11 @@ pub fn render_assets_view(
                 .justify_center()
                 .gap(px(10.0))
                 .p(px(16.0))
-                .child(svg_icon("icons/folder.svg", 24.0, theme::muted_ink()))
+                .child(svg_icon("icons/folder.svg", 24.0, colors.text_muted))
                 .child(
                     div()
                         .text_size(px(13.0))
-                        .text_color(theme::muted_ink())
+                        .text_color(colors.text_muted)
                         .child("选择包体，或点击「加载」读取游戏资源。"),
                 ),
         );
@@ -647,7 +648,7 @@ pub fn render_assets_view(
                     .py_1()
                     .rounded(px(5.0))
                     .cursor_pointer()
-                    .hover(|s| s.bg(theme::peach()))
+                    .hover(move |s| s.bg(colors.highlight))
                     .text_xs()
                     .font_semibold()
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -682,11 +683,11 @@ pub fn render_assets_view(
                     .rounded(px(5.0))
                     .cursor_pointer()
                     .bg(if is_active {
-                        theme::peach()
+                        colors.highlight
                     } else {
                         gpui_kit::transparent_black()
                     })
-                    .hover(|s| s.bg(theme::peach()))
+                    .hover(move |s| s.bg(colors.highlight))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -724,7 +725,7 @@ pub fn render_assets_view(
                             )
                             .child(div().truncate().child(file_name)),
                     )
-                    .child(div().flex_shrink_0().text_color(theme::muted_ink()).child(
+                    .child(div().flex_shrink_0().text_color(colors.text_muted).child(
                         if class_tag.is_empty() {
                             format_bytes(entry.size)
                         } else {
@@ -755,9 +756,9 @@ pub fn render_assets_view(
         .flex_shrink_0()
         .rounded(px(8.0))
         .overflow_hidden()
-        .bg(theme::cream())
+        .bg(colors.surface)
         .border_1()
-        .border_color(theme::rule())
+        .border_color(colors.rule)
         .flex()
         .flex_col();
 
@@ -767,13 +768,13 @@ pub fn render_assets_view(
                 .px_3()
                 .py_2()
                 .border_b_1()
-                .border_color(theme::rule())
+                .border_color(colors.rule)
                 .flex()
                 .items_center()
                 .justify_between()
                 .gap_2()
                 .text_xs()
-                .child(div().truncate().text_color(theme::muted_ink()).child(
+                .child(div().truncate().text_color(colors.text_muted).child(
                     if cur_dir.is_empty() {
                         format!("根目录（匹配 {} 项）", st.directory_view.total_matches)
                     } else {
@@ -797,11 +798,11 @@ pub fn render_assets_view(
                 .px(px(14.0))
                 .py(px(8.0))
                 .rounded(px(6.0))
-                .bg(theme::peach())
+                .bg(colors.highlight)
                 .border_1()
-                .border_color(theme::rule())
+                .border_color(colors.rule)
                 .text_xs()
-                .text_color(theme::ink())
+                .text_color(colors.text)
                 .child(notice),
         );
     }
@@ -823,6 +824,7 @@ fn render_preview_pane(
     app: &WorkbenchPage,
     cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
+    let colors = ThemeManager::current(cx).colors;
     let st = &app.assets;
     let mode = st.preview_mode;
     let active_entry = st.active_entry.clone();
@@ -866,18 +868,18 @@ fn render_preview_pane(
             .justify_center()
             .gap(px(10.0))
             .p(px(24.0))
-            .child(svg_icon("icons/package.svg", 24.0, theme::muted_ink()))
+            .child(svg_icon("icons/package.svg", 24.0, colors.text_muted))
             .child(
                 div()
                     .text_size(px(13.0))
-                    .text_color(theme::muted_ink())
+                    .text_color(colors.text_muted)
                     .child("单击文件以查看预览。"),
             )
             .into_any_element(),
         RenderedAssetPreview::Texture { name, image } => div()
             .size_full()
             .p_4()
-            .bg(theme::surface_ink())
+            .bg(colors.inverse_surface)
             .flex()
             .flex_col()
             .items_center()
@@ -886,7 +888,7 @@ fn render_preview_pane(
             .child(
                 div()
                     .text_xs()
-                    .text_color(theme::ink_muted())
+                    .text_color(colors.inverse_text_muted)
                     .child(format!("贴图：{name}")),
             )
             .child(img(image.clone()).max_w(px(640.0)).max_h(px(520.0)))
@@ -898,7 +900,7 @@ fn render_preview_pane(
                 div()
                     .p_6()
                     .text_xs()
-                    .text_color(theme::muted_ink())
+                    .text_color(colors.text_muted)
                     .child(format!("正在初始化离线 3D 预览宿主以加载 {name}……"))
                     .into_any_element()
             }
@@ -962,7 +964,7 @@ fn render_preview_pane(
                 .min_h_0()
                 .overflow_y_scroll()
                 .p_3()
-                .bg(theme::paper())
+                .bg(colors.canvas)
                 .flex()
                 .flex_col()
                 .gap(px(2.0));
@@ -981,7 +983,7 @@ fn render_preview_pane(
                     .px_1()
                     .rounded(px(3.0))
                     .bg(if is_hit {
-                        theme::peach()
+                        colors.highlight
                     } else {
                         gpui_kit::transparent_black()
                     })
@@ -990,20 +992,20 @@ fn render_preview_pane(
                         div()
                             .w(px(44.0))
                             .flex_shrink_0()
-                            .text_color(theme::muted_ink())
+                            .text_color(colors.text_muted)
                             .child(format!("{:>4}", line_no + 1)),
                     );
 
                 let mut spans = div().flex().flex_wrap().flex_1();
                 for tok in tokens {
                     let color = match tok.kind {
-                        TokenKind::Keyword | TokenKind::BoolOrNull => rgb(0x9c362c),
-                        TokenKind::TypeName | TokenKind::Property => rgb(0x244e76),
-                        TokenKind::Function => rgb(0x6e417f),
-                        TokenKind::LabelOrOp | TokenKind::Number => rgb(0x79532e),
-                        TokenKind::String => rgb(0x316149),
-                        TokenKind::Comment => rgb(0x625b51),
-                        TokenKind::Plain => rgb(0x20201e),
+                        TokenKind::Keyword | TokenKind::BoolOrNull => colors.syntax_keyword,
+                        TokenKind::TypeName | TokenKind::Property => colors.syntax_property,
+                        TokenKind::Function => colors.syntax_function,
+                        TokenKind::LabelOrOp | TokenKind::Number => colors.syntax_number,
+                        TokenKind::String => colors.syntax_string,
+                        TokenKind::Comment => colors.syntax_comment,
+                        TokenKind::Plain => colors.text,
                     };
                     spans = spans.child(div().text_color(color).child(tok.text));
                 }
@@ -1019,9 +1021,9 @@ fn render_preview_pane(
                     div()
                         .px_3()
                         .py_1()
-                        .bg(theme::surface_cream())
+                        .bg(colors.surface_translucent)
                         .border_b_1()
-                        .border_color(theme::rule())
+                        .border_color(colors.rule)
                         .flex()
                         .items_center()
                         .justify_between()
@@ -1039,7 +1041,7 @@ fn render_preview_pane(
                                 .child(case_btn)
                                 .child(prev_hit)
                                 .child(next_hit)
-                                .child(div().text_xs().text_color(theme::muted_ink()).child(
+                                .child(div().text_xs().text_color(colors.text_muted).child(
                                     if query.is_empty() {
                                         format!("{name}（共 {} 行）", lines.len())
                                     } else {
@@ -1059,9 +1061,9 @@ fn render_preview_pane(
         .h_full()
         .rounded(px(8.0))
         .overflow_hidden()
-        .bg(theme::cream())
+        .bg(colors.surface)
         .border_1()
-        .border_color(theme::rule())
+        .border_color(colors.rule)
         .flex()
         .flex_col();
 
@@ -1070,9 +1072,9 @@ fn render_preview_pane(
             div()
                 .px_3()
                 .py_2()
-                .bg(theme::cream())
+                .bg(colors.surface)
                 .border_b_1()
-                .border_color(theme::rule())
+                .border_color(colors.rule)
                 .flex()
                 .items_center()
                 .justify_between()

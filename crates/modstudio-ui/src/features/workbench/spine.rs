@@ -26,7 +26,7 @@ use smallvec::smallvec;
 
 use super::WorkbenchPage;
 use crate::assets::svg_icon;
-use crate::theme;
+use modstudio_ui_kit::theme::ThemeManager;
 
 enum SpineDocument {
     Empty,
@@ -368,6 +368,7 @@ pub fn render_spine_editor_view(
     app: &WorkbenchPage,
     cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
+    let colors = ThemeManager::current(cx).colors;
     let st = &app.spine;
     let mut root = div().flex().flex_col().size_full().gap(px(12.0));
 
@@ -377,11 +378,11 @@ pub fn render_spine_editor_view(
                 .px(px(14.0))
                 .py(px(8.0))
                 .rounded(px(6.0))
-                .bg(theme::peach())
+                .bg(colors.highlight)
                 .border_1()
-                .border_color(theme::rule())
+                .border_color(colors.rule)
                 .text_xs()
-                .text_color(theme::ink())
+                .text_color(colors.text)
                 .child(notice),
         );
     }
@@ -395,21 +396,21 @@ pub fn render_spine_editor_view(
                 .w_full()
                 .h(px(280.0))
                 .rounded(px(8.0))
-                .bg(theme::cream())
+                .bg(colors.surface)
                 .border_1()
-                .border_color(theme::rule())
+                .border_color(colors.rule)
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
                 .gap(px(12.0))
                 .p(px(24.0))
-                .child(svg_icon("icons/layers.svg", 32.0, theme::muted_ink()))
+                .child(svg_icon("icons/layers.svg", 32.0, colors.text_muted))
                 .child(
                     div()
                         .text_size(px(18.0))
                         .font_bold()
-                        .text_color(theme::ink())
+                        .text_color(colors.text)
                         .child(match st.document {
                             SpineDocument::Loading => "正在载入骨架……",
                             SpineDocument::Failed => "骨架载入失败",
@@ -419,7 +420,7 @@ pub fn render_spine_editor_view(
                 .child(
                     div()
                         .text_size(px(12.0))
-                        .text_color(theme::muted_ink())
+                        .text_color(colors.text_muted)
                         .child(
                             "从游戏载入，或打开 Spine 4.2 的 JSON、SKEL、配对的 .uasset 与 .uexp。",
                         ),
@@ -479,15 +480,15 @@ pub fn render_spine_editor_view(
                 .px_2()
                 .py_1()
                 .rounded(px(4.0))
-                .bg(theme::paper())
+                .bg(colors.canvas)
                 .border_1()
-                .border_color(theme::rule())
+                .border_color(colors.rule)
                 .flex()
                 .items_center()
                 .justify_between()
                 .text_xs()
                 .child(div().font_semibold().truncate().child(bone.name.clone()))
-                .child(div().text_color(theme::muted_ink()).child(format!(
+                .child(div().text_color(colors.text_muted).child(format!(
                     "({:.0}, {:.0}) {:.0}°",
                     bone.world_x, bone.world_y, bone.world_rotation
                 ))),
@@ -509,9 +510,9 @@ pub fn render_spine_editor_view(
         .flex_shrink_0()
         .p_3()
         .rounded(px(8.0))
-        .bg(theme::cream())
+        .bg(colors.surface)
         .border_1()
-        .border_color(theme::rule())
+        .border_color(colors.rule)
         .flex()
         .flex_col()
         .gap_2()
@@ -534,9 +535,9 @@ pub fn render_spine_editor_view(
         .h_full()
         .p_3()
         .rounded(px(8.0))
-        .bg(theme::cream())
+        .bg(colors.surface)
         .border_1()
-        .border_color(theme::rule())
+        .border_color(colors.rule)
         .flex()
         .flex_col()
         .gap_2()
@@ -548,7 +549,7 @@ pub fn render_spine_editor_view(
                 .child(
                     div()
                         .text_xs()
-                        .text_color(theme::muted_ink())
+                        .text_color(colors.text_muted)
                         .child(info_line),
                 )
                 .child(
@@ -565,7 +566,7 @@ pub fn render_spine_editor_view(
             div()
                 .flex_1()
                 .rounded(px(8.0))
-                .bg(theme::surface_ink())
+                .bg(colors.inverse_surface)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -574,7 +575,7 @@ pub fn render_spine_editor_view(
                     Some(frame) => img(frame).w(px(680.0)).h(px(420.0)).into_any_element(),
                     None => div()
                         .text_xs()
-                        .text_color(theme::ink_muted())
+                        .text_color(colors.inverse_text_muted)
                         .child(if st.rendering {
                             "正在渲染骨架……"
                         } else {

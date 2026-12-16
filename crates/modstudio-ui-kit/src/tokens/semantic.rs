@@ -85,6 +85,13 @@ semantic_colors!(
     inverse_alert,
     inverse_media,
     lightbox,
+    surface_translucent,
+    syntax_comment,
+    syntax_keyword,
+    syntax_property,
+    syntax_string,
+    syntax_function,
+    syntax_number,
 );
 
 #[derive(Clone, Copy, Debug, PartialEq)]
