@@ -130,4 +130,5 @@ pub struct MotionTokens {
     pub background: Motion,
     pub ripple: Motion,
     pub cycle: Duration,
+    pub spin: Duration,
 }

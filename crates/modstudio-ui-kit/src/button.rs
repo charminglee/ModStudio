@@ -37,6 +37,7 @@ pub struct Button {
     label: SharedString,
     icon: Option<SharedString>,
     icon_only: bool,
+    spin_icon: bool,
     variant: ButtonVariant,
     size: ButtonSize,
     disabled: bool,
@@ -52,6 +53,7 @@ impl Button {
             label: SharedString::default(),
             icon: None,
             icon_only: false,
+            spin_icon: false,
             variant: ButtonVariant::default(),
             size: ButtonSize::default(),
             disabled: false,
@@ -68,6 +70,11 @@ impl Button {
 
     pub fn icon(mut self, path: impl Into<SharedString>) -> Self {
         self.icon = Some(path.into());
+        self
+    }
+
+    pub fn spin_icon(mut self, active: bool) -> Self {
+        self.spin_icon = active;
         self
     }
 
@@ -212,7 +219,13 @@ impl RenderOnce for Button {
                         .path(path)
                         .size(d.icon)
                         .flex_shrink_0()
-                        .text_color(base.foreground),
+                        .text_color(base.foreground)
+                        .when(self.spin_icon && !blocked, |icon| {
+                            icon.with_timed_transformation(gpui::TimedTransformation::rotation(
+                                theme.motion.spin,
+                                gpui::Transformation::default(),
+                            ))
+                        }),
                 )
             })
             .when(!self.icon_only, |el| el.child(label))

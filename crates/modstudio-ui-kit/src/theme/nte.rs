@@ -129,6 +129,7 @@ pub fn nte() -> ThemeDefinition {
             background: Motion::new(900, Easing::EaseInOut),
             ripple: Motion::new(620, Easing::EaseOut),
             cycle: Duration::from_secs(6),
+            spin: Duration::from_secs(1),
         },
         primary_button: ButtonOverride::default(),
         categories,

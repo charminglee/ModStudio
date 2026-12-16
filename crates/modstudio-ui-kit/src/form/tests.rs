@@ -35,8 +35,13 @@ impl Render for Fixture {
                 toggle("check", ToggleKind::Checkbox),
             ))
             .child(
-                FormField::new("名称", TextInput::new(&self.input).disabled(self.disabled))
-                    .label_width(px(100.0)),
+                FormField::new(
+                    "名称",
+                    TextInput::new(&self.input)
+                        .leading_icon("icons/search.svg")
+                        .disabled(self.disabled),
+                )
+                .label_width(px(100.0)),
             )
     }
 }

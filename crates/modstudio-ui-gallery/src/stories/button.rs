@@ -20,6 +20,7 @@ enum State {
     Ready,
     Disabled,
     Loading,
+    Refreshing,
 }
 
 #[derive(Default)]
@@ -74,6 +75,7 @@ impl ButtonStory {
                 (State::Ready, "常规"),
                 (State::Disabled, "禁用"),
                 (State::Loading, "加载"),
+                (State::Refreshing, "旋转"),
             ]
             .into_iter()
             .enumerate()
@@ -90,8 +92,11 @@ impl ButtonStory {
         );
         let disabled = self.state == State::Disabled;
         let loading = self.state == State::Loading;
+        let spinning = self.state == State::Refreshing;
         let preview = Button::new("apply")
             .label("应用更改")
+            .icon("icons/refresh-cw.svg")
+            .spin_icon(spinning)
             .variant(self.variant)
             .size(self.size)
             .disabled(disabled)
@@ -103,6 +108,8 @@ impl ButtonStory {
         let source = format!(
             r#"Button::new("apply")
     .label("应用更改")
+    .icon("icons/refresh-cw.svg")
+    .spin_icon({spinning})
     .variant(ButtonVariant::{:?})
     .size(ButtonSize::{:?})
     .disabled({disabled})

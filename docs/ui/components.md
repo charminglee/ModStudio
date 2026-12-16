@@ -20,7 +20,7 @@ Button::new("apply")
 
 ## 图标按钮
 
-`Button::icon` 在文字前添加 SVG，`icon_only` 使用方形按钮，并要求传入读屏名称。资源由宿主注册。纯图标按钮在加载时显示省略号，禁用和加载都不响应激活。组件不生成悬浮提示。
+`Button::icon` 在文字前添加 SVG，`icon_only` 使用方形按钮，并要求传入读屏名称。资源由宿主注册。纯图标按钮在加载时显示省略号，禁用和加载都不响应激活。组件不生成悬浮提示。`spin_icon(true)` 使用主题的旋转周期，仅适用于图标，仍允许点击。需要防重时使用 `loading` 或 `disabled`。
 
 ```rust
 Button::new("reset-field").icon_only("icons/trash.svg", "清空名称")
@@ -30,7 +30,7 @@ Button::new("reset-field").icon_only("icons/trash.svg", "清空名称")
 
 `form.rs` 的“常规”“禁用”“错误”切换共用输入实体。浅色区域采用默认的 `ControlSurface::Panel`，深色弹窗设为 `ControlSurface::Inverse`。
 
-- `TextInput::new(&state)` 复用宿主的 `Entity<InputState>`，由原生输入实现处理光标、选择、剪贴板和输入法。宿主订阅 `InputEvent` 处理更改、失焦和回车。`invalid` 仅标记错误外观，校验由宿主执行。
+- `TextInput::new(&state)` 复用宿主的 `Entity<InputState>`，由原生输入实现处理光标、选择、剪贴板和输入法。宿主订阅 `InputEvent` 处理更改、失焦和回车。`leading_icon` 可在输入区域前显示搜索等图标，点击它同样聚焦输入框。`invalid` 仅标记错误外观，校验由宿主执行。
 - `FormField` 协调标题、说明和控件。左列默认占用剩余宽度，右侧需要拉伸时用 `label_width` 固定左列。错误文字优先于常规说明。
 - `Toggle` 使用受控值，`on_change` 发出下一状态。使用鼠标、回车或空格激活。禁用时忽略操作，启用时阻止点击冒泡到父行。列表复选框用 `row_reveal` 传入行渐显进度，保留完整点击范围和键盘焦点提示。刻度、滑块和输入焦点过渡仅在变化时请求动画帧。
 

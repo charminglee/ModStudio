@@ -23,6 +23,8 @@ fn inspector_updates_preview_and_preserves_state_across_stories(cx: &mut TestApp
     click(cx, "variant-2");
     click(cx, "size-0");
     click(cx, "apply");
+    click(cx, "state-3");
+    click(cx, "apply");
     click(cx, "state-1");
     click(cx, "apply");
     click(cx, "state-2");
@@ -42,6 +44,6 @@ fn inspector_updates_preview_and_preserves_state_across_stories(cx: &mut TestApp
         assert_eq!(inspector.variant, ButtonVariant::Danger);
         assert_eq!(inspector.size, ButtonSize::Small);
         assert_eq!(inspector.state, State::Loading);
-        assert_eq!(inspector.clicks, 1);
+        assert_eq!(inspector.clicks, 2);
     });
 }

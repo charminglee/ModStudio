@@ -57,7 +57,12 @@ impl FormStory {
             .flex()
             .items_center()
             .gap(t.dimensions.gap)
-            .child(TextInput::new(state).invalid(invalid).disabled(disabled))
+            .child(
+                TextInput::new(state)
+                    .leading_icon("icons/search.svg")
+                    .invalid(invalid)
+                    .disabled(disabled),
+            )
             .child(
                 Button::new("reset-field")
                     .icon_only("icons/trash.svg", "清空名称")
@@ -91,6 +96,7 @@ impl FormStory {
             }));
         let sample = format!(
             r#"FormField::new("名称", TextInput::new(&state)
+    .leading_icon("icons/search.svg")
     .invalid({invalid}).disabled({disabled}));
 
 Toggle::new("save", ToggleKind::Switch, "自动保存")

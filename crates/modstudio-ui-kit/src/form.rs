@@ -196,6 +196,7 @@ impl RenderOnce for Toggle {
 
 #[derive(IntoElement)]
 pub struct TextInput {
+    leading_icon: Option<SharedString>,
     state: Entity<InputState>,
     disabled: bool,
     invalid: bool,
@@ -206,6 +207,7 @@ impl TextInput {
     pub fn new(state: &Entity<InputState>) -> Self {
         Self {
             state: state.clone(),
+            leading_icon: None,
             disabled: false,
             invalid: false,
             surface: ControlSurface::Panel,
@@ -214,6 +216,11 @@ impl TextInput {
 
     pub fn disabled(mut self, value: bool) -> Self {
         self.disabled = value;
+        self
+    }
+
+    pub fn leading_icon(mut self, path: impl Into<SharedString>) -> Self {
+        self.leading_icon = Some(path.into());
         self
     }
 
@@ -277,6 +284,15 @@ impl RenderOnce for TextInput {
             .items_center()
             .when(self.disabled, |el| {
                 el.opacity(theme.elevation.disabled_opacity)
+            })
+            .when_some(self.leading_icon, |el, path| {
+                el.gap(d.gap).child(
+                    gpui::svg()
+                        .path(path)
+                        .size(d.icon)
+                        .flex_shrink_0()
+                        .text_color(c.text_muted),
+                )
             })
             .child(
                 div().flex_1().min_w_0().child(
