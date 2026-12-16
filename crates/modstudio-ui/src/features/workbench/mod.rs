@@ -130,6 +130,10 @@ impl WorkbenchPage {
     }
 
     fn resume_tab(&mut self, cx: &mut Context<Self>) {
+        if self.tab == WorkbenchSubTab::Spine {
+            self.resume_spine(cx);
+            return;
+        }
         if !self.visible || self.tab != WorkbenchSubTab::Assets {
             return;
         }
