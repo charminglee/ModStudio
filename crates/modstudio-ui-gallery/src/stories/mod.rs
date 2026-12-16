@@ -2,12 +2,14 @@ mod button;
 mod category;
 mod feedback;
 mod form;
+mod motion;
 mod split;
 
 pub use button::ButtonStory;
 pub use category::CategoryStory;
 pub use feedback::FeedbackStory;
 pub use form::FormStory;
+pub use motion::MotionStory;
 pub use split::SplitStory;
 
 use gpui::{Div, FontWeight, Hsla, IntoElement, ParentElement as _, Styled as _, div, px};

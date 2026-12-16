@@ -24,6 +24,18 @@ ThemeManager::switch_to(NTE, window, cx)?;
 
 `Motion::progress` 按真实时间采样，零时长直接落定。NTE 使用 140、240、360 毫秒交互动效，主题过渡 500 毫秒，背景 900 毫秒。循环色每 6 秒一轮，点击波纹 620 毫秒。不要为装饰效果创建固定频率定时器。
 
+## 过渡与帧调度
+
+从 `ThemeManager::current(cx).motion` 获取语义时长与曲线。交互事件和绘制都用 `cx.background_executor().now()`。正式环境按真实时间推进，测试可推进 GPUI 时钟。没有固定帧率、弹簧或减少动画分支。
+
+- `ScalarTransition::new(0.0)` 保存连续数值。在事件中调用 `set_target(1.0, motion.slide, now)`，重复设置同一目标保持原结束时间。改向从当前值继续。绘制时用 `value(now)` 采样。
+- `OneShotTransition::start(now, motion.enter)` 用于单次入场。列表用 `OneShotTransition::staggered(now, motion.stagger)` 和 `item(now, index)`。NTE 长列表前六项最多错开 72 毫秒，其余直接显示。
+- `PresenceTransition::new(motion.dialog)` 保留浮层内容。`open` 在退场中可反向，`reopen` 重新入场，`close` 阻止继续操作，`advance` 在退场完成时释放内容。用 `active_mut` 编辑打开的内容，用 `sample` 绘制快照。数据失效可直接 `dismiss`。
+- 顶栏和侧栏使用 `NavHighlightState`。自绘的复合控件可用 `InteractionHost` 和 `InteractionMotionBank`，按稳定标识保存悬停和按压。通用按钮、开关和导航项已在内部处理交互。
+- 每条活动过渡都要调用 `advance(now)`。用 `|=` 合并结果，避免短路漏掉后续过渡。仅当页面和窗口可见且仍有动画运行时调用 `window.request_animation_frame()`。
+
+Gallery 的“动效预览”使用同一条过渡驱动 `fade`、`slide`、`scale`、`mix_color`。可切换标准、舒缓和强调预设，在播放中反向，核对透明度、像素位移、比例和颜色值。强调曲线允许轻微过冲，颜色和透明度始终限制在有效范围。
+
 ## 背景遮罩
 
 `Colors::background_mask` 同时定义颜色和不透明度，NTE 默认使用墨黑色及 50％ 不透明度。切换主题时沿用统一过渡进度。F9 显隐只改变遮罩的可见比例，完整显示时恢复为当前主题值。画廊的主题概览展示此值。

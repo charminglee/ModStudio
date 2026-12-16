@@ -4,7 +4,7 @@ use gpui::{Modifiers, MouseButton, TestAppContext, point, size};
 use modstudio_ui_kit::theme::{NTE, ThemeManager, ThemeRegistry};
 
 #[gpui::test]
-fn last_menu_entry_and_layout_reset_at_minimum_size(cx: &mut TestAppContext) {
+fn split_layout_reset_at_minimum_size(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui::init(cx);
         ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).unwrap();
