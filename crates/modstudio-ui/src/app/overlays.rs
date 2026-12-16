@@ -1,3 +1,4 @@
+use crate::features::settings::{SettingsSection, render_group_picker};
 use crate::views::community::render_download_drawer;
 use crate::views::gamebanana_detail::{
     render_gamebanana_detail_overlay, render_gamebanana_lightbox_overlay,
@@ -7,7 +8,6 @@ use crate::views::mod_library::{
     render_more_menu_overlay,
 };
 use crate::views::modals::render_active_modal;
-use crate::views::settings::{SettingsSection, render_group_picker};
 use crate::{AppPage, ModStudioApp};
 use gpui::base::FocusTrapElement as _;
 use gpui::prelude::FluentBuilder as _;
@@ -80,7 +80,14 @@ impl ModStudioApp {
                 self.close_gamebanana_detail(cx);
                 return;
             }
-            Some(Overlay::GroupPicker) => self.settings.group_picker.close(now, reduced),
+            Some(Overlay::GroupPicker) => {
+                if let Some(page) = &self.pages.settings {
+                    page.update(cx, |page, cx| {
+                        page.group_picker.close(now, reduced);
+                        cx.notify();
+                    });
+                }
+            }
             Some(Overlay::ContextMenu) => self.mod_lib.close_context_menu(now, reduced),
             Some(Overlay::BatchMenu) => self.mod_lib.close_batch_invalid_menu(now, reduced),
             Some(Overlay::MoreMenu) => self.mod_lib.close_detail_more(now, reduced),
@@ -190,12 +197,14 @@ impl ModStudioApp {
         }
         if !self.chrome_hidden
             && self.active_page == AppPage::Settings
-            && self.settings.section == SettingsSection::Preferences
-            && let Some(picker) = render_group_picker(self, window, cx)
+            && let Some(settings) = &self.pages.settings
+            && settings.read(cx).section == SettingsSection::Preferences
+            && let Some(picker) =
+                settings.update(cx, |page, cx| render_group_picker(page, window, cx))
         {
             layers.push((
                 Overlay::GroupPicker,
-                !self.settings.group_picker.is_open(),
+                !settings.read(cx).group_picker.is_open(),
                 picker.into_any_element(),
             ));
         }

@@ -1,5 +1,6 @@
-use super::{AppPage, ModStudioApp, Overlay, SettingsSection};
+use super::{AppPage, ModStudioApp, Overlay};
 use crate::app::Session;
+use crate::features::settings::SettingsSection;
 use crate::views::modals::ActiveModal;
 use crate::views::workbench::WorkbenchSubTab;
 use gpui::{
@@ -131,9 +132,10 @@ fn workbench_split_restores_preferred_width_after_resize_and_navigation(
     cx.run_until_parked();
     let bounds = cx.debug_bounds("workbench-assets").unwrap();
     assert!(tree(cx).right() + px(315.) <= bounds.right());
-    window.edit(cx, |a, _, _| {
+    window.edit(cx, |a, w, c| {
         a.active_page = AppPage::Settings;
-        a.settings.section = SettingsSection::Workbench;
+        a.settings_page(w, c)
+            .update(c, |page, _| page.section = SettingsSection::Workbench);
     });
     assert!(cx.debug_bounds("reset-workbench-layout").is_some());
     cx.simulate_resize(size(px(1440.), px(800.)));
@@ -152,7 +154,8 @@ fn navigation_returns_focus_and_uses_shared_window_actions(cx: &mut gpui::TestAp
     window.edit(cx, |a, w, c| {
         a.community.loaded_once = true;
         a.webview_building = true;
-        a.settings.section = SettingsSection::Preferences;
+        a.settings_page(w, c)
+            .update(c, |page, _| page.section = SettingsSection::Preferences);
         w.focus(&a.mod_lib.search_input.focus_handle(c), c);
     });
     for page in [
@@ -489,22 +492,54 @@ fn locked_and_exiting_dialogs_block_input(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn settings_are_created_on_demand_and_restore_the_same_section(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    cx.update(|_, c| assert!(window.app.read(c).pages.settings.is_none()));
+    let click = |id: &'static str, cx: &mut VisualTestContext| {
+        let center = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_click(center, Modifiers::default());
+        cx.run_until_parked();
+    };
+    click("nav-set", cx);
+    let settings = cx.update(|_, c| window.app.read(c).pages.settings.as_ref().unwrap().clone());
+    click("set-nav-workbench", cx);
+    let count = cx.update(|_, c| window.app.read(c)._subscriptions.len());
+    for _ in 0..3 {
+        click("nav-logs", cx);
+        click("nav-set", cx);
+        cx.update(|_, c| {
+            let app = window.app.read(c);
+            assert_eq!(
+                app.pages.settings.as_ref().unwrap().entity_id(),
+                settings.entity_id()
+            );
+            assert_eq!(settings.read(c).section, SettingsSection::Workbench);
+            assert_eq!(app._subscriptions.len(), count);
+        });
+    }
+}
+
+#[gpui::test]
 fn settings_picker_consumes_outside_clicks_and_scroll(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
     let outside = point(px(32.), px(540.));
-    window.edit(cx, |a, _, c| {
+    window.edit(cx, |a, w, c| {
         a.mod_lib.backups_unavailable = false;
         c.global_mut::<Session>()
             .config
             .exclusive_install_exempt_groups
             .clear();
         a.active_page = AppPage::Settings;
-        a.settings.section = SettingsSection::Preferences;
+        a.settings_page(w, c)
+            .update(c, |page, _| page.section = SettingsSection::Preferences);
     });
-    window.edit(cx, |a, _, _| {
-        a.settings
-            .group_picker
-            .open(Default::default(), Instant::now(), a.reduced_motion)
+    window.edit(cx, |a, w, c| {
+        a.settings_page(w, c).update(c, |page, cx| {
+            page.group_picker
+                .open(Default::default(), Instant::now(), cx.reduce_motion());
+            cx.notify();
+        });
     });
     cx.update(|_, c| assert!(window.app.read(c).top_overlay == Some(Overlay::GroupPicker)));
     cx.simulate_event(ScrollEvent {
@@ -514,14 +549,42 @@ fn settings_picker_consumes_outside_clicks_and_scroll(cx: &mut gpui::TestAppCont
     });
     cx.simulate_mouse_down(outside, MouseButton::Right, Modifiers::default());
     cx.simulate_mouse_up(outside, MouseButton::Right, Modifiers::default());
-    cx.update(|_, c| assert!(!window.app.read(c).settings.group_picker.is_open()));
-    window.edit(cx, |a, _, _| {
-        a.settings
-            .group_picker
-            .open(Default::default(), Instant::now(), a.reduced_motion)
+    cx.update(|_, c| {
+        assert!(
+            !window
+                .app
+                .read(c)
+                .pages
+                .settings
+                .as_ref()
+                .unwrap()
+                .read(c)
+                .group_picker
+                .is_open()
+        )
+    });
+    window.edit(cx, |a, w, c| {
+        a.settings_page(w, c).update(c, |page, cx| {
+            page.group_picker
+                .open(Default::default(), Instant::now(), cx.reduce_motion());
+            cx.notify();
+        });
     });
     cx.simulate_click(outside, Modifiers::default());
-    cx.update(|_, c| assert!(!window.app.read(c).settings.group_picker.is_open()));
+    cx.update(|_, c| {
+        assert!(
+            !window
+                .app
+                .read(c)
+                .pages
+                .settings
+                .as_ref()
+                .unwrap()
+                .read(c)
+                .group_picker
+                .is_open()
+        )
+    });
     assert_eq!(window.take_hits(cx), 0);
 }
 
@@ -553,13 +616,14 @@ fn settings_picker_aligns_and_scrolls(cx: &mut gpui::TestAppContext) {
     cx.update(|_, c| c.set_reduce_motion(true));
     cx.simulate_resize(size(px(1280.), px(1080.)));
     populate_library(&window, cx);
-    window.edit(cx, |a, _, c| {
+    window.edit(cx, |a, w, c| {
         c.global_mut::<Session>()
             .config
             .exclusive_install_exempt_groups
             .clear();
         a.active_page = AppPage::Settings;
-        a.settings.section = SettingsSection::Preferences;
+        a.settings_page(w, c)
+            .update(c, |page, _| page.section = SettingsSection::Preferences);
     });
     let button = cx.debug_bounds("set-exempt-groups-trigger").unwrap();
     cx.simulate_click(button.center(), Modifiers::default());

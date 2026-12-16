@@ -670,7 +670,7 @@ pub fn render_active_modal(
             for (idx, kind) in CacheKind::ALL.into_iter().enumerate() {
                 let checked = selection.contains(&kind);
                 let row_interactive = interactive && !clearing;
-                let size_text = app.settings.cache_sizes.format_kind(kind);
+                let size_text = app.cache_sizes(cx).format_kind(kind);
 
                 let toggle = move |this: &mut ModStudioApp, cx: &mut Context<ModStudioApp>| {
                     if let Some(ActiveModal::ClearCache {

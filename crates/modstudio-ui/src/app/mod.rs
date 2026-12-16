@@ -6,6 +6,7 @@ mod overlays;
 mod pages;
 mod session;
 mod shell;
+pub(crate) mod sidebar;
 pub(crate) use session::Session;
 
 use crate::WINDOW_TITLE;
@@ -25,7 +26,7 @@ use gpui::{
 use modstudio_core::background_client::{
     BackgroundClientEvent, BackgroundClientHandle, spawn_background_client,
 };
-use modstudio_core::cache::{CacheKind, clear_cache, measure_cache_sizes};
+use modstudio_core::cache::{CacheKind, clear_cache};
 use modstudio_core::config::{AppConfigData, AppConfigPatch, update_config};
 use modstudio_core::logger::AppLogger;
 use modstudio_core::window_state::{SavedWindowState, save_window_state};
@@ -46,7 +47,6 @@ use crate::motion::{
 use crate::views::community::CommunityState;
 use crate::views::mod_library::ModLibraryState;
 use crate::views::modals::{ActiveModal, ModalState};
-use crate::views::settings::{SettingsSection, SettingsViewState};
 use crate::views::workbench::{WorkbenchState, WorkbenchSubTab};
 use pages::PageCache;
 
@@ -96,7 +96,6 @@ pub struct ModStudioApp {
     pub(crate) avatars: AvatarCache,
     pub(crate) mod_lib: Box<ModLibraryState>,
     pages: PageCache,
-    pub(crate) settings: Box<SettingsViewState>,
     pub(crate) community: Box<CommunityState>,
     pub(crate) workbench: Box<WorkbenchState>,
     pub(crate) modal: ModalState,
@@ -106,7 +105,6 @@ pub struct ModStudioApp {
     window_visible: bool,
     window_active: bool,
     debug_overlay_enabled: bool,
-    pub(crate) bg_connected: bool,
     bg_image_count: usize,
     bg_epoch: u64,
     pub(crate) bg_suspended: bool,
@@ -166,7 +164,6 @@ impl ModStudioApp {
         let avatars = AvatarCache::new();
         let mut mod_lib = ModLibraryState::new(&config, window, cx);
         let pages = PageCache::new(cx);
-        let settings = SettingsViewState::new(&config, window, cx);
         let community = CommunityState::new(window, cx);
         let mut workbench = WorkbenchState::new(window, cx);
         let modal = ModalState::new(window, cx);
@@ -220,7 +217,7 @@ impl ModStudioApp {
                     return;
                 }
                 this.window_visible = visible;
-                this.pages.sync(this.visible_page(), window, cx);
+                this.sync_pages(window, cx);
                 this.sync_webview_airspace(cx);
                 if !visible {
                     this.bg_suspended = true;
@@ -361,7 +358,6 @@ impl ModStudioApp {
             avatars,
             mod_lib: Box::new(mod_lib),
             pages,
-            settings: Box::new(settings),
             community: Box::new(community),
             workbench: Box::new(workbench),
             modal,
@@ -371,7 +367,6 @@ impl ModStudioApp {
             window_visible: true,
             window_active: window.is_window_active(),
             debug_overlay_enabled: false,
-            bg_connected: false,
             bg_image_count: 0,
             bg_epoch: 0,
             bg_suspended: false,
@@ -451,9 +446,6 @@ impl ModStudioApp {
         if initial_page == AppPage::AyakaMods {
             self.ensure_active_webview(window, cx);
         }
-        if initial_page == AppPage::Settings {
-            self.refresh_cache_sizes(cx);
-        }
     }
 
     /// 采样指定交互控件的悬停／按压动画进度。
@@ -499,30 +491,6 @@ impl ModStudioApp {
                 .set_press(key.clone(), false, Instant::now(), this.reduced_motion);
             cx.notify();
         })
-    }
-
-    /// 异步刷新设置页展示的三类应用缓存占用体积。
-    pub(crate) fn refresh_cache_sizes(&mut self, cx: &mut Context<Self>) {
-        if self.modal.is_closing_locked() {
-            return;
-        }
-        let request_id = self.settings.begin_cache_sizes_refresh();
-        cx.notify();
-
-        let runtime = Session::runtime(cx);
-        cx.spawn(async move |this, cx| {
-            let measured = runtime
-                .spawn_blocking(measure_cache_sizes)
-                .await
-                .ok()
-                .and_then(Result::ok);
-            let _ = this.update(cx, |view, cx| {
-                view.settings
-                    .finish_cache_sizes_refresh(request_id, measured);
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// 打开清除缓存选择对话框（默认仅勾选图片缓存，并刷新各分项大小）。
@@ -699,7 +667,7 @@ impl ModStudioApp {
         self.bg_epoch = self.bg_epoch.wrapping_add(1);
         let epoch = self.bg_epoch;
         self.bg_handle = None;
-        self.bg_connected = false;
+        cx.global_mut::<Session>().bg_connected = false;
         self.bg_image_count = 0;
 
         let exe = Session::config(cx).bg_service_exe.trim().to_string();
@@ -736,7 +704,7 @@ impl ModStudioApp {
                     if view.bg_epoch != epoch {
                         return;
                     }
-                    view.apply_background_event(event);
+                    view.apply_background_event(event, cx);
                     cx.notify();
                 });
                 if updated.is_err() {
@@ -747,13 +715,13 @@ impl ModStudioApp {
         .detach();
     }
 
-    fn apply_background_event(&mut self, event: BackgroundClientEvent) {
+    fn apply_background_event(&mut self, event: BackgroundClientEvent, cx: &mut Context<Self>) {
         match event {
             BackgroundClientEvent::Connected {
                 model_ready,
                 image_count,
             } => {
-                self.bg_connected = true;
+                cx.global_mut::<Session>().bg_connected = true;
                 self.bg_image_count = image_count;
                 AppLogger::global().info(format!(
                     "已连接 SmartBackground 服务（图库 {} 张，AI 引擎：{}）",
@@ -766,13 +734,13 @@ impl ModStudioApp {
                 ));
             }
             BackgroundClientEvent::Disconnected => {
-                self.bg_connected = false;
+                cx.global_mut::<Session>().bg_connected = false;
             }
             BackgroundClientEvent::Cleared => {
                 self.bg_layer.clear();
             }
             BackgroundClientEvent::Frame(frame) => {
-                self.bg_connected = true;
+                cx.global_mut::<Session>().bg_connected = true;
                 let _ = self
                     .bg_layer
                     .apply_frame(frame, Instant::now(), self.reduced_motion);
@@ -787,7 +755,7 @@ impl ModStudioApp {
         cx: &mut Context<Self>,
     ) {
         let saving_layout = patch.split_layout.is_some();
-        match update_config(patch) {
+        match update_config(patch.clone()) {
             Ok(next) => {
                 if saving_layout {
                     AppLogger::global().info("工作台分栏布局已保存。");
@@ -795,8 +763,16 @@ impl ModStudioApp {
                 self.apply_saved_config(next, window, cx);
             }
             Err(error) => {
-                self.settings
-                    .sync_from_config(&Session::config(cx).clone(), window, cx);
+                if let Some(page) = &self.pages.settings {
+                    page.update(cx, |page, cx| {
+                        page.sync_from_config(
+                            &Session::config(cx).clone(),
+                            Some(&patch),
+                            window,
+                            cx,
+                        )
+                    });
+                }
                 let message = format!("更新配置失败：{error:#}");
                 AppLogger::global().error(&message);
                 self.show_toast(false, message, cx);
@@ -810,7 +786,11 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.settings.sync_from_config(&next, window, cx);
+        if let Some(page) = &self.pages.settings {
+            page.update(cx, |page, cx| {
+                page.sync_from_config(&next, None, window, cx)
+            });
+        }
         let before = std::mem::replace(&mut cx.global_mut::<Session>().config, next);
         let current = Session::config(cx);
         let game_changed = before.game_directory != current.game_directory
@@ -822,12 +802,14 @@ impl ModStudioApp {
         let background_changed = before.bg_service_exe != current.bg_service_exe;
         if library_changed {
             self.reset_mod_library(cx);
+        } else if before.categories != current.categories {
+            self.sync_settings_groups(cx);
         }
         if assets_changed {
             self.workbench.assets.invalidate_index();
             self.sync_webview_airspace(cx);
         }
-        if background_changed {
+        if background_changed && !cfg!(test) {
             self.reconnect_background(cx);
         }
         cx.notify();

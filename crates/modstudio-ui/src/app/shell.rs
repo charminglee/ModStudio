@@ -12,7 +12,6 @@ use crate::theme;
 use crate::views::community::{render_ayakamods_page, render_gamebanana_page};
 use crate::views::mod_library::render_mod_library_view;
 use crate::views::modals::ActiveModal;
-use crate::views::settings::{SettingsSection, render_settings_view};
 use crate::views::workbench::render_workbench_page;
 use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
@@ -154,10 +153,7 @@ impl ModStudioApp {
         let was_clear_cache = self.modal.is_clear_cache_open();
         self.modal.close(Instant::now(), self.reduced_motion);
         self.sync_webview_airspace(cx);
-        if was_clear_cache
-            && self.active_page == AppPage::Settings
-            && self.settings.section == SettingsSection::General
-        {
+        if was_clear_cache && self.active_page == AppPage::Settings {
             self.refresh_cache_sizes(cx);
         }
         cx.notify();
@@ -275,9 +271,8 @@ impl ModStudioApp {
                 self.community
                     .advance_motion(now, reduced, self.active_page == AppPage::GameBanana)
             }
-            Some(AppPage::Settings) => self.settings.advance_motion(now, reduced),
             Some(AppPage::Workbench) => self.workbench.advance_motion(now, reduced),
-            Some(AppPage::Logs) | None => false,
+            Some(AppPage::Logs | AppPage::Settings) | None => false,
         };
 
         // 不定进度条扫光仅在实际显示且非减少动态效果时推进。
@@ -306,7 +301,7 @@ impl Render for ModStudioApp {
         let now = Instant::now();
         self.frame_now = now;
         self.reduced_motion = cx.reduce_motion();
-        self.pages.sync(self.visible_page(), window, cx);
+        self.sync_pages(window, cx);
 
         if !cfg!(test) {
             self.sync_window_metrics(window, cx);
@@ -580,7 +575,10 @@ impl Render for ModStudioApp {
                 .size_full()
                 .children(self.pages.logs.clone())
                 .into_any_element(),
-            AppPage::Settings => render_settings_view(self, window, cx).into_any_element(),
+            AppPage::Settings => div()
+                .size_full()
+                .children(self.pages.settings.clone())
+                .into_any_element(),
         });
 
         let (overlays, exiting) = self.render_overlays(drag_overlay, window, cx);
@@ -602,9 +600,8 @@ impl Render for ModStudioApp {
                 self.reduced_motion,
                 self.active_page == AppPage::GameBanana,
             ),
-            Some(AppPage::Settings) => self.settings.has_pending_motion(now, self.reduced_motion),
             Some(AppPage::Workbench) => self.workbench.has_pending_motion(now, self.reduced_motion),
-            Some(AppPage::Logs) | None => false,
+            Some(AppPage::Logs | AppPage::Settings) | None => false,
         };
         if self.window_visible && (need_fast_frame || self.fps_counter_active(cx)) {
             window.request_animation_frame();

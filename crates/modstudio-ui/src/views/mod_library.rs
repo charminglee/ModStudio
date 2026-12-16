@@ -27,7 +27,7 @@ use modstudio_core::config::{AppConfigData, AppConfigPatch};
 use modstudio_core::logger::AppLogger;
 use modstudio_mods::logic::{
     ALL_CATEGORY, OTHER_CATEGORY, category_for_mod, count_by_category, filter_by_category,
-    group_by_secondary_name, normalize_categories, ordered_categories,
+    group_by_secondary_name, normalize_categories, ordered_categories, secondary_name_for_mod,
 };
 use modstudio_mods::scanner::{LibraryScan, scan_for_display};
 use modstudio_mods::{BatchModAction, Installation, ModFileEntry, ModInfo};
@@ -36,6 +36,7 @@ use modstudio_ui_kit::form::{Toggle, ToggleKind};
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeId, ThemeManager};
 use modstudio_ui_kit::tokens::CategoryPaint;
 
+use crate::app::sidebar::{SidebarMotionState, render_sidebar};
 use crate::assets::{spinning_icon, svg_icon, svg_icon_transformed};
 use crate::graphics::{
     mod_group_viewport_border_overlay, popup_menu_separator, popup_menu_surface,
@@ -49,7 +50,6 @@ use crate::motion::{
     content_in_offset_y, stagger_delay,
 };
 use crate::views::modals::ActiveModal;
-use crate::views::sidebar::{SidebarMotionState, render_sidebar};
 use crate::{ModStudioApp, theme};
 use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
 
@@ -191,6 +191,7 @@ impl ModStudioApp {
                         view.mod_lib.apply_scan(Session::config(cx), result);
                         view.mod_lib.open_first_on_scan = false;
                         view.mod_lib.pending_selection = None;
+                        view.sync_settings_groups(cx);
                         cx.notify();
                         false
                     })
@@ -212,11 +213,28 @@ impl ModStudioApp {
         self.mod_lib.clear_batch_selection(true);
         self.mod_lib.close_detail(Instant::now(), true);
         self.mod_lib.mark_filter_changed();
+        self.sync_settings_groups(cx);
         self.refresh_mod_library(None, cx);
     }
 }
 
 impl ModLibraryState {
+    pub(crate) fn available_exempt_groups(&self, cx: &gpui::App) -> Option<Vec<String>> {
+        if self.backups_unavailable {
+            return None;
+        }
+        let categories = normalize_categories(&Session::config(cx).categories);
+        let mut seen = HashSet::new();
+        Some(
+            self.mods
+                .iter()
+                .map(|item| secondary_name_for_mod(item, &categories))
+                .filter(|group| !group.is_empty() && seen.insert(*group))
+                .map(str::to_owned)
+                .collect(),
+        )
+    }
+
     pub fn new(
         config: &AppConfigData,
         window: &mut Window,

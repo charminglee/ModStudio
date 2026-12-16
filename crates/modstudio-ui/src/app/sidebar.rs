@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use crate::motion::{NavHighlightState, clamp_opacity, sidebar_in_offset_x};
-use crate::{ModStudioApp, theme};
+
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
@@ -92,7 +92,7 @@ impl SidebarMotionState {
 
 /// 渲染原版统一墨黑左侧边栏（宽 `205px`、右边框 `3px solid #f3efe6`、`padding: 12px 10px`、360ms 侧栏入场、240ms 选中滑块与全套悬停位移动效）。
 #[allow(clippy::too_many_arguments)]
-pub fn render_sidebar(
+pub fn render_sidebar<T: 'static>(
     scroll_id: &'static str,
     items: Vec<NavigationItem>,
     footer_items: Vec<NavigationItem>,
@@ -101,8 +101,8 @@ pub fn render_sidebar(
     reduced_motion: bool,
     now: Instant,
     motion_state: &mut SidebarMotionState,
-    cx: &mut Context<ModStudioApp>,
-) -> impl IntoElement + use<> {
+    cx: &mut Context<T>,
+) -> impl IntoElement + use<T> {
     let has_items = !items.is_empty();
     let has_footer = !footer_items.is_empty();
 
@@ -146,7 +146,7 @@ pub fn render_sidebar(
         .h_full()
         .px(px(10.0))
         .py(px(12.0))
-        .bg(colors.inverse.opacity(0.65))
+        .bg(colors.inverse_surface)
         .text_color(colors.canvas)
         .border_r(px(3.0))
         .border_color(colors.canvas)
@@ -210,7 +210,7 @@ pub fn render_sidebar(
                                         .px(px(12.0))
                                         .py(px(20.0))
                                         .text_size(px(14.0))
-                                        .text_color(theme::ink_muted())
+                                        .text_color(colors.inverse_text_muted)
                                         .child(msg),
                                 )
                             })

@@ -20,6 +20,7 @@ impl GameId {
 pub(crate) struct Session {
     pub(super) game: GameId,
     pub(super) config: AppConfigData,
+    pub(crate) bg_connected: bool,
     runtime: Handle,
 }
 
@@ -48,6 +49,7 @@ impl Session {
         let session = Self {
             game: GameId::Nte,
             config,
+            bg_connected: false,
             runtime,
         };
         ThemeManager::install(ThemeRegistry::builtins(), session.game.theme(), cx)

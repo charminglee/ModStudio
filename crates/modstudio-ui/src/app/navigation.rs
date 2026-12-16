@@ -1,4 +1,4 @@
-use super::{ModStudioApp, SettingsSection};
+use super::ModStudioApp;
 use crate::app::Session;
 use crate::motion::{MOTION_FAST, MOTION_NORMAL, MOTION_SLOW, MotionCurve, OneShotTransition};
 use crate::open_path_detached;
@@ -160,14 +160,7 @@ impl ModStudioApp {
             self.mod_lib
                 .close_batch_invalid_menu(now, self.reduced_motion);
         }
-        if page == AppPage::Settings {
-            if self.settings.section == SettingsSection::General {
-                self.refresh_cache_sizes(cx);
-            } else if self.settings.section == SettingsSection::Advanced {
-                self.settings.refresh_ini_text(window, cx);
-            }
-            self.settings.trigger_entry_motion(now, self.reduced_motion);
-        } else if page == AppPage::Workbench {
+        if page == AppPage::Workbench {
             self.workbench.assets.snapshots =
                 modstudio_workbench::assets::list_snapshots(Session::config(cx));
             self.workbench

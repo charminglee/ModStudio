@@ -7,10 +7,10 @@ use gpui_kit::{Context, IntoElement, ParentElement as _, Styled as _, Window, di
 use modstudio_core::config::{AppConfigPatch, LayoutChange};
 use modstudio_core::logger::AppLogger;
 
+use crate::app::sidebar::{SidebarMotionState, render_sidebar};
 use crate::motion::{
     MOTION_SLOW, MotionCurve, OneShotTransition, clamp_opacity, content_in_offset_y,
 };
-use crate::views::sidebar::{SidebarMotionState, render_sidebar};
 use crate::views::workbench_assets::{
     AssetBrowserState, render_assets_toolbar, render_assets_view,
 };

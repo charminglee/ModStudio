@@ -1,11 +1,14 @@
 use super::{AppPage, ModStudioApp};
 use crate::features::logs::{LogHistory, LogsPage};
-use gpui::{AppContext as _, Context, Entity, Window};
+use crate::features::settings::{CacheSizesState, PathField, SettingsEvent, SettingsPage};
+use gpui::{App, AppContext as _, Context, Entity, Window};
+use modstudio_core::config::LayoutChange;
 
 pub(super) struct PageCache {
     visible: Option<AppPage>,
     pub(super) logs: Option<Entity<LogsPage>>,
     pub(super) history: Entity<LogHistory>,
+    pub(super) settings: Option<Entity<SettingsPage>>,
 }
 
 impl PageCache {
@@ -13,29 +16,146 @@ impl PageCache {
         Self {
             visible: None,
             logs: None,
+            settings: None,
             history: cx.new(LogHistory::new),
         }
     }
+}
 
-    pub(super) fn sync(
-        &mut self,
-        page: Option<AppPage>,
-        window: &mut Window,
-        cx: &mut Context<ModStudioApp>,
-    ) {
-        if self.visible == page {
+impl ModStudioApp {
+    pub(super) fn sync_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = self.visible_page();
+        if self.pages.visible == page {
             return;
         }
-        if page == Some(AppPage::Logs) {
-            let logs = self.logs.get_or_insert_with(|| {
-                cx.new(|cx| LogsPage::new(self.history.clone(), window, cx))
-            });
-            logs.update(cx, |page, cx| page.show(cx));
-        } else if self.visible == Some(AppPage::Logs)
-            && let Some(logs) = &self.logs
-        {
-            logs.update(cx, |page, _| page.hide());
+        match self.pages.visible {
+            Some(AppPage::Logs) => {
+                if let Some(logs) = &self.pages.logs {
+                    logs.update(cx, |page, _| page.hide());
+                }
+            }
+            Some(AppPage::Settings) => {
+                if let Some(settings) = &self.pages.settings {
+                    settings.update(cx, |page, _| page.hide());
+                }
+            }
+            _ => {}
         }
-        self.visible = page;
+        self.pages.visible = page;
+        match page {
+            Some(AppPage::Logs) => {
+                let logs = self.pages.logs.get_or_insert_with(|| {
+                    cx.new(|cx| LogsPage::new(self.pages.history.clone(), window, cx))
+                });
+                logs.update(cx, |page, cx| page.show(cx));
+            }
+            Some(AppPage::Settings) => {
+                let settings = self.settings_page(window, cx);
+                self.sync_settings_groups(cx);
+                settings.update(cx, |page, cx| page.show(window, cx));
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn settings_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<SettingsPage> {
+        self.pages
+            .settings
+            .get_or_insert_with(|| {
+                let page = cx.new(|cx| SettingsPage::new(window, cx));
+                self._subscriptions.push(cx.observe(&page, |this, _, cx| {
+                    if this.visible_page() == Some(AppPage::Settings) {
+                        cx.notify();
+                    }
+                }));
+                self._subscriptions.push(cx.subscribe_in(
+                    &page,
+                    window,
+                    |this, _, event, window, cx| match event {
+                        SettingsEvent::Update(patch) => {
+                            this.apply_config_patch((**patch).clone(), window, cx)
+                        }
+                        SettingsEvent::IniSaved(config) => {
+                            this.apply_saved_config((**config).clone(), window, cx)
+                        }
+                        SettingsEvent::Browse(field) => this.browse_setting(*field, window, cx),
+                        SettingsEvent::ClearCache => this.open_clear_cache_modal(cx),
+                        SettingsEvent::ResetLayout => {
+                            this.save_split_layout(LayoutChange::Reset, window, cx)
+                        }
+                    },
+                ));
+                page
+            })
+            .clone()
+    }
+
+    pub(crate) fn sync_settings_groups(&mut self, cx: &mut Context<Self>) {
+        if self.visible_page() == Some(AppPage::Settings)
+            && let Some(page) = &self.pages.settings
+        {
+            let groups = self.mod_lib.available_exempt_groups(cx);
+            page.update(cx, |page, cx| page.set_groups(groups, cx));
+        }
+    }
+
+    pub(super) fn flush_current_settings_section(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // 窗口关闭时不会再分派窗口事件，先同步写回本次编辑。
+        if let Some(settings) = &self.pages.settings
+            && let Some(patch) = settings.update(cx, |page, cx| page.flush(window, cx))
+        {
+            self.apply_config_patch(patch, window, cx);
+        }
+    }
+
+    pub(crate) fn cache_sizes(&self, cx: &App) -> CacheSizesState {
+        self.pages
+            .settings
+            .as_ref()
+            .map_or(CacheSizesState::Loading, |page| page.read(cx).cache_sizes)
+    }
+
+    pub(super) fn refresh_cache_sizes(&self, cx: &mut Context<Self>) {
+        if !self.modal.is_closing_locked()
+            && let Some(page) = &self.pages.settings
+        {
+            page.update(cx, |page, cx| page.refresh_cache_sizes(cx));
+        }
+    }
+
+    fn browse_setting(&mut self, field: PathField, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = rfd::AsyncFileDialog::new().set_parent(window);
+        let dialog = match field {
+            PathField::Game => dialog.set_title("选择游戏安装目录"),
+            PathField::Backups => dialog.set_title("选择模组备份目录"),
+            PathField::Background => dialog
+                .set_title("选择 SmartBackground 背景服务程序（.exe）")
+                .add_filter("可执行文件", &["exe"]),
+            PathField::Mapping => dialog
+                .set_title("选择属性映射文件（.usmap）")
+                .add_filter("Unreal 映射文件", &["usmap"]),
+        };
+        self.run_file_dialog(
+            window,
+            cx,
+            async move {
+                match field {
+                    PathField::Game | PathField::Backups => dialog.pick_folder().await,
+                    _ => dialog.pick_file().await,
+                }
+            },
+            move |this, handle, window, cx| {
+                let path = handle.path().to_string_lossy().replace('\\', "/");
+                this.apply_config_patch(field.patch(path), window, cx);
+            },
+        );
     }
 }
