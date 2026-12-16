@@ -19,7 +19,6 @@ use modstudio_ui_kit::motion::{
 };
 use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
 use modstudio_ui_kit::theme::ThemeManager;
-use modstudio_ui_kit::tokens::CategoryPaint;
 use modstudio_ui_kit::tokens::Colors;
 
 impl Render for LibraryPage {
@@ -65,16 +64,13 @@ fn render_category_sidebar(
     let selected = app.selected_category.as_str();
     let cache = &app.cache;
     if app.visible {
-        app.avatars.preload(
-            cache
-                .ordered_categories
-                .iter()
-                .map(|(name, _)| name.as_str()),
-            cx,
-        );
+        app.avatars
+            .preload(cache.ordered_categories.iter().map(String::as_str), cx);
     }
     let ripple = app.ripple.as_ref();
-    let entry = |id, name: &str, label: &str, icon, paint: Option<CategoryPaint>| {
+    let theme = ThemeManager::current(cx);
+    let entry = |id, name: &str, label: &str, icon| {
+        let paint = theme.category(name);
         let target = name.to_owned();
         let on_select = cx.listener(move |this, &origin: &gpui::Point<Pixels>, _, cx| {
             let now = cx.background_executor().now();
@@ -93,7 +89,7 @@ fn render_category_sidebar(
         });
         NavigationItem::new(id, label.to_owned())
             .icon(icon)
-            .count(cache.category_counts.get(name).copied().unwrap_or(0))
+            .count(app.index.category_counts.get(name).copied().unwrap_or(0))
             .selected(selected == name)
             .when_some(paint, |item, paint| {
                 let ripple = ripple
@@ -104,12 +100,12 @@ fn render_category_sidebar(
             .on_select(on_select)
     };
     let mut items = Vec::with_capacity(cache.ordered_categories.len());
-    for (name, paint) in &cache.ordered_categories {
+    for name in &cache.ordered_categories {
         let icon = match app.avatars.get(name) {
             Some(img) => NavigationIcon::Avatar(img),
             None => NavigationIcon::Svg("icons/blocks.svg"),
         };
-        items.push(entry(format!("cat-item-{name}"), name, name, icon, *paint));
+        items.push(entry(format!("cat-item-{name}"), name, name, icon));
     }
 
     let footer_items = vec![
@@ -118,14 +114,12 @@ fn render_category_sidebar(
             OTHER_CATEGORY,
             OTHER_CATEGORY,
             NavigationIcon::Svg("icons/blocks.svg"),
-            cache.footer_paints[0],
         ),
         entry(
             "cat-footer-all".to_owned(),
             ALL_CATEGORY,
             "全部模组",
             NavigationIcon::Svg("icons/blocks.svg"),
-            cache.footer_paints[1],
         ),
     ];
 
@@ -163,9 +157,6 @@ fn render_mod_list(
     let count_installed = cache.count_installed;
     let count_not_installed = cache.count_not_installed;
     let count_invalid = cache.count_invalid;
-    let visible_names = &cache.visible_names;
-    let all_visible_selected =
-        !visible_names.is_empty() && visible_names.iter().all(|n| selected_batch.contains(n));
 
     let header_p = app.header_enter.sample(now);
     let header_opacity = fade(header_p);
@@ -419,7 +410,6 @@ fn render_mod_list(
         } else {
             content_in_offset_y(frame.progress)
         };
-        let visible_for_all = visible_names.clone();
 
         let button = |id: &'static str, icon: &'static str, label: &'static str| {
             Button::new(id)
@@ -438,10 +428,16 @@ fn render_mod_list(
         let b_all = button("batch-select-all", "icons/list-checks.svg", "全选")
             .disabled(!interactive)
             .on_click(cx.listener(move |this, _, _, cx| {
-                if all_visible_selected {
+                let rows = &this.cache.rows;
+                if !rows.is_empty()
+                    && rows
+                        .iter()
+                        .all(|row| this.selected_batch.contains(&row.name))
+                {
                     this.selected_batch.clear();
                 } else {
-                    this.selected_batch.extend(visible_for_all.iter().cloned());
+                    this.selected_batch
+                        .extend(rows.iter().map(|row| row.name.clone()));
                 }
                 this.sync_batch_presence(cx.background_executor().now());
                 cx.notify();
@@ -614,17 +610,25 @@ fn render_mod_row(
     cx: &mut Context<LibraryPage>,
 ) -> gpui::AnyElement {
     let colors = ThemeManager::current(cx).colors;
-    let Some(item) = app.cache.rows.get(index) else {
+    let Some(row) = app.cache.rows.get(index) else {
         return div().into_any_element();
     };
     let now = app.frame_now;
+    let item = &app.mods[row.source];
+    let indexed = &app.index.items[row.source];
+    let display_name = app
+        .cache
+        .display_prefix
+        .as_deref()
+        .and_then(|prefix| item.name.strip_prefix(prefix))
+        .unwrap_or(&item.name);
     let selected_batch = &app.selected_batch;
-    let selected_mod = app.selected_mod_name.clone();
+    let selected_mod = app.selected_mod_name.as_deref();
     let detail_open = app.is_detail_open();
     let busy = cx.global::<Session>().busy_activity.is_some();
-    let group_alpha = fade(app.list_enter.item(now, item.group));
-    let is_last = item.last;
-    let is_active = detail_open && selected_mod.as_deref() == Some(item.name.as_str());
+    let group_alpha = fade(app.list_enter.item(now, row.group));
+    let is_last = row.last;
+    let is_active = detail_open && selected_mod == Some(item.name.as_str());
     let is_checked = selected_batch.contains(&item.name);
 
     let row_hover_key = format!("mod-row::{}", item.name);
@@ -635,7 +639,7 @@ fn render_mod_row(
         if let Some((flip_dy, flip_op)) = app.flip_tracker.sample(&item.name, now) {
             (flip_dy, flip_op)
         } else {
-            let p = app.list_enter.item(now, item.position);
+            let p = app.list_enter.item(now, row.position);
             (content_in_offset_y(p), fade(p))
         };
 
@@ -703,7 +707,7 @@ fn render_mod_row(
     let checkbox = Toggle::new(
         gpui::SharedString::from(format!("mod-check-{}", item.name)),
         ToggleKind::Checkbox,
-        item.display_name.clone(),
+        display_name.to_owned(),
     )
     .checked(is_checked)
     .row_reveal(checkbox_alpha)
@@ -719,7 +723,7 @@ fn render_mod_row(
 
     // 原版 `.mod-package-icon`（37×40px 框线包裹／整合包图标，悬停行 240ms --motion-out 上浮 -1px）
     let pkg_icon_shift_y = -row_sample.hover_normal;
-    let pkg_icon_path = if item.bundle_badge.is_some() {
+    let pkg_icon_path = if indexed.bundle_badge.is_some() {
         "icons/layers.svg"
     } else {
         "icons/package.svg"
@@ -810,7 +814,7 @@ fn render_mod_row(
                         .font_bold()
                         .text_color(colors.text)
                         .truncate()
-                        .child(item.display_name.clone()),
+                        .child(display_name.to_owned()),
                 )
                 .child(
                     div()
@@ -819,7 +823,7 @@ fn render_mod_row(
                         .gap(px(8.0))
                         .text_size(px(10.0))
                         .text_color(colors.text_muted)
-                        .when_some(item.bundle_badge.clone(), |meta, badge| {
+                        .when_some(indexed.bundle_badge.clone(), |meta, badge| {
                             meta.child(
                                 div()
                                     .font_extrabold()
@@ -827,7 +831,7 @@ fn render_mod_row(
                                     .child(badge),
                             )
                         })
-                        .child(item.meta_line.clone()),
+                        .child(indexed.meta_line.clone()),
                 ),
         )
         .child(
@@ -856,21 +860,22 @@ fn render_mod_row(
         .w_full()
         .relative()
         .px(px(2.0))
-        .when(item.position == 0, |el| el.pt(px(2.0)))
-        .when(item.last, |el| el.pb(px(2.0)))
+        .when(row.position == 0, |el| el.pt(px(2.0)))
+        .when(row.last, |el| el.pb(px(2.0)))
         .child(row_el)
-        .child(borders.segment(item.group, group_alpha));
+        .child(borders.segment(row.group, group_alpha));
 
     div()
         .w_full()
         .opacity(group_alpha)
         .flex()
         .flex_col()
-        .when_some(item.heading.clone(), |el, label| {
+        .when(row.heading, |el| {
+            let label = app.index.groups[indexed.group].clone();
             el.child(trapezoid_group_heading(label, &colors))
         })
         .child(body)
-        .when(item.last, |el| el.pb(px(ESTIMATED_GROUP_GAP)))
+        .when(row.last, |el| el.pb(px(ESTIMATED_GROUP_GAP)))
         .into_any_element()
 }
 

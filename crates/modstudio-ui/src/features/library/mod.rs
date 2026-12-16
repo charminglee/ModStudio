@@ -3,6 +3,7 @@
 mod actions;
 mod avatars;
 mod detail;
+mod index;
 mod menus;
 mod motion;
 #[cfg(test)]
@@ -18,19 +19,17 @@ pub(crate) use menus::{
 use gpui::{
     AppContext as _, Bounds, Context, Entity, EventEmitter, Pixels, Subscription, Window, px,
 };
-use modstudio_core::cache::format_bytes;
+use index::LibraryIndex;
 use modstudio_core::config::AppConfigData;
 use modstudio_core::logger::AppLogger;
 use modstudio_mods::logic::{
-    ALL_CATEGORY, OTHER_CATEGORY, count_by_category, filter_by_category, group_by_secondary_name,
-    normalize_categories, ordered_categories, secondary_name_for_mod,
+    ALL_CATEGORY, OTHER_CATEGORY, normalize_categories, ordered_categories, secondary_name_for_mod,
 };
 use modstudio_mods::scanner::{LibraryScan, scan_for_display};
 use modstudio_mods::{BatchModAction, ModInfo};
 use modstudio_ui_kit::category::Ripple;
 use modstudio_ui_kit::form::{InputEvent, InputState};
-use modstudio_ui_kit::theme::{ResolvedTheme, ThemeId, ThemeManager};
-use modstudio_ui_kit::tokens::CategoryPaint;
+use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -94,35 +93,26 @@ enum StatusFilter {
 struct CachedModRow {
     group: usize,
     position: usize,
-    heading: Option<String>,
+    heading: bool,
     last: bool,
     name: String,
-    display_name: String,
-    installed: bool,
-    invalid: bool,
-    meta_line: String,
-    bundle_badge: Option<String>,
+    source: usize,
 }
 
 #[derive(Debug, Default)]
 struct ModLibraryDerivedCache {
     valid: bool,
     data_epoch: u64,
-    categories_raw: Vec<String>,
     category_order_raw: Vec<String>,
     selected_category: String,
     status_filter: Option<StatusFilter>,
     search_lower: String,
-    normalized_categories: Vec<String>,
-    theme_id: Option<ThemeId>,
-    ordered_categories: Vec<(String, Option<CategoryPaint>)>,
-    footer_paints: [Option<CategoryPaint>; 2],
-    category_counts: HashMap<String, usize>,
+    ordered_categories: Vec<String>,
+    display_prefix: Option<String>,
     count_all: usize,
     count_installed: usize,
     count_not_installed: usize,
     count_invalid: usize,
-    visible_names: Rc<[String]>,
     rows: Vec<CachedModRow>,
     estimated_row_height: Pixels,
 }
@@ -150,6 +140,7 @@ pub(crate) struct LibraryPage {
     pending_selection: Option<String>,
     ripple: Option<(String, Ripple)>,
     data_epoch: u64,
+    index: LibraryIndex,
     cache: ModLibraryDerivedCache,
     sidebar_motion: SidebarMotionState,
     header_enter: OneShotTransition,
@@ -188,16 +179,21 @@ impl LibraryPage {
         let runtime = Session::runtime(cx);
         cx.spawn(async move |this, cx| {
             loop {
-                let Ok((generation, paths)) = this.read_with(cx, |app, cx| {
+                let Ok((generation, paths, categories)) = this.read_with(cx, |app, cx| {
                     (
                         app.scan_generation,
                         modstudio_mods::repository::RepoPaths::from_config(Session::config(cx)),
+                        Session::config(cx).categories.clone(),
                     )
                 }) else {
                     return;
                 };
                 let result = runtime
-                    .spawn_blocking(move || scan_for_display(&paths.backups_dir, &paths.mods_dir))
+                    .spawn_blocking(move || {
+                        let scan = scan_for_display(&paths.backups_dir, &paths.mods_dir)?;
+                        let index = LibraryIndex::new(&scan.items, &categories);
+                        Ok((scan, index))
+                    })
                     .await
                     .map_err(anyhow::Error::from)
                     .and_then(|r| r);
@@ -226,6 +222,7 @@ impl LibraryPage {
 
     pub(crate) fn reset_mod_library(&mut self, cx: &mut Context<Self>) {
         self.mods.clear();
+        self.index = LibraryIndex::default();
         self.backups_unavailable = true;
         self.scan_warning = None;
         self.pending_selection = None;
@@ -326,6 +323,7 @@ impl LibraryPage {
             pending_selection: None,
             ripple: None,
             data_epoch: 0,
+            index: LibraryIndex::default(),
             cache: ModLibraryDerivedCache::default(),
             sidebar_motion: SidebarMotionState::new(),
             header_enter: OneShotTransition::start(now, motion.enter),
@@ -351,7 +349,7 @@ impl LibraryPage {
     fn apply_scan(
         &mut self,
         config: &AppConfigData,
-        result: anyhow::Result<LibraryScan>,
+        result: anyhow::Result<(LibraryScan, LibraryIndex)>,
         cx: &gpui::App,
     ) {
         let now = cx.background_executor().now();
@@ -359,10 +357,14 @@ impl LibraryPage {
         self.context_menu.dismiss();
         self.cache.valid = false;
         match result {
-            Ok(LibraryScan {
-                items: list,
-                warnings,
-            }) => {
+            Ok((
+                LibraryScan {
+                    items: list,
+                    warnings,
+                },
+                index,
+            )) => {
+                self.index = index;
                 for warning in &warnings {
                     AppLogger::global().warning(warning);
                 }
@@ -413,6 +415,7 @@ impl LibraryPage {
                 self.dismiss_detail();
                 self.scan_warning = Some(format!("{error:#}"));
                 self.mods.clear();
+                self.index = LibraryIndex::default();
                 self.selected_batch.clear();
                 self.reset_batch();
                 self.backups_unavailable = true;
@@ -629,103 +632,84 @@ impl LibraryPage {
         search_lower: &str,
         now: Instant,
     ) {
-        let up_to_date = self.cache.valid
-            && self.cache.theme_id == Some(theme.id)
+        if self.index.items.len() != self.mods.len()
+            || self.index.categories_raw != config.categories
+        {
+            self.index = LibraryIndex::new(&self.mods, &config.categories);
+            self.cache.valid = false;
+        }
+        if self.cache.valid
             && self.cache.data_epoch == self.data_epoch
             && self.cache.selected_category == self.selected_category
             && self.cache.status_filter == Some(self.status_filter)
             && self.cache.search_lower == search_lower
-            && self.cache.categories_raw == config.categories
-            && self.cache.category_order_raw == config.category_order;
-        if up_to_date {
+        {
+            if self.cache.category_order_raw != config.category_order {
+                self.cache.ordered_categories =
+                    ordered_categories(&self.index.normalized, &config.category_order);
+                self.cache
+                    .category_order_raw
+                    .clone_from(&config.category_order);
+            }
             return;
         }
 
-        let normalized = normalize_categories(&config.categories);
-        let ordered = ordered_categories(&normalized, &config.category_order);
-        let counts = count_by_category(&self.mods, &normalized);
-
         let category = self.selected_category.as_str();
-        let in_cat = filter_by_category(&self.mods, category, &normalized);
-        let searched: Vec<&ModInfo> = in_cat
-            .into_iter()
-            .filter(|m| search_lower.is_empty() || m.name.to_lowercase().contains(search_lower))
-            .collect();
-
-        let count_all = searched.len();
-        let count_installed = searched.iter().filter(|m| m.installed).count();
-        let count_not_installed = searched
-            .iter()
-            .filter(|m| !m.installed && !m.invalid)
-            .count();
-        let count_invalid = searched.iter().filter(|m| m.invalid).count();
-
         let status_filter = self.status_filter;
-        let visible: Vec<&ModInfo> = searched
-            .into_iter()
-            .filter(|m| match status_filter {
+        let mut count_all = 0;
+        let mut count_installed = 0;
+        let mut count_not_installed = 0;
+        let mut count_invalid = 0;
+        // 组序取决于筛选后第一个命中的模组，组内仍按扫描顺序排列。
+        let mut order = vec![None; self.index.groups.len()];
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let mut visible_count = 0;
+        for (source, (item, indexed)) in self.mods.iter().zip(&self.index.items).enumerate() {
+            if (category != ALL_CATEGORY && indexed.category != category)
+                || (!search_lower.is_empty() && !indexed.search.contains(search_lower))
+            {
+                continue;
+            }
+            let not_installed = !item.installed && !item.invalid;
+            count_all += 1;
+            count_installed += usize::from(item.installed);
+            count_not_installed += usize::from(not_installed);
+            count_invalid += usize::from(item.invalid);
+            let matches = match status_filter {
                 StatusFilter::All => true,
-                StatusFilter::Installed => m.installed,
-                StatusFilter::NotInstalled => !m.installed && !m.invalid,
-                StatusFilter::Invalid => m.invalid,
-            })
-            .collect();
-
-        let visible_names: Rc<[String]> = visible.iter().map(|m| m.name.clone()).collect();
-        let groups = group_by_secondary_name(&visible, &normalized);
-        let show_heading = category != OTHER_CATEGORY;
-        let prefix = if category != ALL_CATEGORY {
-            Some(format!("{category}-"))
-        } else {
-            None
-        };
-
-        let mut rows = Vec::with_capacity(visible.len());
-        let mut flip_positions = Vec::with_capacity(visible_names.len());
-        let mut cursor_y = 0.0_f32;
-
-        for (group_index, group) in groups.into_iter().enumerate() {
-            let label = if group.secondary.is_empty() {
-                "其他模组".to_string()
-            } else {
-                group.secondary
+                StatusFilter::Installed => item.installed,
+                StatusFilter::NotInstalled => not_installed,
+                StatusFilter::Invalid => item.invalid,
             };
+            if matches {
+                let group = *order[indexed.group].get_or_insert_with(|| {
+                    groups.push(Vec::new());
+                    groups.len() - 1
+                });
+                groups[group].push(source);
+                visible_count += 1;
+            }
+        }
+        let mut rows = Vec::with_capacity(visible_count);
+        let mut flip_positions = Vec::with_capacity(visible_count);
+        let mut cursor_y = 0.0_f32;
+        for (group, sources) in groups.into_iter().enumerate() {
+            let show_heading = category != OTHER_CATEGORY;
             if show_heading {
                 cursor_y += ESTIMATED_GROUP_HEADING_H;
             }
-            let mut heading = show_heading.then_some(label);
-            let row_count = group.mods.len();
-            for (position, item) in group.mods.into_iter().enumerate() {
+            let row_count = sources.len();
+            for (position, source) in sources.into_iter().enumerate() {
+                let item = &self.mods[source];
                 flip_positions.push((item.name.clone(), cursor_y));
                 cursor_y += ESTIMATED_ROW_H;
-
-                let display_name = prefix
-                    .as_deref()
-                    .and_then(|p| item.name.strip_prefix(p))
-                    .map(str::to_string)
-                    .unwrap_or_else(|| item.name.clone());
-                let meta_line = format!(
-                    "{}  ·  {}",
-                    format_bytes(item.size_bytes),
-                    format_imported_at(&item.imported_at)
-                );
-                let bundle_badge = item
-                    .sub_mods
-                    .as_ref()
-                    .filter(|s| !s.is_empty())
-                    .map(|subs| format!("整合包  ·  {} 个子模组", subs.len()));
-
                 rows.push(CachedModRow {
-                    group: group_index,
+                    group,
                     position,
-                    heading: heading.take(),
+                    heading: show_heading && position == 0,
                     last: position + 1 == row_count,
                     name: item.name.clone(),
-                    display_name,
-                    installed: item.installed,
-                    invalid: item.invalid,
-                    meta_line,
-                    bundle_badge,
+                    source,
                 });
             }
             cursor_y += ESTIMATED_GROUP_GAP;
@@ -764,10 +748,8 @@ impl LibraryPage {
                 .position(|row| row.name == previous.name)
                 .unwrap_or_else(|| offset.item_ix.min(rows.len() - 1));
             let current = &rows[offset.item_ix];
-            if previous.heading.is_some() != current.heading.is_some()
-                && current.name == previous.name
-            {
-                let delta = if current.heading.is_some() {
+            if previous.heading != current.heading && current.name == previous.name {
+                let delta = if current.heading {
                     ESTIMATED_GROUP_HEADING_H
                 } else {
                     -ESTIMATED_GROUP_HEADING_H
@@ -779,27 +761,16 @@ impl LibraryPage {
         self.cache = ModLibraryDerivedCache {
             valid: true,
             data_epoch: self.data_epoch,
-            categories_raw: config.categories.clone(),
             category_order_raw: config.category_order.clone(),
             selected_category: self.selected_category.clone(),
             status_filter: Some(status_filter),
             search_lower: search_lower.to_string(),
-            normalized_categories: normalized,
-            theme_id: Some(theme.id),
-            ordered_categories: ordered
-                .into_iter()
-                .map(|name| {
-                    let paint = theme.category(&name);
-                    (name, paint)
-                })
-                .collect(),
-            footer_paints: [theme.category(OTHER_CATEGORY), theme.category(ALL_CATEGORY)],
-            category_counts: counts,
+            ordered_categories: ordered_categories(&self.index.normalized, &config.category_order),
+            display_prefix: (category != ALL_CATEGORY).then(|| format!("{category}-")),
             count_all,
             count_installed,
             count_not_installed,
             count_invalid,
-            visible_names,
             rows,
             estimated_row_height: px(estimate),
         };

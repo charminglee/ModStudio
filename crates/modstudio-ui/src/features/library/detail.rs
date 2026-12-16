@@ -29,7 +29,7 @@ pub(crate) fn render_mod_detail_overlay(
         return None;
     }
     let normalized = if app.cache.valid {
-        app.cache.normalized_categories.clone()
+        app.index.normalized.clone()
     } else {
         normalize_categories(&Session::config(cx).categories)
     };
