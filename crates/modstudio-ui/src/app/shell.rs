@@ -7,10 +7,6 @@ use crate::assets::svg_icon;
 use crate::features::community::render_ayakamods_page;
 use crate::features::library::{ActionBanner, BusyActivity};
 use crate::graphics::{operation_progress_bar, titlebar_tooltip_bubble};
-use crate::motion::InteractionHost as _;
-use crate::motion::{
-    MOTION_FAST, MOTION_TOAST_ICON, MotionCurve, OneShotTransition, clamp_opacity,
-};
 use crate::theme;
 use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
@@ -20,6 +16,9 @@ use gpui::{
 };
 use modstudio_core::window_state::save_window_state;
 use modstudio_ui_kit::feedback::{Toast, ToastKind};
+use modstudio_ui_kit::motion::InteractionHost as _;
+use modstudio_ui_kit::motion::{OneShotTransition, fade};
+use modstudio_ui_kit::theme::ThemeManager;
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
@@ -38,7 +37,7 @@ impl ModStudioApp {
 
     /// 主页面切入进度（`0.0..=1.0`，用于 360ms 内容区与侧栏入场动效）。
     pub(crate) fn page_enter_progress(&self) -> f32 {
-        self.page_enter.sample(self.frame_now, Duration::ZERO).0
+        self.page_enter.sample(self.frame_now)
     }
 
     /// 显示右下角 Toast 通知（360ms 滑入＋280ms 图标弹入，4.2s 后自动柔和退场）。
@@ -55,7 +54,7 @@ impl ModStudioApp {
         };
         self.toast_presence.reopen(banner, now);
         self.toast_icon_enter =
-            OneShotTransition::start(now, MOTION_TOAST_ICON, MotionCurve::MotionSettle);
+            OneShotTransition::start(now, ThemeManager::current(cx).motion.accent_pop);
         self.toast_dismiss_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(TOAST_AUTO_DISMISS).await;
             let _ = this.update(cx, |view, cx| {
@@ -94,8 +93,7 @@ impl ModStudioApp {
                     } else {
                         self.progress_percent_anim.set_target(
                             target,
-                            MOTION_FAST,
-                            MotionCurve::Linear,
+                            ThemeManager::current(cx).motion.progress,
                             now,
                         );
                     }
@@ -186,12 +184,12 @@ impl ModStudioApp {
 
     fn release_presses(&mut self, _: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
+        let hover = ThemeManager::current(cx).motion.hover;
         let page_press = self.visible_page() == Some(AppPage::Mods)
-            && self
-                .pages
-                .library
-                .update(cx, |page, _| page.interactions().release_all_press(now));
-        if self.interactions.release_all_press(now) || page_press {
+            && self.pages.library.update(cx, |page, _| {
+                page.interactions().release_all_press(hover, now)
+            });
+        if self.interactions.release_all_press(hover, now) || page_press {
             cx.notify();
         }
     }
@@ -316,9 +314,9 @@ impl Render for ModStudioApp {
         let vh = f32::from(vp.height);
         let bg_element = self.bg_layer.render(vw, vh, now);
         let mask_opacity = self.mask_visibility.value(now);
-        let shell_enter_alpha = self.shell_enter.sample(now, Duration::ZERO).0;
+        let shell_enter_alpha = self.shell_enter.sample(now);
         let shell_vis_alpha = self.shell_opacity.value(now);
-        let shell_opacity = clamp_opacity(shell_enter_alpha * shell_vis_alpha);
+        let shell_opacity = fade(shell_enter_alpha * shell_vis_alpha);
         let show_shell = self.window_visible && (!self.chrome_hidden || shell_vis_alpha > 0.01);
 
         let app_header = show_shell.then(|| self.render_app_header(window, fps.is_some(), cx));
@@ -454,7 +452,7 @@ impl Render for ModStudioApp {
             )
         });
 
-        let toast_icon_progress = self.toast_icon_enter.sample(now, Duration::ZERO).0;
+        let toast_icon_progress = self.toast_icon_enter.sample(now);
         let toast_overlay = self.toast_presence.sample(now).map(|frame| {
             let banner = frame.value;
             let (kind, icon) = if banner.success {
@@ -478,7 +476,7 @@ impl Render for ModStudioApp {
         });
 
         let drag_overlay = self.drag_overlay.sample(now).map(|frame| {
-            let backdrop_alpha = clamp_opacity(frame.progress);
+            let backdrop_alpha = fade(frame.progress);
             let card_offset = (1.0 - frame.progress) * 10.0;
             div()
                 .absolute()
@@ -564,7 +562,7 @@ impl Render for ModStudioApp {
             window.request_animation_frame();
         }
 
-        let colors = modstudio_ui_kit::theme::ThemeManager::current(cx).colors;
+        let colors = ThemeManager::current(cx).colors;
         div()
             .relative()
             .size_full()

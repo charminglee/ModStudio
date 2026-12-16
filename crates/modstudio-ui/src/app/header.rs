@@ -3,8 +3,6 @@ use super::{AppPage, ModStudioApp, TitlebarTooltip};
 use crate::app::Session;
 use crate::assets::svg_icon_transformed;
 use crate::graphics::{brand_barcode, brand_slash, launch_city_svg};
-use crate::motion::InteractionHost as _;
-use crate::motion::{InteractionSample, clamp_opacity};
 use crate::theme;
 use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
@@ -13,6 +11,9 @@ use gpui::{
     Pixels, StatefulInteractiveElement as _, Styled as _, Transformation, Window,
     WindowControlArea, canvas, div, img, px, size,
 };
+use modstudio_ui_kit::motion::InteractionHost as _;
+use modstudio_ui_kit::motion::{InteractionSample, fade};
+use modstudio_ui_kit::theme::ThemeManager;
 use std::rc::Rc;
 
 impl ModStudioApp {
@@ -33,8 +34,12 @@ impl ModStudioApp {
             .header_nav_bounds
             .borrow()
             .relative_rect(active_page.nav_key());
-        self.header_nav_highlight
-            .sync_target(Some(active_page.nav_key()), active_rect, now);
+        self.header_nav_highlight.sync_target(
+            Some(active_page.nav_key()),
+            active_rect,
+            ThemeManager::current(cx).motion.slide,
+            now,
+        );
         let nav_highlight_rect = self.header_nav_highlight.sample(now);
         let has_highlight_slider = nav_highlight_rect.is_some();
 
@@ -78,7 +83,7 @@ impl ModStudioApp {
         let package_sample = self.interaction_sample("hdr-package-mod");
         let actions_width_t = self.header_mod_actions_width.value(now).clamp(0.0, 1.0);
         let mod_actions_group = self.header_mod_actions.sample(now).map(|frame| {
-            let alpha = clamp_opacity(frame.progress);
+            let alpha = fade(frame.progress);
             let interactive = !frame.exiting;
             let container_w = 204.0 * actions_width_t;
             let import_bg = theme::lerp_hsla(
@@ -307,9 +312,7 @@ impl ModStudioApp {
                             move |bounds: Bounds<Pixels>, _, window, cx| {
                                 container_collector.borrow_mut().container = Some(bounds);
                                 if let Some(rect) = nav_highlight_rect {
-                                    let accent = modstudio_ui_kit::theme::ThemeManager::current(cx)
-                                        .colors
-                                        .accent;
+                                    let accent = ThemeManager::current(cx).colors.accent;
                                     crate::graphics::paint_nav_highlight(
                                         window, bounds, rect, accent,
                                     );
@@ -501,7 +504,9 @@ pub(super) fn window_control_btn(
         .cursor_pointer()
         .on_hover(cx.listener(move |this, &hovered: &bool, _, cx| {
             let now = cx.background_executor().now();
-            this.interactions.set_hover(id, hovered, now);
+            let motion = &ThemeManager::current(cx).motion;
+            this.interactions
+                .set_hover(id, hovered, motion.hover, motion.slide, now);
             if hovered {
                 this.titlebar_tooltip.open(
                     TitlebarTooltip {

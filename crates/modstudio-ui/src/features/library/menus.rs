@@ -2,13 +2,13 @@ use super::{LibraryEvent, LibraryPage};
 use crate::app::{Session, modals::ActiveModal};
 use crate::assets::svg_icon;
 use crate::graphics::{popup_menu_separator, popup_menu_surface};
-use crate::motion::{InteractionHost as _, InteractionSample};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Anchor, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, anchored, div, point, px,
 };
 use modstudio_mods::BatchModAction;
+use modstudio_ui_kit::motion::{InteractionHost as _, InteractionSample};
 use modstudio_ui_kit::theme::ThemeManager;
 
 /// 渲染原版 `.menu-item`（140ms 平滑悬停淡入浅桃红高亮或危险红高亮）。
@@ -106,7 +106,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             cx.listener(move |this, _, _, cx| {
                 let t = cx.background_executor().now();
                 this.close_context_menu(t);
-                this.open_detail(n_detail.clone(), t);
+                this.open_detail(n_detail.clone(), t, cx);
                 cx.notify();
             }),
             cx,

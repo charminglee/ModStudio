@@ -7,7 +7,6 @@ pub mod assets;
 mod features;
 pub mod graphics;
 mod integrations;
-pub mod motion;
 pub mod theme;
 
 pub use app::{AppPage, ModStudioApp};

@@ -2,7 +2,6 @@ use super::CommunityPage;
 use crate::ModStudioApp;
 use crate::assets::{spinning_loader_icon, svg_icon};
 use crate::integrations::webview::WebViewSlot;
-use crate::motion::{clamp_opacity, content_in_offset_y};
 use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -12,6 +11,7 @@ use gpui::{
 };
 use modstudio_ui_kit::button::{Button, ButtonSize};
 use modstudio_ui_kit::form::TextInput;
+use modstudio_ui_kit::motion::{content_in_offset_y, fade};
 use modstudio_ui_kit::theme::ThemeManager;
 
 impl Render for CommunityPage {
@@ -70,7 +70,7 @@ pub fn render_gamebanana_page(
 
     let list_view = render_gamebanana_list(app, cx);
     let page_p = app.entry_progress;
-    let page_alpha = clamp_opacity(page_p);
+    let page_alpha = fade(page_p);
     let page_offset_y = content_in_offset_y(page_p);
 
     div()
@@ -152,7 +152,7 @@ pub fn render_ayakamods_page(
         }));
 
     let page_p = app.page_enter_progress();
-    let page_alpha = clamp_opacity(page_p);
+    let page_alpha = fade(page_p);
     let page_offset_y = content_in_offset_y(page_p);
 
     let body = if let Some(hosted) = app.ayakamods_webview.ready() {

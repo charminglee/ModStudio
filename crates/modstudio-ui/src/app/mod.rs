@@ -13,6 +13,7 @@ mod webviews;
 pub(crate) use session::Session;
 
 use crate::WINDOW_TITLE;
+use modstudio_ui_kit::theme::ThemeManager;
 pub use navigation::AppPage;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -34,10 +35,9 @@ use crate::features::library::{ActionBanner, BusyActivity};
 use crate::features::workbench::WorkbenchSubTab;
 use crate::integrations::background::BackgroundLayerState;
 use crate::integrations::webview::WebViewSlot;
-use crate::motion::{
-    InteractionMotionBank, InteractionSample, MOTION_EXIT, MOTION_FAST, MOTION_NORMAL, MOTION_SLOW,
-    MOTION_TOAST, MOTION_TOOLTIP_IN, MOTION_TOOLTIP_OUT, MotionCurve, NavHighlightState,
-    OneShotTransition, PresenceTransition, ScalarTransition,
+use modstudio_ui_kit::motion::{
+    InteractionMotionBank, InteractionSample, NavHighlightState, OneShotTransition,
+    PresenceTransition, ScalarTransition,
 };
 use pages::PageCache;
 
@@ -127,7 +127,7 @@ pub struct ModStudioApp {
     fps_display: Option<usize>,
 }
 
-impl crate::motion::InteractionHost for ModStudioApp {
+impl modstudio_ui_kit::motion::InteractionHost for ModStudioApp {
     fn interactions(&mut self) -> &mut InteractionMotionBank {
         &mut self.interactions
     }
@@ -248,12 +248,8 @@ impl ModStudioApp {
         let init_w = initial_window_state.width.round().max(1.0) as u32;
         let init_h = initial_window_state.height.round().max(1.0) as u32;
 
-        let mut header_mod_actions = PresenceTransition::new(
-            MOTION_FAST,
-            MotionCurve::EaseOut,
-            MOTION_FAST,
-            MotionCurve::EaseIn,
-        );
+        let motion = ThemeManager::current(cx).motion;
+        let mut header_mod_actions = PresenceTransition::new(motion.toolbar);
         let header_mod_actions_width = ScalarTransition::new(if initial_page == AppPage::Mods {
             1.0
         } else {
@@ -294,40 +290,20 @@ impl ModStudioApp {
             frame_now: now,
             interactions: InteractionMotionBank::default(),
             anim_started_at: now,
-            shell_enter: OneShotTransition::start(now, MOTION_SLOW, MotionCurve::EaseOut),
+            shell_enter: OneShotTransition::start(now, motion.shell),
             shell_opacity: ScalarTransition::new(1.0),
             mask_visibility: ScalarTransition::new(1.0),
-            page_enter: OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut),
+            page_enter: OneShotTransition::start(now, motion.enter),
             header_nav_bounds: Rc::new(RefCell::new(NavBoundsCollector::default())),
-            header_nav_highlight: NavHighlightState::new(),
+            header_nav_highlight: NavHighlightState::default(),
             header_mod_actions,
             header_mod_actions_width,
-            titlebar_tooltip: PresenceTransition::new(
-                MOTION_TOOLTIP_IN,
-                MotionCurve::MotionOut,
-                MOTION_TOOLTIP_OUT,
-                MotionCurve::EaseIn,
-            ),
-            progress_presence: PresenceTransition::new(
-                MOTION_NORMAL,
-                MotionCurve::MotionOut,
-                MOTION_EXIT,
-                MotionCurve::EaseIn,
-            ),
+            titlebar_tooltip: PresenceTransition::new(motion.tooltip),
+            progress_presence: PresenceTransition::new(motion.panel),
             progress_percent_anim: ScalarTransition::new(0.0),
-            toast_presence: PresenceTransition::new(
-                MOTION_TOAST,
-                MotionCurve::MotionOut,
-                MOTION_NORMAL,
-                MotionCurve::EaseIn,
-            ),
+            toast_presence: PresenceTransition::new(motion.toast),
             toast_icon_enter: OneShotTransition::settled(),
-            drag_overlay: PresenceTransition::new(
-                MOTION_FAST,
-                MotionCurve::EaseOut,
-                MOTION_EXIT,
-                MotionCurve::EaseIn,
-            ),
+            drag_overlay: PresenceTransition::new(motion.overlay),
             fps_force_env,
             frame_times: VecDeque::with_capacity(128),
             fps_last_publish: now,

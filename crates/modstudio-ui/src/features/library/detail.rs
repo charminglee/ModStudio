@@ -1,11 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::{LibraryEvent, LibraryPage, format_imported_at};
 use crate::app::{Session, modals::ActiveModal};
 use crate::assets::{svg_icon, svg_icon_transformed};
-use crate::motion::{ScalarTransition, clamp_opacity, content_in_offset_y};
 use gpui::base::motion::MotionReveal;
 use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
@@ -17,6 +16,7 @@ use modstudio_core::cache::format_bytes;
 use modstudio_mods::logic::{category_for_mod, normalize_categories};
 use modstudio_mods::{Installation, ModFileEntry};
 use modstudio_ui_kit::button::{Button, ButtonVariant};
+use modstudio_ui_kit::motion::{ScalarTransition, content_in_offset_y, fade};
 use modstudio_ui_kit::theme::ThemeManager;
 use modstudio_ui_kit::tokens::Colors;
 
@@ -49,12 +49,12 @@ fn render_mod_detail_drawer(
     let interactive = !frame.exiting;
     let busy = cx.global::<Session>().busy_activity.is_some();
 
-    let drawer_progress = clamp_opacity(frame.progress);
+    let drawer_progress = fade(frame.progress);
     let slide_offset = (1.0 - drawer_progress) * 440.0;
     let overlay_bg = colors.drawer_overlay.opacity(drawer_progress);
 
-    let content_p = app.detail_content_enter.sample(now, Duration::ZERO).0;
-    let content_alpha = clamp_opacity(content_p);
+    let content_p = app.detail_content_enter.sample(now);
+    let content_alpha = fade(content_p);
     let content_offset_y = content_in_offset_y(content_p);
 
     let (status_icon, status_text, status_color) = if item.invalid {
@@ -599,10 +599,7 @@ fn build_file_tree_elements(
                     b.cursor_pointer()
                         .hover(|s| s.bg(colors.inverse_subtle_hover))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.toggle_dir_expanded(
-                                k_click.clone(),
-                                cx.background_executor().now(),
-                            );
+                            this.toggle_dir_expanded(k_click.clone(), cx);
                             cx.notify();
                         }))
                 })

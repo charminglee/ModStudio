@@ -4,6 +4,7 @@ mod actions;
 mod avatars;
 mod detail;
 mod menus;
+mod motion;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -28,22 +29,20 @@ use modstudio_mods::scanner::{LibraryScan, scan_for_display};
 use modstudio_mods::{BatchModAction, ModInfo};
 use modstudio_ui_kit::category::Ripple;
 use modstudio_ui_kit::form::{InputEvent, InputState};
-use modstudio_ui_kit::theme::{ResolvedTheme, ThemeId};
+use modstudio_ui_kit::theme::{ResolvedTheme, ThemeId, ThemeManager};
 use modstudio_ui_kit::tokens::CategoryPaint;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::app::{Session, modals::ActiveModal, sidebar::SidebarMotionState};
-use crate::motion::{
-    InteractionHost, InteractionMotionBank, InteractionSample, MAX_STAGGER_DELAY,
-    MOTION_BATCH_BAR_IN, MOTION_DRAWER_IN, MOTION_DRAWER_OUT, MOTION_EXIT, MOTION_NORMAL,
-    MOTION_POPOVER_IN, MOTION_POPOVER_OUT, MOTION_SLOW, MOTION_STAGGER_ITEM, ModListFlipTracker,
-    ModStatusKind, ModStatusTransitionTracker, MotionCurve, OneShotTransition, PresenceTransition,
-    ScalarTransition,
-};
 use avatars::AvatarCache;
+use modstudio_ui_kit::motion::{
+    InteractionHost, InteractionMotionBank, InteractionSample, OneShotTransition,
+    PresenceTransition, ScalarTransition,
+};
+use motion::{ModListFlipTracker, ModStatusKind, ModStatusTransitionTracker};
 
 pub(crate) enum LibraryEvent {
     Scanned,
@@ -74,7 +73,6 @@ impl InteractionHost for LibraryPage {
 const ESTIMATED_GROUP_HEADING_H: f32 = 39.0;
 const ESTIMATED_GROUP_GAP: f32 = 10.0;
 const ESTIMATED_ROW_H: f32 = 67.0;
-const RESCAN_SPIN_DURATION: Duration = Duration::from_millis(450);
 
 /// 模组行右键上下文菜单快照与屏幕定位。
 #[derive(Debug, Clone)]
@@ -208,11 +206,7 @@ impl LibraryPage {
                             return true;
                         }
                         view.scanning = false;
-                        view.apply_scan(
-                            Session::config(cx),
-                            result,
-                            cx.background_executor().now(),
-                        );
+                        view.apply_scan(Session::config(cx), result, cx);
                         view.open_first_on_scan = false;
                         view.pending_selection = None;
                         cx.emit(LibraryEvent::Scanned);
@@ -264,9 +258,9 @@ impl LibraryPage {
         )
     }
 
-    pub(crate) fn show(&mut self, now: Instant) {
+    pub(crate) fn show(&mut self, cx: &gpui::App) {
         self.visible = true;
-        self.trigger_entry_motion(now);
+        self.trigger_entry_motion(cx);
         self.sidebar_enter = self.header_enter;
     }
 
@@ -307,6 +301,7 @@ impl LibraryPage {
                 }
             }
         });
+        let motion = ThemeManager::current(cx).motion;
         Self {
             avatars: AvatarCache::default(),
             interactions: InteractionMotionBank::default(),
@@ -332,51 +327,21 @@ impl LibraryPage {
             data_epoch: 0,
             cache: ModLibraryDerivedCache::default(),
             sidebar_motion: SidebarMotionState::new(),
-            header_enter: OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut),
-            list_enter: OneShotTransition::start_staggered(
-                now,
-                MOTION_STAGGER_ITEM,
-                MotionCurve::MotionOut,
-                MAX_STAGGER_DELAY,
-            ),
-            empty_enter: OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut),
+            header_enter: OneShotTransition::start(now, motion.enter),
+            list_enter: OneShotTransition::staggered(now, motion.stagger),
+            empty_enter: OneShotTransition::start(now, motion.slide),
             was_empty: false,
-            flip_tracker: ModListFlipTracker::default(),
-            status_tracker: ModStatusTransitionTracker::default(),
+            flip_tracker: ModListFlipTracker::new(motion.reorder),
+            status_tracker: ModStatusTransitionTracker::new(&motion),
             row_list: gpui::ListState::new(0, gpui::ListAlignment::Top, px(160.)),
-            batch_bar_presence: PresenceTransition::new(
-                MOTION_BATCH_BAR_IN,
-                MotionCurve::MotionSettle,
-                MOTION_EXIT,
-                MotionCurve::EaseIn,
-            ),
+            batch_bar_presence: PresenceTransition::new(motion.bar),
             batch_anchor: Rc::default(),
             more_anchor: Rc::default(),
-            batch_invalid_menu: PresenceTransition::new(
-                MOTION_POPOVER_IN,
-                MotionCurve::MotionOut,
-                MOTION_POPOVER_OUT,
-                MotionCurve::EaseIn,
-            ),
-            context_menu: PresenceTransition::new(
-                MOTION_POPOVER_IN,
-                MotionCurve::MotionOut,
-                MOTION_POPOVER_OUT,
-                MotionCurve::EaseIn,
-            ),
-            detail_presence: PresenceTransition::new(
-                MOTION_DRAWER_IN,
-                MotionCurve::DrawerIn,
-                MOTION_DRAWER_OUT,
-                MotionCurve::DrawerOut,
-            ),
+            batch_invalid_menu: PresenceTransition::new(motion.popover),
+            context_menu: PresenceTransition::new(motion.popover),
+            detail_presence: PresenceTransition::new(motion.drawer),
             detail_content_enter: OneShotTransition::settled(),
-            detail_more_presence: PresenceTransition::new(
-                MOTION_POPOVER_IN,
-                MotionCurve::MotionOut,
-                MOTION_POPOVER_OUT,
-                MotionCurve::EaseIn,
-            ),
+            detail_more_presence: PresenceTransition::new(motion.popover),
             dir_reveal: HashMap::new(),
             rescan_spin_until: None,
         }
@@ -386,8 +351,9 @@ impl LibraryPage {
         &mut self,
         config: &AppConfigData,
         result: anyhow::Result<LibraryScan>,
-        now: Instant,
+        cx: &gpui::App,
     ) {
+        let now = cx.background_executor().now();
         self.data_epoch = self.data_epoch.wrapping_add(1);
         self.context_menu.dismiss();
         self.cache.valid = false;
@@ -407,7 +373,7 @@ impl LibraryPage {
                 if self.open_first_on_scan
                     && let Some(item) = self.mods.first()
                 {
-                    self.open_detail(item.name.clone(), now);
+                    self.open_detail(item.name.clone(), now, cx);
                 }
                 self.open_first_on_scan = false;
                 if let Some(name) = self.pending_selection.take() {
@@ -459,15 +425,12 @@ impl LibraryPage {
     }
 
     /// 触发页面／分类切入时的标题与列表错峰入场动画。
-    pub fn trigger_entry_motion(&mut self, now: Instant) {
-        self.header_enter = OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut);
-        self.list_enter = OneShotTransition::start_staggered(
-            now,
-            MOTION_STAGGER_ITEM,
-            MotionCurve::MotionOut,
-            MAX_STAGGER_DELAY,
-        );
-        self.empty_enter = OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut);
+    pub fn trigger_entry_motion(&mut self, cx: &gpui::App) {
+        let motion = &ThemeManager::current(cx).motion;
+        let now = cx.background_executor().now();
+        self.header_enter = OneShotTransition::start(now, motion.enter);
+        self.list_enter = OneShotTransition::staggered(now, motion.stagger);
+        self.empty_enter = OneShotTransition::start(now, motion.slide);
     }
 
     pub fn mark_filter_changed(&mut self) {
@@ -513,15 +476,15 @@ impl LibraryPage {
         self.batch_invalid_menu.close(now);
     }
 
-    pub fn trigger_rescan_spin(&mut self, now: Instant) {
-        self.rescan_spin_until = Some(now + RESCAN_SPIN_DURATION);
+    pub fn trigger_rescan_spin(&mut self, now: Instant, cx: &gpui::App) {
+        self.rescan_spin_until = Some(now + ThemeManager::current(cx).motion.refresh);
     }
 
     pub fn is_rescan_spinning(&self, now: Instant) -> bool {
         self.rescan_spin_until.is_some_and(|until| now < until)
     }
 
-    pub fn open_detail(&mut self, mod_name: String, now: Instant) {
+    pub fn open_detail(&mut self, mod_name: String, now: Instant, cx: &gpui::App) {
         let Some(item) = self.mods.iter().find(|m| m.name == mod_name).cloned() else {
             return;
         };
@@ -532,7 +495,7 @@ impl LibraryPage {
         self.detail_more_presence.close(now);
         if !self.detail_presence.is_open() || switched_mod {
             self.detail_content_enter =
-                OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut);
+                OneShotTransition::start(now, ThemeManager::current(cx).motion.enter);
         }
         self.detail_presence.open(item, now);
     }
@@ -591,7 +554,8 @@ impl LibraryPage {
         self.sync_batch_presence(now);
     }
 
-    pub fn toggle_dir_expanded(&mut self, key: String, now: Instant) {
+    pub fn toggle_dir_expanded(&mut self, key: String, cx: &gpui::App) {
+        let now = cx.background_executor().now();
         let now_open = if self.expanded_dirs.remove(&key) {
             false
         } else {
@@ -604,7 +568,7 @@ impl LibraryPage {
             .dir_reveal
             .entry(key)
             .or_insert_with(|| ScalarTransition::new(initial));
-        entry.set_target(target, MOTION_NORMAL, MotionCurve::MotionOut, now);
+        entry.set_target(target, ThemeManager::current(cx).motion.slide, now);
     }
 
     pub fn has_pending_motion(&self, now: Instant) -> bool {
@@ -770,17 +734,13 @@ impl LibraryPage {
             && self.cache.selected_category == self.selected_category
             && (self.cache.status_filter != Some(self.status_filter)
                 || self.cache.search_lower != search_lower);
+        let motion = &theme.motion;
         let now_empty = rows.is_empty();
         if now_empty && (!self.was_empty || filter_switched) {
-            self.empty_enter = OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut);
+            self.empty_enter = OneShotTransition::start(now, motion.slide);
         } else if !now_empty && filter_switched {
             // 同分类筛选变化时，留存且移动的项播 260ms FLIP，新进入前 6 项播错峰入场
-            self.list_enter = OneShotTransition::start_staggered(
-                now,
-                MOTION_STAGGER_ITEM,
-                MotionCurve::MotionOut,
-                MAX_STAGGER_DELAY,
-            );
+            self.list_enter = OneShotTransition::staggered(now, motion.stagger);
         }
         self.was_empty = now_empty;
 

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
-use crate::motion::{NavHighlightState, clamp_opacity, sidebar_in_offset_x};
+use modstudio_ui_kit::motion::{NavHighlightState, content_in_offset_y, fade};
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -65,7 +65,7 @@ impl SidebarMotionState {
     pub fn new() -> Self {
         Self {
             bounds: Rc::new(RefCell::new(SidebarBoundsCollector::default())),
-            highlight: NavHighlightState::new(),
+            highlight: NavHighlightState::default(),
         }
     }
 
@@ -81,9 +81,11 @@ impl SidebarMotionState {
         &mut self,
         active_plain_id: Option<&str>,
         now: Instant,
+        motion: modstudio_ui_kit::motion::Motion,
     ) -> Option<(f32, f32, f32, f32)> {
         let rect = active_plain_id.and_then(|id| self.bounds.borrow().relative_rect(id));
-        self.highlight.sync_target(active_plain_id, rect, now);
+        self.highlight
+            .sync_target(active_plain_id, rect, motion, now);
         self.highlight.sample(now)
     }
 }
@@ -107,14 +109,15 @@ pub fn render_sidebar<T: 'static>(
         .iter()
         .chain(footer_items.iter())
         .find_map(NavigationItem::standard_selection);
-    let highlight_rect = motion_state.sync_and_sample(active_plain_id, now);
+    let highlight_rect =
+        motion_state.sync_and_sample(active_plain_id, now, ThemeManager::current(cx).motion.slide);
     let has_slider = highlight_rect.is_some();
 
     let bounds_container = Rc::clone(&motion_state.bounds);
     let bounds_scroll = Rc::clone(&motion_state.bounds);
 
-    let enter_alpha = clamp_opacity(enter_progress);
-    let enter_offset_x = sidebar_in_offset_x(enter_progress);
+    let enter_alpha = fade(enter_progress);
+    let enter_offset_x = -content_in_offset_y(enter_progress);
 
     let row = |item: NavigationItem, in_scroll| {
         let collector = motion_state.bounds.clone();

@@ -13,11 +13,6 @@ pub(crate) use view::render_ayakamods_page;
 use crate::app::AppPage;
 use crate::assets::BrandImages;
 use crate::integrations::webview::InterceptedDownload;
-use crate::motion::{
-    InteractionMotionBank, InteractionSample, MOTION_DIALOG_IN, MOTION_DRAWER_IN,
-    MOTION_DRAWER_OUT, MOTION_EXIT, MOTION_NORMAL, MotionCurve, PresenceTransition,
-    ScalarTransition,
-};
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, RenderImage, ScrollHandle, Subscription, Window,
 };
@@ -27,6 +22,10 @@ use modstudio_community::{
     CommunityDownloadTask, GameBananaComment, GameBananaMod, GameBananaUpdate,
 };
 use modstudio_ui_kit::form::{InputEvent, InputState};
+use modstudio_ui_kit::motion::{
+    InteractionMotionBank, InteractionSample, PresenceTransition, ScalarTransition,
+};
+use modstudio_ui_kit::theme::ThemeManager;
 use requests::{PendingRead, ReadKey};
 use smallvec::smallvec;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -138,6 +137,7 @@ impl CommunityPage {
                 cx.notify();
             }
         });
+        let motion = ThemeManager::current(cx).motion;
         let mut page = Self {
             visible: None,
             brand_images,
@@ -171,24 +171,9 @@ impl CommunityPage {
             ayaka_download_tx,
             pending_ayaka_downloads: VecDeque::new(),
             download_tasks: Vec::new(),
-            drawer_presence: PresenceTransition::new(
-                MOTION_DRAWER_IN,
-                MotionCurve::DrawerIn,
-                MOTION_DRAWER_OUT,
-                MotionCurve::DrawerOut,
-            ),
-            detail_dialog_presence: PresenceTransition::new(
-                MOTION_DIALOG_IN,
-                MotionCurve::MotionOut,
-                MOTION_EXIT,
-                MotionCurve::EaseIn,
-            ),
-            lightbox_presence: PresenceTransition::new(
-                MOTION_DIALOG_IN,
-                MotionCurve::MotionOut,
-                MOTION_EXIT,
-                MotionCurve::EaseIn,
-            ),
+            drawer_presence: PresenceTransition::new(motion.drawer),
+            detail_dialog_presence: PresenceTransition::new(motion.dialog),
+            lightbox_presence: PresenceTransition::new(motion.dialog),
             lightbox_original_size: false,
         };
         page.load_marks(cx);
@@ -312,7 +297,8 @@ impl CommunityPage {
         }
     }
 
-    pub fn toggle_collapsible(&mut self, key: String, default_open: bool, now: Instant) {
+    pub fn toggle_collapsible(&mut self, key: String, default_open: bool, cx: &gpui::App) {
+        let now = cx.background_executor().now();
         let was_open = self.is_collapsible_open(&key, default_open);
         let next_open = !was_open;
         self.detail_collapsible_open.insert(key.clone(), next_open);
@@ -322,8 +308,7 @@ impl CommunityPage {
             .or_insert_with(|| ScalarTransition::new(if was_open { 1.0 } else { 0.0 }));
         anim.set_target(
             if next_open { 1.0 } else { 0.0 },
-            MOTION_NORMAL,
-            MotionCurve::MotionOut,
+            ThemeManager::current(cx).motion.slide,
             now,
         );
     }

@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::time::Duration;
 
 use gpui::component::StyledExt as _;
 use gpui::component::input::{Editor, GutterStyle, TextDecoration};
@@ -23,9 +22,7 @@ use crate::app::Session;
 use crate::app::sidebar::render_sidebar;
 use crate::assets::svg_icon;
 use crate::graphics::{popup_menu_separator, popup_menu_surface};
-use crate::motion::{
-    InteractionMotionBank, MAX_STAGGER_DELAY, clamp_opacity, content_in_offset_y, stagger_delay,
-};
+use modstudio_ui_kit::motion::{InteractionMotionBank, content_in_offset_y, fade};
 
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -48,9 +45,9 @@ fn render_settings_view(
     let colors = ThemeManager::current(cx).colors;
     let active_section = app.section;
     let now = app.frame_now;
-    let sidebar_enter = app.sidebar_enter.sample(now, Duration::ZERO).0;
-    let heading_p = app.heading_enter.sample(now, Duration::ZERO).0;
-    let heading_alpha = clamp_opacity(heading_p);
+    let sidebar_enter = app.sidebar_enter.sample(now);
+    let heading_p = app.heading_enter.sample(now);
+    let heading_alpha = fade(heading_p);
     let heading_offset_y = content_in_offset_y(heading_p);
 
     let defs = [
@@ -94,7 +91,7 @@ fn render_settings_view(
                     this.commit_section(window, cx);
                     this.cache_query = None;
                     this.section = target;
-                    this.trigger_entry_motion(cx.background_executor().now());
+                    this.trigger_entry_motion(cx);
                 }
                 this.refresh_section(window, cx);
                 cx.notify();
@@ -475,7 +472,14 @@ pub(crate) fn render_group_picker(
                 el.tab_index(0)
                     .on_hover(cx.listener(move |this, &hovered: &bool, _, cx| {
                         if let Some(items) = this.group_picker.active_mut() {
-                            items.set_hover(id.clone(), hovered, cx.background_executor().now());
+                            let motion = &ThemeManager::current(cx).motion;
+                            items.set_hover(
+                                &id,
+                                hovered,
+                                motion.hover,
+                                motion.slide,
+                                cx.background_executor().now(),
+                            );
                             cx.notify();
                         }
                     }))
@@ -640,11 +644,8 @@ fn render_advanced_section(
             cx.notify();
         }));
 
-    let ini_panel_progress = app
-        .items_enter
-        .sample(app.frame_now, stagger_delay(1).unwrap_or(MAX_STAGGER_DELAY))
-        .0;
-    let ini_panel_opacity = clamp_opacity(ini_panel_progress);
+    let ini_panel_progress = app.items_enter.item(app.frame_now, 1);
+    let ini_panel_opacity = fade(ini_panel_progress);
 
     div()
         .flex()
@@ -830,13 +831,12 @@ fn stagger_settings_item(
     index: usize,
     child: impl IntoElement,
 ) -> impl IntoElement {
-    let delay = stagger_delay(index).unwrap_or(MAX_STAGGER_DELAY);
-    let p = app.items_enter.sample(app.frame_now, delay).0;
+    let p = app.items_enter.item(app.frame_now, index);
     let offset_y = content_in_offset_y(p);
     div()
         .relative()
         .top(px(offset_y))
-        .opacity(clamp_opacity(p))
+        .opacity(fade(p))
         .w_full()
         .child(child)
 }

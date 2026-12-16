@@ -25,9 +25,7 @@ use smallvec::smallvec;
 
 use super::WorkbenchPage;
 use crate::assets::svg_icon;
-use crate::motion::{
-    MOTION_NORMAL, MotionCurve, OneShotTransition, clamp_opacity, content_in_offset_y,
-};
+use modstudio_ui_kit::motion::{OneShotTransition, content_in_offset_y, fade};
 use modstudio_ui_kit::theme::ThemeManager;
 
 mod code;
@@ -155,12 +153,12 @@ impl AssetBrowserState {
         self.status_notice = Some("资源配置已更改，请重新建立索引。".into());
     }
 
-    pub fn trigger_list_enter(&mut self, now: Instant) {
-        self.list_enter = OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut);
+    pub fn trigger_list_enter(&mut self, now: Instant, cx: &gpui::App) {
+        self.list_enter = OneShotTransition::start(now, ThemeManager::current(cx).motion.slide);
     }
 
-    pub fn trigger_preview_enter(&mut self, now: Instant) {
-        self.preview_enter = OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut);
+    pub fn trigger_preview_enter(&mut self, now: Instant, cx: &gpui::App) {
+        self.preview_enter = OneShotTransition::start(now, ThemeManager::current(cx).motion.slide);
     }
 
     pub fn advance_motion(&mut self, now: Instant) -> bool {
@@ -367,7 +365,7 @@ impl WorkbenchPage {
                         state
                             .tree_scroll
                             .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
-                        state.trigger_list_enter(cx.background_executor().now());
+                        state.trigger_list_enter(cx.background_executor().now(), cx);
                     }
                     Err(error) => {
                         let message = format!("查询失败：{error:#}");
@@ -450,7 +448,7 @@ impl WorkbenchPage {
             AppLogger::global().warning(&reason);
             RenderedAssetPreview::Failed(reason)
         });
-        state.trigger_preview_enter(cx.background_executor().now());
+        state.trigger_preview_enter(cx.background_executor().now(), cx);
         self.refresh_find(cx);
         cx.emit(super::WorkbenchEvent::ModelChanged);
         cx.notify();
@@ -703,13 +701,13 @@ fn render_preview_pane(
         );
     }
 
-    let preview_p = st.preview_enter.sample(app.frame_now, Duration::ZERO).0;
+    let preview_p = st.preview_enter.sample(app.frame_now);
     let preview_dy = content_in_offset_y(preview_p);
     pane.child(
         div()
             .relative()
             .top(px(preview_dy))
-            .opacity(clamp_opacity(preview_p))
+            .opacity(fade(preview_p))
             .flex_1()
             .min_h_0()
             .size_full()

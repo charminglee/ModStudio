@@ -25,10 +25,7 @@ use modstudio_ui_kit::form::{InputEvent, InputState};
 
 use crate::app::Session;
 use crate::app::sidebar::SidebarMotionState;
-use crate::motion::{
-    InteractionMotionBank, MAX_STAGGER_DELAY, MOTION_POPOVER_IN, MOTION_POPOVER_OUT, MOTION_SLOW,
-    MOTION_STAGGER_ITEM, MotionCurve, OneShotTransition, PresenceTransition,
-};
+use modstudio_ui_kit::motion::{InteractionMotionBank, OneShotTransition, PresenceTransition};
 use modstudio_ui_kit::theme::ThemeManager;
 use view::ini_decorations;
 
@@ -236,14 +233,10 @@ impl SettingsPage {
             }),
         ];
 
+        let motion = ThemeManager::current(cx).motion;
         Self {
             section: SettingsSection::General,
-            group_picker: PresenceTransition::new(
-                MOTION_POPOVER_IN,
-                MotionCurve::MotionOut,
-                MOTION_POPOVER_OUT,
-                MotionCurve::EaseIn,
-            ),
+            group_picker: PresenceTransition::new(motion.popover),
             group_anchor: Rc::default(),
             game_dir_input,
             backups_dir_input,
@@ -272,13 +265,16 @@ impl SettingsPage {
         }
     }
 
-    fn trigger_entry_motion(&mut self, now: Instant) {
-        self.heading_enter = OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut);
-        self.items_enter = OneShotTransition::start_staggered(
+    fn trigger_entry_motion(&mut self, cx: &gpui::App) {
+        let motion = &ThemeManager::current(cx).motion;
+        let now = cx.background_executor().now();
+        self.heading_enter = OneShotTransition::start(now, motion.enter);
+        self.items_enter = OneShotTransition::staggered(
             now,
-            MOTION_STAGGER_ITEM,
-            MotionCurve::MotionOut,
-            MAX_STAGGER_DELAY,
+            modstudio_ui_kit::motion::Stagger {
+                limit: usize::MAX,
+                ..motion.stagger
+            },
         );
     }
 
@@ -301,8 +297,7 @@ impl SettingsPage {
 
     pub(crate) fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.visible = true;
-        let now = cx.background_executor().now();
-        self.trigger_entry_motion(now);
+        self.trigger_entry_motion(cx);
         self.sidebar_enter = self.heading_enter;
         self.refresh_section(window, cx);
     }

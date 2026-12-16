@@ -1,11 +1,8 @@
+use super::motion::ModStatusKind;
 use super::{ESTIMATED_GROUP_GAP, LibraryEvent, LibraryPage, StatusFilter};
 use crate::app::{Session, modals::ActiveModal, sidebar::render_sidebar};
 use crate::assets::svg_icon;
 use crate::graphics::{GroupBorders, trapezoid_group_heading};
-use crate::motion::{
-    InteractionHost as _, InteractionSample, ModStatusKind, clamp_opacity, content_in_offset_y,
-    stagger_delay,
-};
 use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -17,11 +14,13 @@ use modstudio_mods::logic::{ALL_CATEGORY, OTHER_CATEGORY};
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
 use modstudio_ui_kit::category::Ripple;
 use modstudio_ui_kit::form::{TextInput, Toggle, ToggleKind};
+use modstudio_ui_kit::motion::{
+    InteractionHost as _, InteractionSample, content_in_offset_y, fade,
+};
 use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
 use modstudio_ui_kit::theme::ThemeManager;
 use modstudio_ui_kit::tokens::CategoryPaint;
 use modstudio_ui_kit::tokens::Colors;
-use std::time::Duration;
 
 impl Render for LibraryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -62,7 +61,7 @@ fn render_category_sidebar(
     cx: &mut Context<LibraryPage>,
 ) -> impl IntoElement + use<> {
     let now = app.frame_now;
-    let enter_progress = app.sidebar_enter.sample(now, Duration::ZERO).0;
+    let enter_progress = app.sidebar_enter.sample(now);
     let selected = app.selected_category.as_str();
     let cache = &app.cache;
     if app.visible {
@@ -86,7 +85,7 @@ fn render_category_sidebar(
             this.clear_batch_selection(now);
             this.mark_filter_changed();
             if changed {
-                this.trigger_entry_motion(now);
+                this.trigger_entry_motion(cx);
             }
             this.ripple = paint.map(|_| (target.clone(), Ripple { origin, start: now }));
             cx.emit(LibraryEvent::SelectCategory(target.clone()));
@@ -168,8 +167,8 @@ fn render_mod_list(
     let all_visible_selected =
         !visible_names.is_empty() && visible_names.iter().all(|n| selected_batch.contains(n));
 
-    let header_p = app.header_enter.sample(now, Duration::ZERO).0;
-    let header_opacity = clamp_opacity(header_p);
+    let header_p = app.header_enter.sample(now);
+    let header_opacity = fade(header_p);
     let header_offset_y = content_in_offset_y(header_p);
 
     let busy = cx.global::<Session>().busy_activity.is_some();
@@ -186,7 +185,7 @@ fn render_mod_list(
         .icon_only("icons/refresh-cw.svg", "重新扫描模组库")
         .spin_icon(app.is_rescan_spinning(now))
         .on_click(cx.listener(|this, _, _, cx| {
-            this.trigger_rescan_spin(cx.background_executor().now());
+            this.trigger_rescan_spin(cx.background_executor().now(), cx);
             this.refresh_mod_library(None, cx);
             cx.notify();
         }));
@@ -306,7 +305,7 @@ fn render_mod_list(
         .flex()
         .flex_col();
 
-    let empty_p = app.empty_enter.sample(now, Duration::ZERO).0;
+    let empty_p = app.empty_enter.sample(now);
 
     if let Some(warning) = &app.scan_warning {
         scroll = scroll.child(
@@ -406,7 +405,7 @@ fn render_mod_list(
         let names = frame.value.clone();
         let count = names.len();
         let interactive = !frame.exiting;
-        let bar_alpha = clamp_opacity(frame.progress);
+        let bar_alpha = fade(frame.progress);
         let bar_offset_y = if frame.exiting {
             0.0
         } else {
@@ -615,9 +614,7 @@ fn render_mod_row(
     let selected_mod = app.selected_mod_name.clone();
     let detail_open = app.is_detail_open();
     let busy = cx.global::<Session>().busy_activity.is_some();
-    let group_alpha = stagger_delay(item.group)
-        .map(|delay| clamp_opacity(app.list_enter.sample(now, delay).0))
-        .unwrap_or(1.0);
+    let group_alpha = fade(app.list_enter.item(now, item.group));
     let is_last = item.last;
     let is_active = detail_open && selected_mod.as_deref() == Some(item.name.as_str());
     let is_checked = selected_batch.contains(&item.name);
@@ -629,12 +626,9 @@ fn render_mod_row(
     let (row_offset_y, row_alpha) =
         if let Some((flip_dy, flip_op)) = app.flip_tracker.sample(&item.name, now) {
             (flip_dy, flip_op)
-        } else if let Some(delay) = stagger_delay(item.position) {
-            let p = app.list_enter.sample(now, delay).0;
-            let dy = content_in_offset_y(p);
-            (dy, clamp_opacity(p))
         } else {
-            (0.0, 1.0)
+            let p = app.list_enter.item(now, item.position);
+            (content_in_offset_y(p), fade(p))
         };
 
     // 原版 `.mod-row` 240ms 平滑背景过渡
@@ -777,7 +771,7 @@ fn render_mod_row(
                 }
                 this.sync_batch_presence(click_now);
             } else {
-                this.open_detail(name_for_open.clone(), click_now);
+                this.open_detail(name_for_open.clone(), click_now, cx);
             }
             cx.notify();
         }))
@@ -879,7 +873,7 @@ fn render_empty_library_state(
     action: Option<Button>,
     enter_progress: f32,
 ) -> impl IntoElement + use<> {
-    let opacity = clamp_opacity(enter_progress);
+    let opacity = fade(enter_progress);
     let offset_y = content_in_offset_y(enter_progress);
     div()
         .relative()

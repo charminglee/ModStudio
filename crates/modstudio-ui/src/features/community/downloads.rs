@@ -1,7 +1,6 @@
 use super::{CommunityEvent, CommunityPage};
 use crate::ModStudioApp;
 use crate::app::{Session, modals::ActiveModal};
-use crate::motion::clamp_opacity;
 use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -15,6 +14,7 @@ use modstudio_core::cache::format_bytes;
 use modstudio_core::logger::AppLogger;
 use modstudio_core::paths::community_download_dir;
 use modstudio_mods::repository::{import_download, sanitize_directory_name};
+use modstudio_ui_kit::motion::fade;
 use modstudio_ui_kit::{
     button::{Button, ButtonSize},
     theme::ThemeManager,
@@ -240,7 +240,7 @@ pub fn render_download_drawer(
     let now = app.frame_now;
     let frame = app.drawer_presence.sample(now)?;
     let interactive = !frame.exiting;
-    let progress = clamp_opacity(frame.progress);
+    let progress = fade(frame.progress);
     let slide_offset = (1.0 - progress) * 440.0;
     let overlay_bg = colors.drawer_overlay.opacity(progress);
 

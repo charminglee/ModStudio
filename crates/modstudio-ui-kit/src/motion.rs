@@ -126,6 +126,10 @@ pub fn slide(distance: f32, progress: f32) -> f32 {
     (1.0 - progress) * distance
 }
 
+pub fn content_in_offset_y(progress: f32) -> f32 {
+    slide(8., progress)
+}
+
 pub fn scale(from: f32, progress: f32) -> f32 {
     from + (1.0 - from) * progress
 }

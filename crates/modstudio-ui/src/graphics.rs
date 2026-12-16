@@ -17,8 +17,8 @@ use gpui_kit::{
 };
 
 use crate::assets::spinning_loader_icon;
-use crate::motion::clamp_opacity;
 use crate::theme;
+use modstudio_ui_kit::motion::fade;
 use modstudio_ui_kit::tokens::Colors;
 
 /// 品牌条朱红斜杠：`6×21px`，严格等价于原版 `transform: skew(-28deg)`。
@@ -223,7 +223,7 @@ pub fn operation_progress_bar(
     let cream = theme::cream();
     let ink = theme::ink();
     let track_bg = theme::rgb_with_alpha(0xfffcf6, 0.26);
-    let opacity = clamp_opacity(presence_progress);
+    let opacity = fade(presence_progress);
     let offset_y = (1.0 - presence_progress) * 8.0;
     let is_indeterminate = percent.is_none();
 
@@ -306,7 +306,7 @@ pub fn titlebar_tooltip_bubble(
     progress: f32,
     exiting: bool,
 ) -> impl IntoElement + use<> {
-    let alpha = clamp_opacity(progress);
+    let alpha = fade(progress);
     let shift_y = if exiting {
         (1.0 - alpha) * -3.0
     } else {
@@ -339,7 +339,7 @@ pub fn popup_menu_surface<T: IntoElement>(
     exiting: bool,
     content: T,
 ) -> impl IntoElement + use<T> {
-    let alpha = clamp_opacity(progress);
+    let alpha = fade(progress);
     let inset_scale = if exiting {
         (1.0 - alpha) * 2.5
     } else {

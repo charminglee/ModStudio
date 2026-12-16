@@ -2,7 +2,6 @@ use super::{AssetBrowserState, AssetJob, WorkbenchPage, entry_key, render_previe
 use crate::app::Session;
 use crate::assets::svg_icon;
 use crate::features::workbench::WorkbenchEvent;
-use crate::motion::{clamp_opacity, content_in_offset_y};
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, px,
@@ -13,10 +12,10 @@ use modstudio_core::config::{LayoutChange, SplitLayout};
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
 use modstudio_ui_kit::feedback::InlineNotice;
 use modstudio_ui_kit::form::{TextInput, Toggle, ToggleKind};
+use modstudio_ui_kit::motion::{content_in_offset_y, fade};
 use modstudio_ui_kit::split::SplitPane;
 use modstudio_ui_kit::theme::ThemeManager;
 use modstudio_workbench::assets::AssetMode;
-use std::time::Duration;
 
 pub(crate) fn render_assets_toolbar(
     app: &WorkbenchPage,
@@ -205,13 +204,13 @@ pub(crate) fn render_assets_view(
             }))
     });
 
-    let list_p = st.list_enter.sample(app.frame_now, Duration::ZERO).0;
+    let list_p = st.list_enter.sample(app.frame_now);
     let list_dy = content_in_offset_y(list_p);
     let count = st.directory_view.folders.len() + st.directory_view.rows.len();
     let mut tree_list = div()
         .relative()
         .top(px(list_dy))
-        .opacity(clamp_opacity(list_p))
+        .opacity(fade(list_p))
         .flex_1()
         .min_h_0()
         .p(px(8.0));

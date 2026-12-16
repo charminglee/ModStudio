@@ -28,8 +28,8 @@ use super::DownloadFile;
 use super::rich_text::{open_external_url, render_rich_blocks};
 use super::{CommunityEvent, DetailRequest};
 use crate::assets::{spinning_loader_icon, svg_icon, svg_icon_transformed};
-use crate::motion::{MOTION_SHOT_HOVER, MotionCurve, clamp_opacity};
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
+use modstudio_ui_kit::motion::fade;
 use modstudio_ui_kit::{theme::ThemeManager, tokens::Colors};
 
 /// 按 Windows 本地时区将 Unix 秒时间戳格式化为 `YYYY/M/D HH:MM:SS`（对齐 JS `toLocaleString('zh-CN', { hour12: false })`）。
@@ -101,7 +101,7 @@ pub fn render_gamebanana_detail_overlay(
     let frame = app.detail_dialog_presence.sample(now)?;
     let initial = frame.value;
     let interactive = !frame.exiting;
-    let progress = clamp_opacity(frame.progress);
+    let progress = fade(frame.progress);
     let overlay_bg = colors.overlay.opacity(progress);
     let panel_offset_y = if frame.exiting {
         0.0
@@ -665,13 +665,12 @@ fn render_screenshots_section(
                     .when(interactive, |el| {
                         el.cursor_pointer()
                             .on_hover(cx.listener(move |this, &hovered: &bool, _, cx| {
-                                this.interactions.set_hover_custom(
-                                    shot_key_hover.clone(),
+                                let hover = ThemeManager::current(cx).motion.media_hover;
+                                this.interactions.set_hover(
+                                    &shot_key_hover,
                                     hovered,
-                                    MOTION_SHOT_HOVER,
-                                    MotionCurve::Ease,
-                                    MOTION_SHOT_HOVER,
-                                    MotionCurve::Ease,
+                                    hover,
+                                    hover,
                                     cx.background_executor().now(),
                                 );
                                 cx.notify();
@@ -1336,11 +1335,7 @@ fn render_collapsible(
         .when(interactive, |el| {
             el.cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.toggle_collapsible(
-                        key_for_click.clone(),
-                        default_open,
-                        cx.background_executor().now(),
-                    );
+                    this.toggle_collapsible(key_for_click.clone(), default_open, cx);
                     cx.notify();
                 }))
         })
@@ -1713,7 +1708,7 @@ pub fn render_gamebanana_lightbox_overlay(
     let idx = (*frame.value).min(total - 1);
     let shot = &detail.screenshots[idx];
     let interactive = !frame.exiting;
-    let progress = clamp_opacity(frame.progress);
+    let progress = fade(frame.progress);
     let overlay_bg = colors.overlay.opacity(progress);
     let panel_offset_y = if frame.exiting {
         0.0

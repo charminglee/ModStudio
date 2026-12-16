@@ -284,7 +284,7 @@ fn hidden_pages_and_inactive_workbench_tabs_do_not_schedule_frames(cx: &mut gpui
         assert!(!a.advance_fast_motion(now, c));
         a.pages
             .library
-            .update(c, |page, _| page.trigger_rescan_spin(now));
+            .update(c, |page, c| page.trigger_rescan_spin(now, c));
         assert!(!a.advance_fast_motion(now, c));
         a.active_page = AppPage::Mods;
         assert!(a.advance_fast_motion(now, c));
@@ -971,7 +971,7 @@ fn community_grid_virtualizes_and_filters_names_and_authors(cx: &mut gpui::TestA
     cx.simulate_resize(size(px(940.), px(660.)));
     window.edit(cx, |app, w, c| {
         app.active_page = AppPage::GameBanana;
-        app.page_enter = crate::motion::OneShotTransition::settled();
+        app.page_enter = modstudio_ui_kit::motion::OneShotTransition::settled();
         app.community_page(w, c).update(c, |page, c| {
             page.mods = (1..=2000)
                 .map(|id| modstudio_community::GameBananaMod {

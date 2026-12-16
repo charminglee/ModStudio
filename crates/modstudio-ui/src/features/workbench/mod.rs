@@ -9,9 +9,6 @@ use crate::app::{
     sidebar::{SidebarMotionState, render_sidebar},
 };
 use crate::integrations::webview::WebViewSlot;
-use crate::motion::{
-    MOTION_SLOW, MotionCurve, OneShotTransition, clamp_opacity, content_in_offset_y,
-};
 use assets::{AssetBrowserState, render_assets_toolbar, render_assets_view};
 use gpui::component::input::InputEvent;
 use gpui::{
@@ -20,11 +17,12 @@ use gpui::{
 };
 use gpui_kit::component::StyledExt as _;
 use modstudio_core::config::LayoutChange;
+use modstudio_ui_kit::motion::{OneShotTransition, content_in_offset_y, fade};
 use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
 use modstudio_ui_kit::theme::ThemeManager;
 use projects::{ProjectsViewState, render_projects_toolbar, render_projects_view};
 use spine::{SpineEditorState, render_spine_editor_view, render_spine_toolbar};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub(crate) enum WorkbenchEvent {
     Layout(LayoutChange),
@@ -100,7 +98,7 @@ impl WorkbenchPage {
 
     pub(crate) fn show(&mut self, cx: &mut Context<Self>) {
         self.visible = true;
-        self.trigger_entry_motion(cx.background_executor().now());
+        self.trigger_entry_motion(cx);
         self.sidebar_enter = self.content_enter;
         self.resume_tab(cx);
         cx.notify();
@@ -122,7 +120,7 @@ impl WorkbenchPage {
         }
         self.pause_tab();
         self.tab = tab;
-        self.trigger_entry_motion(cx.background_executor().now());
+        self.trigger_entry_motion(cx);
         self.resume_tab(cx);
         cx.emit(WorkbenchEvent::ModelChanged);
         cx.notify();
@@ -170,8 +168,9 @@ impl WorkbenchPage {
         cx.notify();
     }
 
-    fn trigger_entry_motion(&mut self, now: Instant) {
-        self.content_enter = OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut);
+    fn trigger_entry_motion(&mut self, cx: &gpui::App) {
+        let now = cx.background_executor().now();
+        self.content_enter = OneShotTransition::start(now, ThemeManager::current(cx).motion.enter);
     }
 
     fn has_pending_motion(&self, now: Instant) -> bool {
@@ -215,9 +214,9 @@ fn render_workbench_page(
     let colors = ThemeManager::current(cx).colors;
     let active = app.tab;
     let now = app.frame_now;
-    let sidebar_enter = app.sidebar_enter.sample(now, Duration::ZERO).0;
-    let content_p = app.content_enter.sample(now, Duration::ZERO).0;
-    let content_alpha = clamp_opacity(content_p);
+    let sidebar_enter = app.sidebar_enter.sample(now);
+    let content_p = app.content_enter.sample(now);
+    let content_alpha = fade(content_p);
     let content_offset_y = content_in_offset_y(content_p);
 
     let defs = [
@@ -334,6 +333,7 @@ fn render_workbench_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[gpui::test]
     fn inactive_tabs_and_hidden_pages_do_not_drive_motion(cx: &mut gpui::TestAppContext) {
@@ -353,7 +353,7 @@ mod tests {
                 page.show(cx);
                 let now = cx.background_executor().now() + Duration::from_secs(5);
                 assert!(!page.advance_motion(now));
-                page.assets.trigger_preview_enter(now);
+                page.assets.trigger_preview_enter(now, cx);
                 assert!(!page.advance_motion(now));
                 page.tab = WorkbenchSubTab::Assets;
                 assert!(page.advance_motion(now));

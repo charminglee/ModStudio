@@ -1,8 +1,9 @@
 use super::ModStudioApp;
-use crate::motion::{MOTION_FAST, MOTION_NORMAL, MOTION_SLOW, MotionCurve, OneShotTransition};
 use crate::open_path_detached;
 use gpui::{Context, KeyDownEvent, Window};
 use modstudio_core::logger::AppLogger;
+use modstudio_ui_kit::motion::OneShotTransition;
+use modstudio_ui_kit::theme::ThemeManager;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppPage {
@@ -94,14 +95,12 @@ impl ModStudioApp {
         self.chrome_hidden = hidden;
         self.shell_opacity.set_target(
             if hidden { 0.0 } else { 1.0 },
-            MOTION_NORMAL,
-            MotionCurve::Ease,
+            ThemeManager::current(cx).motion.chrome,
             now,
         );
         self.mask_visibility.set_target(
             if hidden { 0.0 } else { 1.0 },
-            MOTION_SLOW,
-            MotionCurve::Ease,
+            ThemeManager::current(cx).motion.mask,
             now,
         );
         self.sync_webview_airspace(cx);
@@ -132,15 +131,21 @@ impl ModStudioApp {
         let now = cx.background_executor().now();
         window.focus(&self.focus_handle, cx);
         self.active_page = page;
-        self.page_enter = OneShotTransition::start(now, MOTION_SLOW, MotionCurve::MotionOut);
+        self.page_enter = OneShotTransition::start(now, ThemeManager::current(cx).motion.enter);
         if page == AppPage::Mods {
             self.header_mod_actions.open((), now);
-            self.header_mod_actions_width
-                .set_target(1.0, MOTION_FAST, MotionCurve::MotionOut, now);
+            self.header_mod_actions_width.set_target(
+                1.0,
+                ThemeManager::current(cx).motion.appear,
+                now,
+            );
         } else {
             self.header_mod_actions.close(now);
-            self.header_mod_actions_width
-                .set_target(0.0, MOTION_FAST, MotionCurve::MotionOut, now);
+            self.header_mod_actions_width.set_target(
+                0.0,
+                ThemeManager::current(cx).motion.appear,
+                now,
+            );
         }
         match page {
             AppPage::AyakaMods => self.ayakamods_webview.retry(),

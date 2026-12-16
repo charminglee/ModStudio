@@ -3,9 +3,6 @@ mod history;
 mod tests;
 pub(crate) use history::LogHistory;
 
-use crate::motion::{
-    MOTION_NORMAL, MOTION_SLOW, MotionCurve, OneShotTransition, clamp_opacity, content_in_offset_y,
-};
 use gpui::component::StyledExt as _;
 use gpui::component::input::{InputEvent, InputState};
 use gpui::{
@@ -15,11 +12,10 @@ use gpui::{
 use modstudio_core::logger::{LogEntry, LogLevel};
 use modstudio_ui_kit::button::{Button, ButtonVariant};
 use modstudio_ui_kit::form::TextInput;
+use modstudio_ui_kit::motion::{OneShotTransition, content_in_offset_y, fade};
 use modstudio_ui_kit::theme::ThemeManager;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
-
-const LOG_REFRESH_SPIN: Duration = Duration::from_millis(450);
+use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogFilter {
@@ -103,8 +99,7 @@ impl LogsPage {
             was_empty: false,
             empty_enter: OneShotTransition::start(
                 cx.background_executor().now(),
-                MOTION_NORMAL,
-                MotionCurve::MotionOut,
+                ThemeManager::current(cx).motion.slide,
             ),
             refresh_spin_until: None,
         }
@@ -114,8 +109,7 @@ impl LogsPage {
         self.cache_valid = false;
         self.entry = OneShotTransition::start(
             cx.background_executor().now(),
-            MOTION_SLOW,
-            MotionCurve::MotionOut,
+            ThemeManager::current(cx).motion.enter,
         );
         self.changes = Some(cx.observe(&self.history, |page, _, cx| {
             page.cache_valid = false;
@@ -129,8 +123,9 @@ impl LogsPage {
         self.refresh_spin_until = None;
     }
 
-    fn trigger_refresh_spin(&mut self, now: Instant) {
-        self.refresh_spin_until = Some(now + LOG_REFRESH_SPIN);
+    fn trigger_refresh_spin(&mut self, cx: &gpui::App) {
+        let now = cx.background_executor().now();
+        self.refresh_spin_until = Some(now + ThemeManager::current(cx).motion.refresh);
     }
 
     fn is_refresh_spinning(&self, now: Instant) -> bool {
@@ -194,7 +189,8 @@ impl LogsPage {
         self.cached_visible = visible;
         let now_empty = self.cached_visible.is_empty();
         if now_empty && !self.was_empty {
-            self.empty_enter = OneShotTransition::start(now, MOTION_NORMAL, MotionCurve::MotionOut);
+            self.empty_enter =
+                OneShotTransition::start(now, ThemeManager::current(cx).motion.slide);
         }
         self.was_empty = now_empty;
         self.cached_filter = filter;
@@ -210,8 +206,8 @@ impl Render for LogsPage {
         let d = theme.dimensions;
         let ty = theme.typography;
         let now = cx.background_executor().now();
-        let page_p = self.entry.sample(now, Duration::ZERO).0;
-        let page_alpha = clamp_opacity(page_p);
+        let page_p = self.entry.sample(now);
+        let page_alpha = fade(page_p);
         let page_offset_y = content_in_offset_y(page_p);
         let filter = self.filter;
         let follow = self.follow;
@@ -257,7 +253,7 @@ impl Render for LogsPage {
             .icon_only("icons/refresh-cw.svg", "刷新日志")
             .spin_icon(self.is_refresh_spinning(now))
             .on_click(cx.listener(|page, _, _, cx| {
-                page.trigger_refresh_spin(cx.background_executor().now());
+                page.trigger_refresh_spin(cx);
                 page.history.update(cx, LogHistory::reload);
             }));
         let table_head = div()
@@ -282,7 +278,7 @@ impl Render for LogsPage {
             .overflow_hidden();
 
         if self.cached_visible.is_empty() {
-            let empty_p = self.empty_enter.sample(now, Duration::ZERO).0;
+            let empty_p = self.empty_enter.sample(now);
             let empty_offset = content_in_offset_y(empty_p);
             let empty_text = if !query.is_empty() || filter != LogFilter::All {
                 "没有匹配的日志"
@@ -293,7 +289,7 @@ impl Render for LogsPage {
                 div()
                     .relative()
                     .top(px(empty_offset))
-                    .opacity(clamp_opacity(empty_p))
+                    .opacity(fade(empty_p))
                     .w_full()
                     .py(px(50.0))
                     .flex()

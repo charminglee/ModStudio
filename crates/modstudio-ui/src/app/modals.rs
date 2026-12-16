@@ -2,6 +2,7 @@
 //!
 //! 集成 280ms `--motion-out` 弹入、160ms `ease-in` 退场保留快照与 240ms 开关滑块过渡。
 
+use modstudio_ui_kit::theme::ThemeManager;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -20,11 +21,8 @@ use modstudio_ui_kit::button::{Button, ButtonVariant};
 use modstudio_ui_kit::feedback::Dialog;
 use modstudio_ui_kit::form::{ControlSurface, InputState, TextInput, Toggle, ToggleKind};
 
-use crate::motion::{
-    MOTION_DIALOG_IN, MOTION_DIALOG_OVERLAY, MOTION_EXIT, MotionCurve, PresenceTransition,
-    clamp_opacity,
-};
 use crate::{ModStudioApp, theme};
+use modstudio_ui_kit::motion::{PresenceTransition, fade};
 
 /// 当前打开的模态对话框种类。
 #[derive(Debug, Clone)]
@@ -80,19 +78,10 @@ pub struct ModalState {
 impl ModalState {
     pub fn new(window: &mut Window, cx: &mut Context<ModStudioApp>) -> Self {
         let text_input = cx.new(|cx| InputState::new(window, cx).placeholder("请输入名称……"));
+        let motion = ThemeManager::current(cx).motion;
         Self {
-            presence: PresenceTransition::new(
-                MOTION_DIALOG_IN,
-                MotionCurve::MotionOut,
-                MOTION_EXIT,
-                MotionCurve::EaseIn,
-            ),
-            overlay_presence: PresenceTransition::new(
-                MOTION_DIALOG_OVERLAY,
-                MotionCurve::EaseOut,
-                MOTION_EXIT,
-                MotionCurve::EaseIn,
-            ),
+            presence: PresenceTransition::new(motion.dialog),
+            overlay_presence: PresenceTransition::new(motion.scrim),
             text_input,
         }
     }
@@ -184,14 +173,14 @@ pub fn render_active_modal(
             .surface(ControlSurface::Inverse)
             .disabled(!interactive)
     };
-    let colors = modstudio_ui_kit::theme::ThemeManager::current(cx).colors;
+    let colors = ThemeManager::current(cx).colors;
 
-    let progress = clamp_opacity(frame.progress);
+    let progress = fade(frame.progress);
     let overlay_progress = app
         .modal
         .overlay_presence
         .sample(now)
-        .map(|f| clamp_opacity(f.progress))
+        .map(|f| fade(f.progress))
         .unwrap_or(progress);
     let overlay_bg = colors.overlay.opacity(overlay_progress);
     let panel_offset_y = if frame.exiting {

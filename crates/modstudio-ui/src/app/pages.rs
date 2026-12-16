@@ -74,10 +74,7 @@ impl ModStudioApp {
                 self.community_page(window, cx)
                     .update(cx, |page, cx| page.show(route, cx));
             }
-            Some(AppPage::Mods) => self
-                .pages
-                .library
-                .update(cx, |page, cx| page.show(cx.background_executor().now())),
+            Some(AppPage::Mods) => self.pages.library.update(cx, |page, cx| page.show(cx)),
             Some(AppPage::Logs) => {
                 let logs = self.pages.logs.get_or_insert_with(|| {
                     cx.new(|cx| LogsPage::new(self.pages.history.clone(), window, cx))
