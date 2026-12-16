@@ -642,6 +642,12 @@ where
         .arg(&pak)
         .output()
         .context("执行 repak 校验失败")?;
+    if !pak_list.status.success() {
+        bail!(
+            "repak 无法校验辅助 pak（退出码 {:?}）。",
+            pak_list.status.code()
+        );
+    }
     if !String::from_utf8_lossy(&pak_list.stdout).trim().is_empty() {
         bail!("辅助 pak 中含有意外文件。");
     }
@@ -662,6 +668,12 @@ where
         .arg(&utoc)
         .output()
         .context("读取 retoc 容器清单失败")?;
+    if !list_out.status.success() {
+        bail!(
+            "retoc 无法读取容器清单（退出码 {:?}）。",
+            list_out.status.code()
+        );
+    }
     for line in String::from_utf8_lossy(&list_out.stdout).lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.contains("ContainerHeader") {
