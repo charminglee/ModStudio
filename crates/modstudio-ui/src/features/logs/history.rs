@@ -13,6 +13,14 @@ pub(crate) struct LogHistory {
 
 impl LogHistory {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+        // 多个测试窗口的调度器属于不同线程，不能由进程级日志广播跨线程唤醒。
+        #[cfg(test)]
+        if cx.is_test() {
+            return Self {
+                entries: VecDeque::new(),
+                _receiver: Task::ready(()),
+            };
+        }
         let logger = AppLogger::global();
         let mut rx = logger.subscribe();
         let receiver = cx.spawn(async move |history, cx| {
