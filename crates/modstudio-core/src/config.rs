@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::ini::{IniFile, parse_ini, serialize_ini, split_list, unquote, update_ini_text};
+use crate::logger::AppLogger;
 use crate::paths::config_file_path;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,8 @@ pub struct AppConfigData {
     pub bg_service_exe: String,
     pub workbench_aes_key: String,
     pub workbench_mapping: String,
+    pub workbench_exports: String,
+    pub last_asset_export_directory: String,
     pub auto_use_last_packaging_path: bool,
     pub exclusive_install_exempt_groups: Vec<String>,
     pub categories: Vec<String>,
@@ -61,6 +64,8 @@ pub struct AppConfigPatch {
     pub bg_service_exe: Option<String>,
     pub workbench_aes_key: Option<String>,
     pub workbench_mapping: Option<String>,
+    pub workbench_exports: Option<String>,
+    pub last_asset_export_directory: Option<String>,
     pub auto_use_last_packaging_path: Option<bool>,
     pub exclusive_install_exempt_groups: Option<Vec<String>>,
     pub restore_last_category: Option<bool>,
@@ -117,6 +122,8 @@ fn migrate_game_paths(ini: &mut IniFile) -> Result<bool> {
         "paks",
         "backups_directory",
         "workbench_mapping",
+        "workbench_exports",
+        "last_asset_export_directory",
     ] {
         let value = path_value(ini, key);
         validate_game_path(key, &value, true)?;
@@ -130,6 +137,28 @@ fn migrate_game_paths(ini: &mut IniFile) -> Result<bool> {
         }
     }
     Ok(changed)
+}
+
+fn migrate_export_paths(game: &GameRules, global: &mut IniFile, local: &mut IniFile) -> Result<()> {
+    let defaults = parse_ini(game.template(), true)?;
+    for key in ["workbench_exports", "last_asset_export_directory"] {
+        // 旧版全局导出目录属于异环，其他游戏只补齐自己的默认值。
+        if game.id == "nte" && global.get("Paths", key).is_some() {
+            let old = path_value(global, key);
+            if let Err(error) = validate_game_path(key, &old, false) {
+                AppLogger::global().warning(format!("已保留无效的旧导出路径：{error}"));
+                continue;
+            }
+            let current = path_value(local, key);
+            if current.is_empty() || current == path_value(&defaults, key) {
+                local.set("Paths", key, old);
+            }
+            global.remove_key("Paths", key);
+        } else if local.get("Paths", key).is_none() && defaults.get("Paths", key).is_some() {
+            local.set("Paths", key, path_value(&defaults, key));
+        }
+    }
+    Ok(())
 }
 
 fn default_ini() -> IniFile {
@@ -191,7 +220,7 @@ fn write_text_atomically(path: &Path, content: &str, expected: Option<&str>) -> 
                     return Err(error);
                 };
                 #[cfg(not(test))]
-                crate::logger::AppLogger::global().warning("配置文件暂时被占用，正在重试保存。");
+                AppLogger::global().warning("配置文件暂时被占用，正在重试保存。");
                 std::thread::sleep(Duration::from_millis(delay));
             }
         }
@@ -261,17 +290,33 @@ impl AppConfigData {
     /// 从候选游戏中恢复上次选择，指定单款游戏时原子写回选择。
     pub fn load(path: &Path, games: &[Arc<GameRules>]) -> Result<Self> {
         let raw = read_config_at(path)?;
-        let mut ini = parse_ini(raw.trim_start_matches('\u{feff}'), false)?;
+        let global = parse_ini(raw.trim_start_matches('\u{feff}'), false)?;
+        let mut ini = global.clone();
         let last = unquote(ini.get("Preferences", "last_game").unwrap_or(""));
         let game = games
             .iter()
             .find(|g| g.id == last)
             .or_else(|| games.first())
             .context("没有可用的游戏规则")?;
-        let local = game.load_ini()?;
+        let (game_raw, before) = game.read_ini()?;
+        let mut local = before.clone();
+        migrate_game_paths(&mut local)?;
         if last != game.id {
             ini.set("Preferences", "last_game", &game.id);
-            ConfigWrite::commit(&[ConfigWrite::new(path, raw, &ini)])?;
+        }
+        let mut changes = Vec::new();
+        if let Some(target) = &game.path {
+            migrate_export_paths(game, &mut ini, &mut local)?;
+            if local != before {
+                changes.push(ConfigWrite::game(target, game_raw, &local));
+            }
+        }
+        if ini != global {
+            changes.push(ConfigWrite::new(path, raw, &ini));
+        }
+        ConfigWrite::commit(&changes)?;
+        if local != before {
+            AppLogger::global().info(format!("已更新「{}」的游戏路径配置。", game.name));
         }
         Ok(build_config_from_ini(
             &ini,
@@ -362,6 +407,8 @@ fn build_config_from_ini(
             .map(unquote)
             .unwrap_or_default(),
         workbench_mapping: path_value(local, "workbench_mapping"),
+        workbench_exports: path_value(local, "workbench_exports"),
+        last_asset_export_directory: path_value(local, "last_asset_export_directory"),
         auto_use_last_packaging_path: get_bool(
             ini,
             "Preferences",
@@ -406,6 +453,11 @@ pub fn update_config(current: &AppConfigData, patch: AppConfigPatch) -> Result<A
         ("paks", patch.paks_directory),
         ("backups_directory", patch.backups_directory),
         ("workbench_mapping", patch.workbench_mapping),
+        ("workbench_exports", patch.workbench_exports),
+        (
+            "last_asset_export_directory",
+            patch.last_asset_export_directory,
+        ),
     ] {
         if let Some(value) = value {
             let value = normalize_path_input(&value);

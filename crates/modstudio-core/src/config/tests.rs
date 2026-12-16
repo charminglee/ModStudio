@@ -328,6 +328,7 @@ fn legacy_paths_migrate_once_and_new_paths_are_independent() {
         original
             .replace("Bin\\Start.exe", &config.game_launcher)
             .replace("Custom/Mods", &config.mods_directory)
+            .replace("workbench_mapping=\r\n", "workbench_mapping=\r\nworkbench_exports=E:/NteMod/Exports\r\nlast_asset_export_directory=\r\n")
             .replace(
                 "; 以下路径都相对于用户选择的游戏安装目录。",
                 "; 各项独立填写绝对路径，属性映射文件留空时使用默认映射。"
@@ -387,6 +388,81 @@ fn legacy_paths_migrate_once_and_new_paths_are_independent() {
         assert!(update_config(&changed, patch).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), saved);
     }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn legacy_export_paths_migrate_to_nte_once_and_remain_game_specific() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp")
+        .join(format!("export-paths-{}", std::process::id()));
+    let games = GameRules::discover(&root).unwrap();
+    let global = root.join("config.ini");
+    let original = "[Preferences]\r\nlast_game=sp\r\n[Paths]\r\n; 保留\r\nother=X:/Other\r\nworkbench_exports=D:\\Exports\r\nlast_asset_export_directory=D:/Exports/真红猎龙者\r\n";
+    fs::write(&global, original).unwrap();
+    let sp = AppConfigData::load(&global, &games).unwrap();
+    assert_eq!(sp.workbench_exports, "E:/SpMod/Exports");
+    assert!(sp.last_asset_export_directory.is_empty());
+    assert_eq!(fs::read_to_string(&global).unwrap(), original);
+    let sp = update_config(
+        &sp,
+        AppConfigPatch {
+            workbench_exports: Some("F:/SpExports".into()),
+            last_asset_export_directory: Some("F:/SpExports/角色".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let nte = AppConfigData::load(&global, &games[..1]).unwrap();
+    assert_eq!(nte.workbench_exports, "D:/Exports");
+    assert_eq!(nte.last_asset_export_directory, "D:/Exports/真红猎龙者");
+    let migrated = fs::read_to_string(&global).unwrap();
+    assert_eq!(
+        migrated,
+        "[Preferences]\r\nlast_game=nte\r\n[Paths]\r\n; 保留\r\nother=X:/Other\r\n"
+    );
+    let next = update_config(
+        &nte,
+        AppConfigPatch {
+            last_asset_export_directory: Some("G:\\New\\Export\\".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(next.last_asset_export_directory, "G:/New/Export");
+    assert_eq!(fs::read_to_string(&global).unwrap(), migrated);
+    assert_eq!(AppConfigData::load(&global, &games[1..]).unwrap(), sp);
+    assert_eq!(AppConfigData::load(&global, &games[..1]).unwrap(), next);
+    fs::write(&global, original).unwrap();
+    assert_eq!(AppConfigData::load(&global, &games[..1]).unwrap(), next);
+    for patch in [
+        AppConfigPatch {
+            workbench_exports: Some("relative".into()),
+            ..Default::default()
+        },
+        AppConfigPatch {
+            last_asset_export_directory: Some("../relative".into()),
+            ..Default::default()
+        },
+    ] {
+        assert!(update_config(&next, patch).is_err());
+    }
+    let cleared = update_config(
+        &next,
+        AppConfigPatch {
+            last_asset_export_directory: Some(String::new()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        cleared
+            .reload()
+            .unwrap()
+            .last_asset_export_directory
+            .is_empty()
+    );
+    assert_eq!(sp.reload().unwrap(), sp);
     fs::remove_dir_all(root).unwrap();
 }
 
