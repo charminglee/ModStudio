@@ -2,11 +2,16 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
 
 use crate::ini::{IniFile, parse_ini, serialize_ini, split_list, unquote, update_ini_text};
 use crate::paths::config_file_path;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+
+mod layout;
+pub use layout::{LayoutChange, SplitLayout};
 
 #[cfg(test)]
 mod tests;
@@ -84,6 +89,8 @@ pub struct AppConfigData {
     pub last_category: String,
     pub restore_last_category: bool,
     pub fps_counter_enabled: bool,
+    #[serde(default)]
+    pub split_layout: SplitLayout,
     pub gamebanana_install_after_download: bool,
 }
 
@@ -103,6 +110,7 @@ pub struct AppConfigPatch {
     pub exclusive_install_exempt_groups: Option<Vec<String>>,
     pub restore_last_category: Option<bool>,
     pub fps_counter_enabled: Option<bool>,
+    pub split_layout: Option<LayoutChange>,
     pub gamebanana_install_after_download: Option<bool>,
 }
 
@@ -156,6 +164,7 @@ fn default_ini() -> IniFile {
     ini.set("Preferences", "gamebanana_install_after_download", "0");
     ini.set("Preferences", "restore_last_category", "0");
     ini.set("Debug", "fps_counter", "0");
+    SplitLayout::default().write(&mut ini);
     ini
 }
 
@@ -166,30 +175,65 @@ fn remove_obsolete_keys(ini: &mut IniFile) {
     ini.remove_key("Preferences", "background_mask_opacity");
 }
 
-fn write_text_atomically(path: &Path, content: &str) -> Result<()> {
+fn write_text_atomically(path: &Path, content: &str, expected: Option<&str>) -> Result<()> {
+    static WRITES: Mutex<()> = Mutex::new(());
+    let _guard = WRITES.lock().unwrap_or_else(|err| err.into_inner());
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("创建配置目录失败：{}", parent.display()))?;
     }
     let tmp = path.with_extension(format!("ini.{}.tmp", std::process::id()));
-    fs::write(&tmp, content.as_bytes())
-        .with_context(|| format!("写入临时配置文件失败：{}", tmp.display()))?;
-    if let Err(error) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(error).with_context(|| format!("替换配置文件失败：{}", path.display()));
+    let mut delays = [8, 16].into_iter();
+    loop {
+        let write = || -> Result<()> {
+            fs::write(&tmp, content.as_bytes())
+                .with_context(|| format!("写入临时配置文件失败：{}", tmp.display()))?;
+            match fs::read_to_string(path) {
+                Ok(current) if expected == Some(current.as_str()) => {}
+                Ok(_) => return Err(ConfigFileConflict.into()),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound && expected.is_none() => {}
+                Err(err) => {
+                    return Err(err)
+                        .with_context(|| format!("核对配置文件失败：{}", path.display()));
+                }
+            }
+            fs::rename(&tmp, path).with_context(|| format!("替换配置文件失败：{}", path.display()))
+        };
+        match write() {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                let _ = fs::remove_file(&tmp);
+                let retryable = error.downcast_ref::<std::io::Error>().is_some_and(|err| {
+                    matches!(
+                        err.kind(),
+                        std::io::ErrorKind::Interrupted
+                            | std::io::ErrorKind::WouldBlock
+                            | std::io::ErrorKind::PermissionDenied
+                    ) || matches!(err.raw_os_error(), Some(32 | 33))
+                });
+                let Some(delay) = delays.next().filter(|_| retryable) else {
+                    return Err(error);
+                };
+                #[cfg(not(test))]
+                crate::logger::AppLogger::global().warning("配置文件暂时被占用，正在重试保存。");
+                std::thread::sleep(Duration::from_millis(delay));
+            }
+        }
     }
-    Ok(())
 }
 
 /// 读取原始 `NteModManager.ini` 文本；文件不存在时生成默认配置。
 pub fn read_config_file() -> Result<String> {
-    let path = config_file_path();
-    if !path.exists() {
+    read_config_at(&config_file_path())
+}
+
+fn read_config_at(path: &Path) -> Result<String> {
+    if !path.try_exists()? {
         let content = serialize_ini(&default_ini());
-        write_text_atomically(&path, &content)?;
+        write_text_atomically(path, &content, None)?;
         return Ok(content);
     }
-    fs::read_to_string(&path).with_context(|| format!("读取配置文件失败：{}", path.display()))
+    fs::read_to_string(path).with_context(|| format!("读取配置文件失败：{}", path.display()))
 }
 
 #[derive(Debug)]
@@ -213,7 +257,7 @@ pub fn save_config_file(original: &str, next_content: &str) -> Result<AppConfigD
     let mut next_ini = parse_ini(next_content, true)?;
     remove_obsolete_keys(&mut next_ini);
     let sanitized = update_ini_text(next_content, &next_ini);
-    write_text_atomically(&path, &sanitized)?;
+    write_text_atomically(&path, &sanitized, Some(original))?;
     load_config()
 }
 
@@ -302,6 +346,7 @@ fn build_config_from_ini(ini: &IniFile, path: PathBuf) -> AppConfigData {
             .unwrap_or_default(),
         restore_last_category: get_bool(ini, "Preferences", "restore_last_category", false),
         fps_counter_enabled: get_bool(ini, "Debug", "fps_counter", false) || fps_forced,
+        split_layout: SplitLayout::read(ini),
         gamebanana_install_after_download: get_bool(
             ini,
             "Preferences",
@@ -321,8 +366,11 @@ pub fn load_config() -> Result<AppConfigData> {
 
 /// 增量更新配置并无损写回 INI。
 pub fn update_config(patch: AppConfigPatch) -> Result<AppConfigData> {
-    let path = config_file_path();
-    let original = read_config_file()?;
+    update_config_at(&config_file_path(), patch)
+}
+
+fn update_config_at(path: &Path, patch: AppConfigPatch) -> Result<AppConfigData> {
+    let original = read_config_at(path)?;
     let mut ini = parse_ini(&original, false)?;
 
     if let Some(game_dir) = patch.game_directory {
@@ -395,6 +443,9 @@ pub fn update_config(patch: AppConfigPatch) -> Result<AppConfigData> {
         );
     }
 
+    if let Some(change) = patch.split_layout {
+        change.apply(&mut ini);
+    }
     if let Some(category) = patch.last_category {
         ini.set("Preferences", "last_category", category);
     }
@@ -402,6 +453,9 @@ pub fn update_config(patch: AppConfigPatch) -> Result<AppConfigData> {
         ini.set("Preferences", "mod_category_order", order.join(","));
     }
     let next_text = update_ini_text(&original, &ini);
-    write_text_atomically(&path, &next_text)?;
-    load_config()
+    write_text_atomically(path, &next_text, Some(&original))?;
+    Ok(build_config_from_ini(
+        &parse_ini(&next_text, false)?,
+        path.to_owned(),
+    ))
 }
