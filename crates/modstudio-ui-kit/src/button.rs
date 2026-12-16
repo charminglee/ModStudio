@@ -38,6 +38,7 @@ pub struct Button {
     icon: Option<SharedString>,
     icon_only: bool,
     spin_icon: bool,
+    disclosure: Option<(SharedString, bool)>,
     variant: ButtonVariant,
     size: ButtonSize,
     disabled: bool,
@@ -54,6 +55,7 @@ impl Button {
             icon: None,
             icon_only: false,
             spin_icon: false,
+            disclosure: None,
             variant: ButtonVariant::default(),
             size: ButtonSize::default(),
             disabled: false,
@@ -70,6 +72,11 @@ impl Button {
 
     pub fn icon(mut self, path: impl Into<SharedString>) -> Self {
         self.icon = Some(path.into());
+        self
+    }
+
+    pub fn disclosure(mut self, accessible_label: impl Into<SharedString>, expanded: bool) -> Self {
+        self.disclosure = Some((accessible_label.into(), expanded));
         self
     }
 
@@ -183,6 +190,11 @@ impl RenderOnce for Button {
             .id(self.id)
             .role(Role::Button)
             .aria_label(label.clone())
+            .when_some(self.disclosure, |el, (name, expanded)| {
+                el.aria_label(name)
+                    .aria_expanded(expanded)
+                    .flex_row_reverse()
+            })
             .h(height)
             .when(self.icon_only, |el| el.w(height))
             .when(!self.icon_only, |el| el.px(padding))

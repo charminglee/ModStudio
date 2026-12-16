@@ -29,6 +29,7 @@ pub struct ButtonStory {
     size: ButtonSize,
     state: State,
     clicks: usize,
+    matrix_collapsed: bool,
 }
 
 impl ButtonStory {
@@ -128,7 +129,21 @@ impl ButtonStory {
                         .gap(px(20.0))
                         .child(choices)
                         .child(sizes)
-                        .child(states),
+                        .child(states)
+                        .child(
+                            Button::new("toggle-matrix")
+                                .label(if self.matrix_collapsed {
+                                    "展开矩阵"
+                                } else {
+                                    "收起矩阵"
+                                })
+                                .disclosure("按钮状态矩阵", !self.matrix_collapsed)
+                                .size(ButtonSize::Small)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.button.matrix_collapsed = !this.button.matrix_collapsed;
+                                    cx.notify();
+                                })),
+                        ),
                 ),
             )
             .child(
@@ -154,7 +169,7 @@ impl ButtonStory {
                     )
                     .child(code(t, source).flex_1()),
             )
-            .child(
+            .children((!self.matrix_collapsed).then(|| {
                 panel(t, "状态矩阵").children(VARIANTS.into_iter().enumerate().map(
                     |(i, (variant, label))| {
                         div()
@@ -183,7 +198,7 @@ impl ButtonStory {
                                     .loading(true),
                             )
                     },
-                )),
-            )
+                ))
+            }))
     }
 }

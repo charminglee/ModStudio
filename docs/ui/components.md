@@ -18,6 +18,8 @@ Button::new("apply")
     .on_click(|_, _, cx| cx.stop_propagation())
 ```
 
+`disclosure("按钮状态矩阵", expanded)` 用于展开按钮。由宿主维护展开状态，控件报告读屏名称和展开状态，附带的图标放在文字后方。Gallery 的“收起矩阵”可验证来回切换。
+
 ## 图标按钮
 
 `Button::icon` 在文字前添加 SVG，`icon_only` 使用方形按钮，并要求传入读屏名称。资源由宿主注册。纯图标按钮在加载时显示省略号，禁用和加载都不响应激活。组件不生成悬浮提示。`spin_icon(true)` 使用主题的旋转周期，仅适用于图标，仍允许点击。需要防重时使用 `loading` 或 `disabled`。

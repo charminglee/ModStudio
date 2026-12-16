@@ -20,6 +20,11 @@ fn inspector_updates_preview_and_preserves_state_across_stories(cx: &mut TestApp
     let (view, cx) = cx.add_window_view(|_, _| Gallery::default());
     cx.run_until_parked();
     click(cx, "nav-1");
+    assert!(cx.debug_bounds("regular-0").is_some());
+    click(cx, "toggle-matrix");
+    assert!(cx.debug_bounds("regular-0").is_none());
+    click(cx, "toggle-matrix");
+    assert!(cx.debug_bounds("regular-0").is_some());
     click(cx, "variant-2");
     click(cx, "size-0");
     click(cx, "apply");
