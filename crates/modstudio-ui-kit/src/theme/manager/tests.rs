@@ -29,14 +29,15 @@ fn registry() -> ThemeRegistry {
 }
 
 #[gpui::test]
-fn switching_preserves_text_and_focus(cx: &mut TestAppContext) {
-    use gpui::component::input::{Input, InputState};
+fn switching_preserves_composition_text_and_focus(cx: &mut TestAppContext) {
+    use crate::form::{InputState, TextInput};
+    use gpui::EntityInputHandler as _;
     use gpui::{AppContext as _, Context, Entity, Focusable, IntoElement, Render};
     struct Field(Entity<InputState>);
 
     impl Render for Field {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            Input::new(&self.0)
+            TextInput::new(&self.0)
         }
     }
 
@@ -56,6 +57,10 @@ fn switching_preserves_text_and_focus(cx: &mut TestAppContext) {
     cx.simulate_input("099");
     cx.run_until_parked();
     cx.update(|window, cx| {
+        input.update(cx, |state, cx| {
+            state.replace_and_mark_text_in_range(None, "mo", Some(2..2), window, cx);
+            state.replace_and_mark_text_in_range(None, "mozu", Some(4..4), window, cx);
+        });
         ThemeManager::switch_to(FIXTURE, window, cx).unwrap();
         for _ in 0..5 {
             cx.background_executor()
@@ -66,9 +71,29 @@ fn switching_preserves_text_and_focus(cx: &mut TestAppContext) {
                 ThemeManager::current(cx).colors.accent
             );
             assert_eq!(field.read(cx).0.entity_id(), input.entity_id());
-            assert_eq!(input.read(cx).value().as_ref(), "099");
+            input.update(cx, |state, cx| {
+                assert_eq!(state.value().as_ref(), "099mozu");
+                assert_eq!(state.marked_text_range(window, cx), Some(3..7));
+            });
             assert!(input.focus_handle(cx).is_focused(window));
         }
+    });
+    cx.update(|window, cx| {
+        input.update(cx, |state, cx| {
+            state.replace_text_in_range(None, "模组", window, cx);
+            assert_eq!(state.marked_text_range(window, cx), None);
+            assert_eq!(state.value().as_ref(), "099模组");
+        });
+    });
+    cx.simulate_keystrokes("ctrl-z");
+    cx.update(|window, cx| {
+        input.update(cx, |state, cx| {
+            assert_eq!(state.value().as_ref(), "099");
+            state.replace_and_mark_text_in_range(None, "yi", Some(2..2), window, cx);
+            state.replace_text_in_range(None, "", window, cx);
+            assert_eq!(state.marked_text_range(window, cx), None);
+            assert_eq!(state.value().as_ref(), "099");
+        });
     });
     cx.simulate_keystrokes("backspace");
     cx.update(|_, cx| assert_eq!(input.read(cx).value().as_ref(), "09"));
