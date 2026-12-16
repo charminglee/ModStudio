@@ -1,0 +1,182 @@
+use gpui::{Context, IntoElement, ParentElement as _, Styled as _, div, px};
+use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
+use modstudio_ui_kit::theme::ResolvedTheme;
+
+#[cfg(test)]
+mod tests;
+
+use super::{code, panel};
+use crate::app::Gallery;
+
+const VARIANTS: [(ButtonVariant, &str); 3] = [
+    (ButtonVariant::Primary, "主要"),
+    (ButtonVariant::Secondary, "次要"),
+    (ButtonVariant::Danger, "危险"),
+];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum State {
+    #[default]
+    Ready,
+    Disabled,
+    Loading,
+}
+
+#[derive(Default)]
+pub struct ButtonStory {
+    variant: ButtonVariant,
+    size: ButtonSize,
+    state: State,
+    clicks: usize,
+}
+
+impl ButtonStory {
+    pub fn render(&self, t: &ResolvedTheme, cx: &Context<Gallery>) -> impl IntoElement + use<> {
+        let selected = |active| {
+            if active {
+                ButtonVariant::Primary
+            } else {
+                ButtonVariant::Secondary
+            }
+        };
+        let choices = div().flex().flex_wrap().gap(t.dimensions.gap).children(
+            VARIANTS
+                .into_iter()
+                .enumerate()
+                .map(|(i, (variant, label))| {
+                    Button::new(("variant", i))
+                        .label(label)
+                        .size(ButtonSize::Small)
+                        .variant(selected(variant == self.variant))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.button.variant = variant;
+                            cx.notify();
+                        }))
+                }),
+        );
+        let sizes = div().flex().gap(t.dimensions.gap).children(
+            [(ButtonSize::Small, "小"), (ButtonSize::Medium, "中")]
+                .into_iter()
+                .enumerate()
+                .map(|(i, (size, label))| {
+                    Button::new(("size", i))
+                        .label(label)
+                        .size(ButtonSize::Small)
+                        .variant(selected(size == self.size))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.button.size = size;
+                            cx.notify();
+                        }))
+                }),
+        );
+        let states = div().flex().gap(t.dimensions.gap).children(
+            [
+                (State::Ready, "常规"),
+                (State::Disabled, "禁用"),
+                (State::Loading, "加载"),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (state, label))| {
+                Button::new(("state", i))
+                    .label(label)
+                    .size(ButtonSize::Small)
+                    .variant(selected(state == self.state))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.button.state = state;
+                        cx.notify();
+                    }))
+            }),
+        );
+        let disabled = self.state == State::Disabled;
+        let loading = self.state == State::Loading;
+        let preview = Button::new("apply")
+            .label("应用更改")
+            .variant(self.variant)
+            .size(self.size)
+            .disabled(disabled)
+            .loading(loading)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.button.clicks += 1;
+                cx.notify();
+            }));
+        let source = format!(
+            r#"Button::new("apply")
+    .label("应用更改")
+    .variant(ButtonVariant::{:?})
+    .size(ButtonSize::{:?})
+    .disabled({disabled})
+    .loading({loading})"#,
+            self.variant, self.size
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(20.0))
+            .child(
+                panel(t, "属性").child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(20.0))
+                        .child(choices)
+                        .child(sizes)
+                        .child(states),
+                ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(20.0))
+                    .child(
+                        panel(t, "交互预览")
+                            .flex_1()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(preview),
+                            )
+                            .child(
+                                div()
+                                    .text_color(t.colors.text_muted)
+                                    .child(format!("已触发 {} 次", self.clicks)),
+                            ),
+                    )
+                    .child(code(t, source).flex_1()),
+            )
+            .child(
+                panel(t, "状态矩阵").children(VARIANTS.into_iter().enumerate().map(
+                    |(i, (variant, label))| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.dimensions.padding)
+                            .child(div().w(px(64.0)).child(label))
+                            .child(
+                                Button::new(("regular", i))
+                                    .label("常规")
+                                    .variant(variant)
+                                    .size(self.size),
+                            )
+                            .child(
+                                Button::new(("disabled", i))
+                                    .label("禁用")
+                                    .variant(variant)
+                                    .size(self.size)
+                                    .disabled(true),
+                            )
+                            .child(
+                                Button::new(("loading", i))
+                                    .label("加载")
+                                    .variant(variant)
+                                    .size(self.size)
+                                    .loading(true),
+                            )
+                    },
+                )),
+            )
+    }
+}

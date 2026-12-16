@@ -5181,6 +5181,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "modstudio-ui-gallery"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "modstudio-ui-kit",
+]
+
+[[package]]
 name = "modstudio-ui-kit"
 version = "0.1.0"
 dependencies = [

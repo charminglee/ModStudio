@@ -8,6 +8,7 @@ members = [
     "crates/modstudio-render",
     "crates/modstudio-ui",
     "crates/modstudio-ui-kit",
+    "crates/modstudio-ui-gallery",
 ]
 resolver = "2"
 
