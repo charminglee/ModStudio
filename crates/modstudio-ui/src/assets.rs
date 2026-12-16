@@ -97,7 +97,9 @@ pub(crate) fn game_logo(id: &str) -> Option<Arc<RenderImage>> {
 
 fn decode_game_logo(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?;
-    render_image(image.thumbnail(144, 64).to_rgba8())
+    let width = image.width().min(208);
+    let height = image.height().min(96);
+    render_image(image.thumbnail(width, height).to_rgba8())
 }
 
 fn decode_png_to_render_image(bytes: &[u8]) -> Option<Arc<RenderImage>> {

@@ -6,7 +6,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Anchor, Context, InteractiveElement as _, IntoElement, MouseButton, ObjectFit,
     ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    Window, anchored, div, img, point, px,
+    Window, anchored, div, img, point, px, relative,
 };
 use modstudio_community::DownloadTaskStatus;
 use modstudio_core::{config::AppConfigData, logger::AppLogger};
@@ -14,19 +14,15 @@ use modstudio_ui_kit::motion::{InteractionHost as _, mix_color};
 use modstudio_ui_kit::theme::ThemeManager;
 
 impl GameChoice {
-    fn logo(&self, scale: f32, cx: &gpui::App) -> impl IntoElement + use<> {
+    fn logo(&self, scale: f32, cx: &gpui::App) -> gpui::Div {
         let colors = ThemeManager::current(cx).colors;
         div()
             .flex()
             .items_center()
             .justify_center()
-            .w(px(72.))
-            .h(px(32.))
-            .flex_shrink_0()
             .child(match &self.logo {
                 Some(image) => img(image.clone())
-                    .w(px(72. * scale))
-                    .h(px(32. * scale))
+                    .size(relative(scale))
                     .object_fit(ObjectFit::Contain)
                     .into_any_element(),
                 None => svg_icon("icons/gamepad-2.svg", 22., colors.canvas).into_any_element(),
@@ -67,7 +63,12 @@ impl ModStudioApp {
             .items_center()
             .justify_center()
             .gap(d.compact_gap)
-            .child(game.logo(sample.press_scale(), cx))
+            .child(
+                game.logo(sample.press_scale(), cx)
+                    .w(px(72.))
+                    .h(px(32.))
+                    .flex_shrink_0(),
+            )
             .child(svg_icon(
                 if open {
                     "icons/chevron-up.svg"
@@ -152,16 +153,13 @@ impl ModStudioApp {
                     })
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .relative()
-                    .child(game.logo(1., cx))
-                    .when(checked, |row| {
-                        row.child(div().absolute().right(d.gap).child(svg_icon(
-                            "icons/check.svg",
-                            16.,
-                            colors.canvas,
-                        )))
-                    })
+                    .pl(d.compact_gap)
+                    .pr(d.gap)
+                    .gap(d.compact_gap)
+                    .child(game.logo(1., cx).w_0().flex_1().h_full())
+                    .child(div().w(px(16.)).flex_shrink_0().when(checked, |slot| {
+                        slot.child(svg_icon("icons/check.svg", 16., colors.canvas))
+                    }))
                     .when(!frame.exiting, |row| {
                         row.cursor_pointer()
                             .on_hover(cx.listener(move |this, &hovered: &bool, _, cx| {
