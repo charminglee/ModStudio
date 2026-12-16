@@ -234,39 +234,28 @@ fn global_config_shares_preferences_and_isolates_game_paths() {
 }
 
 #[test]
-fn old_absolute_paths_collapse_to_one_root_and_follow_moves() {
+fn only_current_game_settings_are_read_and_missing_config_uses_defaults() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../.tmp")
-        .join(format!("game-root-{}", std::process::id()));
+        .join(format!("current-games-{}", std::process::id()));
     let games = games_without_local_settings(&root);
     let global = root.join("config.ini");
     let local = root.join("games/nte/game.ini");
-    let sp = root.join("games/sp/game.ini");
-    let inactive = fs::read_to_string(&sp).unwrap();
-    let preferences = "[Preferences]\r\nlast_game=nte\r\n; 保留\r\n";
-    fs::write(&global, preferences).unwrap();
-    let game = &games[0];
-    let raw = fs::read_to_string(&local)
-        .unwrap()
-        .replace(
-            "game_directory=\r\n",
-            &format!(
-                "; 保留\r\nmods_directory=D:\\Game A\\{}\\\r\ngame_launcher=D:/Game A/{}\r\n",
-                game.mods.replace('/', "\\"),
-                game.launcher
-            ),
-        )
-        .replace("backups_directory=", "backups_directory=F:/Backups");
-    fs::write(&local, raw).unwrap();
+    assert_eq!(games[0].data_dir(), local.parent().unwrap());
+    assert_eq!(games[1].data_dir(), root.join("games/sp"));
+    let stale = "[Preferences]\r\nlast_game=nte\r\n[Game.nte]\r\ngame_directory=D:/Other\r\n[Paths]\r\nbackups_directory=D:/Other/Backups\r\n[Workbench]\r\naes_key=ignored\r\n";
+    fs::write(&global, stale).unwrap();
+    let raw = fs::read_to_string(&local).unwrap().replace(
+        "game_directory=\r\n",
+        "mods_directory=F:/Mods\r\ngame_launcher=F:/Run.exe\r\n",
+    );
+    fs::write(&local, &raw).unwrap();
     let loaded = AppConfigData::load(&global, &games).unwrap();
-    assert_eq!(loaded.game_directory, "D:/Game A");
-    assert_eq!(loaded.mods_directory, format!("D:/Game A/{}", game.mods));
-    assert_eq!(loaded.game_launcher, "D:/Game A/NTELauncher.exe");
-    let saved = fs::read_to_string(&local).unwrap();
-    assert!(saved.contains("game_directory=D:/Game A") && saved.contains("; 保留"));
-    assert!(!saved.contains("mods_directory=") && !saved.contains("game_launcher="));
-    assert_eq!(AppConfigData::load(&global, &games).unwrap(), loaded);
-    assert_eq!(fs::read_to_string(&local).unwrap(), saved);
+    assert!(loaded.game_directory.is_empty() && loaded.mods_directory.is_empty());
+    assert!(loaded.game_launcher.is_empty() && loaded.workbench_aes_key.is_empty());
+    assert_ne!(loaded.backups_directory, "D:/Other/Backups");
+    assert_eq!(fs::read_to_string(&global).unwrap(), stale);
+    assert_eq!(fs::read_to_string(&local).unwrap(), raw);
     let moved = update_config(
         &loaded,
         AppConfigPatch {
@@ -276,92 +265,13 @@ fn old_absolute_paths_collapse_to_one_root_and_follow_moves() {
     )
     .unwrap();
     assert_eq!(moved.game_launcher, "C:/Moved/NTELauncher.exe");
-    assert_eq!(moved.mods_directory, format!("C:/Moved/{}", game.mods));
-    assert_eq!(moved.backups_directory, "F:/Backups");
-    assert_eq!(loaded.reload().unwrap(), moved);
-    assert_eq!(fs::read_to_string(&global).unwrap(), preferences);
-    assert_eq!(fs::read_to_string(&sp).unwrap(), inactive);
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn startup_moves_active_and_inactive_game_fields_once() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.tmp")
-        .join(format!("migrate-games-{}", std::process::id()));
-    let games = games_without_local_settings(&root);
-    let path = root.join("config.ini");
-    let nte_path = root.join("games/nte/game.ini");
-    let sp_path = root.join("games/sp/game.ini");
-    fs::write(&path, "[Preferences]\r\n; 保留\r\nlast_game=sp\r\nrestore_last_category=1\r\n[Game.nte]\r\nmods_directory=D:/NTE/Mods\r\nbackups_directory=D:/Backup\r\ngame_launcher=D:/NTE/Run.exe\r\nnames=甲,乙\r\nmod_category_order=乙,甲\r\nexclusive_install_exempt_groups=特例\r\nlast_category=乙\r\naes_key=only-nte\r\n[Game.sp]\r\ngame_directory=D:/SP\r\nworkbench_mapping=D:/SP/usmap\r\n[Game.other]\r\nlast_category=保留\r\n").unwrap();
-    let sp = AppConfigData::load(&path, &games).unwrap();
-    assert_eq!(sp.game.id, "sp");
-    assert_eq!(sp.game_directory, "D:/SP");
-    assert_eq!(sp.workbench_mapping, "D:/SP/usmap");
-    assert!(sp.workbench_aes_key.is_empty() && sp.last_category.is_empty());
-    let global = fs::read_to_string(&path).unwrap();
-    assert!(global.contains("; 保留\r\nlast_game=sp"));
-    assert!(global.contains("[Game.other]\r\nlast_category=保留"));
-    assert!(!global.contains("[Game.nte]") && !global.contains("[Game.sp]"));
-    assert!(!global.contains("only-nte"));
-    let nte_raw = fs::read_to_string(&nte_path).unwrap();
-    let sp_raw = fs::read_to_string(&sp_path).unwrap();
-    assert!(nte_raw.contains("launcher=NTELauncher.exe") && nte_raw.contains("aes_key=only-nte"));
-    assert!(!sp_raw.contains("only-nte"));
-    assert_eq!(AppConfigData::load(&path, &games).unwrap(), sp);
-    assert_eq!(fs::read_to_string(&path).unwrap(), global);
-    let nte = AppConfigData::load(&path, &games[..1]).unwrap();
-    assert_eq!(nte.mods_directory, "D:/NTE/Mods");
-    assert_eq!(nte.backups_directory, "D:/Backup");
-    assert_eq!(nte.game_launcher, "D:/NTE/Run.exe");
-    assert_eq!(nte.categories, ["甲", "乙"]);
-    assert_eq!(nte.category_order, ["乙", "甲"]);
-    assert_eq!(nte.exclusive_install_exempt_groups, ["特例"]);
-    assert_eq!(nte.last_category, "乙");
-    assert_eq!(nte.workbench_aes_key, "only-nte");
-    assert_eq!(fs::read_to_string(&nte_path).unwrap(), nte_raw);
-    assert_eq!(fs::read_to_string(&sp_path).unwrap(), sp_raw);
-    let before = nte.read_config_file().unwrap();
-    let next = update_config(
-        &nte,
-        AppConfigPatch {
-            game_directory: Some("C:/Moved".into()),
-            category_order: Some(vec!["甲".into(), "乙".into()]),
-            exclusive_install_exempt_groups: Some(vec![]),
-            last_category: Some("甲".into()),
-            workbench_aes_key: Some("updated".into()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    assert_eq!(before, next.read_config_file().unwrap());
-    assert_eq!(next.game_launcher, "C:/Moved/NTELauncher.exe");
-    assert_eq!(next, nte.reload().unwrap());
-    assert_eq!(sp, sp.reload().unwrap());
-    assert_eq!(fs::read_to_string(&sp_path).unwrap(), sp_raw);
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn legacy_import_keeps_global_options_and_unrelated_keys() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.tmp")
-        .join(format!("legacy-games-{}", std::process::id()));
-    let games = games_without_local_settings(&root);
-    let path = root.join("config.ini");
-    let raw = "[Paths]\r\nmods_directory=E:/NTE/Mods\r\nbackups_directory=E:/NTE/Backups\r\ngame_launcher=E:/NTE/Start.exe\r\n[Workbench]\r\naes_key=nte-only\r\n[BgService]\r\nexe_path=D:/Background.exe\r\n[Categories]\r\nnames=甲,乙\r\n[Preferences]\r\n; 保留\r\nlast_category=乙\r\nrestore_last_category=1\r\n[Custom]\r\nuntouched=1\r\n";
-    fs::write(&path, raw).unwrap();
-    let nte = AppConfigData::load(&path, &games).unwrap();
-    assert_eq!(nte.last_category, "乙");
-    assert_eq!(nte.workbench_aes_key, "nte-only");
-    let global = nte.read_config_file().unwrap();
-    assert!(global.contains("; 保留\r\n") && global.contains("[Custom]\r\nuntouched=1"));
-    assert!(global.contains("last_game=nte") && !global.contains("aes_key"));
-    let sp = AppConfigData::load(&path, &games[1..]).unwrap();
-    assert_eq!(sp.bg_service_exe, nte.bg_service_exe);
-    assert!(sp.restore_last_category && sp.last_category.is_empty());
-    assert!(sp.game_launcher.is_empty() && sp.workbench_aes_key.is_empty());
-    assert!(sp.mods_directory.is_empty() && sp.backups_directory.is_empty());
+    assert_eq!(moved.mods_directory, format!("C:/Moved/{}", games[0].mods));
+    fs::remove_file(&global).unwrap();
+    assert_eq!(AppConfigData::load(&global, &games).unwrap(), moved);
+    assert_eq!(
+        fs::read_to_string(&global).unwrap(),
+        serialize_ini(&default_ini())
+    );
     fs::remove_dir_all(root).unwrap();
 }
 

@@ -1,21 +1,9 @@
-//! 全局配置和游戏规则保存在 ~/.mod_studio，旧版运行数据保留原位置。
+//! 全局配置、游戏规则和运行数据共用一个数据根目录。
 
 use std::path::PathBuf;
 
-/// 主数据根目录 `~/.ntemm`。
-pub fn ntemm_home_dir() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".ntemm")
-}
-
-pub fn community_download_dir() -> anyhow::Result<PathBuf> {
-    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("找不到用户主目录。"))?;
-    Ok(home.join(".mod_studio").join(".downloading"))
-}
-
 pub fn config_root() -> PathBuf {
-    if let Some(dir) = std::env::var_os("NTEMM_USER_DATA").filter(|s| !s.is_empty()) {
+    if let Some(dir) = std::env::var_os("MODSTUDIO_USER_DATA").filter(|s| !s.is_empty()) {
         return PathBuf::from(dir);
     }
     dirs::home_dir()
@@ -24,37 +12,19 @@ pub fn config_root() -> PathBuf {
 }
 
 pub fn config_file_path() -> PathBuf {
-    std::env::var_os("NTEMM_CONFIG")
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| config_root().join("config.ini"))
+    config_root().join("config.ini")
 }
 
-/// Rust 版专属运行数据目录 `~/.ntemm/modstudio/`（支持 `NTEMM_USER_DATA` 隔离）。
-pub fn modstudio_data_dir() -> PathBuf {
-    if let Ok(override_dir) = std::env::var("NTEMM_USER_DATA") {
-        let trimmed = override_dir.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed);
-        }
-    }
-    ntemm_home_dir().join("modstudio")
+pub fn community_download_dir() -> PathBuf {
+    config_root().join(".downloading")
 }
 
-/// 运行日志目录。
 pub fn logs_dir() -> PathBuf {
-    if let Ok(override_dir) = std::env::var("NTEMM_USER_DATA") {
-        let trimmed = override_dir.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed).join("logs");
-        }
-    }
-    ntemm_home_dir().join("logs")
+    config_root().join("logs")
 }
 
-/// 磁盘缓存目录 `~/.ntemm/cache/`。
 pub fn cache_dir() -> PathBuf {
-    ntemm_home_dir().join("cache")
+    config_root().join("cache")
 }
 
 /// 发布版只搜索程序目录和随包资源，调试版另支持工作区及旧版开发目录。

@@ -80,7 +80,7 @@ impl DownloadFile {
             .map(str::to_ascii_lowercase)
             .filter(|e| matches!(e.as_str(), "zip" | "rar" | "7z"))
             .unwrap_or_else(|| "zip".to_string());
-        let path = community_download_dir()?.join(format!("{task_id}.{ext}"));
+        let path = community_download_dir().join(format!("{task_id}.{ext}"));
         let logger = AppLogger::global();
         logger.info(format!(
             "开始从 {} 下载模组「{mod_name}」。",

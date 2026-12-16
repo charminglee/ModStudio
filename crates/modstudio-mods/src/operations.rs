@@ -657,7 +657,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let old_dir = tmp.path().join("old_backups");
         let new_dir = tmp.path().join("new_backups");
-        let cfg = tmp.path().join("NteModManager.ini");
+        let cfg = tmp.path().join("config.ini");
         fs::create_dir_all(old_dir.join("mod_a")).unwrap();
         fs::write(old_dir.join("mod_a").join("a_P.pak"), "hello").unwrap();
         fs::write(&cfg, "[Paths]\n").unwrap();

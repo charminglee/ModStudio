@@ -57,7 +57,7 @@ impl AppLogger {
         GLOBAL_LOGGER.get_or_init(|| {
             let dir = logs_dir();
             let _ = fs::create_dir_all(&dir);
-            let file_path = dir.join("NteModManager.log");
+            let file_path = dir.join("ModStudio.log");
             let (tx, _) = broadcast::channel(256);
             Self {
                 inner: Mutex::new(LoggerInner {
@@ -73,7 +73,7 @@ impl AppLogger {
         self.inner
             .lock()
             .map(|guard| guard.file_path.clone())
-            .unwrap_or_else(|_| logs_dir().join("NteModManager.log"))
+            .unwrap_or_else(|_| logs_dir().join("ModStudio.log"))
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<LogEntry> {

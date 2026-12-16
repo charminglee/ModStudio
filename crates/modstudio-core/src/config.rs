@@ -6,8 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::ini::{IniFile, parse_ini, serialize_ini, split_list, unquote, update_ini_text};
-use crate::logger::AppLogger;
-use crate::paths::{config_file_path, config_root, ntemm_home_dir};
+use crate::paths::config_file_path;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -16,14 +15,14 @@ pub use games::GameRules;
 mod layout;
 mod storage;
 pub use layout::{LayoutChange, SplitLayout};
-use storage::{ConfigWrite, load_game_settings, set_game_field};
+use storage::ConfigWrite;
 
 #[cfg(test)]
 mod tests;
 
 pub const DEFAULT_BACKUPS_DIRECTORY: &str = "E:/NteMod/Backups";
 
-/// 应用完整配置快照（与原 Electron 版 NteModManager.ini 字段兼容）。
+/// 合并全局设置和当前游戏设置后的快照。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppConfigData {
     pub config_path: PathBuf,
@@ -155,23 +154,8 @@ fn write_text_atomically(path: &Path, content: &str, expected: Option<&str>) -> 
 
 fn read_config_at(path: &Path) -> Result<String> {
     if !path.try_exists()? {
-        let legacy = ntemm_home_dir().join("NteModManager.ini");
-        let migrate = path == config_root().join("config.ini")
-            && std::env::var_os("NTEMM_USER_DATA").is_none()
-            && std::env::var_os("NTEMM_CONFIG").is_none()
-            && legacy.try_exists()?;
-        let content = if migrate {
-            fs::read_to_string(&legacy)
-                .context("读取旧配置失败")?
-                .trim_start_matches('\u{feff}')
-                .to_owned()
-        } else {
-            serialize_ini(&default_ini())
-        };
+        let content = serialize_ini(&default_ini());
         write_text_atomically(path, &content, None)?;
-        if migrate {
-            AppLogger::global().info("已读取原异环配置，保留旧文件。");
-        }
         return Ok(content);
     }
     fs::read_to_string(path).with_context(|| format!("读取配置文件失败：{}", path.display()))
@@ -238,19 +222,10 @@ impl AppConfigData {
             .find(|g| g.id == last)
             .or_else(|| games.first())
             .context("没有可用的游戏规则")?;
-        let mut changes = Vec::new();
-        let global = ini.clone();
-        let local = load_game_settings(&mut ini, games, game, &mut changes)?;
-        let migrated = changes.len();
+        let (_, local) = game.read_ini()?;
         if last != game.id {
             ini.set("Preferences", "last_game", &game.id);
-        }
-        if ini != global {
-            changes.push(ConfigWrite::new(path, raw, &ini));
-        }
-        ConfigWrite::commit(&changes)?;
-        if migrated > 0 {
-            AppLogger::global().info(format!("已更新 {migrated} 款游戏的专属配置。"));
+            ConfigWrite::commit(&[ConfigWrite::new(path, raw, &ini)])?;
         }
         Ok(build_config_from_ini(
             &ini,
@@ -297,15 +272,8 @@ fn build_config_from_ini(
     game: Arc<GameRules>,
 ) -> AppConfigData {
     let game_directory = path_value(local, "game_directory");
-    let resolve = |relative: &str, legacy: &str| {
-        if game_directory.is_empty() {
-            path_value(local, legacy)
-        } else {
-            resolve_game_path(&game_directory, relative)
-        }
-    };
-    let mods_directory = resolve(&game.mods, "mods_directory");
-    let game_launcher = resolve(&game.launcher, "game_launcher");
+    let mods_directory = resolve_game_path(&game_directory, &game.mods);
+    let game_launcher = resolve_game_path(&game_directory, &game.launcher);
     let mut backups_directory = path_value(local, "backups_directory");
     if backups_directory.is_empty() && game.id == "nte" {
         backups_directory = DEFAULT_BACKUPS_DIRECTORY.to_string();
@@ -314,7 +282,6 @@ fn build_config_from_ini(
     let mut category_order = split_list(
         local
             .get("Categories", "mod_category_order")
-            .or_else(|| local.get("Categories", "order"))
             .map(unquote)
             .as_deref(),
     );
@@ -324,7 +291,6 @@ fn build_config_from_ini(
     let exclusive_install_exempt_groups = split_list(
         local
             .get("Categories", "exclusive_install_exempt_groups")
-            .or_else(|| local.get("Categories", "exempt_groups"))
             .map(unquote)
             .as_deref(),
     );
@@ -382,8 +348,6 @@ pub fn update_config(current: &AppConfigData, patch: AppConfigPatch) -> Result<A
         let base = normalize_slashes(&dir);
         if !base.is_empty() {
             local.set("Paths", "game_directory", base);
-            local.remove_key("Paths", "mods_directory");
-            local.remove_key("Paths", "game_launcher");
         }
     }
     if let Some(backups_dir) = patch.backups_directory {
@@ -411,8 +375,7 @@ pub fn update_config(current: &AppConfigData, patch: AppConfigPatch) -> Result<A
         );
     }
     if let Some(groups) = patch.exclusive_install_exempt_groups {
-        set_game_field(
-            &mut local,
+        local.set(
             "Categories",
             "exclusive_install_exempt_groups",
             groups.join(","),
@@ -443,12 +406,7 @@ pub fn update_config(current: &AppConfigData, patch: AppConfigPatch) -> Result<A
         local.set("Categories", "last_category", category);
     }
     if let Some(order) = patch.category_order {
-        set_game_field(
-            &mut local,
-            "Categories",
-            "mod_category_order",
-            order.join(","),
-        );
+        local.set("Categories", "mod_category_order", order.join(","));
     }
     let mut changes = Vec::new();
     if local != before {

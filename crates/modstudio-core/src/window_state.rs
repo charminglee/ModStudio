@@ -1,11 +1,11 @@
-//! 窗口尺寸与最大化状态持久化（独立保存于 ~/.ntemm/modstudio/window-state.json）。
+//! 窗口尺寸与最大化状态持久化（独立保存于 ~/.mod_studio/window-state.json）。
 
 use std::fs;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::paths::modstudio_data_dir;
+use crate::paths::config_root;
 
 pub const DEFAULT_WINDOW_WIDTH: f32 = 1315.0;
 pub const DEFAULT_WINDOW_HEIGHT: f32 = 1000.0;
@@ -30,7 +30,7 @@ impl Default for SavedWindowState {
 }
 
 fn state_path() -> PathBuf {
-    modstudio_data_dir().join("window-state.json")
+    config_root().join("window-state.json")
 }
 
 pub fn load_window_state() -> SavedWindowState {

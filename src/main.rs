@@ -33,7 +33,7 @@ fn to_wide_null(text: &str) -> Vec<u16> {
 }
 
 fn build_mutex_name() -> String {
-    match std::env::var("NTEMM_USER_DATA") {
+    match std::env::var("MODSTUDIO_USER_DATA") {
         Ok(dir) if !dir.trim().is_empty() => {
             let mut hasher = DefaultHasher::new();
             dir.trim().to_ascii_lowercase().hash(&mut hasher);

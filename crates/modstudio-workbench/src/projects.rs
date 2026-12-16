@@ -1,4 +1,4 @@
-//! 工作台 UE 5.6 模组项目：本地绑定兼容读写、素材管理、回收站删除与异步 Cook／容器校验构建。
+//! 工作台 UE 5.6 模组项目：本地绑定读写、素材管理、回收站删除与异步 Cook／容器校验构建。
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -9,7 +9,6 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use modstudio_core::config::GameRules;
 use modstudio_core::logger::AppLogger;
-use modstudio_core::paths::ntemm_home_dir;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::sync::Arc;
@@ -122,39 +121,17 @@ fn binding_hash_key(directory: &Path) -> String {
     hex
 }
 
-fn new_binding_path(directory: &Path, game: &GameRules) -> PathBuf {
+fn binding_path(directory: &Path, game: &GameRules) -> PathBuf {
     game.data_dir()
         .join("workbench-projects")
         .join(format!("{}.json", binding_hash_key(directory)))
 }
 
-fn legacy_binding_path(directory: &Path) -> PathBuf {
-    ntemm_home_dir()
-        .join("electron")
-        .join("app")
-        .join("workbench-projects")
-        .join(format!("{}.json", binding_hash_key(directory)))
-}
-
 fn read_local_binding(directory: &Path, game: &GameRules) -> LocalBindingFile {
-    let target = new_binding_path(directory, game);
-    if target.is_file()
-        && let Ok(raw) = fs::read_to_string(&target)
-        && let Ok(parsed) = serde_json::from_str::<LocalBindingFile>(&raw)
-    {
-        return parsed;
-    }
-    // 首次打开旧版项目时只读兼容拷贝旧绑定，绝不修改或删除旧文件。
-    let legacy = legacy_binding_path(directory);
-    if game.id == "nte"
-        && legacy.is_file()
-        && let Ok(raw) = fs::read_to_string(&legacy)
-        && let Ok(parsed) = serde_json::from_str::<LocalBindingFile>(&raw)
-    {
-        let _ = write_json_atomically(&target, &parsed);
-        return parsed;
-    }
-    LocalBindingFile::default()
+    fs::read_to_string(binding_path(directory, game))
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
 }
 
 fn write_json_atomically<T: Serialize>(path: &Path, data: &T) -> Result<()> {
@@ -222,7 +199,7 @@ pub fn create_project(directory: &Path, game: Arc<GameRules>) -> Result<Workbenc
     Ok(project)
 }
 
-/// 打开已有工作台模组项目（兼容读取旧 Electron 本地绑定）。
+/// 打开已有工作台模组项目。
 pub fn open_project(directory: &Path, game: Arc<GameRules>) -> Result<WorkbenchProject> {
     let manifest_path = directory.join(PROJECT_MANIFEST_NAME);
     let raw = fs::read_to_string(&manifest_path)
@@ -291,10 +268,7 @@ fn save_binding(project: &WorkbenchProject) -> Result<()> {
         engine: project.engine.clone(),
         uproject: project.uproject.clone(),
     };
-    write_json_atomically(
-        &new_binding_path(&project.directory, &project.game),
-        &binding,
-    )
+    write_json_atomically(&binding_path(&project.directory, &project.game), &binding)
 }
 
 pub fn bind_engine(project: &mut WorkbenchProject, engine_dir: &Path) -> Result<()> {
@@ -779,7 +753,7 @@ mod tests {
         let locked = fs::OpenOptions::new()
             .read(true)
             .share_mode(0)
-            .open(new_binding_path(&project.directory, &project.game))
+            .open(binding_path(&project.directory, &project.game))
             .unwrap();
         project.assets.push("Game/Test.uasset".into());
         assert!(save_project(&project).is_err());

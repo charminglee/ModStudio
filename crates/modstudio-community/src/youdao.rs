@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use modstudio_core::logger::AppLogger;
-use modstudio_core::paths::modstudio_data_dir;
+use modstudio_core::paths::config_root;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
@@ -47,7 +47,7 @@ struct YoudaoMessageData {
 }
 
 fn credentials_path() -> PathBuf {
-    modstudio_data_dir().join(DPAPI_FILE_NAME)
+    config_root().join(DPAPI_FILE_NAME)
 }
 
 /// 使用 Windows DPAPI 绑定当前用户账户加密字节切片。

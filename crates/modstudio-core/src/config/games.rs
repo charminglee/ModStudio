@@ -156,11 +156,10 @@ impl GameRules {
     }
 
     pub fn data_dir(&self) -> PathBuf {
-        if self.id == "nte" {
-            crate::paths::modstudio_data_dir()
-        } else {
-            config_root().join("games").join(&self.id)
-        }
+        self.path.as_deref().and_then(Path::parent).map_or_else(
+            || config_root().join("games").join(&self.id),
+            Path::to_owned,
+        )
     }
 
     pub fn builtins() -> Vec<Arc<Self>> {

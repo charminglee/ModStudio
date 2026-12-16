@@ -10,7 +10,7 @@ use anyhow::{Context, Result, anyhow};
 use gpui_kit::{App, AppContext as _, Entity, Window};
 use gpui_webview::WebView;
 use modstudio_core::logger::AppLogger;
-use modstudio_core::paths::modstudio_data_dir;
+use modstudio_core::paths::config_root;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 use webview2_com::{Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler};
@@ -343,7 +343,7 @@ impl HostedWebView {
 }
 
 fn webview2_data_dir() -> PathBuf {
-    modstudio_data_dir().join("webview2")
+    config_root().join("webview2")
 }
 
 fn is_task_canceled_error(err: &wry::Error) -> bool {
