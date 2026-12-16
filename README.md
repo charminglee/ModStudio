@@ -30,6 +30,11 @@ cargo test --locked --workspace
 cargo run
 ```
 
+首次打包前，先在项目根目录准备 `libs/`。外部工具保存在本机，不随 Git 仓库分发。
+
+- 从旧版 `NTEModManager` 的 `libs/` 按原目录结构复制 `cue4parse/win-x64/`、`cue4parse/Mappings/`、`packager/NteMorphTargetPatch.exe`、`repak/` 和 `retoc/`。保留完整的运行时依赖，发布脚本会跳过 PDB 文件。
+- 如需随包提供 7-Zip，将安装目录中的 `7z.exe`、`7z.dll`、`License.txt` 和 `readme.txt` 一起复制到 `libs/7zip/`。
+
 构建 Release 绿色便携版（含 `modstudio.exe`、`assets/`、`libs/` 与 `LICENSES/`）：
 
 ```cmd
