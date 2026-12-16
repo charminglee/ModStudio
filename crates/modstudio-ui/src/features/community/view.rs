@@ -381,6 +381,7 @@ fn render_gamebanana_list(
 
     let mut scroll = div()
         .id("gb-mod-list-scroll")
+        .track_scroll(&app.list_scroll)
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()

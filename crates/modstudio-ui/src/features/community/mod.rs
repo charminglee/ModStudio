@@ -10,7 +10,7 @@ pub(crate) use detail::{render_gamebanana_detail_overlay, render_gamebanana_ligh
 pub(crate) use downloads::render_download_drawer;
 pub(crate) use view::render_ayakamods_page;
 
-use crate::app::{AppPage, Session, modals::ActiveModal};
+use crate::app::{AppPage, modals::ActiveModal};
 use crate::assets::BrandImages;
 use crate::hosted_webview::InterceptedDownload;
 use crate::motion::{
@@ -22,13 +22,12 @@ use gpui::{
     AppContext as _, Context, Entity, EventEmitter, RenderImage, ScrollHandle, Subscription, Window,
 };
 use image::{Frame, RgbaImage};
-use modstudio_community::download_marks::load_download_marks;
-use modstudio_community::image_cache::fetch_cached_image;
 use modstudio_community::rich_html::RichBlock;
 use modstudio_community::{
     CommunityDownloadTask, GameBananaComment, GameBananaMod, GameBananaUpdate,
 };
 use modstudio_ui_kit::form::{InputEvent, InputState};
+use requests::{PendingRead, ReadKey};
 use smallvec::smallvec;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -89,7 +88,6 @@ pub(crate) struct CommunityPage {
     pub list_error: Option<String>,
     pub download_marks: HashMap<u64, String>,
     pub detail_initial: Option<GameBananaMod>,
-    pub detail_request_gen: u64,
     pub detail_profile: DetailRequest<GameBananaMod>,
     pub detail_updates: DetailRequest<Vec<GameBananaUpdate>>,
     pub detail_comments: Vec<GameBananaComment>,
@@ -102,7 +100,8 @@ pub(crate) struct CommunityPage {
     pub detail_translations: HashMap<String, SectionTranslationState>,
     pub revealed_spoilers: HashSet<String>,
     images: HashMap<String, Option<CachedCommunityImage>>,
-    loading_images: HashSet<String>,
+    pending: HashMap<ReadKey, PendingRead>,
+    list_scroll: ScrollHandle,
     pub(crate) ayaka_download_tx: mpsc::UnboundedSender<InterceptedDownload>,
     pending_ayaka_downloads: VecDeque<InterceptedDownload>,
     pub download_tasks: Vec<CommunityDownloadTask>,
@@ -138,7 +137,7 @@ impl CommunityPage {
                 cx.notify();
             }
         });
-        Self {
+        let mut page = Self {
             visible: None,
             brand_images,
             interactions: InteractionMotionBank::default(),
@@ -152,9 +151,8 @@ impl CommunityPage {
             loaded_once: false,
             loading_list: false,
             list_error: None,
-            download_marks: load_download_marks(),
+            download_marks: HashMap::new(),
             detail_initial: None,
-            detail_request_gen: 0,
             detail_profile: DetailRequest::Loading,
             detail_updates: DetailRequest::Loading,
             detail_comments: Vec::new(),
@@ -167,7 +165,8 @@ impl CommunityPage {
             detail_translations: HashMap::new(),
             revealed_spoilers: HashSet::new(),
             images: HashMap::new(),
-            loading_images: HashSet::new(),
+            pending: HashMap::new(),
+            list_scroll: ScrollHandle::new(),
             ayaka_download_tx,
             pending_ayaka_downloads: VecDeque::new(),
             download_tasks: Vec::new(),
@@ -190,7 +189,9 @@ impl CommunityPage {
                 MotionCurve::EaseIn,
             ),
             lightbox_original_size: false,
-        }
+        };
+        page.load_marks(cx);
+        page
     }
 
     pub(crate) fn show(&mut self, route: AppPage, cx: &mut Context<Self>) {
@@ -205,7 +206,12 @@ impl CommunityPage {
     }
 
     pub(crate) fn hide(&mut self) {
+        if self.visible == Some(AppPage::GameBanana) {
+            self.advance_motion(Instant::now(), true, 1.);
+        }
         self.visible = None;
+        self.pending
+            .retain(|key, _| !matches!(key, ReadKey::Image(_)));
         self.interactions = InteractionMotionBank::default();
     }
 
@@ -347,11 +353,16 @@ impl CommunityPage {
     }
 
     pub fn clear_image_cache(&mut self) {
+        self.pending
+            .retain(|key, _| !matches!(key, ReadKey::Image(_)));
         self.images.clear();
     }
 
     pub fn clear_translation_cache(&mut self) {
+        self.pending
+            .retain(|key, _| !matches!(key, ReadKey::Translation(_)));
         for state in self.detail_translations.values_mut() {
+            state.loading = false;
             state.translated_html = None;
             state.show_translation = false;
             state.error = None;
@@ -362,6 +373,7 @@ impl CommunityPage {
     }
 
     pub fn clear_download_marks(&mut self) {
+        self.pending.remove(&ReadKey::Marks);
         self.download_marks.clear();
     }
 
@@ -374,41 +386,14 @@ impl CommunityPage {
         if let Some(cached) = self.images.get(url) {
             return cached.clone();
         }
-        if self.visible != Some(AppPage::GameBanana)
-            || self.loading_images.contains(url)
-            || cfg!(test)
-            || std::env::var_os("MODSTUDIO_SMOKE_OFFLINE").is_some()
+        if self.visible == Some(AppPage::GameBanana)
+            && !url.is_empty()
+            && !cfg!(test)
+            && std::env::var_os("MODSTUDIO_SMOKE_OFFLINE").is_none()
+            && (!self.is_detail_mounted() || self.is_detail_open())
         {
-            return None;
+            self.load_image(url, cx);
         }
-        let target_url = url.to_string();
-        self.loading_images.insert(target_url.clone());
-
-        cx.spawn(async move |this, cx| {
-            let runtime = this.read_with(cx, |_, cx| Session::runtime(cx)).ok();
-            let decoded = if let Some(rt) = runtime {
-                let u = target_url.clone();
-                rt.spawn(async move {
-                    let path = fetch_cached_image(&u).await.ok()?;
-                    tokio::task::spawn_blocking(move || decode_render_image(&path))
-                        .await
-                        .ok()
-                        .flatten()
-                })
-                .await
-                .ok()
-                .flatten()
-            } else {
-                None
-            };
-
-            let _ = this.update(cx, |view, cx| {
-                view.loading_images.remove(&target_url);
-                view.images.insert(target_url, decoded);
-                cx.notify();
-            });
-        })
-        .detach();
         None
     }
 

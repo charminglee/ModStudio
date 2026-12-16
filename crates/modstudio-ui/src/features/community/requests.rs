@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use super::{CommunityPage, DetailRequest, detail::hash_html};
 use crate::app::Session;
 use gpui::{Context, point, px};
@@ -9,44 +12,154 @@ use modstudio_core::logger::AppLogger;
 use std::collections::HashSet;
 use std::time::Instant;
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) enum ReadKey {
+    List,
+    Profile,
+    Updates,
+    Comments,
+    Translation(String),
+    Image(String),
+    Marks,
+}
+
+pub(super) struct PendingRead {
+    worker: tokio::task::AbortHandle,
+    _response: gpui::Task<()>,
+}
+
+impl Drop for PendingRead {
+    fn drop(&mut self) {
+        self.worker.abort();
+    }
+}
+
 impl CommunityPage {
-    /// 加载指定页的 GameBanana 模组列表。
+    fn request<T: Send + 'static>(
+        &mut self,
+        key: ReadKey,
+        work: impl Future<Output = anyhow::Result<T>> + Send + 'static,
+        cx: &mut Context<Self>,
+        accept: impl FnOnce(&mut Self, anyhow::Result<T>) + 'static,
+    ) {
+        let job = Session::runtime(cx).spawn(work);
+        let worker = job.abort_handle();
+        let id = worker.id();
+        let target = key.clone();
+        let response = cx.spawn(async move |page, cx| {
+            let result = job
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|result| result);
+            let _ = page.update(cx, |page, cx| {
+                if page
+                    .pending
+                    .get(&target)
+                    .is_none_or(|pending| pending.worker.id() != id)
+                {
+                    return;
+                }
+                page.pending.remove(&target);
+                accept(page, result);
+                if page.visible == Some(crate::app::AppPage::GameBanana) {
+                    cx.notify();
+                }
+            });
+        });
+        self.pending.insert(
+            key,
+            PendingRead {
+                worker,
+                _response: response,
+            },
+        );
+    }
+
+    pub(super) fn load_marks(&mut self, cx: &mut Context<Self>) {
+        self.request(
+            ReadKey::Marks,
+            async {
+                Ok(tokio::task::spawn_blocking(
+                    modstudio_community::download_marks::load_download_marks,
+                )
+                .await?)
+            },
+            cx,
+            |page, result| match result {
+                Ok(marks) => {
+                    for (id, file) in marks {
+                        page.download_marks.entry(id).or_insert(file);
+                    }
+                }
+                Err(err) => AppLogger::global().warning(format!("读取下载标记失败：{err:#}")),
+            },
+        );
+    }
+
+    fn release_detail(&mut self, keep_images: bool) {
+        let covers: HashSet<_> = self
+            .mods
+            .iter()
+            .filter_map(|item| item.preview_url.as_deref())
+            .collect();
+        self.pending.retain(|key, _| match key {
+            ReadKey::List | ReadKey::Marks => true,
+            ReadKey::Image(url) => covers.contains(url.as_str()),
+            _ => false,
+        });
+        if !keep_images {
+            self.images.retain(|url, _| covers.contains(url.as_str()));
+        }
+    }
+
+    pub(super) fn load_image(&mut self, url: &str, cx: &mut Context<Self>) {
+        let key = ReadKey::Image(url.to_owned());
+        if self.pending.contains_key(&key) {
+            return;
+        }
+        let target = url.to_owned();
+        let url = target.clone();
+        self.request(
+            key,
+            async move {
+                let path = modstudio_community::image_cache::fetch_cached_image(&url).await?;
+                Ok(tokio::task::spawn_blocking(move || super::decode_render_image(&path)).await?)
+            },
+            cx,
+            move |page, result| {
+                page.images.insert(target, result.ok().flatten());
+            },
+        );
+    }
+
     pub(crate) fn load_gamebanana_page(&mut self, page: u32, cx: &mut Context<Self>) {
         if self.loading_list {
             return;
         }
         let target_page = page.max(1);
-        self.page = target_page;
         self.loading_list = true;
         self.loaded_once = true;
         self.list_error = None;
+        self.page = target_page;
         cx.notify();
-
-        let runtime = Session::runtime(cx);
-        cx.spawn(async move |this, cx| {
-            let result = runtime
-                .spawn(async move { list_mods(target_page).await })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                view.loading_list = false;
-                match result {
-                    Ok(Ok(mods)) => {
-                        view.mods = mods;
-                        view.list_error = None;
-                    }
-                    Ok(Err(error)) => {
-                        let msg = format!("{error:#}");
-                        AppLogger::global().warning(format!("加载 GameBanana 列表失败：{msg}"));
-                        view.list_error = Some(msg);
-                    }
-                    Err(error) => {
-                        view.list_error = Some(format!("加载任务异常：{error}"));
+        self.request(ReadKey::List, list_mods(target_page), cx, |page, result| {
+            page.loading_list = false;
+            match result {
+                Ok(mods) => {
+                    page.mods = mods;
+                    page.list_error = None;
+                    page.list_scroll.set_offset(point(px(0.), px(0.)));
+                    if !page.is_detail_mounted() {
+                        page.release_detail(false);
                     }
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                Err(error) => {
+                    let msg = format!("{error:#}");
+                    AppLogger::global().warning(format!("加载 GameBanana 列表失败：{msg}"));
+                    page.list_error = Some(msg);
+                }
+            }
+        });
     }
 
     /// 打开单个 GameBanana 模组详情居中模态弹窗（立刻展示初始标题，同时并发拉取资料、更新日志与第 1 页评论）。
@@ -55,11 +168,7 @@ impl CommunityPage {
         initial: GameBananaMod,
         cx: &mut Context<Self>,
     ) {
-        let mod_id = initial.id;
         let now = Instant::now();
-        self.detail_request_gen = self.detail_request_gen.wrapping_add(1);
-        let request_gen = self.detail_request_gen;
-
         self.detail_initial = Some(initial.clone());
         self.reset_detail_content();
         self.detail_comments_next_page = Some(1);
@@ -68,12 +177,13 @@ impl CommunityPage {
             .reopen(initial, now, self.reduced_motion);
         cx.notify();
 
-        self.spawn_gamebanana_profile(mod_id, request_gen, cx);
-        self.spawn_gamebanana_updates(mod_id, request_gen, cx);
+        self.retry_gamebanana_profile(cx);
+        self.retry_gamebanana_updates(cx);
         self.load_next_gamebanana_comments(cx);
     }
 
     pub(super) fn reset_detail_content(&mut self) {
+        self.release_detail(false);
         self.detail_profile = DetailRequest::Loading;
         self.detail_updates = DetailRequest::Loading;
         self.detail_comments.clear();
@@ -91,146 +201,95 @@ impl CommunityPage {
     /// 关闭 GameBanana 模组详情弹窗（若灯箱打开也会同步关闭）。
     pub(crate) fn close_gamebanana_detail(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
-        self.detail_request_gen = self.detail_request_gen.wrapping_add(1);
         self.detail_initial = None;
         self.lightbox_original_size = false;
         self.lightbox_presence.close(now, self.reduced_motion);
         self.detail_dialog_presence.close(now, self.reduced_motion);
-        if !self.is_detail_mounted() {
+        if self.is_detail_mounted() {
+            self.release_detail(true);
+        } else {
             self.reset_detail_content();
         }
         cx.notify();
-    }
-
-    fn spawn_gamebanana_profile(&mut self, mod_id: u64, request_gen: u64, cx: &mut Context<Self>) {
-        let runtime = Session::runtime(cx);
-        cx.spawn(async move |this, cx| {
-            let result = runtime.spawn(async move { get_mod(mod_id).await }).await;
-            let _ = this.update(cx, |view, cx| {
-                if view.detail_request_gen != request_gen {
-                    return;
-                }
-                match result {
-                    Ok(Ok(detail)) => {
-                        view.detail_profile = DetailRequest::Ready(detail);
-                    }
-                    Ok(Err(error)) => {
-                        let msg = format!("{error:#}");
-                        AppLogger::global().warning(format!("加载模组详情失败：{msg}"));
-                        view.detail_profile = DetailRequest::Error(msg);
-                    }
-                    Err(error) => {
-                        view.detail_profile =
-                            DetailRequest::Error(format!("详情任务异常：{error}"));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     pub(crate) fn retry_gamebanana_profile(&mut self, cx: &mut Context<Self>) {
         let Some(mod_id) = self.detail_initial.as_ref().map(|m| m.id) else {
             return;
         };
-        let request_gen = self.detail_request_gen;
         self.detail_profile = DetailRequest::Loading;
         cx.notify();
-        self.spawn_gamebanana_profile(mod_id, request_gen, cx);
-    }
-
-    fn spawn_gamebanana_updates(&mut self, mod_id: u64, request_gen: u64, cx: &mut Context<Self>) {
-        let runtime = Session::runtime(cx);
-        cx.spawn(async move |this, cx| {
-            let result = runtime
-                .spawn(async move { get_mod_updates(mod_id).await })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                if view.detail_request_gen != request_gen {
-                    return;
+        self.request(ReadKey::Profile, get_mod(mod_id), cx, |page, result| {
+            page.detail_profile = match result {
+                Ok(detail) => DetailRequest::Ready(detail),
+                Err(error) => {
+                    AppLogger::global().warning(format!("加载模组详情失败：{error:#}"));
+                    DetailRequest::Error(format!("{error:#}"))
                 }
-                match result {
-                    Ok(Ok(updates)) => {
-                        view.detail_updates = DetailRequest::Ready(updates);
-                    }
-                    Ok(Err(error)) => {
-                        let msg = format!("{error:#}");
-                        AppLogger::global().warning(format!("加载模组更新信息失败：{msg}"));
-                        view.detail_updates = DetailRequest::Error(msg);
-                    }
-                    Err(error) => {
-                        view.detail_updates =
-                            DetailRequest::Error(format!("更新信息任务异常：{error}"));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+            };
+        });
     }
 
     pub(crate) fn retry_gamebanana_updates(&mut self, cx: &mut Context<Self>) {
         let Some(mod_id) = self.detail_initial.as_ref().map(|m| m.id) else {
             return;
         };
-        let request_gen = self.detail_request_gen;
         self.detail_updates = DetailRequest::Loading;
         cx.notify();
-        self.spawn_gamebanana_updates(mod_id, request_gen, cx);
+        self.request(
+            ReadKey::Updates,
+            get_mod_updates(mod_id),
+            cx,
+            |page, result| {
+                page.detail_updates = match result {
+                    Ok(updates) => DetailRequest::Ready(updates),
+                    Err(error) => {
+                        AppLogger::global().warning(format!("加载模组更新信息失败：{error:#}"));
+                        DetailRequest::Error(format!("{error:#}"))
+                    }
+                };
+            },
+        );
     }
 
-    /// 加载下一页模组评论（按 ID 去重合并，防止重复追加）。
     pub(crate) fn load_next_gamebanana_comments(&mut self, cx: &mut Context<Self>) {
         if self.detail_comments_loading {
             return;
         }
-        let Some(next_page) = self.detail_comments_next_page else {
+        let Some(next) = self.detail_comments_next_page else {
             return;
         };
         let Some(mod_id) = self.detail_initial.as_ref().map(|m| m.id) else {
             return;
         };
-        let request_gen = self.detail_request_gen;
         self.detail_comments_loading = true;
         self.detail_comments_error = None;
         cx.notify();
-
-        let runtime = Session::runtime(cx);
-        cx.spawn(async move |this, cx| {
-            let result = runtime
-                .spawn(async move { get_mod_comments(mod_id, next_page).await })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                if view.detail_request_gen != request_gen {
-                    return;
-                }
-                view.detail_comments_loading = false;
+        self.request(
+            ReadKey::Comments,
+            get_mod_comments(mod_id, next),
+            cx,
+            move |page, result| {
+                page.detail_comments_loading = false;
                 match result {
-                    Ok(Ok(page_res)) => {
-                        let existing_ids: HashSet<String> =
-                            view.detail_comments.iter().map(|c| c.id.clone()).collect();
-                        for comment in page_res.comments {
-                            if !existing_ids.contains(&comment.id) {
-                                view.detail_comments.push(comment);
-                            }
-                        }
-                        view.detail_comments_next_page = page_res.next_page;
-                        view.detail_comments_error = None;
-                    }
-                    Ok(Err(error)) => {
-                        let msg = format!("{error:#}");
-                        AppLogger::global().warning(format!("加载模组评论失败：{msg}"));
-                        view.detail_comments_error = Some(msg);
+                    Ok(comments) => {
+                        let mut ids: HashSet<_> =
+                            page.detail_comments.iter().map(|c| c.id.clone()).collect();
+                        page.detail_comments.extend(
+                            comments
+                                .comments
+                                .into_iter()
+                                .filter(|c| ids.insert(c.id.clone())),
+                        );
+                        page.detail_comments_next_page = comments.next_page.filter(|n| *n > next);
                     }
                     Err(error) => {
-                        view.detail_comments_error = Some(format!("评论任务异常：{error}"));
+                        AppLogger::global().warning(format!("加载模组评论失败：{error:#}"));
+                        page.detail_comments_error = Some(format!("{error:#}"));
                     }
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     pub(crate) fn retry_gamebanana_comments(&mut self, cx: &mut Context<Self>) {
@@ -281,56 +340,48 @@ impl CommunityPage {
         entry.error = None;
         cx.notify();
 
-        let request_gen = self.detail_request_gen;
-        let source_norm = extract_translatable_text(&source_html);
-        let runtime = Session::runtime(cx);
         let section_for_req = section_key.clone();
-        cx.spawn(async move |this, cx| {
-            let res = runtime
-                .spawn(async move {
-                    translate_section(
-                        mod_id,
-                        &section_for_req,
-                        &source_html,
-                        updated_at,
-                        bypass_cache,
-                    )
-                    .await
-                })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                if view.detail_request_gen != request_gen {
+        self.request(
+            ReadKey::Translation(section_key.clone()),
+            async move {
+                let translated = translate_section(
+                    mod_id,
+                    &section_for_req,
+                    &source_html,
+                    updated_at,
+                    bypass_cache,
+                )
+                .await?;
+                let normalized = extract_translatable_text(&translated);
+                Ok((!normalized.is_empty()
+                    && normalized != extract_translatable_text(&source_html))
+                .then_some(translated))
+            },
+            cx,
+            move |page, result| {
+                let Some(entry) = page.detail_translations.get_mut(&section_key) else {
                     return;
-                }
-                let entry = view.detail_translations.entry(section_key).or_default();
+                };
                 entry.loading = false;
-                match res {
-                    Ok(Ok(translated)) => {
-                        let translated_norm = extract_translatable_text(&translated);
-                        if translated_norm.is_empty() || translated_norm == source_norm {
-                            entry.unchanged_source_hash = Some(source_hash);
-                            entry.error = Some("译文没有改变正文，请重试翻译。".to_string());
-                        } else {
-                            entry.unchanged_source_hash = None;
-                            entry.translated_html = Some(translated);
-                            entry.show_translation = true;
-                            entry.error = None;
-                            entry.cached_trans_key = None;
-                        }
+                match result {
+                    Ok(Some(translated)) => {
+                        entry.unchanged_source_hash = None;
+                        entry.translated_html = Some(translated);
+                        entry.show_translation = true;
+                        entry.error = None;
+                        entry.cached_trans_key = None;
                     }
-                    Ok(Err(error)) => {
-                        let msg = format!("{error:#}");
-                        AppLogger::global().warning(format!("翻译模组内容失败：{msg}"));
-                        entry.error = Some(msg);
+                    Ok(None) => {
+                        entry.unchanged_source_hash = Some(source_hash);
+                        entry.error = Some("译文没有改变正文，请重试翻译。".to_string());
                     }
                     Err(error) => {
-                        entry.error = Some(format!("翻译任务异常：{error}"));
+                        AppLogger::global().warning(format!("翻译模组内容失败：{error:#}"));
+                        entry.error = Some(format!("{error:#}"));
                     }
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     /// 打开截图预览灯箱（默认“适应窗口”模式）。
