@@ -33,7 +33,7 @@ use crate::assets::BrandImages;
 use crate::features::library::{ActionBanner, BusyActivity};
 use crate::features::workbench::WorkbenchSubTab;
 use crate::integrations::background::BackgroundLayerState;
-use crate::integrations::webview::HostedWebView;
+use crate::integrations::webview::WebViewSlot;
 use crate::motion::{
     InteractionMotionBank, InteractionSample, MOTION_EXIT, MOTION_FAST, MOTION_NORMAL, MOTION_SLOW,
     MOTION_TOAST, MOTION_TOOLTIP_IN, MOTION_TOOLTIP_OUT, MotionCurve, NavHighlightState,
@@ -102,11 +102,8 @@ pub struct ModStudioApp {
     toast_dismiss_task: Option<Task<()>>,
     last_window_state: SavedWindowState,
     last_viewport: (u32, u32),
-    pub(crate) ayakamods_webview: Option<HostedWebView>,
-    pub(crate) model_webview: Option<HostedWebView>,
+    pub(crate) ayakamods_webview: WebViewSlot,
     webview_building: bool,
-    pub(crate) webview_error: Option<String>,
-    last_webview_airspace: Option<(bool, bool)>,
     pub(crate) reduced_motion: bool,
     pub(crate) frame_now: Instant,
     pub(crate) interactions: InteractionMotionBank,
@@ -299,11 +296,8 @@ impl ModStudioApp {
             toast_dismiss_task: None,
             last_window_state: initial_window_state,
             last_viewport: (init_w, init_h),
-            ayakamods_webview: None,
-            model_webview: None,
+            ayakamods_webview: WebViewSlot::Empty,
             webview_building: false,
-            webview_error: None,
-            last_webview_airspace: None,
             reduced_motion,
             frame_now: now,
             interactions: InteractionMotionBank::default(),

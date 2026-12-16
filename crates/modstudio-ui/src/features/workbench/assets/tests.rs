@@ -249,3 +249,32 @@ fn code_find_scrolls_past_the_old_limit_preserves_case_and_wraps(cx: &mut TestAp
     assert!(cx.debug_bounds("wb-code-line-2000").is_some());
     assert!(cx.debug_bounds("wb-code-line-12").is_none());
 }
+
+#[gpui::test]
+fn model_retry_keeps_the_pending_glb_until_the_host_is_ready(cx: &mut TestAppContext) {
+    let (_runtime, view, cx) = open(cx);
+    cx.update(|_, cx| {
+        view.update(cx, |page, cx| {
+            page.assets.preview = RenderedAssetPreview::Model {
+                name: "模型".into(),
+                pending: Some(vec![2, 3, 5]),
+            };
+            page.model_webview = WebViewSlot::Failed("缺少预览资源".into());
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    let button = cx.debug_bounds("wb-retry-model").unwrap();
+    cx.simulate_click(button.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        view.update(cx, |page, _| {
+            assert!(matches!(page.model_webview, WebViewSlot::Empty));
+            assert_eq!(
+                page.assets.take_pending_glb(),
+                Some(("模型".into(), vec![2, 3, 5]))
+            );
+        })
+    });
+    assert!(cx.debug_bounds("wb-retry-model").is_none());
+}

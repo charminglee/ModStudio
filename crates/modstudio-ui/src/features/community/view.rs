@@ -1,6 +1,7 @@
 use super::CommunityPage;
 use crate::ModStudioApp;
 use crate::assets::{spinning_loader_icon, svg_icon};
+use crate::integrations::webview::WebViewSlot;
 use crate::motion::{clamp_opacity, content_in_offset_y};
 use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
@@ -147,10 +148,10 @@ pub fn render_ayakamods_page(
     let reload_btn = Button::new("btn-reload-ayaka")
         .icon_only("icons/refresh-cw.svg", "重新载入网页")
         .on_click(cx.listener(|this, _, window, cx| {
-            if let Some(wv) = &this.ayakamods_webview {
+            if let Some(wv) = this.ayakamods_webview.ready() {
                 wv.reload(cx);
             } else {
-                this.webview_error = None;
+                this.ayakamods_webview.retry();
                 this.ensure_active_webview(window, cx);
                 cx.notify();
             }
@@ -164,7 +165,7 @@ pub fn render_ayakamods_page(
         content_in_offset_y(page_p)
     };
 
-    let body = if let Some(hosted) = &app.ayakamods_webview {
+    let body = if let Some(hosted) = app.ayakamods_webview.ready() {
         div()
             .size_full()
             .child(hosted.entity().clone())
@@ -209,9 +210,10 @@ pub fn render_ayakamods_page(
                     .max_w(px(520.0))
                     .text_size(px(13.0))
                     .text_color(colors.help)
-                    .child(app.webview_error.clone().unwrap_or_else(|| {
-                        "正在初始化 AyakaMods WebView2 社区浏览器……".to_string()
-                    })),
+                    .child(match &app.ayakamods_webview {
+                        WebViewSlot::Failed(error) => error.clone(),
+                        _ => "正在初始化 AyakaMods WebView2 社区浏览器……".to_string(),
+                    }),
             )
             .child(
                 div()

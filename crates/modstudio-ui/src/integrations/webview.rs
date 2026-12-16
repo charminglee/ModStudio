@@ -211,7 +211,8 @@ impl PendingWebView {
             PendingKind::OfflineModelViewer => {
                 let store_for_proto = Arc::clone(&self.glb_store);
                 let latest_for_proto = Arc::clone(&self.latest_model);
-                let assets_dir = locate_model_viewer_assets_dir();
+                let assets_dir = locate_model_viewer_assets_dir()
+                    .context("缺少离线模型预览资源，请检查 model-viewer 目录。")?;
 
                 wry::WebViewBuilder::new_with_web_context(&mut web_context)
                     .with_visible(false)
@@ -235,20 +236,18 @@ impl PendingWebView {
                             return build_response("application/json; charset=utf-8", bytes);
                         }
                         if path == "/model-viewer.min.js"
-                            && let Some(dir) = &assets_dir
-                            && let Ok(bytes) = fs::read(dir.join("model-viewer.min.js"))
+                            && let Ok(bytes) = fs::read(assets_dir.join("model-viewer.min.js"))
                         {
                             return build_response("application/javascript; charset=utf-8", bytes);
                         }
                         if path == "/light.hdr"
-                            && let Some(dir) = &assets_dir
-                            && let Ok(bytes) = fs::read(dir.join("workbench-model-light.hdr"))
+                            && let Ok(bytes) =
+                                fs::read(assets_dir.join("workbench-model-light.hdr"))
                         {
                             return build_response("application/octet-stream", bytes);
                         }
                         if path == "/sky.jpg"
-                            && let Some(dir) = &assets_dir
-                            && let Ok(bytes) = fs::read(dir.join("workbench-model-sky.jpg"))
+                            && let Ok(bytes) = fs::read(assets_dir.join("workbench-model-sky.jpg"))
                         {
                             return build_response("image/jpeg", bytes);
                         }
@@ -305,6 +304,29 @@ impl BuiltWebView {
             _web_context: self.web_context,
             glb_store: self.glb_store,
             latest_model: self.latest_model,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) enum WebViewSlot {
+    #[default]
+    Empty,
+    Ready(HostedWebView),
+    Failed(String),
+}
+
+impl WebViewSlot {
+    pub(crate) fn ready(&self) -> Option<&HostedWebView> {
+        match self {
+            Self::Ready(host) => Some(host),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn retry(&mut self) {
+        if matches!(self, Self::Failed(_)) {
+            *self = Self::Empty;
         }
     }
 }
@@ -369,16 +391,13 @@ impl HostedWebView {
     }
 
     /// 按当前页面激活状态与全局弹层状态同步原生子窗口可见性，彻底防止空域遮挡。
-    pub fn sync_visibility(&self, visible: bool, cx: &mut App) {
-        self.entity.update(cx, |webview, _| {
-            if webview.visible() != visible {
-                if visible {
-                    webview.show();
-                } else {
-                    webview.hide();
-                }
-            }
-        });
+    pub fn sync_visibility(&self, visible: bool, cx: &App) {
+        let webview = self.entity.read(cx);
+        if webview.visible() != visible
+            && let Err(error) = webview.set_visible(visible)
+        {
+            warn!("更新 WebView2 可见性失败：{error}");
+        }
     }
 
     pub fn reload(&self, cx: &mut App) {

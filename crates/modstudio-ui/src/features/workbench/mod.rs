@@ -8,14 +8,15 @@ use crate::app::{
     Session,
     sidebar::{SidebarMotionState, render_sidebar},
 };
+use crate::integrations::webview::WebViewSlot;
 use crate::motion::{
     MOTION_SLOW, MotionCurve, OneShotTransition, clamp_opacity, content_in_offset_y,
 };
 use assets::{AssetBrowserState, render_assets_toolbar, render_assets_view};
 use gpui::component::input::InputEvent;
 use gpui::{
-    Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, Task, Window, div, px,
+    Context, EventEmitter, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    Task, Window, div, px,
 };
 use gpui_kit::component::StyledExt as _;
 use modstudio_core::config::LayoutChange;
@@ -54,7 +55,7 @@ pub(crate) struct WorkbenchPage {
     pub(crate) assets: AssetBrowserState,
     projects: ProjectsViewState,
     spine: SpineEditorState,
-    pub(crate) model_webview: Option<Entity<gpui_webview::WebView>>,
+    pub(crate) model_webview: WebViewSlot,
     visible: bool,
     frame_now: Instant,
     reduced_motion: bool,
@@ -87,7 +88,7 @@ impl WorkbenchPage {
             assets,
             projects: ProjectsViewState::default(),
             spine: SpineEditorState::new(window, cx),
-            model_webview: None,
+            model_webview: WebViewSlot::Empty,
             visible: false,
             frame_now: Instant::now(),
             reduced_motion: cx.reduce_motion(),

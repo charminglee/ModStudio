@@ -155,13 +155,17 @@ impl ModStudioApp {
                 self.reduced_motion,
             );
         }
-        if (page == AppPage::AyakaMods && self.ayakamods_webview.is_none())
-            || (page == AppPage::Workbench && self.model_webview.is_none())
-        {
-            self.webview_error = None;
+        match page {
+            AppPage::AyakaMods => self.ayakamods_webview.retry(),
+            AppPage::Workbench => {
+                if let Some(workbench) = &self.pages.workbench {
+                    workbench.update(cx, |p, _| p.model_webview.retry());
+                }
+            }
+            _ => {}
         }
-        self.ensure_active_webview(window, cx);
         self.sync_webview_airspace(cx);
+        self.ensure_active_webview(window, cx);
         cx.notify();
     }
 }

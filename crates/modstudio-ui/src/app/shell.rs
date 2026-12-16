@@ -324,22 +324,7 @@ impl Render for ModStudioApp {
         let mut need_fast_frame = self.advance_fast_motion(now, cx);
         self.prompt_next_download(window, cx);
         self.sync_webview_airspace(cx);
-        if self.last_webview_airspace == Some((false, true)) {
-            if let Some(hosted) = &self.model_webview {
-                if let Some(page) = &self.pages.workbench
-                    && let Some((name, bytes)) =
-                        page.update(cx, |page, _| page.assets.take_pending_glb())
-                {
-                    hosted.load_glb_bytes(&name, bytes, cx);
-                }
-            } else {
-                self.ensure_active_webview(window, cx);
-            }
-        } else if self.last_webview_airspace == Some((true, false))
-            && self.ayakamods_webview.is_none()
-        {
-            self.ensure_active_webview(window, cx);
-        }
+        self.ensure_active_webview(window, cx);
 
         let fps = self.record_fps(now, cx);
 

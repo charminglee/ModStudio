@@ -1,6 +1,7 @@
 //! 工作台原生资源浏览器：CUE4Parse 百万级目录索引、快照差异对比、四合一预览（贴图／离线 3D／JSON／蓝图高亮）与批量导出。
 
 use crate::app::Session;
+use crate::integrations::webview::WebViewSlot;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -628,8 +629,32 @@ fn render_preview_pane(
             )
             .into_any_element(),
         RenderedAssetPreview::Model { name, .. } => {
-            if let Some(hosted) = &app.model_webview {
-                div().size_full().child(hosted.clone()).into_any_element()
+            if let Some(hosted) = app.model_webview.ready() {
+                div()
+                    .size_full()
+                    .child(hosted.entity().clone())
+                    .into_any_element()
+            } else if let WebViewSlot::Failed(error) = &app.model_webview {
+                div()
+                    .p_6()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_3()
+                    .text_xs()
+                    .text_color(colors.text_muted)
+                    .child(error.clone())
+                    .child(
+                        Button::new("wb-retry-model")
+                            .size(ButtonSize::Small)
+                            .label("重试预览")
+                            .on_click(cx.listener(|page, _, _, cx| {
+                                page.model_webview.retry();
+                                cx.emit(super::WorkbenchEvent::ModelChanged);
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element()
             } else {
                 div()
                     .p_6()
