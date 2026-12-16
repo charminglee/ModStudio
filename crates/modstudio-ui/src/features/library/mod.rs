@@ -124,6 +124,7 @@ struct ModLibraryDerivedCache {
     count_invalid: usize,
     visible_names: Rc<[String]>,
     rows: Vec<CachedModRow>,
+    estimated_row_height: Pixels,
 }
 
 pub(crate) struct LibraryPage {
@@ -800,6 +801,7 @@ impl LibraryPage {
             count_invalid,
             visible_names,
             rows,
+            estimated_row_height: px(estimate),
         };
     }
 }

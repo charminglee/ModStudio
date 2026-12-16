@@ -777,6 +777,30 @@ fn virtual_list_scrolls_and_filters(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn long_wheel_scroll_uses_estimated_heights_after_layout_and_resize(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(1152.), px(800.)));
+    populate_library(&window, cx);
+    window.settle(cx);
+    for (start, expected) in [
+        ("mod-row-角色-组000-A", "mod-row-角色-组013-A"),
+        ("mod-row-角色-组013-A", "mod-row-角色-组025-A"),
+    ] {
+        let row = cx.debug_bounds(start).unwrap();
+        cx.simulate_event(ScrollEvent {
+            position: row.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-1440.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds(expected).is_some());
+        assert!(cx.debug_bounds("mod-row-角色-组099-A").is_none());
+        cx.simulate_resize(size(px(1000.), px(800.)));
+        window.settle(cx);
+    }
+}
+
+#[gpui::test]
 fn large_single_group_virtualizes_rows_and_preserves_rescan_anchor(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
     cx.simulate_resize(size(px(1152.), px(800.)));

@@ -379,6 +379,8 @@ fn render_mod_list(
         ));
     } else {
         let state = app.row_list.clone();
+        let previous_width = state.viewport_bounds().size.width;
+        let estimate = cache.estimated_row_height;
         let view = cx.weak_entity();
         let borders = GroupBorders::default();
         let segments = borders.clone();
@@ -388,7 +390,7 @@ fn render_mod_list(
                 .flex_1()
                 .min_h_0()
                 .child(
-                    gpui::list(state, move |index, _, cx| {
+                    gpui::list(state.clone(), move |index, _, cx| {
                         view.update(cx, |view, cx| {
                             render_mod_row(view, index, segments.clone(), cx)
                         })
@@ -396,7 +398,13 @@ fn render_mod_list(
                     })
                     .size_full(),
                 )
-                .child(borders.overlay(colors.card_border)),
+                .child(borders.overlay(colors.card_border))
+                .on_children_prepainted(move |_, _, _| {
+                    // GPUI 首次排版和改宽时会清空未测行的高度，保留刚测出的行并补回其余估值。
+                    if state.viewport_bounds().size.width != previous_width {
+                        state.clone().with_uniform_item_height(estimate);
+                    }
+                }),
         );
     }
 
