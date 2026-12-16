@@ -1,0 +1,266 @@
+use crate::theme::ThemeManager;
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, App, ClickEvent, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Transformation, Window, div, size, svg,
+};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(IntoElement)]
+pub struct Dialog {
+    id: ElementId,
+    title: SharedString,
+    description: Option<SharedString>,
+    notice: Option<SharedString>,
+    content: Vec<AnyElement>,
+    actions: Vec<AnyElement>,
+}
+
+impl Dialog {
+    pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            description: None,
+            notice: None,
+            content: Vec::new(),
+            actions: Vec::new(),
+        }
+    }
+
+    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    pub fn notice(mut self, message: impl Into<SharedString>) -> Self {
+        self.notice = Some(message.into());
+        self
+    }
+
+    pub fn body(mut self, element: impl IntoElement) -> Self {
+        self.content.push(element.into_any_element());
+        self
+    }
+
+    pub fn action(mut self, element: impl IntoElement) -> Self {
+        self.actions.push(element.into_any_element());
+        self
+    }
+}
+
+impl RenderOnce for Dialog {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = ThemeManager::current(cx);
+        let c = theme.colors;
+        let d = theme.dimensions;
+        let ty = theme.typography;
+        let inner_radius = (d.dialog_radius - d.border * 2.0).max(gpui::px(0.0));
+        let header = div()
+            .rounded_t(inner_radius)
+            .px(d.dialog_padding)
+            .pt(d.gap * 3.0 - d.border)
+            .pb(d.gap * 2.5)
+            .bg(c.inverse_header)
+            .border_b(d.border)
+            .border_color(c.inverse_rule)
+            .flex()
+            .flex_col()
+            .gap(d.gap - d.border)
+            .child(
+                div()
+                    .text_size(ty.dialog_heading)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.title.clone()),
+            )
+            .when_some(self.description, |el, text| {
+                el.child(div().text_size(ty.body).child(text))
+            });
+        let body = div()
+            .px(d.dialog_padding)
+            .py(d.gap * 2.75)
+            .flex()
+            .flex_col()
+            .gap(d.gap * 2.0)
+            .children(self.content)
+            .when_some(self.notice, |el, message| {
+                el.child(
+                    div()
+                        .text_size(ty.caption)
+                        .text_color(c.inverse_warning)
+                        .child(message),
+                )
+            });
+        div()
+            .debug_selector(|| self.id.to_string())
+            .id(self.id)
+            .role(Role::Dialog)
+            .aria_label(self.title)
+            .w_full()
+            .max_h(window.viewport_size().height - d.gap * 5.0)
+            .rounded(d.dialog_radius)
+            .overflow_hidden()
+            .bg(c.inverse_panel)
+            .text_color(c.canvas)
+            .border(d.border * 2.0)
+            .border_color(c.inverse_border)
+            .flex()
+            .flex_col()
+            .occlude()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .id("dialog-content")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(header)
+                    .child(body),
+            )
+            .when(!self.actions.is_empty(), |el| {
+                el.child(
+                    div()
+                        .flex_shrink_0()
+                        .px(d.dialog_padding)
+                        .py(d.gap * 2.0)
+                        .bg(c.inverse_footer)
+                        .rounded_b(inner_radius)
+                        .border_t(d.border)
+                        .border_color(c.inverse_footer_rule)
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_end()
+                        .gap(d.gap)
+                        .children(self.actions),
+                )
+            })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastKind {
+    Success,
+    Error,
+}
+
+type OnDismiss = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+#[derive(IntoElement)]
+pub struct Toast {
+    id: ElementId,
+    kind: ToastKind,
+    message: SharedString,
+    icon: Option<SharedString>,
+    presence: f32,
+    icon_progress: f32,
+    on_dismiss: Option<OnDismiss>,
+}
+
+impl Toast {
+    pub fn new(
+        id: impl Into<ElementId>,
+        kind: ToastKind,
+        message: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            kind,
+            message: message.into(),
+            icon: None,
+            presence: 1.0,
+            icon_progress: 1.0,
+            on_dismiss: None,
+        }
+    }
+
+    pub fn icon(mut self, path: impl Into<SharedString>) -> Self {
+        self.icon = Some(path.into());
+        self
+    }
+
+    pub fn transition(mut self, presence: f32, icon_progress: f32) -> Self {
+        self.presence = presence;
+        self.icon_progress = icon_progress;
+        self
+    }
+
+    pub fn on_dismiss(
+        mut self,
+        callback: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_dismiss = Some(Box::new(callback));
+        self
+    }
+}
+
+impl RenderOnce for Toast {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = ThemeManager::current(cx);
+        let c = theme.colors;
+        let d = theme.dimensions;
+        let ty = theme.typography;
+        let border = match self.kind {
+            ToastKind::Success => c.text,
+            ToastKind::Error => c.accent,
+        };
+        let scale = (0.85 + 0.15 * self.icon_progress).clamp(0.82, 1.06);
+        div()
+            .debug_selector(|| self.id.to_string())
+            .id(self.id)
+            .role(if self.on_dismiss.is_some() {
+                Role::Button
+            } else {
+                Role::Status
+            })
+            .aria_label(self.message.clone())
+            .relative()
+            .top(d.gap * (3.0 * (1.0 - self.presence)))
+            .opacity(self.presence.clamp(0.0, 1.0))
+            .w(d.toast_width)
+            .max_w_full()
+            .p(d.gap * 2.0)
+            .rounded(d.panel_radius)
+            .bg(c.surface)
+            .text_color(c.text)
+            .border(d.border)
+            .border_color(border)
+            .flex()
+            .items_center()
+            .gap(d.gap * 1.5)
+            .occlude()
+            .when_some(self.on_dismiss, |el, dismiss| {
+                el.cursor_pointer()
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(|s| s.border_2().border_color(c.focus))
+                    .on_click(move |event, window, cx| {
+                        cx.stop_propagation();
+                        dismiss(event, window, cx);
+                    })
+            })
+            .when_some(self.icon, |el, path| {
+                el.child(
+                    svg()
+                        .path(path)
+                        .size(d.gap * 2.5)
+                        .flex_shrink_0()
+                        .text_color(c.accent)
+                        .with_transformation(
+                            Transformation::scale(size(scale, scale))
+                                .with_alpha(self.icon_progress.clamp(0.0, 1.0)),
+                        ),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(ty.body - d.border)
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(self.message),
+            )
+    }
+}

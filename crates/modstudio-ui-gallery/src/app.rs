@@ -1,4 +1,4 @@
-use crate::stories::{ButtonStory, CategoryStory, FormStory};
+use crate::stories::{ButtonStory, CategoryStory, FeedbackStory, FormStory};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
@@ -13,10 +13,17 @@ pub enum Story {
     Button,
     Category,
     Form,
+    Feedback,
 }
 
 impl Story {
-    const ALL: [Self; 4] = [Self::Foundation, Self::Button, Self::Category, Self::Form];
+    const ALL: [Self; 5] = [
+        Self::Foundation,
+        Self::Button,
+        Self::Category,
+        Self::Form,
+        Self::Feedback,
+    ];
 
     fn title(self) -> &'static str {
         match self {
@@ -24,12 +31,14 @@ impl Story {
             Self::Button => "操作按钮",
             Self::Category => "分类特效",
             Self::Form => "表单控件",
+            Self::Feedback => "对话框与通知",
         }
     }
 
     fn subtitle(self) -> &'static str {
         match self {
             Self::Foundation => "语义色、文字层级与动效时长",
+            Self::Feedback => "切换任务状态，检查操作按钮和长文本滚动。点击通知可关闭。",
             Self::Form => "检查输入、开关、复选框和图标按钮的交互。",
             Self::Button => "调整外观、尺寸与状态，查看对应的 Rust 代码。",
             Self::Category => "选择分类查看边框、发光和点击波纹。页面强调色保持不变。",
@@ -43,6 +52,7 @@ pub struct Gallery {
     pub button: ButtonStory,
     pub category: CategoryStory,
     pub form: FormStory,
+    pub feedback: FeedbackStory,
 }
 
 impl Render for Gallery {
@@ -166,6 +176,7 @@ impl Render for Gallery {
             Story::Button => self.button.render(theme, cx).into_any_element(),
             Story::Category => self.category.render(theme, cx).into_any_element(),
             Story::Form => self.form.render(theme, cx).into_any_element(),
+            Story::Feedback => self.feedback.render(theme, cx).into_any_element(),
         };
         div()
             .flex()

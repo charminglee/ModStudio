@@ -1,9 +1,11 @@
 mod button;
 mod category;
+mod feedback;
 mod form;
 
 pub use button::ButtonStory;
 pub use category::CategoryStory;
+pub use feedback::FeedbackStory;
 pub use form::FormStory;
 
 use gpui::{Div, FontWeight, Hsla, IntoElement, ParentElement as _, Styled as _, div, px};

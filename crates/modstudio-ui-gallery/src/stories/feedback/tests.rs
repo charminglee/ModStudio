@@ -1,0 +1,46 @@
+use super::*;
+use crate::app::Story;
+use gpui::{TestAppContext, size};
+use modstudio_ui_kit::theme::{NTE, ThemeManager, ThemeRegistry};
+
+#[gpui::test]
+fn actions_remain_visible_and_obey_busy_state_at_minimum_size(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui::init(cx);
+        ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).unwrap();
+    });
+    let (view, cx) = cx.add_window_view(|_, _| Gallery {
+        story: Story::Feedback,
+        ..Default::default()
+    });
+    cx.simulate_resize(size(px(840.0), px(540.0)));
+    cx.run_until_parked();
+    for id in [
+        "处理中",
+        "feedback-save",
+        "feedback-cancel",
+        "长文本",
+        "feedback-save",
+        "feedback-toast",
+        "feedback-reset",
+    ] {
+        let bounds = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("缺少控件：{id}"));
+        assert!(bounds.bottom() <= px(540.0), "控件超出窗口：{id}");
+        cx.simulate_click(bounds.center(), Default::default());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let state = &view.read(cx).feedback;
+            if state.status == Status::Busy {
+                assert!(!state.closed);
+            }
+            if id == "feedback-toast" {
+                assert!(state.closed && state.dismissed);
+            }
+            if id == "feedback-reset" {
+                assert!(!state.closed && !state.dismissed);
+            }
+        });
+    }
+}

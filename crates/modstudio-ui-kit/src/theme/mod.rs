@@ -79,6 +79,7 @@ impl ThemeRegistry {
             ty.body,
             ty.caption,
             ty.heading,
+            ty.dialog_heading,
             ty.mono,
             ty.line_height,
             d.control_height,
@@ -87,12 +88,15 @@ impl ThemeRegistry {
             d.switch_height,
             d.check_size,
             d.row_check_size,
+            d.toast_width,
         ];
         let nonnegative = [
             d.gap,
             d.padding,
             d.control_radius,
             d.panel_radius,
+            d.dialog_radius,
+            d.dialog_padding,
             d.border,
             theme.elevation.shadow_blur,
         ];

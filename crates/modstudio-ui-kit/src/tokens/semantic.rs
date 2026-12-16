@@ -44,6 +44,12 @@ semantic_colors!(
     success,
     warning,
     help,
+    inverse_panel,
+    inverse_header,
+    inverse_footer,
+    inverse_rule,
+    inverse_footer_rule,
+    inverse_warning,
     inverse_border,
     inverse_track,
     switch_track,
@@ -59,6 +65,7 @@ pub struct Typography {
     pub body: Pixels,
     pub caption: Pixels,
     pub heading: Pixels,
+    pub dialog_heading: Pixels,
     pub mono: Pixels,
     pub line_height: Pixels,
 }
@@ -75,6 +82,9 @@ pub struct Dimensions {
     pub row_check_size: Pixels,
     pub control_radius: Pixels,
     pub panel_radius: Pixels,
+    pub dialog_radius: Pixels,
+    pub dialog_padding: Pixels,
+    pub toast_width: Pixels,
     pub border: Pixels,
 }
 
