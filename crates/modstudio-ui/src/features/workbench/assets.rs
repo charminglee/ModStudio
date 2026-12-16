@@ -28,11 +28,12 @@ use modstudio_workbench::blueprint_lex::{
 };
 use smallvec::smallvec;
 
+use super::WorkbenchPage;
 use crate::assets::svg_icon;
 use crate::motion::{
     MOTION_NORMAL, MotionCurve, OneShotTransition, clamp_opacity, content_in_offset_y,
 };
-use crate::{ModStudioApp, theme};
+use crate::theme;
 
 const PAGE_LIMIT: usize = 200;
 
@@ -81,7 +82,7 @@ pub struct AssetBrowserState {
 }
 
 impl AssetBrowserState {
-    pub fn new(window: &mut Window, cx: &mut Context<ModStudioApp>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<WorkbenchPage>) -> Self {
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索资源"));
         let code_find_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("在预览文本中查找……"));
@@ -161,19 +162,18 @@ impl AssetBrowserState {
     }
 }
 
-impl ModStudioApp {
+impl WorkbenchPage {
     /// 后台调用 CUE4Parse 建立完整游戏资源索引。
     pub(crate) fn wb_rebuild_asset_index(&mut self, cx: &mut Context<Self>) {
-        if self.workbench.assets.busy {
+        if self.assets.busy {
             return;
         }
-        self.workbench.assets.busy = true;
-        self.workbench.assets.status_notice =
-            Some("正在调用 CUE4Parse 建立游戏资源索引……".to_string());
+        self.assets.busy = true;
+        self.assets.status_notice = Some("正在调用 CUE4Parse 建立游戏资源索引……".to_string());
         cx.notify();
 
         let cfg = Session::config(cx).clone();
-        let original = Arc::clone(&self.workbench.assets.index_cache);
+        let original = Arc::clone(&self.assets.index_cache);
         let runtime = Session::runtime(cx);
         cx.spawn(async move |this, cx| {
             let res = runtime
@@ -184,21 +184,23 @@ impl ModStudioApp {
                 .await;
 
             let _ = this.update(cx, |view, cx| {
-                view.workbench.assets.busy = false;
-                if !Arc::ptr_eq(&original, &view.workbench.assets.index_cache) {
+                view.assets.busy = false;
+                if !Arc::ptr_eq(&original, &view.assets.index_cache) {
                     cx.notify();
                     return;
                 }
                 match res {
                     Ok(Ok((next, summary))) => {
-                        view.workbench.assets.invalidate_index();
-                        view.workbench.assets.index_cache = next;
-                        view.workbench.assets.total_count = summary.total_count;
-                        view.workbench.assets.effective_count = summary.effective_count;
-                        view.workbench.assets.snapshots = summary.snapshots;
-                        view.workbench.assets.current_dir.clear();
-                        view.workbench.assets.visible_limit = PAGE_LIMIT;
-                        view.workbench.assets.status_notice = Some(format!(
+                        view.snapshots_read = None;
+                        view.assets.invalidate_index();
+                        cx.emit(super::WorkbenchEvent::ModelChanged);
+                        view.assets.index_cache = next;
+                        view.assets.total_count = summary.total_count;
+                        view.assets.effective_count = summary.effective_count;
+                        view.assets.snapshots = summary.snapshots;
+                        view.assets.current_dir.clear();
+                        view.assets.visible_limit = PAGE_LIMIT;
+                        view.assets.status_notice = Some(format!(
                             "索引已就绪：总计 {} 条，当前生效 {} 条，挂载容器 {} 个。",
                             summary.total_count,
                             summary.effective_count,
@@ -207,12 +209,10 @@ impl ModStudioApp {
                         view.wb_refresh_asset_query(cx);
                     }
                     Ok(Err(error)) => {
-                        view.workbench.assets.status_notice =
-                            Some(format!("建立索引失败：{error:#}"));
+                        view.assets.status_notice = Some(format!("建立索引失败：{error:#}"));
                     }
                     Err(error) => {
-                        view.workbench.assets.status_notice =
-                            Some(format!("索引任务异常：{error}"));
+                        view.assets.status_notice = Some(format!("索引任务异常：{error}"));
                     }
                 }
                 cx.notify();
@@ -224,7 +224,7 @@ impl ModStudioApp {
     /// 保存当前生效索引为历史对比快照。
     pub(crate) fn wb_save_snapshot(&mut self, cx: &mut Context<Self>) {
         let cfg = Session::config(cx).clone();
-        let original = self.workbench.assets.index_cache.clone();
+        let original = self.assets.index_cache.clone();
         let index = original.clone();
         let job = Session::runtime(cx).spawn_blocking(move || {
             index
@@ -234,12 +234,13 @@ impl ModStudioApp {
         cx.spawn(async move |this, cx| {
             let result = job.await.map_err(anyhow::Error::from).and_then(|r| r);
             let _ = this.update(cx, |view, cx| {
-                let state = &mut view.workbench.assets;
+                let state = &mut view.assets;
                 if !Arc::ptr_eq(&original, &state.index_cache) {
                     return;
                 }
                 match result {
                     Ok((name, snapshots)) => {
+                        view.snapshots_read = None;
                         state.snapshots = snapshots;
                         state.selected_snapshot_idx =
                             state.snapshots.iter().position(|s| s == &name).unwrap_or(0);
@@ -257,29 +258,22 @@ impl ModStudioApp {
     /// 按当前筛选条件刷新内存目录树视图（毫秒级本地查询）。
     pub(crate) fn wb_refresh_asset_query(&mut self, cx: &mut Context<Self>) {
         let snapshot = self
-            .workbench
             .assets
             .snapshots
-            .get(self.workbench.assets.selected_snapshot_idx)
+            .get(self.assets.selected_snapshot_idx)
             .cloned()
             .unwrap_or_default();
-        let search = self
-            .workbench
-            .assets
-            .search_input
-            .read(cx)
-            .value()
-            .to_string();
+        let search = self.assets.search_input.read(cx).value().to_string();
         let query = AssetQuery {
-            mode: Some(self.workbench.assets.mode),
+            mode: Some(self.assets.mode),
             archives: Vec::new(),
             snapshot,
             search,
-            directory: self.workbench.assets.current_dir.clone(),
-            only_ht_content: self.workbench.assets.only_ht_content,
+            directory: self.assets.current_dir.clone(),
+            only_ht_content: self.assets.only_ht_content,
         };
         let cfg = Session::config(cx).clone();
-        let state = &mut self.workbench.assets;
+        let state = &mut self.assets;
         state.query_generation = state.query_generation.wrapping_add(1);
         let generation = state.query_generation;
         let original = state.index_cache.clone();
@@ -290,8 +284,8 @@ impl ModStudioApp {
                 .await;
             if !this
                 .read_with(cx, |view, _| {
-                    view.workbench.assets.query_generation == generation
-                        && Arc::ptr_eq(&view.workbench.assets.index_cache, &original)
+                    view.assets.query_generation == generation
+                        && Arc::ptr_eq(&view.assets.index_cache, &original)
                 })
                 .unwrap_or(false)
             {
@@ -304,7 +298,7 @@ impl ModStudioApp {
                 .map_err(anyhow::Error::from)
                 .and_then(|r| r);
             let _ = this.update(cx, |view, cx| {
-                let state = &mut view.workbench.assets;
+                let state = &mut view.assets;
                 if generation != state.query_generation
                     || !Arc::ptr_eq(&original, &state.index_cache)
                 {
@@ -331,14 +325,14 @@ impl ModStudioApp {
         mode: AssetPreviewMode,
         cx: &mut Context<Self>,
     ) {
-        if self.workbench.assets.busy {
+        if self.assets.busy {
             return;
         }
-        let original = Arc::clone(&self.workbench.assets.index_cache);
-        self.workbench.assets.active_entry = Some(entry.clone());
-        self.workbench.assets.preview_mode = mode;
-        self.workbench.assets.busy = true;
-        self.workbench.assets.status_notice = Some(format!("正在解析预览：{}……", entry.path));
+        let original = Arc::clone(&self.assets.index_cache);
+        self.assets.active_entry = Some(entry.clone());
+        self.assets.preview_mode = mode;
+        self.assets.busy = true;
+        self.assets.status_notice = Some(format!("正在解析预览：{}……", entry.path));
         cx.notify();
 
         let cfg = Session::config(cx).clone();
@@ -349,8 +343,8 @@ impl ModStudioApp {
                 .await;
 
             let _ = this.update(cx, |view, cx| {
-                view.workbench.assets.busy = false;
-                if !Arc::ptr_eq(&original, &view.workbench.assets.index_cache) {
+                view.assets.busy = false;
+                if !Arc::ptr_eq(&original, &view.assets.index_cache) {
                     cx.notify();
                     return;
                 }
@@ -359,46 +353,43 @@ impl ModStudioApp {
                         match prev.format {
                             AssetPreviewFormat::Texture => {
                                 if let Some(img_rc) = decode_png_to_render_image(&prev.bytes) {
-                                    view.workbench.assets.preview = RenderedAssetPreview::Texture {
+                                    view.assets.preview = RenderedAssetPreview::Texture {
                                         name: prev.name,
                                         image: img_rc,
                                     };
-                                    view.workbench.assets.status_notice = None;
+                                    view.assets.status_notice = None;
                                 } else {
-                                    view.workbench.assets.status_notice =
+                                    view.assets.status_notice =
                                         Some("贴图字节解码失败。".to_string());
                                 }
                             }
                             AssetPreviewFormat::Model => {
-                                view.workbench.assets.pending_glb =
-                                    Some((prev.name.clone(), prev.bytes));
-                                view.workbench.assets.preview =
+                                view.assets.pending_glb = Some((prev.name.clone(), prev.bytes));
+                                view.assets.preview =
                                     RenderedAssetPreview::Model { name: prev.name };
-                                view.workbench.assets.status_notice = None;
+                                view.assets.status_notice = None;
                             }
                             AssetPreviewFormat::Json | AssetPreviewFormat::Blueprint => {
                                 let text = String::from_utf8_lossy(&prev.bytes).into_owned();
                                 let lines: Vec<String> = text.lines().map(str::to_string).collect();
-                                view.workbench.assets.code_find_cursor = 0;
-                                view.workbench.assets.preview = RenderedAssetPreview::Code {
+                                view.assets.code_find_cursor = 0;
+                                view.assets.preview = RenderedAssetPreview::Code {
                                     name: prev.name,
                                     is_blueprint: prev.format == AssetPreviewFormat::Blueprint,
                                     lines,
                                 };
-                                view.workbench.assets.status_notice = None;
+                                view.assets.status_notice = None;
                             }
                         }
-                        view.workbench
-                            .assets
+                        view.assets
                             .trigger_preview_enter(Instant::now(), view.reduced_motion);
-                        view.sync_webview_airspace(cx);
+                        cx.emit(super::WorkbenchEvent::ModelChanged);
                     }
                     Ok(Err(error)) => {
-                        view.workbench.assets.status_notice = Some(format!("预览失败：{error:#}"));
+                        view.assets.status_notice = Some(format!("预览失败：{error:#}"));
                     }
                     Err(error) => {
-                        view.workbench.assets.status_notice =
-                            Some(format!("预览任务异常：{error}"));
+                        view.assets.status_notice = Some(format!("预览任务异常：{error}"));
                     }
                 }
                 cx.notify();
@@ -409,26 +400,24 @@ impl ModStudioApp {
 
     /// 将多选或当前激活的资源批量导出至用户指定目录（自动记忆上次导出目录）。
     pub(crate) fn wb_export_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.workbench.assets.busy {
+        if self.assets.busy {
             return;
         }
         let mut targets: Vec<AssetEntry> = self
-            .workbench
             .assets
             .directory_view
             .rows
             .iter()
-            .filter(|r| self.workbench.assets.selected_keys.contains(&entry_key(r)))
+            .filter(|r| self.assets.selected_keys.contains(&entry_key(r)))
             .cloned()
             .collect();
         if targets.is_empty()
-            && let Some(active) = &self.workbench.assets.active_entry
+            && let Some(active) = &self.assets.active_entry
         {
             targets.push(active.clone());
         }
         if targets.is_empty() {
-            self.workbench.assets.status_notice =
-                Some("请先勾选或选择一个资源再导出。".to_string());
+            self.assets.status_notice = Some("请先勾选或选择一个资源再导出。".to_string());
             cx.notify();
             return;
         }
@@ -436,7 +425,7 @@ impl ModStudioApp {
         let mut dlg = rfd::AsyncFileDialog::new()
             .set_parent(window)
             .set_title("选择资源导出目录");
-        if let Some(prev) = &self.workbench.assets.last_export_dir
+        if let Some(prev) = &self.assets.last_export_dir
             && prev.is_dir()
         {
             dlg = dlg.set_directory(prev);
@@ -446,13 +435,13 @@ impl ModStudioApp {
             cx,
             || dlg.pick_folder(),
             move |this, handle, _, cx| {
-                if this.workbench.assets.busy {
+                if this.assets.busy {
                     return;
                 }
                 let dest_dir = PathBuf::from(handle);
-                this.workbench.assets.last_export_dir = Some(dest_dir.clone());
-                this.workbench.assets.busy = true;
-                this.workbench.assets.status_notice = Some(format!(
+                this.assets.last_export_dir = Some(dest_dir.clone());
+                this.assets.busy = true;
+                this.assets.status_notice = Some(format!(
                     "正在导出 {} 项资源到 {}……",
                     targets.len(),
                     dest_dir.display()
@@ -466,7 +455,7 @@ impl ModStudioApp {
                         .spawn_blocking(move || export_assets(&cfg, &targets, &dest_dir))
                         .await;
                     let _ = this.update(cx, |view, cx| {
-                        view.workbench.assets.busy = false;
+                        view.assets.busy = false;
                         match res {
                             Ok(Ok(rep)) => {
                                 let msg = if rep.failures.is_empty() {
@@ -482,16 +471,14 @@ impl ModStudioApp {
                                         rep.failures.len()
                                     )
                                 };
-                                view.workbench.assets.status_notice = Some(msg);
+                                view.assets.status_notice = Some(msg);
                             }
                             Ok(Err(error)) => {
                                 AppLogger::global().error(format!("资源导出失败：{error:#}"));
-                                view.workbench.assets.status_notice =
-                                    Some(format!("导出失败：{error:#}"));
+                                view.assets.status_notice = Some(format!("导出失败：{error:#}"));
                             }
                             Err(error) => {
-                                view.workbench.assets.status_notice =
-                                    Some(format!("导出任务异常：{error}"));
+                                view.assets.status_notice = Some(format!("导出任务异常：{error}"));
                             }
                         }
                         cx.notify();
@@ -520,10 +507,10 @@ fn decode_png_to_render_image(bytes: &[u8]) -> Option<Arc<RenderImage>> {
 
 /// 工作台标题栏右侧内嵌的原生资源工具栏（严格对齐原版 `workbench-assets-toolbar`）。
 pub fn render_assets_toolbar(
-    app: &ModStudioApp,
-    cx: &mut Context<ModStudioApp>,
+    app: &WorkbenchPage,
+    cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
-    let st = &app.workbench.assets;
+    let st = &app.assets;
     let next_mode = match st.mode {
         AssetMode::Effective => AssetMode::All,
         AssetMode::All => AssetMode::New,
@@ -548,7 +535,7 @@ pub fn render_assets_toolbar(
             Button::new("wb-mode-cycle")
                 .label(st.mode.label())
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.workbench.assets.mode = next_mode;
+                    this.assets.mode = next_mode;
                     this.wb_refresh_asset_query(cx);
                     cx.notify();
                 })),
@@ -581,7 +568,7 @@ pub fn render_assets_toolbar(
                     ButtonVariant::Primary
                 })
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.workbench.assets.only_ht_content = !this.workbench.assets.only_ht_content;
+                    this.assets.only_ht_content = !this.assets.only_ht_content;
                     this.wb_refresh_asset_query(cx);
                     cx.notify();
                 })),
@@ -599,10 +586,10 @@ pub fn render_assets_toolbar(
 }
 
 pub fn render_assets_view(
-    app: &ModStudioApp,
-    cx: &mut Context<ModStudioApp>,
+    app: &WorkbenchPage,
+    cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
-    let st = &app.workbench.assets;
+    let st = &app.assets;
     let cur_dir = st.current_dir.clone();
     let up_btn = (!cur_dir.is_empty()).then(|| {
         let parent = cur_dir
@@ -613,7 +600,7 @@ pub fn render_assets_view(
             .size(ButtonSize::Small)
             .label("↑ 返回上级")
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.workbench.assets.current_dir = parent.clone();
+                this.assets.current_dir = parent.clone();
                 this.wb_refresh_asset_query(cx);
             }))
     });
@@ -674,7 +661,7 @@ pub fn render_assets_view(
                     .text_xs()
                     .font_semibold()
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.workbench.assets.current_dir = target_dir.clone();
+                        this.assets.current_dir = target_dir.clone();
                         this.wb_refresh_asset_query(cx);
                     }))
                     .child(format!("▸ {display_name}")),
@@ -716,11 +703,7 @@ pub fn render_assets_view(
                     .gap_2()
                     .text_xs()
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.wb_preview_entry(
-                            entry_click.clone(),
-                            this.workbench.assets.preview_mode,
-                            cx,
-                        );
+                        this.wb_preview_entry(entry_click.clone(), this.assets.preview_mode, cx);
                     }))
                     .child(
                         div()
@@ -752,12 +735,8 @@ pub fn render_assets_view(
                                     .justify_center()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
-                                        if !this.workbench.assets.selected_keys.remove(&key_toggle)
-                                        {
-                                            this.workbench
-                                                .assets
-                                                .selected_keys
-                                                .insert(key_toggle.clone());
+                                        if !this.assets.selected_keys.remove(&key_toggle) {
+                                            this.assets.selected_keys.insert(key_toggle.clone());
                                         }
                                         cx.notify();
                                     }))
@@ -782,7 +761,7 @@ pub fn render_assets_view(
                     .size(ButtonSize::Small)
                     .label(format!("加载更多（剩余 {remaining} 项）"))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.workbench.assets.visible_limit += PAGE_LIMIT;
+                        this.assets.visible_limit += PAGE_LIMIT;
                         cx.notify();
                     })),
             );
@@ -852,28 +831,26 @@ pub fn render_assets_view(
             Session::config(cx).split_layout.assets_tree_width,
         )))
         .minimums(px(f32::from(SplitLayout::TREE_MIN)), px(300.0))
-        .on_resize(cx.listener(|this, &width, window, cx| {
-            this.save_split_layout(
-                LayoutChange::AssetsTree(f32::from(width).round() as u16),
-                window,
-                cx,
-            );
+        .on_resize(cx.listener(|_, &width, _, cx| {
+            cx.emit(super::WorkbenchEvent::Layout(LayoutChange::AssetsTree(
+                f32::from(width).round() as u16,
+            )));
         }));
     root.child(div().flex_1().min_h_0().child(split))
 }
 
 fn render_preview_pane(
-    app: &ModStudioApp,
-    cx: &mut Context<ModStudioApp>,
+    app: &WorkbenchPage,
+    cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
-    let st = &app.workbench.assets;
+    let st = &app.assets;
     let mode = st.preview_mode;
     let active_entry = st.active_entry.clone();
 
     let pmode_btn = |id: &'static str,
                      label: &'static str,
                      target: AssetPreviewMode,
-                     cx: &mut Context<ModStudioApp>| {
+                     cx: &mut Context<WorkbenchPage>| {
         let entry_opt = active_entry.clone();
         let b = Button::new(id).size(ButtonSize::Small).label(label);
         let b = if mode == target {
@@ -882,7 +859,7 @@ fn render_preview_pane(
             b
         };
         b.on_click(cx.listener(move |this, _, _, cx| {
-            this.workbench.assets.preview_mode = target;
+            this.assets.preview_mode = target;
             if let Some(entry) = &entry_opt {
                 this.wb_preview_entry(entry.clone(), target, cx);
             } else {
@@ -936,10 +913,7 @@ fn render_preview_pane(
             .into_any_element(),
         RenderedAssetPreview::Model { name } => {
             if let Some(hosted) = &app.model_webview {
-                div()
-                    .size_full()
-                    .child(hosted.entity().clone())
-                    .into_any_element()
+                div().size_full().child(hosted.clone()).into_any_element()
             } else {
                 div()
                     .p_6()
@@ -972,9 +946,8 @@ fn render_preview_pane(
                     b
                 };
                 b.on_click(cx.listener(|this, _, _, cx| {
-                    this.workbench.assets.code_find_case_sensitive =
-                        !this.workbench.assets.code_find_case_sensitive;
-                    this.workbench.assets.code_find_cursor = 0;
+                    this.assets.code_find_case_sensitive = !this.assets.code_find_case_sensitive;
+                    this.assets.code_find_cursor = 0;
                     cx.notify();
                 }))
             };
@@ -983,9 +956,8 @@ fn render_preview_pane(
                 .label("↑")
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if match_count > 0 {
-                        this.workbench.assets.code_find_cursor =
-                            (this.workbench.assets.code_find_cursor + match_count - 1)
-                                % match_count;
+                        this.assets.code_find_cursor =
+                            (this.assets.code_find_cursor + match_count - 1) % match_count;
                         cx.notify();
                     }
                 }));
@@ -994,8 +966,8 @@ fn render_preview_pane(
                 .label("↓")
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if match_count > 0 {
-                        this.workbench.assets.code_find_cursor =
-                            (this.workbench.assets.code_find_cursor + 1) % match_count;
+                        this.assets.code_find_cursor =
+                            (this.assets.code_find_cursor + 1) % match_count;
                         cx.notify();
                     }
                 }));

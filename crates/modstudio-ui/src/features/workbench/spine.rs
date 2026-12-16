@@ -24,8 +24,9 @@ use modstudio_workbench::spine_native::{
 };
 use smallvec::smallvec;
 
+use super::WorkbenchPage;
 use crate::assets::svg_icon;
-use crate::{ModStudioApp, theme};
+use crate::theme;
 
 enum SpineDocument {
     Empty,
@@ -54,7 +55,7 @@ pub struct SpineEditorState {
 }
 
 impl SpineEditorState {
-    pub fn new(window: &mut Window, cx: &mut Context<ModStudioApp>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<WorkbenchPage>) -> Self {
         let skeleton_query_input = cx.new(|cx| {
             let mut s = InputState::new(window, cx).placeholder("SP_YEMJX_Data");
             s.set_value("SP_YEMJX_Data".to_string(), window, cx);
@@ -158,9 +159,9 @@ fn build_bone_vertices(bones: &[SolvedBone], zoom: f32) -> Vec<SpineVertex> {
     verts
 }
 
-impl ModStudioApp {
+impl WorkbenchPage {
     fn request_spine_frame(&mut self, cx: &mut Context<Self>) {
-        let st = &mut self.workbench.spine;
+        let st = &mut self.spine;
         let SpineDocument::Preview { json, .. } = &st.document else {
             return;
         };
@@ -191,7 +192,7 @@ impl ModStudioApp {
                 .map_err(anyhow::Error::from)
                 .and_then(|r| r);
             let _ = this.update(cx, |app, cx| {
-                let st = &mut app.workbench.spine;
+                let st = &mut app.spine;
                 st.rendering = false;
                 let pending = std::mem::take(&mut st.render_pending);
                 let current = !pending && matches!(st.document, SpineDocument::Preview { .. });
@@ -225,11 +226,10 @@ impl ModStudioApp {
     }
 
     pub(crate) fn wb_spine_load_from_game(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.workbench.spine.document, SpineDocument::Loading) {
+        if matches!(self.spine.document, SpineDocument::Loading) {
             return;
         }
         let name = self
-            .workbench
             .spine
             .skeleton_query_input
             .read(cx)
@@ -237,14 +237,13 @@ impl ModStudioApp {
             .trim()
             .to_string();
         if name.is_empty() {
-            self.workbench.spine.notice =
-                Some("请先输入游戏骨架资源名，例如 SP_YEMJX_Data。".to_string());
+            self.spine.notice = Some("请先输入游戏骨架资源名，例如 SP_YEMJX_Data。".to_string());
             cx.notify();
             return;
         }
-        self.workbench.spine.document = SpineDocument::Loading;
-        self.workbench.spine.frame = None;
-        self.workbench.spine.notice = Some(format!("正在从游戏容器中提取骨架「{name}」……"));
+        self.spine.document = SpineDocument::Loading;
+        self.spine.frame = None;
+        self.spine.notice = Some(format!("正在从游戏容器中提取骨架「{name}」……"));
         cx.notify();
 
         let cfg = Session::config(cx).clone();
@@ -254,8 +253,7 @@ impl ModStudioApp {
                 .spawn_blocking(move || load_game_spine(&cfg, &name))
                 .await;
             let _ = this.update(cx, |view, cx| {
-                view.workbench
-                    .spine
+                view.spine
                     .finish_load(res.map_err(anyhow::Error::from).and_then(|r| r));
                 view.request_spine_frame(cx);
                 cx.notify();
@@ -265,7 +263,7 @@ impl ModStudioApp {
     }
 
     pub(crate) fn wb_spine_import_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.workbench.spine.document, SpineDocument::Loading) {
+        if matches!(self.spine.document, SpineDocument::Loading) {
             return;
         }
         let dialog = rfd::AsyncFileDialog::new()
@@ -291,7 +289,7 @@ impl ModStudioApp {
                         })
                     })
                     .collect();
-                this.workbench.spine.finish_load(files);
+                this.spine.finish_load(files);
                 this.request_spine_frame(cx);
                 cx.notify();
             },
@@ -309,17 +307,16 @@ impl ModStudioApp {
             |this, handle, _, cx| {
                 let parent = handle.path();
                 let (SpineDocument::Files(files) | SpineDocument::Preview { files, .. }) =
-                    &this.workbench.spine.document
+                    &this.spine.document
                 else {
                     return;
                 };
                 match save_spine_files(files, parent) {
                     Ok(out_dir) => {
-                        this.workbench.spine.notice =
-                            Some(format!("已导出至：{}", out_dir.display()));
+                        this.spine.notice = Some(format!("已导出至：{}", out_dir.display()));
                     }
                     Err(error) => {
-                        this.workbench.spine.notice = Some(format!("导出失败：{error:#}"));
+                        this.spine.notice = Some(format!("导出失败：{error:#}"));
                     }
                 }
                 cx.notify();
@@ -330,10 +327,10 @@ impl ModStudioApp {
 
 /// 工作台标题栏右侧内嵌的 Spine 编辑器工具栏（严格对齐原版 `step_20_shot_1.png`）。
 pub fn render_spine_toolbar(
-    app: &ModStudioApp,
-    cx: &mut Context<ModStudioApp>,
+    app: &WorkbenchPage,
+    cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
-    let st = &app.workbench.spine;
+    let st = &app.spine;
     let busy = matches!(st.document, SpineDocument::Loading);
     div()
         .flex()
@@ -368,10 +365,10 @@ pub fn render_spine_toolbar(
 }
 
 pub fn render_spine_editor_view(
-    app: &ModStudioApp,
-    cx: &mut Context<ModStudioApp>,
+    app: &WorkbenchPage,
+    cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
-    let st = &app.workbench.spine;
+    let st = &app.spine;
     let mut root = div().flex().flex_col().size_full().gap(px(12.0));
 
     if let Some(notice) = st.notice.clone() {
@@ -446,7 +443,7 @@ pub fn render_spine_editor_view(
         .size(ButtonSize::Small)
         .label("步进姿态")
         .on_click(cx.listener(|this, _, _, cx| {
-            this.workbench.spine.anim_phase = (this.workbench.spine.anim_phase + 0.125) % 1.0;
+            this.spine.anim_phase = (this.spine.anim_phase + 0.125) % 1.0;
             this.request_spine_frame(cx);
             cx.notify();
         }));
@@ -454,7 +451,7 @@ pub fn render_spine_editor_view(
         .size(ButtonSize::Small)
         .label("缩小")
         .on_click(cx.listener(|this, _, _, cx| {
-            this.workbench.spine.zoom = (this.workbench.spine.zoom - 0.25).max(0.5);
+            this.spine.zoom = (this.spine.zoom - 0.25).max(0.5);
             this.request_spine_frame(cx);
             cx.notify();
         }));
@@ -462,7 +459,7 @@ pub fn render_spine_editor_view(
         .size(ButtonSize::Small)
         .label("放大")
         .on_click(cx.listener(|this, _, _, cx| {
-            this.workbench.spine.zoom = (this.workbench.spine.zoom + 0.25).min(2.5);
+            this.spine.zoom = (this.spine.zoom + 0.25).min(2.5);
             this.request_spine_frame(cx);
             cx.notify();
         }));
@@ -591,12 +588,10 @@ pub fn render_spine_editor_view(
             Session::config(cx).split_layout.spine_bones_width,
         )))
         .minimums(px(f32::from(SplitLayout::BONES_MIN)), px(300.0))
-        .on_resize(cx.listener(|this, &width, window, cx| {
-            this.save_split_layout(
-                LayoutChange::SpineBones(f32::from(width).round() as u16),
-                window,
-                cx,
-            );
+        .on_resize(cx.listener(|_, &width, _, cx| {
+            cx.emit(super::WorkbenchEvent::Layout(LayoutChange::SpineBones(
+                f32::from(width).round() as u16,
+            )));
         }));
     root.child(div().flex_1().min_h_0().child(split))
 }

@@ -16,8 +16,9 @@ use modstudio_workbench::projects::{
 };
 use tokio::sync::mpsc;
 
+use super::WorkbenchPage;
 use crate::assets::{spinning_loader_icon, svg_icon};
-use crate::{ModStudioApp, theme};
+use crate::theme;
 
 #[derive(Default)]
 pub struct ProjectsViewState {
@@ -26,7 +27,7 @@ pub struct ProjectsViewState {
     pub notice: Option<String>,
 }
 
-impl ModStudioApp {
+impl WorkbenchPage {
     pub(crate) fn wb_create_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dialog = rfd::AsyncFileDialog::new()
             .set_parent(window)
@@ -39,11 +40,11 @@ impl ModStudioApp {
                 let dir = PathBuf::from(handle);
                 match create_project(&dir) {
                     Ok(proj) => {
-                        this.workbench.projects.project = Some(proj);
-                        this.workbench.projects.notice = Some("已新建模组项目。".to_string());
+                        this.projects.project = Some(proj);
+                        this.projects.notice = Some("已新建模组项目。".to_string());
                     }
                     Err(error) => {
-                        this.workbench.projects.notice = Some(format!("新建项目失败：{error:#}"));
+                        this.projects.notice = Some(format!("新建项目失败：{error:#}"));
                     }
                 }
                 cx.notify();
@@ -63,11 +64,11 @@ impl ModStudioApp {
                 let dir = PathBuf::from(handle);
                 match open_project(&dir) {
                     Ok(proj) => {
-                        this.workbench.projects.project = Some(proj);
-                        this.workbench.projects.notice = Some("已打开模组项目。".to_string());
+                        this.projects.project = Some(proj);
+                        this.projects.notice = Some("已打开模组项目。".to_string());
                     }
                     Err(error) => {
-                        this.workbench.projects.notice = Some(format!("打开项目失败：{error:#}"));
+                        this.projects.notice = Some(format!("打开项目失败：{error:#}"));
                     }
                 }
                 cx.notify();
@@ -76,7 +77,7 @@ impl ModStudioApp {
     }
 
     pub(crate) fn wb_bind_engine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.workbench.projects.project.is_none() {
+        if self.projects.project.is_none() {
             return;
         }
         let dialog = rfd::AsyncFileDialog::new()
@@ -87,18 +88,17 @@ impl ModStudioApp {
             cx,
             || dialog.pick_folder(),
             |this, handle, _, cx| {
-                let Some(mut proj) = this.workbench.projects.project.clone() else {
+                let Some(mut proj) = this.projects.project.clone() else {
                     return;
                 };
                 let dir = PathBuf::from(handle);
                 match bind_engine(&mut proj, &dir) {
                     Ok(()) => {
-                        this.workbench.projects.project = Some(proj);
-                        this.workbench.projects.notice =
-                            Some("已成功绑定 UE 5.6 引擎目录。".to_string());
+                        this.projects.project = Some(proj);
+                        this.projects.notice = Some("已成功绑定 UE 5.6 引擎目录。".to_string());
                     }
                     Err(error) => {
-                        this.workbench.projects.notice = Some(format!("绑定引擎失败：{error:#}"));
+                        this.projects.notice = Some(format!("绑定引擎失败：{error:#}"));
                     }
                 }
                 cx.notify();
@@ -107,7 +107,7 @@ impl ModStudioApp {
     }
 
     pub(crate) fn wb_bind_uproject(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.workbench.projects.project.is_none() {
+        if self.projects.project.is_none() {
             return;
         }
         let dialog = rfd::AsyncFileDialog::new()
@@ -119,17 +119,17 @@ impl ModStudioApp {
             cx,
             || dialog.pick_file(),
             |this, handle, _, cx| {
-                let Some(mut proj) = this.workbench.projects.project.clone() else {
+                let Some(mut proj) = this.projects.project.clone() else {
                     return;
                 };
                 let file = PathBuf::from(handle);
                 match bind_uproject(&mut proj, &file) {
                     Ok(()) => {
-                        this.workbench.projects.project = Some(proj);
-                        this.workbench.projects.notice = Some("已成功绑定虚幻工程。".to_string());
+                        this.projects.project = Some(proj);
+                        this.projects.notice = Some("已成功绑定虚幻工程。".to_string());
                     }
                     Err(error) => {
-                        this.workbench.projects.notice = Some(format!("绑定工程失败：{error:#}"));
+                        this.projects.notice = Some(format!("绑定工程失败：{error:#}"));
                     }
                 }
                 cx.notify();
@@ -138,7 +138,7 @@ impl ModStudioApp {
     }
 
     pub(crate) fn wb_add_project_assets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(proj) = self.workbench.projects.project.as_ref() else {
+        let Some(proj) = self.projects.project.as_ref() else {
             return;
         };
         let mut dlg = rfd::AsyncFileDialog::new()
@@ -158,17 +158,17 @@ impl ModStudioApp {
             cx,
             || dlg.pick_files(),
             |this, handles, _, cx| {
-                let Some(mut proj) = this.workbench.projects.project.clone() else {
+                let Some(mut proj) = this.projects.project.clone() else {
                     return;
                 };
                 let files: Vec<PathBuf> = handles.into_iter().map(PathBuf::from).collect();
                 match add_project_assets(&mut proj, &files) {
                     Ok(()) => {
-                        this.workbench.projects.project = Some(proj);
-                        this.workbench.projects.notice = Some("已添加资源到打包清单。".to_string());
+                        this.projects.project = Some(proj);
+                        this.projects.notice = Some("已添加资源到打包清单。".to_string());
                     }
                     Err(error) => {
-                        this.workbench.projects.notice = Some(format!("添加资源失败：{error:#}"));
+                        this.projects.notice = Some(format!("添加资源失败：{error:#}"));
                     }
                 }
                 cx.notify();
@@ -177,7 +177,7 @@ impl ModStudioApp {
     }
 
     pub(crate) fn wb_import_project_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.workbench.projects.project.is_none() {
+        if self.projects.project.is_none() {
             return;
         }
         let dialog = rfd::AsyncFileDialog::new()
@@ -188,18 +188,17 @@ impl ModStudioApp {
             cx,
             || dialog.pick_files(),
             |this, handles, _, cx| {
-                let Some(mut proj) = this.workbench.projects.project.clone() else {
+                let Some(mut proj) = this.projects.project.clone() else {
                     return;
                 };
                 let files: Vec<PathBuf> = handles.into_iter().map(PathBuf::from).collect();
                 match import_project_files(&mut proj, &files) {
                     Ok(()) => {
-                        this.workbench.projects.project = Some(proj);
-                        this.workbench.projects.notice =
-                            Some("已导入素材到 Files 目录。".to_string());
+                        this.projects.project = Some(proj);
+                        this.projects.notice = Some("已导入素材到 Files 目录。".to_string());
                     }
                     Err(error) => {
-                        this.workbench.projects.notice = Some(format!("导入素材失败：{error:#}"));
+                        this.projects.notice = Some(format!("导入素材失败：{error:#}"));
                     }
                 }
                 cx.notify();
@@ -208,14 +207,14 @@ impl ModStudioApp {
     }
 
     pub(crate) fn wb_build_project(&mut self, cx: &mut Context<Self>) {
-        if self.workbench.projects.building {
+        if self.projects.building {
             return;
         }
-        let Some(proj) = self.workbench.projects.project.clone() else {
+        let Some(proj) = self.projects.project.clone() else {
             return;
         };
-        self.workbench.projects.building = true;
-        self.workbench.projects.notice = Some("正在启动 UE 5.6 烘焙与容器校验……".to_string());
+        self.projects.building = true;
+        self.projects.notice = Some("正在启动 UE 5.6 烘焙与容器校验……".to_string());
         cx.notify();
 
         let (tx, mut rx) = mpsc::unbounded_channel();
@@ -228,7 +227,7 @@ impl ModStudioApp {
             while let Some(message) = rx.recv().await {
                 if this
                     .update(cx, |view, cx| {
-                        view.workbench.projects.notice = Some(message);
+                        view.projects.notice = Some(message);
                         cx.notify();
                     })
                     .is_err()
@@ -238,8 +237,8 @@ impl ModStudioApp {
             }
             let result = job.await;
             let _ = this.update(cx, |view, cx| {
-                view.workbench.projects.building = false;
-                view.workbench.projects.notice = Some(match result {
+                view.projects.building = false;
+                view.projects.notice = Some(match result {
                     Ok(Ok(dir)) => format!("构建成功并已通过容器校验：{}", dir.display()),
                     Ok(Err(error)) => format!("构建失败：{error:#}"),
                     Err(error) => format!("构建任务异常：{error}"),
@@ -253,10 +252,10 @@ impl ModStudioApp {
 
 /// 工作台标题栏右侧内嵌的模组项目工具栏（严格对齐原版 `step_15_shot_1.png`）。
 pub fn render_projects_toolbar(
-    app: &ModStudioApp,
-    cx: &mut Context<ModStudioApp>,
+    app: &WorkbenchPage,
+    cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
-    let st = &app.workbench.projects;
+    let st = &app.projects;
     let building = st.building;
     let has_project = st.project.is_some();
     let btn_open = Button::new("wb-proj-open")
@@ -305,10 +304,10 @@ pub fn render_projects_toolbar(
 }
 
 pub fn render_projects_view(
-    app: &ModStudioApp,
-    cx: &mut Context<ModStudioApp>,
+    app: &WorkbenchPage,
+    cx: &mut Context<WorkbenchPage>,
 ) -> impl IntoElement + use<> {
-    let st = &app.workbench.projects;
+    let st = &app.projects;
     let mut root = div().flex().flex_col().size_full().gap(px(12.0));
 
     let building = st.building;
@@ -430,10 +429,10 @@ pub fn render_projects_view(
                             .size(ButtonSize::Small)
                             .label("移除")
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(mut proj) = this.workbench.projects.project.clone()
+                                if let Some(mut proj) = this.projects.project.clone()
                                     && remove_project_asset(&mut proj, &a_rem).is_ok()
                                 {
-                                    this.workbench.projects.project = Some(proj);
+                                    this.projects.project = Some(proj);
                                     cx.notify();
                                 }
                             })),
@@ -487,15 +486,15 @@ pub fn render_projects_view(
                             .size(ButtonSize::Small)
                             .label("移入回收站")
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(mut proj) = this.workbench.projects.project.clone() {
+                                if let Some(mut proj) = this.projects.project.clone() {
                                     match trash_project_file(&mut proj, &f_trash) {
                                         Ok(()) => {
-                                            this.workbench.projects.project = Some(proj);
-                                            this.workbench.projects.notice =
+                                            this.projects.project = Some(proj);
+                                            this.projects.notice =
                                                 Some(format!("已将「{f_trash}」移入回收站。"));
                                         }
                                         Err(error) => {
-                                            this.workbench.projects.notice =
+                                            this.projects.notice =
                                                 Some(format!("移入回收站失败：{error:#}"));
                                         }
                                     }

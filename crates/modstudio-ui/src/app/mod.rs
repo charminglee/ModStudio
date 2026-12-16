@@ -20,7 +20,6 @@ use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::component::input::InputEvent;
 use gpui::{Bounds, Context, FocusHandle, Pixels, Subscription, Task, Window, WindowVisibility};
 use modstudio_core::background_client::{
     BackgroundClientEvent, BackgroundClientHandle, spawn_background_client,
@@ -37,13 +36,13 @@ use crate::app::modals::{ActiveModal, ModalState};
 use crate::assets::BrandImages;
 use crate::background::BackgroundLayerState;
 use crate::features::library::{ActionBanner, BusyActivity};
+use crate::features::workbench::WorkbenchSubTab;
 use crate::hosted_webview::HostedWebView;
 use crate::motion::{
     InteractionMotionBank, InteractionSample, MOTION_EXIT, MOTION_FAST, MOTION_NORMAL, MOTION_SLOW,
     MOTION_TOAST, MOTION_TOOLTIP_IN, MOTION_TOOLTIP_OUT, MotionCurve, NavHighlightState,
     OneShotTransition, PresenceTransition, ScalarTransition,
 };
-use crate::views::workbench::{WorkbenchState, WorkbenchSubTab};
 use pages::PageCache;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -90,7 +89,6 @@ pub struct ModStudioApp {
     _subscriptions: Vec<Subscription>,
     pub(crate) brand_images: BrandImages,
     pub(crate) pages: PageCache,
-    pub(crate) workbench: Box<WorkbenchState>,
     pub(crate) modal: ModalState,
     pub(crate) active_page: AppPage,
     chrome_hidden: bool,
@@ -158,8 +156,7 @@ impl ModStudioApp {
         let now = Instant::now();
         let focus_handle = cx.focus_handle();
         let brand_images = BrandImages::load();
-        let pages = PageCache::new(&config, window, cx);
-        let mut workbench = WorkbenchState::new(window, cx);
+        let mut pages = PageCache::new(&config, window, cx);
         let modal = ModalState::new(window, cx);
         let fps_force_env = std::env::var("NTEMM_FPS")
             .ok()
@@ -181,15 +178,15 @@ impl ModStudioApp {
                 }
                 "workbench-assets" => {
                     initial_page = AppPage::Workbench;
-                    workbench.tab = WorkbenchSubTab::Assets;
+                    pages.initial_tab = WorkbenchSubTab::Assets;
                 }
                 "workbench-spine" => {
                     initial_page = AppPage::Workbench;
-                    workbench.tab = WorkbenchSubTab::Spine;
+                    pages.initial_tab = WorkbenchSubTab::Spine;
                 }
                 "workbench-projects" => {
                     initial_page = AppPage::Workbench;
-                    workbench.tab = WorkbenchSubTab::Projects;
+                    pages.initial_tab = WorkbenchSubTab::Projects;
                 }
                 "gamebanana" => initial_page = AppPage::GameBanana,
                 "ayakamods" => initial_page = AppPage::AyakaMods,
@@ -262,23 +259,6 @@ impl ModStudioApp {
                 cx.notify();
             }
         }));
-        subscriptions.push(cx.subscribe(
-            &workbench.assets.search_input,
-            |this, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    this.wb_refresh_asset_query(cx);
-                    cx.notify();
-                }
-            },
-        ));
-        subscriptions.push(cx.subscribe(
-            &workbench.assets.code_find_input,
-            |_, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            },
-        ));
 
         let init_w = initial_window_state.width.round().max(1.0) as u32;
         let init_h = initial_window_state.height.round().max(1.0) as u32;
@@ -306,7 +286,6 @@ impl ModStudioApp {
             _subscriptions: subscriptions,
             brand_images,
             pages,
-            workbench: Box::new(workbench),
             modal,
             active_page: initial_page,
             chrome_hidden: false,
@@ -713,8 +692,8 @@ impl ModStudioApp {
         } else if before.categories != current.categories {
             self.sync_settings_groups(cx);
         }
-        if assets_changed {
-            self.workbench.assets.invalidate_index();
+        if assets_changed && let Some(page) = &self.pages.workbench {
+            page.update(cx, |page, cx| page.invalidate_index(cx));
             self.sync_webview_airspace(cx);
         }
         if background_changed && !cfg!(test) {
@@ -734,7 +713,11 @@ impl ModStudioApp {
         {
             Some(true)
         } else if self.active_page == AppPage::Workbench
-            && self.workbench.should_show_model_webview()
+            && self
+                .pages
+                .workbench
+                .as_ref()
+                .is_some_and(|page| page.read(cx).should_show_model_webview())
             && self.model_webview.is_none()
         {
             Some(false)
@@ -784,6 +767,12 @@ impl ModStudioApp {
                                 if is_ayaka {
                                     view.ayakamods_webview = Some(hosted);
                                 } else {
+                                    if let Some(page) = &view.pages.workbench {
+                                        page.update(cx, |page, cx| {
+                                            page.model_webview = Some(hosted.entity().clone());
+                                            cx.notify();
+                                        });
+                                    }
                                     view.model_webview = Some(hosted);
                                 }
                                 view.webview_error = None;
@@ -823,7 +812,11 @@ impl ModStudioApp {
         let show_model = !modal_blocking
             && !drag_blocking
             && visible == Some(AppPage::Workbench)
-            && self.workbench.should_show_model_webview();
+            && self
+                .pages
+                .workbench
+                .as_ref()
+                .is_some_and(|page| page.read(cx).should_show_model_webview());
 
         if self.last_webview_airspace == Some((show_ayaka, show_model)) {
             return;

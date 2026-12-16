@@ -3,12 +3,16 @@ use crate::features::community::{CommunityEvent, CommunityPage};
 use crate::features::library::LibraryPage;
 use crate::features::logs::{LogHistory, LogsPage};
 use crate::features::settings::{CacheSizesState, PathField, SettingsEvent, SettingsPage};
+use crate::features::workbench::{WorkbenchEvent, WorkbenchPage, WorkbenchSubTab};
 use gpui::{App, AppContext as _, Context, Entity, Window};
-use modstudio_core::config::{AppConfigData, LayoutChange};
+use modstudio_core::config::{AppConfigData, AppConfigPatch, LayoutChange};
+use modstudio_core::logger::AppLogger;
 
 pub(crate) struct PageCache {
     pub(crate) library: Entity<LibraryPage>,
     pub(crate) community: Option<Entity<CommunityPage>>,
+    pub(super) workbench: Option<Entity<WorkbenchPage>>,
+    pub(super) initial_tab: WorkbenchSubTab,
     visible: Option<AppPage>,
     pub(super) logs: Option<Entity<LogsPage>>,
     pub(super) history: Entity<LogHistory>,
@@ -24,6 +28,8 @@ impl PageCache {
         Self {
             library: cx.new(|cx| LibraryPage::new(config, window, cx)),
             visible: None,
+            workbench: None,
+            initial_tab: WorkbenchSubTab::Assets,
             community: None,
             logs: None,
             settings: None,
@@ -55,7 +61,12 @@ impl ModStudioApp {
                     settings.update(cx, |page, _| page.hide());
                 }
             }
-            _ => {}
+            Some(AppPage::Workbench) => {
+                if let Some(page) = &self.pages.workbench {
+                    page.update(cx, |page, _| page.hide());
+                }
+            }
+            None => {}
         }
         self.pages.visible = page;
         match page {
@@ -77,8 +88,58 @@ impl ModStudioApp {
                 self.sync_settings_groups(cx);
                 settings.update(cx, |page, cx| page.show(window, cx));
             }
-            _ => {}
+            Some(AppPage::Workbench) => {
+                self.workbench_page(window, cx)
+                    .update(cx, |page, cx| page.show(cx));
+            }
+            None => {}
         }
+    }
+
+    pub(super) fn workbench_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<WorkbenchPage> {
+        self.pages
+            .workbench
+            .get_or_insert_with(|| {
+                let page = cx.new(|cx| WorkbenchPage::new(self.pages.initial_tab, window, cx));
+                self._subscriptions.push(cx.subscribe_in(
+                    &page,
+                    window,
+                    |this, _, event, window, cx| match event {
+                        WorkbenchEvent::Layout(change) => {
+                            this.save_split_layout(*change, window, cx)
+                        }
+                        WorkbenchEvent::ModelChanged => {
+                            if this.visible_page() == Some(AppPage::Workbench) {
+                                this.sync_webview_airspace(cx);
+                                cx.notify();
+                            }
+                        }
+                    },
+                ));
+                page
+            })
+            .clone()
+    }
+
+    fn save_split_layout(
+        &mut self,
+        change: LayoutChange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        AppLogger::global().info("正在保存工作台分栏布局。");
+        self.apply_config_patch(
+            AppConfigPatch {
+                split_layout: Some(change),
+                ..Default::default()
+            },
+            window,
+            cx,
+        );
     }
 
     pub(super) fn community_page(

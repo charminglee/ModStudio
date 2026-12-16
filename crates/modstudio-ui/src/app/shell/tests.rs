@@ -2,7 +2,6 @@ use super::{AppPage, ModStudioApp, Overlay};
 use crate::app::Session;
 use crate::app::modals::ActiveModal;
 use crate::features::settings::SettingsSection;
-use crate::views::workbench::WorkbenchSubTab;
 use gpui::{
     AppContext as _, Entity, Modifiers, MouseButton, Render, ScrollDelta, ScrollEvent,
     VisualTestContext, point, px, size,
@@ -107,9 +106,9 @@ fn background_mask_tracks_theme_and_chrome_visibility(cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
-fn startup_defers_spine_renderer(cx: &mut gpui::TestAppContext) {
+fn startup_defers_workbench(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
-    cx.update(|_, c| assert!(window.app.read(c).workbench.spine.renderer.is_none()));
+    cx.update(|_, c| assert!(window.app.read(c).pages.workbench.is_none()));
 }
 
 #[gpui::test]
@@ -288,13 +287,6 @@ fn hidden_pages_and_inactive_workbench_tabs_do_not_schedule_frames(cx: &mut gpui
         a.window_visible = false;
         assert!(!a.advance_fast_motion(now, c));
         a.window_visible = true;
-        a.active_page = AppPage::Workbench;
-        a.workbench.assets.trigger_preview_enter(now, false);
-        a.workbench.tab = WorkbenchSubTab::Projects;
-        assert!(!a.advance_fast_motion(now, c));
-        a.workbench.tab = WorkbenchSubTab::Assets;
-        assert!(a.advance_fast_motion(now, c));
-        assert!(!a.advance_fast_motion(now + Duration::from_secs(1), c));
     });
 }
 

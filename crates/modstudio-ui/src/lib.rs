@@ -10,7 +10,6 @@ pub mod graphics;
 pub mod hosted_webview;
 pub mod motion;
 pub mod theme;
-pub mod views;
 
 pub use app::{AppPage, ModStudioApp};
 use assets::ModStudioAssets;

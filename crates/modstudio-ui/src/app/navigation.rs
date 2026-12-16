@@ -1,5 +1,4 @@
 use super::ModStudioApp;
-use crate::app::Session;
 use crate::motion::{MOTION_FAST, MOTION_NORMAL, MOTION_SLOW, MotionCurve, OneShotTransition};
 use crate::open_path_detached;
 use gpui::{Context, KeyDownEvent, Window};
@@ -155,12 +154,6 @@ impl ModStudioApp {
                 now,
                 self.reduced_motion,
             );
-        }
-        if page == AppPage::Workbench {
-            self.workbench.assets.snapshots =
-                modstudio_workbench::assets::list_snapshots(Session::config(cx));
-            self.workbench
-                .trigger_entry_motion(now, self.reduced_motion);
         }
         if (page == AppPage::AyakaMods && self.ayakamods_webview.is_none())
             || (page == AppPage::Workbench && self.model_webview.is_none())

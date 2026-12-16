@@ -12,7 +12,6 @@ use crate::motion::{
     MOTION_FAST, MOTION_TOAST_ICON, MotionCurve, OneShotTransition, clamp_opacity,
 };
 use crate::theme;
-use crate::views::workbench::render_workbench_page;
 use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -286,8 +285,7 @@ impl ModStudioApp {
                     })
                 })
             }
-            Some(AppPage::Workbench) => self.workbench.advance_motion(now, reduced),
-            Some(AppPage::Logs | AppPage::Settings) | None => false,
+            Some(AppPage::Logs | AppPage::Settings | AppPage::Workbench) | None => false,
         };
 
         // 不定进度条扫光仅在实际显示且非减少动态效果时推进。
@@ -326,11 +324,13 @@ impl Render for ModStudioApp {
         let mut need_fast_frame = self.advance_fast_motion(now, cx);
         self.prompt_next_download(window, cx);
         self.sync_webview_airspace(cx);
-        if self.last_webview_airspace == Some((false, true))
-            && self.workbench.assets.pending_glb.is_some()
-        {
+        if self.last_webview_airspace == Some((false, true)) {
             if let Some(hosted) = &self.model_webview {
-                if let Some((name, bytes)) = self.workbench.assets.pending_glb.take() {
+                if let Some(page) = &self.pages.workbench
+                    && page.read(cx).assets.pending_glb.is_some()
+                    && let Some((name, bytes)) =
+                        page.update(cx, |page, _| page.assets.pending_glb.take())
+                {
                     hosted.load_glb_bytes(&name, bytes, cx);
                 }
             } else {
@@ -583,7 +583,10 @@ impl Render for ModStudioApp {
 
         let content_area = show_shell.then(|| match self.active_page {
             AppPage::Mods => self.pages.library.clone().into_any_element(),
-            AppPage::Workbench => render_workbench_page(self, cx).into_any_element(),
+            AppPage::Workbench => div()
+                .size_full()
+                .children(self.pages.workbench.clone())
+                .into_any_element(),
             AppPage::GameBanana => div()
                 .size_full()
                 .children(self.pages.community.clone())
@@ -621,8 +624,9 @@ impl Render for ModStudioApp {
                     )
                 })
             }
-            Some(AppPage::Workbench) => self.workbench.has_pending_motion(now, self.reduced_motion),
-            Some(AppPage::Mods | AppPage::Logs | AppPage::Settings) | None => false,
+            Some(AppPage::Mods | AppPage::Logs | AppPage::Settings | AppPage::Workbench) | None => {
+                false
+            }
         };
         if self.window_visible && (need_fast_frame || self.fps_counter_active(cx)) {
             window.request_animation_frame();
