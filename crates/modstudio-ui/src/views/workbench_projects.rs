@@ -33,38 +33,48 @@ impl ModStudioApp {
         let dialog = rfd::AsyncFileDialog::new()
             .set_parent(window)
             .set_title("为新模组项目选择空目录");
-        self.run_file_dialog(window, cx, dialog.pick_folder(), |this, handle, _, cx| {
-            let dir = PathBuf::from(handle);
-            match create_project(&dir) {
-                Ok(proj) => {
-                    this.workbench.projects.project = Some(proj);
-                    this.workbench.projects.notice = Some("已新建模组项目。".to_string());
+        Session::run_file_dialog(
+            window,
+            cx,
+            || dialog.pick_folder(),
+            |this, handle, _, cx| {
+                let dir = PathBuf::from(handle);
+                match create_project(&dir) {
+                    Ok(proj) => {
+                        this.workbench.projects.project = Some(proj);
+                        this.workbench.projects.notice = Some("已新建模组项目。".to_string());
+                    }
+                    Err(error) => {
+                        this.workbench.projects.notice = Some(format!("新建项目失败：{error:#}"));
+                    }
                 }
-                Err(error) => {
-                    this.workbench.projects.notice = Some(format!("新建项目失败：{error:#}"));
-                }
-            }
-            cx.notify();
-        });
+                cx.notify();
+            },
+        );
     }
 
     pub(crate) fn wb_open_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dialog = rfd::AsyncFileDialog::new()
             .set_parent(window)
             .set_title("打开已有模组项目目录");
-        self.run_file_dialog(window, cx, dialog.pick_folder(), |this, handle, _, cx| {
-            let dir = PathBuf::from(handle);
-            match open_project(&dir) {
-                Ok(proj) => {
-                    this.workbench.projects.project = Some(proj);
-                    this.workbench.projects.notice = Some("已打开模组项目。".to_string());
+        Session::run_file_dialog(
+            window,
+            cx,
+            || dialog.pick_folder(),
+            |this, handle, _, cx| {
+                let dir = PathBuf::from(handle);
+                match open_project(&dir) {
+                    Ok(proj) => {
+                        this.workbench.projects.project = Some(proj);
+                        this.workbench.projects.notice = Some("已打开模组项目。".to_string());
+                    }
+                    Err(error) => {
+                        this.workbench.projects.notice = Some(format!("打开项目失败：{error:#}"));
+                    }
                 }
-                Err(error) => {
-                    this.workbench.projects.notice = Some(format!("打开项目失败：{error:#}"));
-                }
-            }
-            cx.notify();
-        });
+                cx.notify();
+            },
+        );
     }
 
     pub(crate) fn wb_bind_engine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -74,23 +84,28 @@ impl ModStudioApp {
         let dialog = rfd::AsyncFileDialog::new()
             .set_parent(window)
             .set_title("选择 UE 5.6 引擎安装目录");
-        self.run_file_dialog(window, cx, dialog.pick_folder(), |this, handle, _, cx| {
-            let Some(mut proj) = this.workbench.projects.project.clone() else {
-                return;
-            };
-            let dir = PathBuf::from(handle);
-            match bind_engine(&mut proj, &dir) {
-                Ok(()) => {
-                    this.workbench.projects.project = Some(proj);
-                    this.workbench.projects.notice =
-                        Some("已成功绑定 UE 5.6 引擎目录。".to_string());
+        Session::run_file_dialog(
+            window,
+            cx,
+            || dialog.pick_folder(),
+            |this, handle, _, cx| {
+                let Some(mut proj) = this.workbench.projects.project.clone() else {
+                    return;
+                };
+                let dir = PathBuf::from(handle);
+                match bind_engine(&mut proj, &dir) {
+                    Ok(()) => {
+                        this.workbench.projects.project = Some(proj);
+                        this.workbench.projects.notice =
+                            Some("已成功绑定 UE 5.6 引擎目录。".to_string());
+                    }
+                    Err(error) => {
+                        this.workbench.projects.notice = Some(format!("绑定引擎失败：{error:#}"));
+                    }
                 }
-                Err(error) => {
-                    this.workbench.projects.notice = Some(format!("绑定引擎失败：{error:#}"));
-                }
-            }
-            cx.notify();
-        });
+                cx.notify();
+            },
+        );
     }
 
     pub(crate) fn wb_bind_uproject(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -101,22 +116,27 @@ impl ModStudioApp {
             .set_parent(window)
             .set_title("选择虚幻工程文件（.uproject）")
             .add_filter("虚幻工程", &["uproject"]);
-        self.run_file_dialog(window, cx, dialog.pick_file(), |this, handle, _, cx| {
-            let Some(mut proj) = this.workbench.projects.project.clone() else {
-                return;
-            };
-            let file = PathBuf::from(handle);
-            match bind_uproject(&mut proj, &file) {
-                Ok(()) => {
-                    this.workbench.projects.project = Some(proj);
-                    this.workbench.projects.notice = Some("已成功绑定虚幻工程。".to_string());
+        Session::run_file_dialog(
+            window,
+            cx,
+            || dialog.pick_file(),
+            |this, handle, _, cx| {
+                let Some(mut proj) = this.workbench.projects.project.clone() else {
+                    return;
+                };
+                let file = PathBuf::from(handle);
+                match bind_uproject(&mut proj, &file) {
+                    Ok(()) => {
+                        this.workbench.projects.project = Some(proj);
+                        this.workbench.projects.notice = Some("已成功绑定虚幻工程。".to_string());
+                    }
+                    Err(error) => {
+                        this.workbench.projects.notice = Some(format!("绑定工程失败：{error:#}"));
+                    }
                 }
-                Err(error) => {
-                    this.workbench.projects.notice = Some(format!("绑定工程失败：{error:#}"));
-                }
-            }
-            cx.notify();
-        });
+                cx.notify();
+            },
+        );
     }
 
     pub(crate) fn wb_add_project_assets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -135,22 +155,27 @@ impl ModStudioApp {
                 dlg = dlg.set_directory(content);
             }
         }
-        self.run_file_dialog(window, cx, dlg.pick_files(), |this, handles, _, cx| {
-            let Some(mut proj) = this.workbench.projects.project.clone() else {
-                return;
-            };
-            let files: Vec<PathBuf> = handles.into_iter().map(PathBuf::from).collect();
-            match add_project_assets(&mut proj, &files) {
-                Ok(()) => {
-                    this.workbench.projects.project = Some(proj);
-                    this.workbench.projects.notice = Some("已添加资源到打包清单。".to_string());
+        Session::run_file_dialog(
+            window,
+            cx,
+            || dlg.pick_files(),
+            |this, handles, _, cx| {
+                let Some(mut proj) = this.workbench.projects.project.clone() else {
+                    return;
+                };
+                let files: Vec<PathBuf> = handles.into_iter().map(PathBuf::from).collect();
+                match add_project_assets(&mut proj, &files) {
+                    Ok(()) => {
+                        this.workbench.projects.project = Some(proj);
+                        this.workbench.projects.notice = Some("已添加资源到打包清单。".to_string());
+                    }
+                    Err(error) => {
+                        this.workbench.projects.notice = Some(format!("添加资源失败：{error:#}"));
+                    }
                 }
-                Err(error) => {
-                    this.workbench.projects.notice = Some(format!("添加资源失败：{error:#}"));
-                }
-            }
-            cx.notify();
-        });
+                cx.notify();
+            },
+        );
     }
 
     pub(crate) fn wb_import_project_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -160,22 +185,28 @@ impl ModStudioApp {
         let dialog = rfd::AsyncFileDialog::new()
             .set_parent(window)
             .set_title("选择要导入项目 Files 目录的素材");
-        self.run_file_dialog(window, cx, dialog.pick_files(), |this, handles, _, cx| {
-            let Some(mut proj) = this.workbench.projects.project.clone() else {
-                return;
-            };
-            let files: Vec<PathBuf> = handles.into_iter().map(PathBuf::from).collect();
-            match import_project_files(&mut proj, &files) {
-                Ok(()) => {
-                    this.workbench.projects.project = Some(proj);
-                    this.workbench.projects.notice = Some("已导入素材到 Files 目录。".to_string());
+        Session::run_file_dialog(
+            window,
+            cx,
+            || dialog.pick_files(),
+            |this, handles, _, cx| {
+                let Some(mut proj) = this.workbench.projects.project.clone() else {
+                    return;
+                };
+                let files: Vec<PathBuf> = handles.into_iter().map(PathBuf::from).collect();
+                match import_project_files(&mut proj, &files) {
+                    Ok(()) => {
+                        this.workbench.projects.project = Some(proj);
+                        this.workbench.projects.notice =
+                            Some("已导入素材到 Files 目录。".to_string());
+                    }
+                    Err(error) => {
+                        this.workbench.projects.notice = Some(format!("导入素材失败：{error:#}"));
+                    }
                 }
-                Err(error) => {
-                    this.workbench.projects.notice = Some(format!("导入素材失败：{error:#}"));
-                }
-            }
-            cx.notify();
-        });
+                cx.notify();
+            },
+        );
     }
 
     pub(crate) fn wb_build_project(&mut self, cx: &mut Context<Self>) {

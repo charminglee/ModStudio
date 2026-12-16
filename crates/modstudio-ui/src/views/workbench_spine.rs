@@ -275,48 +275,59 @@ impl ModStudioApp {
             .set_parent(window)
             .set_title("选择 Spine JSON 或 UE 原生 .uasset／.uexp 文件")
             .add_filter("Spine 资产", &["json", "uasset", "uexp", "skel", "atlas"]);
-        self.run_file_dialog(window, cx, dialog.pick_files(), |this, handles, _, cx| {
-            let files = handles
-                .into_iter()
-                .map(|handle| {
-                    let path = handle.path();
-                    Ok(SpineFile {
-                        name: path
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into_owned(),
-                        bytes: fs::read(path)?,
+        Session::run_file_dialog(
+            window,
+            cx,
+            || dialog.pick_files(),
+            |this, handles, _, cx| {
+                let files = handles
+                    .into_iter()
+                    .map(|handle| {
+                        let path = handle.path();
+                        Ok(SpineFile {
+                            name: path
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned(),
+                            bytes: fs::read(path)?,
+                        })
                     })
-                })
-                .collect();
-            this.workbench.spine.finish_load(files);
-            this.request_spine_frame(cx);
-            cx.notify();
-        });
+                    .collect();
+                this.workbench.spine.finish_load(files);
+                this.request_spine_frame(cx);
+                cx.notify();
+            },
+        );
     }
 
     pub(crate) fn wb_spine_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dialog = rfd::AsyncFileDialog::new()
             .set_parent(window)
             .set_title("选择 Spine 导出保存目录");
-        self.run_file_dialog(window, cx, dialog.pick_folder(), |this, handle, _, cx| {
-            let parent = handle.path();
-            let (SpineDocument::Files(files) | SpineDocument::Preview { files, .. }) =
-                &this.workbench.spine.document
-            else {
-                return;
-            };
-            match save_spine_files(files, parent) {
-                Ok(out_dir) => {
-                    this.workbench.spine.notice = Some(format!("已导出至：{}", out_dir.display()));
+        Session::run_file_dialog(
+            window,
+            cx,
+            || dialog.pick_folder(),
+            |this, handle, _, cx| {
+                let parent = handle.path();
+                let (SpineDocument::Files(files) | SpineDocument::Preview { files, .. }) =
+                    &this.workbench.spine.document
+                else {
+                    return;
+                };
+                match save_spine_files(files, parent) {
+                    Ok(out_dir) => {
+                        this.workbench.spine.notice =
+                            Some(format!("已导出至：{}", out_dir.display()));
+                    }
+                    Err(error) => {
+                        this.workbench.spine.notice = Some(format!("导出失败：{error:#}"));
+                    }
                 }
-                Err(error) => {
-                    this.workbench.spine.notice = Some(format!("导出失败：{error:#}"));
-                }
-            }
-            cx.notify();
-        });
+                cx.notify();
+            },
+        );
     }
 }
 

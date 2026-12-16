@@ -209,10 +209,10 @@ impl ModStudioApp {
                 .set_title("选择属性映射文件（.usmap）")
                 .add_filter("Unreal 映射文件", &["usmap"]),
         };
-        self.run_file_dialog(
+        super::Session::run_file_dialog(
             window,
             cx,
-            async move {
+            || async move {
                 match field {
                     PathField::Game | PathField::Backups => dialog.pick_folder().await,
                     _ => dialog.pick_file().await,

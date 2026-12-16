@@ -112,7 +112,6 @@ pub struct ModStudioApp {
     pub(crate) ayakamods_webview: Option<HostedWebView>,
     pub(crate) model_webview: Option<HostedWebView>,
     webview_building: bool,
-    file_dialog_open: bool,
     pub(crate) webview_error: Option<String>,
     last_webview_airspace: Option<(bool, bool)>,
     pub(crate) reduced_motion: bool,
@@ -339,7 +338,6 @@ impl ModStudioApp {
             ayakamods_webview: None,
             model_webview: None,
             webview_building: false,
-            file_dialog_open: false,
             webview_error: None,
             last_webview_airspace: None,
             reduced_motion,
@@ -848,37 +846,5 @@ impl ModStudioApp {
         if let Some(hosted) = &self.model_webview {
             hosted.sync_visibility(show_model, cx);
         }
-    }
-
-    /// 在独立 STA 线程中异步弹出系统文件／目录选择器，避免 Win32 模态消息循环重入 GPUI `AppCell`。
-    pub(crate) fn run_file_dialog<T, Fut, F>(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        dialog_future: Fut,
-        on_picked: F,
-    ) where
-        T: 'static,
-        Fut: std::future::Future<Output = Option<T>> + 'static,
-        F: FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
-    {
-        if self.file_dialog_open {
-            return;
-        }
-        self.file_dialog_open = true;
-        let weak_app = cx.weak_entity();
-        window
-            .spawn(cx, async move |cx| {
-                let picked = dialog_future.await;
-                let _ = cx.update(|window, cx| {
-                    let _ = weak_app.update(cx, |view, cx| {
-                        view.file_dialog_open = false;
-                        if let Some(value) = picked {
-                            on_picked(view, value, window, cx);
-                        }
-                    });
-                });
-            })
-            .detach();
     }
 }

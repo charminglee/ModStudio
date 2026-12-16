@@ -329,10 +329,10 @@ impl ModStudioApp {
             .set_parent(window)
             .set_title("选择要导入的模组压缩包")
             .add_filter("模组压缩包", &["zip", "rar", "7z"]);
-        self.run_file_dialog(
+        Session::run_file_dialog(
             window,
             cx,
-            dialog.pick_files(),
+            || dialog.pick_files(),
             |this, handles, window, cx| {
                 let files: Vec<PathBuf> = handles.into_iter().map(PathBuf::from).collect();
                 if !files.is_empty() && this.guard_not_busy(cx) {
@@ -353,10 +353,10 @@ impl ModStudioApp {
         let dialog = rfd::AsyncFileDialog::new()
             .set_parent(window)
             .set_title("选择待封包的模组源文件夹");
-        self.run_file_dialog(
+        Session::run_file_dialog(
             window,
             cx,
-            dialog.pick_folder(),
+            || dialog.pick_folder(),
             |this, handle, window, cx| {
                 if !this.guard_not_busy(cx) {
                     return;
@@ -649,10 +649,10 @@ impl ModStudioApp {
         if !last.is_empty() && Path::new(&last).is_dir() {
             dialog = dialog.set_directory(&last);
         }
-        self.run_file_dialog(
+        Session::run_file_dialog(
             window,
             cx,
-            dialog.pick_folder(),
+            || dialog.pick_folder(),
             move |this, handle, _, cx| {
                 if !this.guard_not_busy(cx) || !this.guard_game_not_running(cx) {
                     return;
@@ -692,10 +692,10 @@ impl ModStudioApp {
             .set_parent(window)
             .set_title(format!("向「{mod_name}」添加文件：选择压缩包"))
             .add_filter("模组压缩包", &["zip", "rar", "7z"]);
-        self.run_file_dialog(
+        Session::run_file_dialog(
             window,
             cx,
-            dialog.pick_file(),
+            || dialog.pick_file(),
             move |this, handle, _, cx| {
                 if !this.guard_not_busy(cx) || !this.guard_game_not_running(cx) {
                     return;
@@ -730,10 +730,10 @@ impl ModStudioApp {
             .set_parent(window)
             .set_title(format!("更新「{mod_name}」源文件：选择新版本压缩包"))
             .add_filter("模组压缩包", &["zip", "rar", "7z"]);
-        self.run_file_dialog(
+        Session::run_file_dialog(
             window,
             cx,
-            dialog.pick_file(),
+            || dialog.pick_file(),
             move |this, handle, _, cx| {
                 if !this.guard_not_busy(cx) || !this.guard_game_not_running(cx) {
                     return;
@@ -769,10 +769,10 @@ impl ModStudioApp {
             .set_title(format!("导出「{mod_name}」为 ZIP"))
             .set_file_name(format!("{mod_name}.zip"))
             .add_filter("ZIP 压缩包", &["zip"]);
-        self.run_file_dialog(
+        Session::run_file_dialog(
             window,
             cx,
-            dialog.save_file(),
+            || dialog.save_file(),
             move |this, handle, _, cx| {
                 if !this.guard_not_busy(cx) {
                     return;

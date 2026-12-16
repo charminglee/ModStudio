@@ -444,60 +444,65 @@ impl ModStudioApp {
         {
             dlg = dlg.set_directory(prev);
         }
-        self.run_file_dialog(window, cx, dlg.pick_folder(), move |this, handle, _, cx| {
-            if this.workbench.assets.busy {
-                return;
-            }
-            let dest_dir = PathBuf::from(handle);
-            this.workbench.assets.last_export_dir = Some(dest_dir.clone());
-            this.workbench.assets.busy = true;
-            this.workbench.assets.status_notice = Some(format!(
-                "正在导出 {} 项资源到 {}……",
-                targets.len(),
-                dest_dir.display()
-            ));
-            cx.notify();
+        Session::run_file_dialog(
+            window,
+            cx,
+            || dlg.pick_folder(),
+            move |this, handle, _, cx| {
+                if this.workbench.assets.busy {
+                    return;
+                }
+                let dest_dir = PathBuf::from(handle);
+                this.workbench.assets.last_export_dir = Some(dest_dir.clone());
+                this.workbench.assets.busy = true;
+                this.workbench.assets.status_notice = Some(format!(
+                    "正在导出 {} 项资源到 {}……",
+                    targets.len(),
+                    dest_dir.display()
+                ));
+                cx.notify();
 
-            let cfg = Session::config(cx).clone();
-            let runtime = Session::runtime(cx);
-            cx.spawn(async move |this, cx| {
-                let res = runtime
-                    .spawn_blocking(move || export_assets(&cfg, &targets, &dest_dir))
-                    .await;
-                let _ = this.update(cx, |view, cx| {
-                    view.workbench.assets.busy = false;
-                    match res {
-                        Ok(Ok(rep)) => {
-                            let msg = if rep.failures.is_empty() {
-                                format!(
-                                    "导出完成：共 {} 项 → {}",
-                                    rep.exported,
-                                    rep.directory.display()
-                                )
-                            } else {
-                                format!(
-                                    "导出完成 {} 项，失败 {} 项（详见日志）",
-                                    rep.exported,
-                                    rep.failures.len()
-                                )
-                            };
-                            view.workbench.assets.status_notice = Some(msg);
+                let cfg = Session::config(cx).clone();
+                let runtime = Session::runtime(cx);
+                cx.spawn(async move |this, cx| {
+                    let res = runtime
+                        .spawn_blocking(move || export_assets(&cfg, &targets, &dest_dir))
+                        .await;
+                    let _ = this.update(cx, |view, cx| {
+                        view.workbench.assets.busy = false;
+                        match res {
+                            Ok(Ok(rep)) => {
+                                let msg = if rep.failures.is_empty() {
+                                    format!(
+                                        "导出完成：共 {} 项 → {}",
+                                        rep.exported,
+                                        rep.directory.display()
+                                    )
+                                } else {
+                                    format!(
+                                        "导出完成 {} 项，失败 {} 项（详见日志）",
+                                        rep.exported,
+                                        rep.failures.len()
+                                    )
+                                };
+                                view.workbench.assets.status_notice = Some(msg);
+                            }
+                            Ok(Err(error)) => {
+                                AppLogger::global().error(format!("资源导出失败：{error:#}"));
+                                view.workbench.assets.status_notice =
+                                    Some(format!("导出失败：{error:#}"));
+                            }
+                            Err(error) => {
+                                view.workbench.assets.status_notice =
+                                    Some(format!("导出任务异常：{error}"));
+                            }
                         }
-                        Ok(Err(error)) => {
-                            AppLogger::global().error(format!("资源导出失败：{error:#}"));
-                            view.workbench.assets.status_notice =
-                                Some(format!("导出失败：{error:#}"));
-                        }
-                        Err(error) => {
-                            view.workbench.assets.status_notice =
-                                Some(format!("导出任务异常：{error}"));
-                        }
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
-        });
+                        cx.notify();
+                    });
+                })
+                .detach();
+            },
+        );
     }
 }
 

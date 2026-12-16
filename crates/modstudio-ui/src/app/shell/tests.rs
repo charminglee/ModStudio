@@ -1298,3 +1298,28 @@ fn gamebanana_detail_and_lightbox_stack_and_handle_keys(cx: &mut gpui::TestAppCo
         assert!(app.top_overlay.is_none());
     });
 }
+
+#[gpui::test]
+fn file_picker_checks_before_opening_and_releases_on_cancel(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    window.edit(cx, |a, w, c| {
+        Session::run_file_dialog(w, c, || async { None::<()> }, |_, _, _, _| panic!());
+        a.pages.library.update(c, |_, c| {
+            Session::run_file_dialog(
+                w,
+                c,
+                || -> std::future::Ready<Option<()>> { panic!("第二个对话框不应创建") },
+                |_, _, _, _| panic!(),
+            );
+        });
+    });
+    window.edit(cx, |_, w, c| {
+        Session::run_file_dialog(
+            w,
+            c,
+            || async { Some(AppPage::Logs) },
+            |app, page, _, _| app.active_page = page,
+        );
+    });
+    cx.update(|_, c| assert_eq!(window.app.read(c).active_page, AppPage::Logs));
+}
