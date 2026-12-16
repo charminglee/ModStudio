@@ -10,12 +10,12 @@ use crate::app::{
 };
 use crate::integrations::webview::WebViewSlot;
 use assets::{AssetBrowserState, render_assets_toolbar, render_assets_view};
-use gpui::component::input::InputEvent;
 use gpui::{
     Context, EventEmitter, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
     Task, Window, div, px,
 };
 use modstudio_core::config::LayoutChange;
+use modstudio_ui_kit::form::InputEvent;
 use modstudio_ui_kit::motion::{OneShotTransition, content_in_offset_y, fade};
 use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
 use modstudio_ui_kit::theme::ThemeManager;

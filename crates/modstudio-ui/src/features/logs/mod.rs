@@ -3,14 +3,13 @@ mod history;
 mod tests;
 pub(crate) use history::LogHistory;
 
-use gpui::component::input::{InputEvent, InputState};
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ListAlignment,
     ListState, ParentElement as _, Render, Styled as _, Subscription, Window, div, list, px,
 };
 use modstudio_core::logger::{LogEntry, LogLevel};
 use modstudio_ui_kit::button::{Button, ButtonVariant};
-use modstudio_ui_kit::form::TextInput;
+use modstudio_ui_kit::form::{InputEvent, InputState, TextInput};
 use modstudio_ui_kit::motion::{OneShotTransition, content_in_offset_y, fade};
 use modstudio_ui_kit::theme::ThemeManager;
 use std::rc::Rc;

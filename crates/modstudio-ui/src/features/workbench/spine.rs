@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{InteractiveElement as _, StyledImage as _};
-use gpui_kit::component::input::InputState;
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, RenderImage, Styled as _,
     Window, div, img, px,
@@ -18,7 +17,7 @@ use modstudio_core::logger::AppLogger;
 use modstudio_render::{SpineOffscreenRenderer, SpineVertex};
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
 use modstudio_ui_kit::feedback::InlineNotice;
-use modstudio_ui_kit::form::TextInput;
+use modstudio_ui_kit::form::{InputState, TextInput};
 use modstudio_ui_kit::split::SplitPane;
 use modstudio_workbench::spine_native::{
     SolvedBone, SpineFile, SpineJsonDocument, load_game_spine, load_local_spine, save_spine_files,

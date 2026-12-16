@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::StyledImage as _;
-use gpui_kit::component::input::InputState;
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, RenderImage, Styled as _,
     Window, div, img, px,
@@ -16,6 +15,7 @@ use gpui_kit::{
 use image::{Frame, RgbaImage};
 use modstudio_core::logger::AppLogger;
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
+use modstudio_ui_kit::form::InputState;
 use modstudio_workbench::assets::{
     AssetDirectory, AssetEntry, AssetIndexCache, AssetMode, AssetPreview, AssetPreviewFormat,
     AssetPreviewMode, AssetQuery, export_assets, list_snapshots, preview_asset,
