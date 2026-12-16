@@ -40,6 +40,10 @@ pub(super) enum AppIntent {
 }
 
 impl ModStudioApp {
+    pub(crate) fn visible_page(&self) -> Option<AppPage> {
+        (self.window_visible && !self.chrome_hidden).then_some(self.active_page)
+    }
+
     pub(super) fn dispatch(
         &mut self,
         intent: AppIntent,

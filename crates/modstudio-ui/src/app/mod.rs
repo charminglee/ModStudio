@@ -219,6 +219,7 @@ impl ModStudioApp {
                     return;
                 }
                 this.window_visible = visible;
+                this.sync_webview_airspace(cx);
                 if !visible {
                     this.bg_suspended = true;
                     if let Some(handle) = &this.bg_handle {
@@ -240,7 +241,7 @@ impl ModStudioApp {
         subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
             let active = window.is_window_active();
             this.window_active = active;
-            if active {
+            if active && this.window_visible {
                 gpui::base::apply_system_reduce_motion(cx);
                 this.reduced_motion = cx.reduce_motion();
                 if this.bg_suspended {
@@ -872,7 +873,7 @@ impl ModStudioApp {
     }
 
     pub(crate) fn ensure_active_webview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.webview_building || self.webview_error.is_some() {
+        if self.webview_building || self.webview_error.is_some() || self.visible_page().is_none() {
             return;
         }
 
@@ -927,11 +928,6 @@ impl ModStudioApp {
                                 if is_ayaka {
                                     view.ayakamods_webview = Some(hosted);
                                 } else {
-                                    if let Some((name, bytes)) =
-                                        view.workbench.assets.pending_glb.take()
-                                    {
-                                        hosted.load_glb_bytes(&name, bytes, cx);
-                                    }
                                     view.model_webview = Some(hosted);
                                 }
                                 view.webview_error = None;
@@ -959,15 +955,14 @@ impl ModStudioApp {
         let modal_blocking = self.modal.is_mounted();
         let drawer_blocking = self.community.is_drawer_mounted();
         let drag_blocking = self.drag_overlay.is_mounted();
-        let show_ayaka = !self.chrome_hidden
-            && !modal_blocking
+        let visible = self.visible_page();
+        let show_ayaka = !modal_blocking
             && !drawer_blocking
             && !drag_blocking
-            && self.active_page == AppPage::AyakaMods;
-        let show_model = !self.chrome_hidden
-            && !modal_blocking
+            && visible == Some(AppPage::AyakaMods);
+        let show_model = !modal_blocking
             && !drag_blocking
-            && self.active_page == AppPage::Workbench
+            && visible == Some(AppPage::Workbench)
             && self.workbench.should_show_model_webview();
 
         if self.last_webview_airspace == Some((show_ayaka, show_model)) {

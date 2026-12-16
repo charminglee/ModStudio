@@ -25,6 +25,9 @@ use modstudio_core::window_state::save_window_state;
 use modstudio_ui_kit::feedback::{Toast, ToastKind};
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+mod tests;
+
 impl ModStudioApp {
     /// 顶栏不定进度条 1.4 秒扫光相位 `[0.0, 1.0)`。
     fn progress_sweep_phase(&self) -> f32 {
@@ -267,11 +270,17 @@ impl ModStudioApp {
         active |= self.toast_icon_enter.advance(now, reduced);
         active |= self.drag_overlay.advance(now, reduced);
         active |= self.modal.advance_motion(now, reduced);
-        active |= self.mod_lib.advance_motion(now, reduced);
-        active |= self.community.advance_motion(now, reduced);
-        active |= self.settings.advance_motion(now, reduced);
-        active |= self.workbench.advance_motion(now, reduced);
-        active |= self.log_state.advance_motion(now, reduced);
+        active |= match self.visible_page() {
+            Some(AppPage::Mods) => self.mod_lib.advance_motion(now, reduced),
+            Some(AppPage::GameBanana | AppPage::AyakaMods) => {
+                self.community
+                    .advance_motion(now, reduced, self.active_page == AppPage::GameBanana)
+            }
+            Some(AppPage::Settings) => self.settings.advance_motion(now, reduced),
+            Some(AppPage::Workbench) => self.workbench.advance_motion(now, reduced),
+            Some(AppPage::Logs) => self.log_state.advance_motion(now, reduced),
+            None => false,
+        };
 
         // 不定进度条扫光仅在实际显示且非减少动态效果时推进。
         if !reduced
@@ -300,15 +309,6 @@ impl Render for ModStudioApp {
         self.frame_now = now;
         self.reduced_motion = cx.reduce_motion();
 
-        if self.workbench.assets.pending_glb.is_some() {
-            if let Some(hosted) = &self.model_webview {
-                if let Some((name, bytes)) = self.workbench.assets.pending_glb.take() {
-                    hosted.load_glb_bytes(&name, bytes, cx);
-                }
-            } else {
-                self.ensure_active_webview(window, cx);
-            }
-        }
         if !cfg!(test) {
             self.sync_window_metrics(window, cx);
         }
@@ -317,6 +317,21 @@ impl Render for ModStudioApp {
         let mut need_fast_frame = self.advance_fast_motion(now);
         self.prompt_next_download(window, cx);
         self.sync_webview_airspace(cx);
+        if self.last_webview_airspace == Some((false, true))
+            && self.workbench.assets.pending_glb.is_some()
+        {
+            if let Some(hosted) = &self.model_webview {
+                if let Some((name, bytes)) = self.workbench.assets.pending_glb.take() {
+                    hosted.load_glb_bytes(&name, bytes, cx);
+                }
+            } else {
+                self.ensure_active_webview(window, cx);
+            }
+        } else if self.last_webview_airspace == Some((true, false))
+            && self.ayakamods_webview.is_none()
+        {
+            self.ensure_active_webview(window, cx);
+        }
 
         let fps = self.record_fps(now, cx);
 
@@ -331,7 +346,7 @@ impl Render for ModStudioApp {
             .0;
         let shell_vis_alpha = self.shell_opacity.value(now, self.reduced_motion);
         let shell_opacity = clamp_opacity(shell_enter_alpha * shell_vis_alpha);
-        let show_shell = !self.chrome_hidden || shell_vis_alpha > 0.01;
+        let show_shell = self.window_visible && (!self.chrome_hidden || shell_vis_alpha > 0.01);
 
         let app_header = show_shell.then(|| self.render_app_header(window, fps.is_some(), cx));
         let window_controls_overlay = (!window.is_fullscreen()).then(|| {
@@ -578,10 +593,17 @@ impl Render for ModStudioApp {
             .header_mod_actions_width
             .is_active(now, self.reduced_motion);
         need_fast_frame |= self.titlebar_tooltip.is_animating(now, self.reduced_motion);
-        need_fast_frame |= self.mod_lib.has_pending_motion(now, self.reduced_motion);
-        need_fast_frame |= self.community.has_pending_motion(now, self.reduced_motion);
-        need_fast_frame |= self.settings.has_pending_motion(now, self.reduced_motion);
-        need_fast_frame |= self.workbench.has_pending_motion(now, self.reduced_motion);
+        need_fast_frame |= match self.visible_page() {
+            Some(AppPage::Mods) => self.mod_lib.has_pending_motion(now, self.reduced_motion),
+            Some(AppPage::GameBanana | AppPage::AyakaMods) => self.community.has_pending_motion(
+                now,
+                self.reduced_motion,
+                self.active_page == AppPage::GameBanana,
+            ),
+            Some(AppPage::Settings) => self.settings.has_pending_motion(now, self.reduced_motion),
+            Some(AppPage::Workbench) => self.workbench.has_pending_motion(now, self.reduced_motion),
+            Some(AppPage::Logs) | None => false,
+        };
         if self.window_visible && (need_fast_frame || self.fps_counter_active(cx)) {
             window.request_animation_frame();
         }

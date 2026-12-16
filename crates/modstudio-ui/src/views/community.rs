@@ -255,9 +255,16 @@ impl CommunityState {
         );
     }
 
-    pub fn advance_motion(&mut self, now: Instant, reduced_motion: bool) -> bool {
-        let mut active = false;
-        active |= self.drawer_presence.advance(now, reduced_motion);
+    pub fn advance_motion(
+        &mut self,
+        now: Instant,
+        reduced_motion: bool,
+        show_detail: bool,
+    ) -> bool {
+        let mut active = self.drawer_presence.advance(now, reduced_motion);
+        if !show_detail {
+            return active;
+        }
         active |= self.detail_dialog_presence.advance(now, reduced_motion);
         active |= self.lightbox_presence.advance(now, reduced_motion);
         for anim in self.detail_collapsible_anim.values_mut() {
@@ -266,11 +273,20 @@ impl CommunityState {
         active
     }
 
-    pub fn has_pending_motion(&self, now: Instant, reduced_motion: bool) -> bool {
-        self.drawer_presence.is_animating(now, reduced_motion)
-            || self
-                .detail_dialog_presence
-                .is_animating(now, reduced_motion)
+    pub fn has_pending_motion(
+        &self,
+        now: Instant,
+        reduced_motion: bool,
+        show_detail: bool,
+    ) -> bool {
+        if self.drawer_presence.is_animating(now, reduced_motion) {
+            return true;
+        }
+        if !show_detail {
+            return false;
+        }
+        self.detail_dialog_presence
+            .is_animating(now, reduced_motion)
             || self.lightbox_presence.is_animating(now, reduced_motion)
             || self
                 .detail_collapsible_anim
