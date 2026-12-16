@@ -141,6 +141,12 @@ pub fn nte() -> ThemeDefinition {
             empty_heading: px(19.),
             article_heading: px(5.5 * UNIT),
             preview_heading: px(6.5 * UNIT),
+            metric: px(25.),
+            compact_metric: px(20.),
+            metric_line: px(32.),
+            compact_metric_line: px(26.),
+            detail_heading_line: px(36.),
+            compact_detail_heading_line: px(29.),
             wordmark: px(7.5 * UNIT),
             display: px(10. * UNIT),
             hint_line: px(17.),
@@ -196,6 +202,8 @@ pub fn nte() -> ThemeDefinition {
         },
         elevation: Elevation {
             disabled_opacity: 0.5,
+            inverse_disabled_opacity: 0.45,
+            busy_opacity: 0.6,
             menu_shadow: gpui::Hsla::from(rgb(INK)).opacity(0.135),
             overlay_shadow: [
                 BoxShadow::new(px(0.), px(20.), hsla(0., 0., 0., 0.1))

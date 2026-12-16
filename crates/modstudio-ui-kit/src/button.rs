@@ -17,6 +17,7 @@ pub enum ButtonVariant {
     #[default]
     Secondary,
     Danger,
+    Inverse,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -154,6 +155,15 @@ impl RenderOnce for Button {
                 c.surface_pressed,
                 c.border,
             ),
+            ButtonVariant::Inverse => (
+                ButtonTokens {
+                    background: c.surface.opacity(0.),
+                    foreground: c.inverse_heading,
+                },
+                c.surface.opacity(0.08),
+                c.inverse_control_hover,
+                c.inverse_border,
+            ),
             ButtonVariant::Danger => (
                 ButtonTokens {
                     background: c.danger,
@@ -165,13 +175,20 @@ impl RenderOnce for Button {
             ),
         };
         let base = base.with_override(self.tokens);
-        let focus = if self.variant == ButtonVariant::Secondary {
-            c.focus
+        let inverse = self.variant == ButtonVariant::Inverse;
+        let focus = match self.variant {
+            ButtonVariant::Secondary => c.focus,
+            ButtonVariant::Inverse => c.canvas,
+            _ => c.text,
+        };
+        let disabled_opacity = if inverse {
+            theme.elevation.inverse_disabled_opacity
         } else {
-            c.text
+            theme.elevation.disabled_opacity
         };
         let (height, padding, font) = match self.size {
             ButtonSize::Small => (d.control_height - d.gap, d.gap, ty.caption),
+            ButtonSize::Medium if inverse => (d.control_height, d.gap * 2., ty.body),
             ButtonSize::Medium => (d.control_height, d.padding, ty.body),
         };
         let progress = hover
@@ -207,7 +224,7 @@ impl RenderOnce for Button {
             .text_color(base.foreground)
             .font_weight(ty.semibold)
             .text_size(font)
-            .when(blocked, |el| el.opacity(theme.elevation.disabled_opacity))
+            .when(blocked, |el| el.opacity(disabled_opacity))
             .when_some(hover, |el, state| {
                 el.cursor_pointer()
                     .focusable()

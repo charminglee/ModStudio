@@ -25,6 +25,9 @@ fn inspector_updates_preview_and_preserves_state_across_stories(cx: &mut TestApp
     assert!(cx.debug_bounds("regular-0").is_none());
     click(cx, "toggle-matrix");
     assert!(cx.debug_bounds("regular-0").is_some());
+    click(cx, "variant-3");
+    click(cx, "apply");
+    cx.update(|_, cx| assert_eq!(view.read(cx).button.variant, ButtonVariant::Inverse));
     click(cx, "variant-2");
     click(cx, "size-0");
     click(cx, "apply");
@@ -49,6 +52,6 @@ fn inspector_updates_preview_and_preserves_state_across_stories(cx: &mut TestApp
         assert_eq!(inspector.variant, ButtonVariant::Danger);
         assert_eq!(inspector.size, ButtonSize::Small);
         assert_eq!(inspector.state, State::Loading);
-        assert_eq!(inspector.clicks, 2);
+        assert_eq!(inspector.clicks, 3);
     });
 }

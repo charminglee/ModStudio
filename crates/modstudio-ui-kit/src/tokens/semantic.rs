@@ -116,6 +116,12 @@ pub struct Typography {
     pub empty_heading: Pixels,
     pub article_heading: Pixels,
     pub preview_heading: Pixels,
+    pub metric: Pixels,
+    pub compact_metric: Pixels,
+    pub metric_line: Pixels,
+    pub compact_metric_line: Pixels,
+    pub detail_heading_line: Pixels,
+    pub compact_detail_heading_line: Pixels,
     pub wordmark: Pixels,
     pub display: Pixels,
     pub hint_line: Pixels,
@@ -173,7 +179,7 @@ pub struct Dimensions {
 }
 
 impl Dimensions {
-    pub(crate) fn focus_ring(self, color: Hsla) -> Vec<gpui::BoxShadow> {
+    pub fn focus_ring(self, color: Hsla) -> Vec<gpui::BoxShadow> {
         vec![
             gpui::BoxShadow::new(gpui::px(0.0), gpui::px(0.0), color)
                 .spread_radius(self.border * 2.0),
@@ -184,6 +190,8 @@ impl Dimensions {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Elevation {
     pub disabled_opacity: f32,
+    pub inverse_disabled_opacity: f32,
+    pub busy_opacity: f32,
     pub menu_shadow: Hsla,
     pub overlay_shadow: [BoxShadow; 2],
 }
@@ -192,6 +200,12 @@ impl Elevation {
     pub(crate) fn blend(&self, target: &Self, t: f32) -> Self {
         Self {
             disabled_opacity: mix(self.disabled_opacity, target.disabled_opacity, t),
+            inverse_disabled_opacity: mix(
+                self.inverse_disabled_opacity,
+                target.inverse_disabled_opacity,
+                t,
+            ),
+            busy_opacity: mix(self.busy_opacity, target.busy_opacity, t),
             menu_shadow: mix_color(self.menu_shadow, target.menu_shadow, t),
             overlay_shadow: std::array::from_fn(|i| {
                 let from = &self.overlay_shadow[i];

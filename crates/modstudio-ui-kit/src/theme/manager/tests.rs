@@ -115,12 +115,15 @@ fn registration_rejects_invalid_and_duplicate_definitions_without_replacement() 
         registry.register(invalid),
         Err(ThemeError::Invalid(ThemeId("invalid")))
     );
-    for i in 0..3 {
+    for i in 0..6 {
         let mut theme = nte();
         theme.id = ThemeId("invalid");
         match i {
             0 => theme.typography.bold = gpui::FontWeight(0.),
             1 => theme.dimensions.badge_radius = px(-1.),
+            2 => theme.elevation.inverse_disabled_opacity = -0.1,
+            3 => theme.elevation.busy_opacity = f32::NAN,
+            4 => theme.typography.compact_metric_line = px(0.),
             _ => theme.elevation.overlay_shadow[0].blur_radius = px(f32::NAN),
         }
         assert_eq!(

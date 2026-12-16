@@ -1,3 +1,4 @@
+use gpui::prelude::FluentBuilder as _;
 use gpui::{Context, IntoElement, ParentElement as _, Styled as _, div, px};
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
 use modstudio_ui_kit::theme::ResolvedTheme;
@@ -8,10 +9,11 @@ mod tests;
 use super::{code, panel};
 use crate::app::Gallery;
 
-const VARIANTS: [(ButtonVariant, &str); 3] = [
+const VARIANTS: [(ButtonVariant, &str); 4] = [
     (ButtonVariant::Primary, "主要"),
     (ButtonVariant::Secondary, "次要"),
     (ButtonVariant::Danger, "危险"),
+    (ButtonVariant::Inverse, "深底"),
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -159,6 +161,11 @@ impl ButtonStory {
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .when(self.variant == ButtonVariant::Inverse, |row| {
+                                        row.bg(t.colors.inverse_header)
+                                            .rounded(t.dimensions.control_radius)
+                                            .py(t.dimensions.gap)
+                                    })
                                     .child(preview),
                             )
                             .child(
@@ -176,7 +183,13 @@ impl ButtonStory {
                             .flex()
                             .items_center()
                             .gap(t.dimensions.padding)
-                            .child(div().w(px(64.0)).child(label))
+                            .when(variant == ButtonVariant::Inverse, |row| {
+                                row.bg(t.colors.inverse_header)
+                                    .text_color(t.colors.inverse_heading)
+                                    .rounded(t.dimensions.control_radius)
+                                    .py(t.dimensions.gap)
+                            })
+                            .child(div().w(px(64.0)).pl(t.dimensions.gap).child(label))
                             .child(
                                 Button::new(("regular", i))
                                     .label("常规")

@@ -4,7 +4,7 @@
 
 ## Button
 
-`button.rs` 展示主要、次要、危险三种外观和小、中两种尺寸。默认次要、中号。启用时支持鼠标、回车和空格，禁用和加载时不绑定点击回调。加载期间显示“处理中…”。外观差异优先使用语义变体，特殊背景或前景才使用 `ButtonOverride`。
+`button.rs` 展示主要、次要、危险、深底四种外观和小、中两种尺寸。默认次要、中号。深底浮层内使用 `ButtonVariant::Inverse`，保留透明底、浅色文字、描边和键盘焦点环。启用时支持鼠标、回车和空格，禁用和加载时不绑定点击回调。加载期间显示“处理中…”。外观差异优先使用语义变体，特殊背景或前景才使用 `ButtonOverride`。
 
 ```rust
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
@@ -22,7 +22,7 @@ Button::new("apply")
 
 ## 图标按钮
 
-`Button::icon` 在文字前添加 SVG，`icon_only` 使用方形按钮，并要求传入读屏名称。资源由宿主注册。纯图标按钮在加载时显示省略号，禁用和加载都不响应激活。组件不生成悬浮提示。`spin_icon(true)` 使用主题的旋转周期，仅适用于图标，仍允许点击。需要防重时使用 `loading` 或 `disabled`。
+`Button::icon` 在文字前添加 SVG，`icon_only` 使用方形按钮，并要求传入读屏名称。资源由宿主注册。自定义内容区中的可聚焦控件通过 `Dimensions::focus_ring` 绘制焦点环，深色区域使用主题的 `canvas` 色。纯图标按钮在加载时显示省略号，禁用和加载都不响应激活。组件不生成悬浮提示。`spin_icon(true)` 使用主题的旋转周期，仅适用于图标，仍允许点击。需要防重时使用 `loading` 或 `disabled`。
 
 ```rust
 Button::new("reset-field").icon_only("icons/trash.svg", "清空名称")

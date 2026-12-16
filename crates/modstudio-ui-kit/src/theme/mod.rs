@@ -92,6 +92,12 @@ impl ThemeRegistry {
             ty.empty_heading,
             ty.article_heading,
             ty.preview_heading,
+            ty.metric,
+            ty.compact_metric,
+            ty.metric_line,
+            ty.compact_metric_line,
+            ty.detail_heading_line,
+            ty.compact_detail_heading_line,
             ty.wordmark,
             ty.display,
             ty.hint_line,
@@ -165,7 +171,13 @@ impl ThemeRegistry {
             || theme.typography.family.trim().is_empty()
             || theme.typography.mono_family.trim().is_empty()
             || !(0.0..=1.0).contains(&theme.colors.background_mask.a)
-            || !(0.0..=1.0).contains(&theme.elevation.disabled_opacity)
+            || [
+                theme.elevation.disabled_opacity,
+                theme.elevation.inverse_disabled_opacity,
+                theme.elevation.busy_opacity,
+            ]
+            .into_iter()
+            .any(|opacity| !(0.0..=1.0).contains(&opacity))
             || theme.motion.sweep.duration.is_zero()
             || theme.motion.cycle.is_zero()
             || theme.motion.spin.is_zero()
