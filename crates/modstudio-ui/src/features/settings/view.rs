@@ -203,9 +203,6 @@ fn render_general_section(
         "当前状态：等待 SmartBackground 上线（纯底色降级中）。启动管理器时自动启动此程序；留空则使用暖白纸面底色。"
     };
 
-    let browse_game = browse_button("set-browse-game", PathField::Game, cx);
-    let browse_backups = browse_button("set-browse-backups", PathField::Backups, cx);
-    let browse_bg_exe = browse_button("set-browse-bg-exe", PathField::Background, cx);
     let clear_cache_btn = Button::new("set-clear-cache")
         .icon("icons/trash.svg")
         .label("清除缓存")
@@ -215,54 +212,49 @@ fn render_general_section(
         .flex()
         .flex_col()
         .gap(d.field_gap)
+        .children(
+            app.path_inputs
+                .iter()
+                .enumerate()
+                .map(|(index, &(field, ref input))| {
+                    let (id, help) = match field {
+                        PathField::Game => (
+                            "set-browse-game",
+                            "当前游戏的安装根目录。修改后不会联动其他路径。",
+                        ),
+                        PathField::Launcher => (
+                            "set-browse-launcher",
+                            "启动游戏时运行的可执行文件（.exe）。",
+                        ),
+                        PathField::Mods => ("set-browse-mods", "安装模组时，文件会复制到此目录。"),
+                        PathField::Paks => ("set-browse-paks", "工作台从此目录读取游戏资源包。"),
+                        PathField::Backups => ("set-browse-backups", "导入的模组保存在此目录。"),
+                        PathField::Mapping => (
+                            "set-browse-mapping",
+                            "选择与游戏版本匹配的 .usmap 文件，留空使用默认映射。",
+                        ),
+                        PathField::Background => ("set-browse-bg-exe", bg_help),
+                    };
+                    stagger_settings_item(
+                        app,
+                        index,
+                        settings_field_row(
+                            field.label(),
+                            help,
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(d.control_gap)
+                                .w_full()
+                                .child(TextInput::new(input))
+                                .child(browse_button(id, field, cx)),
+                        ),
+                    )
+                }),
+        )
         .child(stagger_settings_item(
             app,
-            0,
-            settings_field_row(
-                "游戏安装目录",
-                "选择当前游戏的安装根目录。",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(d.control_gap)
-                    .w_full()
-                    .child(TextInput::new(&app.game_dir_input))
-                    .child(browse_game),
-            ),
-        ))
-        .child(stagger_settings_item(
-            app,
-            1,
-            settings_field_row(
-                "模组备份目录",
-                "导入的模组保存在此，安装时复制到游戏目录。",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(d.control_gap)
-                    .w_full()
-                    .child(TextInput::new(&app.backups_dir_input))
-                    .child(browse_backups),
-            ),
-        ))
-        .child(stagger_settings_item(
-            app,
-            2,
-            settings_field_row(
-                "SmartBackground 背景服务程序",
-                bg_help,
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(d.control_gap)
-                    .w_full()
-                    .child(TextInput::new(&app.bg_service_exe_input))
-                    .child(browse_bg_exe),
-            ),
-        ))
-        .child(stagger_settings_item(
-            app,
-            3,
+            app.path_inputs.len(),
             div()
                 .flex()
                 .items_center()
@@ -297,7 +289,6 @@ fn render_workbench_section(
 ) -> impl IntoElement + use<> {
     let theme = ThemeManager::current(cx);
     let d = theme.dimensions;
-    let browse_mapping = browse_button("set-browse-mapping", PathField::Mapping, cx);
     div()
         .flex()
         .flex_col()
@@ -314,21 +305,6 @@ fn render_workbench_section(
         .child(stagger_settings_item(
             app,
             1,
-            settings_field_row(
-                "属性映射文件",
-                "用于解析游戏资源的属性，请选择与游戏版本匹配的 .usmap 文件。",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(d.control_gap)
-                    .w_full()
-                    .child(TextInput::new(&app.mapping_input))
-                    .child(browse_mapping),
-            ),
-        ))
-        .child(stagger_settings_item(
-            app,
-            2,
             FormField::new(
                 "工作台分栏",
                 Button::new("reset-workbench-layout")

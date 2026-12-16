@@ -2,7 +2,7 @@ use super::*;
 use gpui::TestAppContext;
 
 #[gpui::test]
-fn settings_flush_normalizes_both_fields_and_only_resets_failed_edits(cx: &mut TestAppContext) {
+fn general_paths_flush_independently_and_only_failed_edits_reset(cx: &mut TestAppContext) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -14,26 +14,51 @@ fn settings_flush_normalizes_both_fields_and_only_resets_failed_edits(cx: &mut T
     cx.update(|window, cx| {
         page.update(cx, |page, cx| {
             assert!(page.ini_original.is_none());
-            page.section = SettingsSection::Workbench;
+            let input = |field| {
+                page.path_inputs
+                    .iter()
+                    .find(|(key, _)| *key == field)
+                    .unwrap()
+                    .1
+                    .clone()
+            };
+            let mapping = input(PathField::Mapping);
+            let mods = input(PathField::Mods);
             set_input_if_changed(&page.aes_key_input, "  pending  ", window, cx);
-            set_input_if_changed(&page.mapping_input, r"  C:\Data\local.usmap  ", window, cx);
+            for (field, path) in [
+                (PathField::Game, r" D:\ "),
+                (PathField::Launcher, r" C:\Games\Start.exe "),
+                (PathField::Mods, r"E:\Mods\"),
+                (PathField::Paks, r"F:\Game Data\Paks"),
+                (PathField::Backups, r"G:\Backups"),
+                (PathField::Mapping, r" C:\Data\local.usmap "),
+            ] {
+                set_input_if_changed(&input(field), path, window, cx);
+            }
             let patch = page.flush(window, cx).unwrap();
-            assert_eq!(patch.workbench_aes_key.as_deref(), Some("pending"));
+            assert_eq!(patch.game_directory.as_deref(), Some("D:/"));
+            assert_eq!(patch.game_launcher.as_deref(), Some("C:/Games/Start.exe"));
+            assert_eq!(patch.mods_directory.as_deref(), Some("E:/Mods"));
+            assert_eq!(patch.paks_directory.as_deref(), Some("F:/Game Data/Paks"));
+            assert_eq!(patch.backups_directory.as_deref(), Some("G:/Backups"));
             assert_eq!(
                 patch.workbench_mapping.as_deref(),
                 Some("C:/Data/local.usmap")
             );
+            assert!(patch.workbench_aes_key.is_none());
             let mut next = Session::config(cx).clone();
             next.fps_counter_enabled = !next.fps_counter_enabled;
             page.sync_from_config(&next, None, window, cx);
             assert_eq!(page.aes_key_input.read(cx).value().as_ref(), "  pending  ");
             let failed = PathField::Mapping.patch("C:/Data/local.usmap".into());
             page.sync_from_config(&next, Some(&failed), window, cx);
-            assert_eq!(
-                page.mapping_input.read(cx).value().as_ref(),
-                next.workbench_mapping
-            );
+            assert_eq!(mapping.read(cx).value().as_ref(), next.workbench_mapping);
             assert_eq!(page.aes_key_input.read(cx).value().as_ref(), "  pending  ");
+            assert_eq!(mods.read(cx).value().as_ref(), r"E:\Mods\");
+            page.section = SettingsSection::Workbench;
+            let patch = page.flush(window, cx).unwrap();
+            assert_eq!(patch.workbench_aes_key.as_deref(), Some("pending"));
+            assert!(patch.workbench_mapping.is_none() && patch.mods_directory.is_none());
             next.workbench_aes_key = "pending".into();
             page.sync_from_config(&next, None, window, cx);
             assert_eq!(page.aes_key_input.read(cx).value().as_ref(), "pending");

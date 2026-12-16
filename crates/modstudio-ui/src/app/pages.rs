@@ -318,6 +318,11 @@ impl ModStudioApp {
         let dialog = rfd::AsyncFileDialog::new().set_parent(window);
         let dialog = match field {
             PathField::Game => dialog.set_title("选择游戏安装目录"),
+            PathField::Launcher => dialog
+                .set_title("选择游戏启动器（.exe）")
+                .add_filter("可执行文件", &["exe"]),
+            PathField::Mods => dialog.set_title("选择模组安装目录"),
+            PathField::Paks => dialog.set_title("选择游戏资源目录（Paks）"),
             PathField::Backups => dialog.set_title("选择模组备份目录"),
             PathField::Background => dialog
                 .set_title("选择 SmartBackground 背景服务程序（.exe）")
@@ -331,7 +336,9 @@ impl ModStudioApp {
             cx,
             || async move {
                 match field {
-                    PathField::Game | PathField::Backups => dialog.pick_folder().await,
+                    PathField::Game | PathField::Mods | PathField::Paks | PathField::Backups => {
+                        dialog.pick_folder().await
+                    }
                     _ => dialog.pick_file().await,
                 }
             },

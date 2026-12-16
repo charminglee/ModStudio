@@ -805,8 +805,29 @@ fn settings_are_created_on_demand_and_restore_the_same_section(cx: &mut gpui::Te
         cx.run_until_parked();
     };
     click("nav-set", cx);
+    window.settle(cx);
+    let mut previous_bottom = px(0.);
+    for id in [
+        "set-browse-game",
+        "set-browse-launcher",
+        "set-browse-mods",
+        "set-browse-paks",
+        "set-browse-backups",
+        "set-browse-mapping",
+        "set-browse-bg-exe",
+    ] {
+        let bounds = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("缺少控件：{id}"));
+        assert!(
+            bounds.top() >= previous_bottom && bounds.right() <= px(1280.),
+            "{id}"
+        );
+        previous_bottom = bounds.bottom();
+    }
     let settings = cx.update(|_, c| window.app.read(c).pages.settings.as_ref().unwrap().clone());
     click("set-nav-workbench", cx);
+    assert!(cx.debug_bounds("set-browse-mapping").is_none());
     let count = cx.update(|_, c| window.app.read(c)._subscriptions.len());
     for _ in 0..3 {
         click("nav-logs", cx);

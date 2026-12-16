@@ -16,7 +16,9 @@ use gpui::{
 use modstudio_community::YoudaoCredentialsStatus;
 use modstudio_community::youdao::{get_credentials_status, save_credentials};
 use modstudio_core::cache::{CacheKind, CacheSizes, format_bytes, measure_cache_sizes};
-use modstudio_core::config::{AppConfigData, AppConfigPatch, ConfigFileConflict, save_config_file};
+use modstudio_core::config::{
+    AppConfigData, AppConfigPatch, ConfigFileConflict, normalize_path_input, save_config_file,
+};
 use modstudio_core::logger::AppLogger;
 use modstudio_ui_kit::editor::CodeDocument;
 use modstudio_ui_kit::form::{InputEvent, InputState};
@@ -27,23 +29,57 @@ use modstudio_ui_kit::motion::{InteractionMotionBank, OneShotTransition, Presenc
 use modstudio_ui_kit::theme::ThemeManager;
 use view::ini_highlights;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PathField {
     Game,
+    Launcher,
+    Mods,
+    Paks,
     Backups,
-    Background,
     Mapping,
+    Background,
 }
 
 impl PathField {
-    pub(crate) fn patch(self, path: String) -> AppConfigPatch {
-        let mut patch = AppConfigPatch::default();
+    fn label(self) -> &'static str {
+        match self {
+            Self::Game => "游戏安装目录",
+            Self::Launcher => "游戏启动器",
+            Self::Mods => "模组安装目录",
+            Self::Paks => "游戏资源目录（Paks）",
+            Self::Backups => "模组备份目录",
+            Self::Mapping => "属性映射文件",
+            Self::Background => "SmartBackground 背景服务程序",
+        }
+    }
+
+    fn value(self, config: &AppConfigData) -> &str {
+        match self {
+            Self::Game => &config.game_directory,
+            Self::Launcher => &config.game_launcher,
+            Self::Mods => &config.mods_directory,
+            Self::Paks => &config.paks_directory,
+            Self::Backups => &config.backups_directory,
+            Self::Mapping => &config.workbench_mapping,
+            Self::Background => &config.bg_service_exe,
+        }
+    }
+
+    fn set(self, patch: &mut AppConfigPatch, path: String) {
         match self {
             Self::Game => patch.game_directory = Some(path),
+            Self::Launcher => patch.game_launcher = Some(path),
+            Self::Mods => patch.mods_directory = Some(path),
+            Self::Paks => patch.paks_directory = Some(path),
             Self::Backups => patch.backups_directory = Some(path),
-            Self::Background => patch.bg_service_exe = Some(path),
             Self::Mapping => patch.workbench_mapping = Some(path),
+            Self::Background => patch.bg_service_exe = Some(path),
         }
+    }
+
+    pub(crate) fn patch(self, path: String) -> AppConfigPatch {
+        let mut patch = AppConfigPatch::default();
+        self.set(&mut patch, path);
         patch
     }
 }
@@ -110,11 +146,8 @@ pub(crate) struct SettingsPage {
     pub(crate) section: SettingsSection,
     pub(crate) group_picker: PresenceTransition<InteractionMotionBank>,
     group_anchor: Rc<Cell<Bounds<Pixels>>>,
-    game_dir_input: Entity<InputState>,
-    backups_dir_input: Entity<InputState>,
-    bg_service_exe_input: Entity<InputState>,
+    path_inputs: [(PathField, Entity<InputState>); 7],
     aes_key_input: Entity<InputState>,
-    mapping_input: Entity<InputState>,
     youdao_id_input: Entity<InputState>,
     youdao_secret_input: Entity<InputState>,
     youdao_status: YoudaoCredentialsStatus,
@@ -138,29 +171,31 @@ pub(crate) struct SettingsPage {
 impl SettingsPage {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let config = Session::config(cx).clone();
-        let game_dir_input = cx.new(|cx| {
-            let mut s = InputState::new(window, cx).placeholder("游戏安装根目录");
-            s.set_value(config.game_directory.clone(), window, cx);
-            s
-        });
-        let backups_dir_input = cx.new(|cx| {
-            let mut s = InputState::new(window, cx).placeholder("模组备份目录");
-            s.set_value(config.backups_directory.clone(), window, cx);
-            s
-        });
-        let bg_service_exe_input = cx.new(|cx| {
-            let mut s = InputState::new(window, cx).placeholder("选择程序，留空则不启用");
-            s.set_value(config.bg_service_exe.clone(), window, cx);
-            s
+        let path_inputs = [
+            PathField::Game,
+            PathField::Launcher,
+            PathField::Mods,
+            PathField::Paks,
+            PathField::Backups,
+            PathField::Mapping,
+            PathField::Background,
+        ]
+        .map(|field| {
+            let input = cx.new(|cx| {
+                let placeholder = match field {
+                    PathField::Mapping => "留空则使用默认映射文件",
+                    PathField::Background => "选择程序，留空则不启用",
+                    _ => "请输入绝对路径",
+                };
+                let mut state = InputState::new(window, cx).placeholder(placeholder);
+                state.set_value(field.value(&config).to_owned(), window, cx);
+                state
+            });
+            (field, input)
         });
         let aes_key_input = cx.new(|cx| {
             let mut s = InputState::new(window, cx).placeholder("0x 开头的 64 位十六进制密钥");
             s.set_value(config.workbench_aes_key.clone(), window, cx);
-            s
-        });
-        let mapping_input = cx.new(|cx| {
-            let mut s = InputState::new(window, cx).placeholder("留空则使用内置映射文件。");
-            s.set_value(config.workbench_mapping.clone(), window, cx);
             s
         });
         let youdao_status = if cfg!(test) {
@@ -198,12 +233,12 @@ impl SettingsPage {
                 },
             )
         };
-        let subscriptions = vec![
-            on_commit(&game_dir_input, SettingsSection::General),
-            on_commit(&backups_dir_input, SettingsSection::General),
-            on_commit(&bg_service_exe_input, SettingsSection::General),
+        let mut subscriptions: Vec<_> = path_inputs
+            .iter()
+            .map(|(_, input)| on_commit(input, SettingsSection::General))
+            .collect();
+        subscriptions.extend([
             on_commit(&aes_key_input, SettingsSection::Workbench),
-            on_commit(&mapping_input, SettingsSection::Workbench),
             on_commit(&youdao_id_input, SettingsSection::Translation),
             on_commit(&youdao_secret_input, SettingsSection::Translation),
             cx.subscribe(ini_editor.input(), |this, editor, event, cx| {
@@ -222,18 +257,15 @@ impl SettingsPage {
                     cx.notify();
                 }
             }),
-        ];
+        ]);
 
         let motion = ThemeManager::current(cx).motion;
         Self {
             section: SettingsSection::General,
             group_picker: PresenceTransition::new(motion.popover),
             group_anchor: Rc::default(),
-            game_dir_input,
-            backups_dir_input,
-            bg_service_exe_input,
+            path_inputs,
             aes_key_input,
-            mapping_input,
             youdao_id_input,
             youdao_secret_input,
             youdao_status,
@@ -329,45 +361,25 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let previous = Session::config(cx);
         // 只回填已变动或保存失败的字段，保留其余尚未提交的内容。
-        for (input, value, changed, reset) in [
-            (
-                &self.game_dir_input,
-                &next.game_directory,
-                &previous.game_directory,
-                failed.is_some_and(|p| p.game_directory.is_some()),
-            ),
-            (
-                &self.backups_dir_input,
-                &next.backups_directory,
-                &previous.backups_directory,
-                failed.is_some_and(|p| p.backups_directory.is_some()),
-            ),
-            (
-                &self.bg_service_exe_input,
-                &next.bg_service_exe,
-                &previous.bg_service_exe,
-                failed.is_some_and(|p| p.bg_service_exe.is_some()),
-            ),
-            (
-                &self.aes_key_input,
-                &next.workbench_aes_key,
-                &previous.workbench_aes_key,
-                failed.is_some_and(|p| p.workbench_aes_key.is_some()),
-            ),
-            (
-                &self.mapping_input,
-                &next.workbench_mapping,
-                &previous.workbench_mapping,
-                failed.is_some_and(|p| p.workbench_mapping.is_some()),
-            ),
-        ]
-        .map(|(input, value, old, reset)| (input, value, value != old, reset))
-        {
-            if changed || reset {
-                set_input_if_changed(input, value, window, cx);
+        for (field, input) in &self.path_inputs {
+            let reset = failed.is_some_and(|p| match field {
+                PathField::Game => p.game_directory.is_some(),
+                PathField::Launcher => p.game_launcher.is_some(),
+                PathField::Mods => p.mods_directory.is_some(),
+                PathField::Paks => p.paks_directory.is_some(),
+                PathField::Backups => p.backups_directory.is_some(),
+                PathField::Mapping => p.workbench_mapping.is_some(),
+                PathField::Background => p.bg_service_exe.is_some(),
+            });
+            if reset || field.value(next) != field.value(Session::config(cx)) {
+                set_input_if_changed(input, field.value(next), window, cx);
             }
+        }
+        if next.workbench_aes_key != Session::config(cx).workbench_aes_key
+            || failed.is_some_and(|p| p.workbench_aes_key.is_some())
+        {
+            set_input_if_changed(&self.aes_key_input, &next.workbench_aes_key, window, cx);
         }
         if self.visible && self.section == SettingsSection::Advanced {
             self.refresh_ini_text(window, cx);
@@ -432,13 +444,6 @@ impl SettingsPage {
     }
 }
 
-fn normalize_path_input(raw: &str) -> String {
-    raw.trim()
-        .replace('\\', "/")
-        .trim_end_matches('/')
-        .to_string()
-}
-
 fn set_input_if_changed(
     input: &Entity<InputState>,
     target: &str,
@@ -463,11 +468,31 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> Option<AppConfigPatch> {
         let mut patch = AppConfigPatch::default();
+        let mut changed = false;
         match self.section {
             SettingsSection::General => {
-                patch.game_directory = self.changed_path(PathField::Game, window, cx);
-                patch.backups_directory = self.changed_path(PathField::Backups, window, cx);
-                patch.bg_service_exe = self.changed_path(PathField::Background, window, cx);
+                for &(field, ref input) in &self.path_inputs {
+                    let value = normalize_path_input(&input.read(cx).value());
+                    let current = field.value(Session::config(cx));
+                    if value == current {
+                        set_input_if_changed(input, &value, window, cx);
+                    } else if value.is_empty()
+                        && !matches!(field, PathField::Mapping | PathField::Background)
+                    {
+                        AppLogger::global()
+                            .warning(format!("{}不能为空，已恢复为原配置。", field.label()));
+                        set_input_if_changed(input, &current.to_owned(), window, cx);
+                    } else if field == PathField::Background
+                        && !value.is_empty()
+                        && !Path::new(&value).is_file()
+                    {
+                        AppLogger::global()
+                            .warning(format!("指定的背景服务程序不存在，未保存：{value}"));
+                    } else {
+                        field.set(&mut patch, value);
+                        changed = true;
+                    }
+                }
             }
             SettingsSection::Workbench => {
                 let aes = self.aes_key_input.read(cx).value().trim().to_string();
@@ -475,57 +500,14 @@ impl SettingsPage {
                     set_input_if_changed(&self.aes_key_input, &aes, window, cx);
                 } else {
                     patch.workbench_aes_key = Some(aes);
+                    changed = true;
                 }
-                patch.workbench_mapping = self.changed_path(PathField::Mapping, window, cx);
             }
             SettingsSection::Preferences => {}
             SettingsSection::Advanced => self.commit_ini_file(cx),
             SettingsSection::Translation => self.commit_youdao_credentials(window, cx),
         }
-        (patch.game_directory.is_some()
-            || patch.backups_directory.is_some()
-            || patch.bg_service_exe.is_some()
-            || patch.workbench_aes_key.is_some()
-            || patch.workbench_mapping.is_some())
-        .then_some(patch)
-    }
-
-    fn changed_path(
-        &self,
-        field: PathField,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<String> {
-        let config = Session::config(cx);
-        let (input, current) = match field {
-            PathField::Game => (&self.game_dir_input, &config.game_directory),
-            PathField::Backups => (&self.backups_dir_input, &config.backups_directory),
-            PathField::Background => (&self.bg_service_exe_input, &config.bg_service_exe),
-            PathField::Mapping => (&self.mapping_input, &config.workbench_mapping),
-        };
-        let value = normalize_path_input(input.read(cx).value().as_ref());
-        if value == *current {
-            set_input_if_changed(input, &value, window, cx);
-            return None;
-        }
-        if value.is_empty() && matches!(field, PathField::Game | PathField::Backups) {
-            let label = if matches!(field, PathField::Game) {
-                "游戏安装目录"
-            } else {
-                "模组备份目录"
-            };
-            AppLogger::global().warning(format!("{label}不能为空，已恢复为原配置"));
-            set_input_if_changed(input, &current.clone(), window, cx);
-            return None;
-        }
-        if matches!(field, PathField::Background)
-            && !value.is_empty()
-            && !Path::new(&value).is_file()
-        {
-            AppLogger::global().warning(format!("指定的背景服务程序不存在，未保存：{value}"));
-            return None;
-        }
-        Some(value)
+        changed.then_some(patch)
     }
 
     fn save_exempt_groups(&self, groups: Vec<String>, cx: &mut Context<Self>) {
