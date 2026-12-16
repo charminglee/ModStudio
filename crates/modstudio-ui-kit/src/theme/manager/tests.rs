@@ -174,6 +174,8 @@ fn shared_progress_reversal_discrete_boundary_and_idle(cx: &mut TestAppContext) 
     });
     let cx = cx.add_empty_window();
     cx.update(|window, cx| {
+        let retained = ThemeManager::snapshot(cx);
+        assert!(std::ptr::eq(retained.as_ref(), ThemeManager::current(cx)));
         let old = ThemeManager::current(cx).clone();
         let target = ThemeManager::registry(cx).get(FIXTURE).unwrap().clone();
         assert_eq!(Theme::global(cx).colors.primary, old.colors.accent);
@@ -227,6 +229,7 @@ fn shared_progress_reversal_discrete_boundary_and_idle(cx: &mut TestAppContext) 
             .advance_clock(Duration::from_secs(1));
         assert_eq!(window.simulate_next_frame(cx), 1);
         assert_eq!(ThemeManager::current(cx), &target);
+        assert_eq!(retained.as_ref(), &old);
         assert_eq!(Theme::global(cx).radius, target.dimensions.control_radius);
         assert_eq!(Theme::global(cx).font_size, target.typography.base);
         assert_eq!(window.simulate_next_frame(cx), 0);

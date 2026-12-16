@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{App, Global, Subscription, Window, WindowId};
@@ -37,7 +38,7 @@ impl ThemeTransition {
 pub struct ThemeManager {
     registry: ThemeRegistry,
     epoch: Instant,
-    visible: ResolvedTheme,
+    visible: Rc<ResolvedTheme>,
     transition: Option<ThemeTransition>,
     pending: HashSet<WindowId>,
     _closed: Subscription,
@@ -63,7 +64,7 @@ impl ThemeManager {
         cx.set_global(Self {
             registry,
             epoch: cx.background_executor().now(),
-            visible,
+            visible: Rc::new(visible),
             transition: None,
             pending: HashSet::new(),
             _closed: closed,
@@ -74,6 +75,11 @@ impl ThemeManager {
 
     pub fn current(cx: &App) -> &ResolvedTheme {
         &cx.global::<Self>().visible
+    }
+
+    /// 与可变上下文交替使用时持有这一帧的只读主题，后续换色不会修改已取出的快照。
+    pub fn snapshot(cx: &App) -> Rc<ResolvedTheme> {
+        Rc::clone(&cx.global::<Self>().visible)
     }
 
     pub(crate) fn cycle_phase(now: Instant, period: std::time::Duration, cx: &App) -> f32 {
@@ -101,9 +107,9 @@ impl ThemeManager {
         let now = cx.background_executor().now();
         let manager = cx.global_mut::<Self>();
         let to = manager.registry.get(id)?.clone();
-        if to.motion.theme.duration.is_zero() || to == manager.visible {
+        if to.motion.theme.duration.is_zero() || to == *manager.visible {
             manager.transition = None;
-            manager.visible = to;
+            manager.visible = Rc::new(to);
             Self::sync(true, cx);
             return Ok(());
         }
@@ -111,7 +117,7 @@ impl ThemeManager {
         // 同一窗口改向沿用已排队的回调，起点取上一次实际绘制的快照。
         let owner = window.window_handle().window_id();
         manager.transition = Some(ThemeTransition {
-            from: manager.visible.clone(),
+            from: (*manager.visible).clone(),
             to,
             start: now,
             window: owner,
@@ -137,7 +143,7 @@ impl ThemeManager {
         if window.visibility().is_visible()
             && let Some(frame) = t.sample(now)
         {
-            manager.visible = frame;
+            manager.visible = Rc::new(frame);
             Self::sync(false, cx);
             window.on_next_frame(Self::next_frame);
         } else {
@@ -149,12 +155,12 @@ impl ThemeManager {
 
     fn finish(&mut self) {
         if let Some(t) = self.transition.take() {
-            self.visible = t.to;
+            self.visible = Rc::new(t.to);
         }
     }
 
     fn sync(update_layout: bool, cx: &mut App) {
-        let theme = Self::current(cx).clone();
+        let theme = Self::snapshot(cx);
         adapter::sync(&theme, update_layout, cx);
     }
 }

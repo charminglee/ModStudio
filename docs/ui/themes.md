@@ -26,6 +26,8 @@ ThemeManager::switch_to(NTE, window, cx)?;
 
 `Motion::progress` 按真实时间采样，零时长直接落定。NTE 使用 140、240、360 毫秒交互动效，主题过渡 500 毫秒，背景 900 毫秒。循环色每 6 秒一轮，点击波纹 620 毫秒。不要为装饰效果创建固定频率定时器。
 
+局部读取使用 `ThemeManager::current(cx)`。渲染过程中还要更新实体或创建监听器时，可用 `ThemeManager::snapshot(cx)` 持有当前帧的只读快照。快照共享已解析数据，不要跨帧缓存到页面状态中。
+
 ## 过渡与帧调度
 
 从 `ThemeManager::current(cx).motion` 获取语义时长与曲线。交互事件和绘制都用 `cx.background_executor().now()`。正式环境按真实时间推进，测试可推进 GPUI 时钟。没有固定帧率、弹簧或减少动画分支。
