@@ -20,6 +20,13 @@ macro_rules! semantic_colors {
 
 semantic_colors!(
     canvas,
+    page,
+    inverse_surface,
+    inverse_text_muted,
+    inverse_text_subtle,
+    inverse_danger,
+    inverse_separator,
+    inverse_header_rule,
     surface,
     inverse,
     text,

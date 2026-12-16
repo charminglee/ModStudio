@@ -3,21 +3,19 @@ mod history;
 mod tests;
 pub(crate) use history::LogHistory;
 
-use crate::assets::spinning_icon;
 use crate::motion::{
     MOTION_NORMAL, MOTION_SLOW, MotionCurve, OneShotTransition, clamp_opacity, content_in_offset_y,
 };
-use crate::theme;
 use gpui::component::StyledExt as _;
 use gpui::component::input::{InputEvent, InputState};
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ListAlignment,
-    ListState, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, list, px, rgb,
+    ListState, ParentElement as _, Render, Styled as _, Subscription, Window, div, list, px,
 };
 use modstudio_core::logger::{LogEntry, LogLevel};
 use modstudio_ui_kit::button::{Button, ButtonVariant};
 use modstudio_ui_kit::form::TextInput;
+use modstudio_ui_kit::theme::ThemeManager;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -211,6 +209,10 @@ impl LogsPage {
 
 impl Render for LogsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = ThemeManager::current(cx);
+        let c = theme.colors;
+        let d = theme.dimensions;
+        let ty = theme.typography;
         let now = Instant::now();
         let reduced = cx.reduce_motion();
         let page_p = self.entry.sample(now, Duration::ZERO, reduced).0;
@@ -235,10 +237,10 @@ impl Render for LogsPage {
             }
         }
         let search_box = div()
-            .w(px(320.))
+            .w(px(320.0))
             .flex()
             .min_w_0()
-            .child(TextInput::new(&self.search_input));
+            .child(TextInput::new(&self.search_input).leading_icon("icons/search.svg"));
         let level_select = Button::new("log-level-cycle")
             .icon("icons/chevron-down.svg")
             .label(filter.label())
@@ -260,43 +262,27 @@ impl Render for LogsPage {
                 }
                 cx.notify();
             }));
-        let refresh_spinning = self.is_refresh_spinning(now, reduced);
-        let refresh_btn = div()
-            .id("log-refresh")
-            .debug_selector(|| "log-refresh".into())
-            .cursor_pointer()
-            .size(px(36.))
-            .rounded(px(6.))
-            .bg(theme::cream())
-            .border_1()
-            .border_color(theme::border_control())
-            .flex()
-            .items_center()
-            .justify_center()
+        let refresh_btn = Button::new("log-refresh")
+            .icon_only("icons/refresh-cw.svg", "刷新日志")
+            .spin_icon(self.is_refresh_spinning(now, reduced))
             .on_click(cx.listener(|page, _, _, cx| {
                 page.trigger_refresh_spin(Instant::now(), cx.reduce_motion());
                 page.history.update(cx, LogHistory::reload);
-            }))
-            .child(spinning_icon(
-                "icons/refresh-cw.svg",
-                16.,
-                theme::ink(),
-                refresh_spinning,
-            ));
+            }));
         let table_head = div()
             .w_full()
             .flex_shrink_0()
-            .bg(theme::ink())
+            .bg(c.inverse)
             .border_b_1()
-            .border_color(rgb(0x867d6e))
+            .border_color(c.inverse_header_rule)
             .flex()
             .items_center()
-            .text_size(px(13.0))
+            .text_size(ty.mono)
             .font_bold()
-            .text_color(theme::paper())
-            .child(div().w(px(165.0)).px(px(14.0)).py(px(11.0)).child("时间"))
-            .child(div().w(px(75.0)).px(px(14.0)).py(px(11.0)).child("级别"))
-            .child(div().flex_1().px(px(14.0)).py(px(11.0)).child("内容"));
+            .text_color(c.canvas)
+            .child(div().w(px(165.0)).px(d.padding).py(px(11.0)).child("时间"))
+            .child(div().w(px(75.0)).px(d.padding).py(px(11.0)).child("级别"))
+            .child(div().flex_1().px(d.padding).py(px(11.0)).child("内容"));
 
         let mut rows = div()
             .id("log-scroll-list")
@@ -326,8 +312,8 @@ impl Render for LogsPage {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(13.0))
-                    .text_color(theme::ink_muted())
+                    .text_size(ty.mono)
+                    .text_color(c.inverse_text_muted)
                     .child(empty_text),
             );
         } else {
@@ -336,34 +322,34 @@ impl Render for LogsPage {
                 list(self.list_state.clone(), move |index, _, _| {
                     let entry = &entries[index];
                     let level_color = match entry.level {
-                        LogLevel::Debug => rgb(0xb3aa9c),
-                        LogLevel::Info => rgb(0xf3efe6),
-                        LogLevel::Warning => rgb(0xefbf69),
-                        LogLevel::Error => rgb(0xff9a88),
+                        LogLevel::Debug => c.inverse_text_subtle,
+                        LogLevel::Info => c.canvas,
+                        LogLevel::Warning => c.inverse_warning,
+                        LogLevel::Error => c.inverse_danger,
                     };
                     div()
                         .w_full()
                         .flex()
                         .items_start()
                         .border_b_1()
-                        .border_color(rgb(0x554f44))
-                        .font_family("Consolas")
-                        .text_size(px(12.0))
+                        .border_color(c.inverse_separator)
+                        .font_family(ty.mono_family)
+                        .text_size(ty.caption)
                         .child(
                             div()
                                 .w(px(165.0))
                                 .flex_shrink_0()
-                                .px(px(14.0))
-                                .py(px(8.0))
-                                .text_color(theme::rule())
+                                .px(d.padding)
+                                .py(d.gap)
+                                .text_color(c.rule)
                                 .child(entry.timestamp.clone()),
                         )
                         .child(
                             div()
                                 .w(px(75.0))
                                 .flex_shrink_0()
-                                .px(px(14.0))
-                                .py(px(8.0))
+                                .px(d.padding)
+                                .py(d.gap)
                                 .text_color(level_color)
                                 .child(entry.level.as_tag()),
                         )
@@ -371,9 +357,9 @@ impl Render for LogsPage {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .px(px(14.0))
-                                .py(px(8.0))
-                                .text_color(theme::paper())
+                                .px(d.padding)
+                                .py(d.gap)
+                                .text_color(c.canvas)
                                 .child(entry.message.clone()),
                         )
                         .into_any_element()
@@ -390,7 +376,7 @@ impl Render for LogsPage {
             .px(px(24.0))
             .pb(px(24.0))
             .gap(px(20.0))
-            .bg(theme::surface_paper())
+            .bg(c.page)
             .child(
                 div()
                     .relative()
@@ -399,23 +385,25 @@ impl Render for LogsPage {
                     .pt(px(25.0))
                     .pb(px(20.0))
                     .border_b_1()
-                    .border_color(theme::rule())
+                    .border_color(c.rule)
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(18.0))
+                    .flex_wrap()
+                    .gap(d.gap * 2.)
                     .child(
                         div()
-                            .text_size(px(28.0))
+                            .text_size(ty.heading)
                             .font_black()
-                            .text_color(theme::ink())
+                            .text_color(c.text)
                             .child("运行日志"),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(12.0))
+                            .min_w_0()
+                            .gap(d.gap * 1.5)
                             .child(search_box)
                             .child(level_select)
                             .child(follow_btn)
@@ -430,11 +418,11 @@ impl Render for LogsPage {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .rounded(px(8.0))
+                    .rounded(d.panel_radius)
                     .overflow_hidden()
-                    .bg(theme::surface_ink())
+                    .bg(c.inverse_surface)
                     .border_1()
-                    .border_color(theme::ink())
+                    .border_color(c.text)
                     .flex()
                     .flex_col()
                     .child(table_head)

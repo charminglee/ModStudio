@@ -47,6 +47,13 @@ pub fn nte() -> ThemeDefinition {
         id: NTE,
         colors: Colors {
             canvas: rgb(PAPER).into(),
+            page: rgba((PAPER << 8) | 0x66).into(),
+            inverse_surface: rgba((INK << 8) | 0xa6).into(),
+            inverse_text_muted: rgb(0xc2b9aa).into(),
+            inverse_text_subtle: rgb(0xb3aa9c).into(),
+            inverse_danger: rgb(0xff9a88).into(),
+            inverse_separator: rgb(0x554f44).into(),
+            inverse_header_rule: rgb(0x867d6e).into(),
             surface: rgb(CREAM).into(),
             inverse: rgb(INK).into(),
             text: rgb(INK).into(),
