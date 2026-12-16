@@ -268,6 +268,7 @@ impl LibraryPage {
 
     pub(crate) fn hide(&mut self) {
         self.visible = false;
+        self.avatars.pending = None;
         self.interactions = InteractionMotionBank::default();
         self.ripple = None;
         let now = Instant::now();
@@ -305,7 +306,7 @@ impl LibraryPage {
             }
         });
         Self {
-            avatars: AvatarCache::new(),
+            avatars: AvatarCache::default(),
             interactions: InteractionMotionBank::default(),
             _search_events: search_events,
             frame_now: now,

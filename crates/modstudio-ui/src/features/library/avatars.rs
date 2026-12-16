@@ -1,41 +1,77 @@
 //! 角色分类头像加载与内存缓存（自动定位本地 assets 或旧仓库 img/bg 目录）。
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
-use gpui_kit::RenderImage;
+use super::LibraryPage;
+use gpui::{Context, RenderImage, Task};
 use image::{Frame, RgbaImage, imageops::FilterType};
+use modstudio_core::logger::AppLogger;
 use smallvec::smallvec;
 
-/// 角色头像内存缓存。
 #[derive(Default)]
-pub struct AvatarCache {
-    base_dirs: Vec<PathBuf>,
+pub(super) struct AvatarCache {
     entries: HashMap<String, Option<Arc<RenderImage>>>,
+    pub(super) pending: Option<Task<()>>,
 }
 
 impl AvatarCache {
-    pub fn new() -> Self {
-        Self {
-            base_dirs: modstudio_core::paths::asset_dirs()
-                .flat_map(|dir| [dir.join("category-bg"), dir.join("img/bg")])
-                .filter(|dir| dir.is_dir())
-                .collect(),
-            entries: HashMap::new(),
+    pub(super) fn preload<'a>(
+        &mut self,
+        categories: impl Iterator<Item = &'a str>,
+        cx: &mut Context<LibraryPage>,
+    ) {
+        if self.pending.is_some() {
+            return;
         }
+        let missing: Vec<_> = categories
+            .filter(|name| !self.entries.contains_key(*name))
+            .map(str::to_owned)
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        self.pending = Some(cx.spawn(async move |page, cx| {
+            let dirs: Arc<[std::path::PathBuf]> = cx
+                .background_executor()
+                .spawn(async {
+                    modstudio_core::paths::asset_dirs()
+                        .flat_map(|dir| [dir.join("category-bg"), dir.join("img/bg")])
+                        .filter(|dir| dir.is_dir())
+                        .collect()
+                })
+                .await;
+            let mut results = Vec::with_capacity(missing.len());
+            for name in missing {
+                let file = format!("{name}.png");
+                let image = if !dirs.is_empty()
+                    && Path::new(&file)
+                        .file_name()
+                        .is_some_and(|v| v == file.as_str())
+                {
+                    let dirs = dirs.clone();
+                    cx.background_executor()
+                        .spawn(async move {
+                            dirs.iter()
+                                .find_map(|dir| load_avatar_render_image(&dir.join(&file)))
+                        })
+                        .await
+                } else {
+                    None
+                };
+                results.push((name, image));
+            }
+            let _ = page.update(cx, |page, cx| {
+                page.avatars.entries.extend(results);
+                page.avatars.pending = None;
+                cx.notify();
+            });
+        }));
     }
 
-    pub fn get_or_load(&mut self, category: &str) -> Option<Arc<RenderImage>> {
-        if let Some(cached) = self.entries.get(category) {
-            return cached.clone();
-        }
-        let loaded = self
-            .base_dirs
-            .iter()
-            .find_map(|dir| load_avatar_render_image(&dir.join(format!("{category}.png"))));
-        self.entries.insert(category.to_string(), loaded.clone());
-        loaded
+    pub(super) fn get(&self, category: &str) -> Option<Arc<RenderImage>> {
+        self.entries.get(category)?.clone()
     }
 }
 
@@ -43,7 +79,12 @@ fn load_avatar_render_image(path: &Path) -> Option<Arc<RenderImage>> {
     if !path.is_file() {
         return None;
     }
-    let decoded = image::open(path).ok()?.to_rgba8();
+    let decoded = image::open(path)
+        .map_err(|error| {
+            AppLogger::global().warning(format!("无法读取分类头像「{}」：{error}", path.display()));
+        })
+        .ok()?
+        .to_rgba8();
     let resized = image::imageops::resize(&decoded, 56, 56, FilterType::Triangle);
     let (w, h) = (resized.width(), resized.height());
     let mut bgra = resized.into_raw();

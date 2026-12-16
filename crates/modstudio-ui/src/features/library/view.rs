@@ -68,6 +68,15 @@ fn render_category_sidebar(
     let enter_progress = app.sidebar_enter.sample(now, Duration::ZERO, reduced).0;
     let selected = app.selected_category.as_str();
     let cache = &app.cache;
+    if app.visible {
+        app.avatars.preload(
+            cache
+                .ordered_categories
+                .iter()
+                .map(|(name, _)| name.as_str()),
+            cx,
+        );
+    }
     let ripple = app.ripple.as_ref();
     let entry = |id, name: &str, label: &str, icon, paint: Option<CategoryPaint>| {
         let target = name.to_owned();
@@ -100,7 +109,7 @@ fn render_category_sidebar(
     };
     let mut items = Vec::with_capacity(cache.ordered_categories.len());
     for (name, paint) in &cache.ordered_categories {
-        let icon = match app.avatars.get_or_load(name) {
+        let icon = match app.avatars.get(name) {
             Some(img) => NavigationIcon::Avatar(img),
             None => NavigationIcon::Svg("icons/blocks.svg"),
         };
