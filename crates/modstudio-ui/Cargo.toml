@@ -22,6 +22,7 @@ smart-background-protocol = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }
+webview2-com = { workspace = true }
 windows = { workspace = true }
 wry = { workspace = true }
 

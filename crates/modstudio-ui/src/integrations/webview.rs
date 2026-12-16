@@ -15,8 +15,11 @@ use modstudio_workbench::tools::locate_model_viewer_assets_dir;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 use uuid::Uuid;
+use webview2_com::{Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostQuitMessage};
+use windows::core::{BOOL, Interface as _};
+use wry::WebViewExtWindows as _;
 use wry::raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
@@ -156,6 +159,7 @@ impl PendingWebView {
             PendingKind::AyakaMods { download_tx } => {
                 wry::WebViewBuilder::new_with_web_context(&mut web_context)
                     .with_visible(false)
+                    .with_focused(false)
                     .with_url(AYAKA_MODS_URL)
                     .with_navigation_handler(|url| {
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -216,6 +220,7 @@ impl PendingWebView {
 
                 wry::WebViewBuilder::new_with_web_context(&mut web_context)
                     .with_visible(false)
+                    .with_focused(false)
                     .with_custom_protocol("modstudio".to_string(), move |_id, request| {
                         let path = request.uri().path();
                         if path == "/" || path == "/index.html" {
@@ -390,13 +395,49 @@ impl HostedWebView {
         &self.entity
     }
 
-    /// 按当前页面激活状态与全局弹层状态同步原生子窗口可见性，彻底防止空域遮挡。
+    /// 先归还焦点并隐藏子窗口，再挂起网页。下载与安装由 Rust 任务继续处理。
     pub fn sync_visibility(&self, visible: bool, cx: &App) {
         let webview = self.entity.read(cx);
-        if webview.visible() != visible
-            && let Err(error) = webview.set_visible(visible)
-        {
+        if webview.visible() == visible {
+            return;
+        }
+        if let Err(error) = webview.set_visible(visible) {
             warn!("更新 WebView2 可见性失败：{error}");
+            if webview.visible() != visible {
+                return;
+            }
+        }
+
+        let raw = webview.raw();
+        let Ok(page) = raw.webview().cast::<ICoreWebView2_3>() else {
+            return;
+        };
+        if visible {
+            if let Err(error) = unsafe { page.Resume() } {
+                warn!("恢复 WebView2 失败：{error}");
+            }
+            return;
+        }
+
+        let controller = raw.controller();
+        let suspended = page.clone();
+        let done = TrySuspendCompletedHandler::create(Box::new(move |result, success| {
+            if let Err(error) = result {
+                warn!("挂起 WebView2 失败：{error}");
+            } else if success {
+                // 挂起请求异步完成，切回页面时不得让晚到的结果冻结可见网页。
+                let mut shown = BOOL::default();
+                if unsafe { controller.IsVisible(&mut shown) }.is_ok()
+                    && shown.as_bool()
+                    && let Err(error) = unsafe { suspended.Resume() }
+                {
+                    warn!("恢复已显示的 WebView2 失败：{error}");
+                }
+            }
+            Ok(())
+        }));
+        if let Err(error) = unsafe { page.TrySuspend(&done) } {
+            warn!("请求挂起 WebView2 失败：{error}");
         }
     }
 

@@ -5176,6 +5176,7 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "webview2-com",
  "windows 0.62.2",
  "wry",
 ]
