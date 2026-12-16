@@ -87,6 +87,17 @@ fn controlled_fields_preserve_text_and_ignore_disabled_clicks(cx: &mut TestAppCo
     cx.update(|w, cx| assert!(input.focus_handle(cx).is_focused(w)));
     cx.simulate_input("abc");
     cx.simulate_keystrokes("backspace");
+    cx.simulate_keystrokes("ctrl-a ctrl-c");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("ab".to_owned())
+    );
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("模组名称".to_owned()));
+    cx.simulate_keystrokes("ctrl-v");
+    cx.update(|_, cx| assert_eq!(input.read(cx).value().as_ref(), "模组名称"));
+    cx.simulate_keystrokes("ctrl-a ctrl-x");
+    cx.update(|_, cx| assert_eq!(input.read(cx).value().as_ref(), ""));
+    cx.simulate_input("ab");
     cx.update(|_, cx| {
         assert_eq!(input.read(cx).value().as_ref(), "ab");
         view.update(cx, |view, cx| {
@@ -95,6 +106,7 @@ fn controlled_fields_preserve_text_and_ignore_disabled_clicks(cx: &mut TestAppCo
         });
     });
     cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-v");
     cx.simulate_input("x");
     cx.update(|_, cx| assert_eq!(input.read(cx).value().as_ref(), "ab"));
     cx.simulate_keystrokes("backspace");
