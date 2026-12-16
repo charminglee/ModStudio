@@ -1,8 +1,10 @@
 mod button;
 mod category;
+mod form;
 
 pub use button::ButtonStory;
 pub use category::CategoryStory;
+pub use form::FormStory;
 
 use gpui::{Div, FontWeight, Hsla, IntoElement, ParentElement as _, Styled as _, div, px};
 use modstudio_ui_kit::theme::ResolvedTheme;

@@ -10,7 +10,7 @@ use gpui::{
     Styled as _, Window, div,
 };
 
-use crate::motion::{Motion, mix, mix_color};
+use crate::motion::{Interaction, mix_color};
 use crate::theme::ThemeManager;
 use crate::tokens::{ButtonOverride, ButtonTokens};
 
@@ -35,6 +35,8 @@ type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub struct Button {
     id: ElementId,
     label: SharedString,
+    icon: Option<SharedString>,
+    icon_only: bool,
     variant: ButtonVariant,
     size: ButtonSize,
     disabled: bool,
@@ -48,6 +50,8 @@ impl Button {
         Self {
             id: id.into(),
             label: SharedString::default(),
+            icon: None,
+            icon_only: false,
             variant: ButtonVariant::default(),
             size: ButtonSize::default(),
             disabled: false,
@@ -59,6 +63,22 @@ impl Button {
 
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = label.into();
+        self
+    }
+
+    pub fn icon(mut self, path: impl Into<SharedString>) -> Self {
+        self.icon = Some(path.into());
+        self
+    }
+
+    pub fn icon_only(
+        mut self,
+        path: impl Into<SharedString>,
+        accessible_label: impl Into<SharedString>,
+    ) -> Self {
+        self.icon = Some(path.into());
+        self.label = accessible_label.into();
+        self.icon_only = true;
         self
     }
 
@@ -96,33 +116,12 @@ impl Button {
     }
 }
 
-struct Hover {
-    start: Instant,
-    from: f32,
-    over: bool,
-}
-
-impl Hover {
-    fn sample(&self, now: Instant, motion: Motion) -> f32 {
-        mix(
-            self.from,
-            f32::from(self.over),
-            motion.progress(self.start, now),
-        )
-    }
-}
-
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let blocked = self.disabled || self.loading;
         let now = Instant::now();
-        let hover = (!blocked).then(|| {
-            window.use_keyed_state(self.id.clone(), cx, |_, _| Hover {
-                start: now,
-                from: 0.0,
-                over: false,
-            })
-        });
+        let hover = (!blocked)
+            .then(|| window.use_keyed_state(self.id.clone(), cx, |_, _| Interaction::new(false)));
         let theme = ThemeManager::current(cx);
         let c = theme.colors;
         let d = theme.dimensions;
@@ -164,14 +163,9 @@ impl RenderOnce for Button {
             ButtonSize::Small => (d.control_height - d.gap, d.gap, ty.caption),
             ButtonSize::Medium => (d.control_height, d.padding, ty.body),
         };
-        let progress = hover.as_ref().map_or(0.0, |state| {
-            let state = state.read(cx);
-            let value = state.sample(now, motion);
-            if value != f32::from(state.over) {
-                window.request_animation_frame();
-            }
-            value
-        });
+        let progress = hover
+            .as_ref()
+            .map_or(0.0, |state| state.read(cx).frame(now, motion, window));
         let label = if self.loading {
             "处理中…".into()
         } else {
@@ -183,7 +177,9 @@ impl RenderOnce for Button {
             .role(Role::Button)
             .aria_label(label.clone())
             .h(height)
-            .px(padding)
+            .when(self.icon_only, |el| el.w(height))
+            .when(!self.icon_only, |el| el.px(padding))
+            .gap(d.gap)
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -204,17 +200,22 @@ impl RenderOnce for Button {
                     .active(|style| style.bg(down))
                     .on_hover(move |over, _, cx| {
                         state.update(cx, |value, cx| {
-                            if value.over != *over {
-                                let now = Instant::now();
-                                value.from = value.sample(now, motion);
-                                value.start = now;
-                                value.over = *over;
-                                cx.notify();
-                            }
+                            value.redirect(*over, motion, Instant::now());
+                            cx.notify();
                         })
                     })
                     .when_some(self.on_click, |el, click| el.on_click(click))
             })
-            .child(label)
+            .when_some(self.icon.filter(|_| !self.loading), |el, path| {
+                el.child(
+                    gpui::svg()
+                        .path(path)
+                        .size(d.icon)
+                        .flex_shrink_0()
+                        .text_color(base.foreground),
+                )
+            })
+            .when(!self.icon_only, |el| el.child(label))
+            .when(self.icon_only && self.loading, |el| el.child("…"))
     }
 }

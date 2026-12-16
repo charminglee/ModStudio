@@ -67,6 +67,46 @@ pub fn mix_color(a: Hsla, b: Hsla, t: f32) -> Hsla {
     .into()
 }
 
+pub(crate) struct Interaction {
+    start: Instant,
+    from: f32,
+    target: bool,
+}
+
+impl Interaction {
+    pub fn new(target: bool) -> Self {
+        Self {
+            start: Instant::now(),
+            from: f32::from(target),
+            target,
+        }
+    }
+
+    pub fn redirect(&mut self, target: bool, motion: Motion, now: Instant) {
+        if self.target != target {
+            self.from = self.sample(now, motion);
+            self.start = now;
+            self.target = target;
+        }
+    }
+
+    pub fn sample(&self, now: Instant, motion: Motion) -> f32 {
+        mix(
+            self.from,
+            f32::from(self.target),
+            motion.progress(self.start, now),
+        )
+    }
+
+    pub fn frame(&self, now: Instant, motion: Motion, window: &gpui::Window) -> f32 {
+        let value = self.sample(now, motion);
+        if value != f32::from(self.target) && window.visibility().is_visible() {
+            window.request_animation_frame();
+        }
+        value
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

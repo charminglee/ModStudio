@@ -8,7 +8,7 @@ use modstudio_ui_kit::theme::{NTE, ThemeManager, ThemeRegistry};
 
 fn main() {
     gpui::application()
-        .with_assets(gpui::assets::Assets)
+        .with_assets(gpui::assets::AllAssets)
         .run(|cx| {
             gpui::init(cx);
             ThemeManager::install(ThemeRegistry::builtins(), NTE, cx).expect("无法应用 NTE 主题");

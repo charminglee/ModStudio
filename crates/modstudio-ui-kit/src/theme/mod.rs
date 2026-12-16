@@ -83,6 +83,10 @@ impl ThemeRegistry {
             ty.line_height,
             d.control_height,
             d.icon,
+            d.switch_width,
+            d.switch_height,
+            d.check_size,
+            d.row_check_size,
         ];
         let nonnegative = [
             d.gap,
@@ -93,6 +97,9 @@ impl ThemeRegistry {
             theme.elevation.shadow_blur,
         ];
         if id.0.trim().is_empty()
+            || d.row_check_size < d.check_size
+            || d.switch_width < d.switch_height
+            || d.switch_height <= d.border * 4.0
             || positive
                 .into_iter()
                 .any(|x| !f32::from(x).is_finite() || f32::from(x) <= 0.0)

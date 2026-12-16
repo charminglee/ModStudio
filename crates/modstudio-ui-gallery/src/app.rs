@@ -1,4 +1,4 @@
-use crate::stories::{ButtonStory, CategoryStory};
+use crate::stories::{ButtonStory, CategoryStory, FormStory};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
@@ -12,22 +12,25 @@ pub enum Story {
     Foundation,
     Button,
     Category,
+    Form,
 }
 
 impl Story {
-    const ALL: [Self; 3] = [Self::Foundation, Self::Button, Self::Category];
+    const ALL: [Self; 4] = [Self::Foundation, Self::Button, Self::Category, Self::Form];
 
     fn title(self) -> &'static str {
         match self {
             Self::Foundation => "主题概览",
             Self::Button => "操作按钮",
             Self::Category => "分类特效",
+            Self::Form => "表单控件",
         }
     }
 
     fn subtitle(self) -> &'static str {
         match self {
             Self::Foundation => "语义色、文字层级与动效时长",
+            Self::Form => "检查输入、开关、复选框和图标按钮的交互。",
             Self::Button => "调整外观、尺寸与状态，查看对应的 Rust 代码。",
             Self::Category => "选择分类查看边框、发光和点击波纹。页面强调色保持不变。",
         }
@@ -39,10 +42,14 @@ pub struct Gallery {
     pub story: Story,
     pub button: ButtonStory,
     pub category: CategoryStory,
+    pub form: FormStory,
 }
 
 impl Render for Gallery {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.story == Story::Form {
+            self.form.init(window, cx);
+        }
         let theme = ThemeManager::current(cx);
         let c = theme.colors;
         let ty = theme.typography;
@@ -158,6 +165,7 @@ impl Render for Gallery {
             Story::Foundation => crate::stories::foundation(theme).into_any_element(),
             Story::Button => self.button.render(theme, cx).into_any_element(),
             Story::Category => self.category.render(theme, cx).into_any_element(),
+            Story::Form => self.form.render(theme, cx).into_any_element(),
         };
         div()
             .flex()
