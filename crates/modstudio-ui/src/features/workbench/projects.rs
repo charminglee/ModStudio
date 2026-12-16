@@ -11,6 +11,7 @@ use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Window, div, px,
 };
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
+use modstudio_ui_kit::feedback::InlineNotice;
 use modstudio_workbench::projects::{
     WorkbenchProject, add_project_assets, bind_engine, bind_uproject, build_project,
     create_project, import_project_files, open_project, remove_project_asset, trash_project_file,
@@ -18,7 +19,7 @@ use modstudio_workbench::projects::{
 use tokio::sync::mpsc;
 
 use super::WorkbenchPage;
-use crate::assets::{spinning_loader_icon, svg_icon};
+use crate::assets::svg_icon;
 use modstudio_ui_kit::theme::ThemeManager;
 
 #[derive(Default)]
@@ -443,26 +444,9 @@ pub fn render_projects_view(
     let busy = st.activity.is_some();
     if let Some(notice) = st.notice.clone() {
         root = root.child(
-            div()
-                .px(px(14.0))
-                .py(px(8.0))
-                .rounded(px(6.0))
-                .bg(colors.highlight)
-                .border_1()
-                .border_color(colors.rule)
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .text_xs()
-                .text_color(colors.text)
-                .when(busy, |el| {
-                    el.child(spinning_loader_icon(
-                        14.0,
-                        colors.accent,
-                        !app.reduced_motion,
-                    ))
-                })
-                .child(div().flex_1().min_w_0().truncate().child(notice)),
+            InlineNotice::new("project-notice", notice).when(busy && app.visible, |item| {
+                item.activity_icon("icons/loader-circle.svg")
+            }),
         );
     }
 

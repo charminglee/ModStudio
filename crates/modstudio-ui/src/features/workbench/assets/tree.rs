@@ -11,6 +11,7 @@ use gpui_kit::component::StyledExt as _;
 use modstudio_core::cache::format_bytes;
 use modstudio_core::config::{LayoutChange, SplitLayout};
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
+use modstudio_ui_kit::feedback::InlineNotice;
 use modstudio_ui_kit::form::{TextInput, Toggle, ToggleKind};
 use modstudio_ui_kit::split::SplitPane;
 use modstudio_ui_kit::theme::ThemeManager;
@@ -349,18 +350,7 @@ pub(crate) fn render_assets_view(
         .or(st.status_notice.as_ref())
         .cloned()
     {
-        root = root.child(
-            div()
-                .px(px(14.0))
-                .py(px(8.0))
-                .rounded(px(6.0))
-                .bg(colors.highlight)
-                .border_1()
-                .border_color(colors.rule)
-                .text_xs()
-                .text_color(colors.text)
-                .child(notice),
-        );
+        root = root.child(InlineNotice::new("asset-notice", notice));
     }
 
     let split = SplitPane::horizontal("workbench-assets", left_col, right_col)

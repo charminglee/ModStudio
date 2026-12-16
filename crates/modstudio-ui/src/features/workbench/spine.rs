@@ -16,6 +16,7 @@ use modstudio_core::config::{LayoutChange, SplitLayout};
 use modstudio_core::logger::AppLogger;
 use modstudio_render::{SpineOffscreenRenderer, SpineVertex};
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
+use modstudio_ui_kit::feedback::InlineNotice;
 use modstudio_ui_kit::form::TextInput;
 use modstudio_ui_kit::split::SplitPane;
 use modstudio_workbench::spine_native::{
@@ -373,18 +374,7 @@ pub fn render_spine_editor_view(
     let mut root = div().flex().flex_col().size_full().gap(px(12.0));
 
     if let Some(notice) = st.notice.clone() {
-        root = root.child(
-            div()
-                .px(px(14.0))
-                .py(px(8.0))
-                .rounded(px(6.0))
-                .bg(colors.highlight)
-                .border_1()
-                .border_color(colors.rule)
-                .text_xs()
-                .text_color(colors.text)
-                .child(notice),
-        );
+        root = root.child(InlineNotice::new("spine-notice", notice));
     }
 
     if matches!(
