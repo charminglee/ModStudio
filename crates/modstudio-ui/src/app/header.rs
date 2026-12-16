@@ -2,7 +2,7 @@ use super::navigation::AppIntent;
 use super::{AppPage, ModStudioApp, TitlebarTooltip};
 use crate::app::Session;
 use crate::assets::svg_icon_transformed;
-use crate::graphics::{brand_barcode, brand_slash, launch_city_svg};
+use crate::graphics::{brand_barcode, brand_slash};
 use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -207,8 +207,7 @@ impl ModStudioApp {
                 )
         });
 
-        let animate_city = self.window_visible && self.window_active && !self.chrome_hidden;
-        let ambient = animate_city.then_some(ThemeManager::current(cx).motion.ambient);
+        let ambient = ThemeManager::current(cx).motion.ambient;
         let launch_disabled = busy || !has_game_path;
         let launch_sample = self.interaction_sample("hdr-launch-game");
         let launch_bg = mix_color(
@@ -266,7 +265,11 @@ impl ModStudioApp {
                     .items_center()
                     .justify_center()
                     .gap(px(9.0))
-                    .child(launch_city_svg(colors.illustration, ambient))
+                    .child(self.city_scroll.render(
+                        colors.illustration,
+                        ambient,
+                        window.scale_factor(),
+                    ))
                     .child(div().relative().child(svg_icon_transformed(
                         "icons/play.svg",
                         17.0,

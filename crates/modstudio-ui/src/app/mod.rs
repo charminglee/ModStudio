@@ -33,6 +33,7 @@ use crate::app::modals::{ActiveModal, ModalState};
 use crate::assets::BrandImages;
 use crate::features::library::{ActionBanner, BusyActivity};
 use crate::features::workbench::WorkbenchSubTab;
+use crate::graphics::CityScroll;
 use crate::integrations::background::BackgroundLayerState;
 use crate::integrations::webview::WebViewSlot;
 use modstudio_ui_kit::motion::{
@@ -89,6 +90,7 @@ pub struct ModStudioApp {
     chrome_hidden: bool,
     window_visible: bool,
     window_active: bool,
+    city_scroll: CityScroll,
     debug_overlay_enabled: bool,
     bg_image_count: usize,
     bg_epoch: u64,
@@ -132,6 +134,13 @@ impl modstudio_ui_kit::motion::InteractionHost for ModStudioApp {
 }
 
 impl ModStudioApp {
+    fn sync_city_scroll(&mut self, cx: &gpui::App) {
+        self.city_scroll.set_running(
+            self.window_visible && self.window_active && !self.chrome_hidden,
+            cx.background_executor().now(),
+        );
+    }
+
     pub fn new(
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -192,6 +201,7 @@ impl ModStudioApp {
                     return;
                 }
                 this.window_visible = visible;
+                this.sync_city_scroll(cx);
                 this.sync_pages(window, cx);
                 this.sync_webview_airspace(cx);
                 if !visible {
@@ -212,9 +222,13 @@ impl ModStudioApp {
         );
         subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
             let active = window.is_window_active();
+            if this.window_active == active {
+                return;
+            }
             this.window_active = active;
-            if active && this.window_visible {
-                if this.bg_suspended {
+            this.sync_city_scroll(cx);
+            if this.window_visible {
+                if active && this.bg_suspended {
                     this.bg_suspended = false;
                     if let Some(handle) = &this.bg_handle {
                         handle.set_suspended(false);
@@ -270,6 +284,7 @@ impl ModStudioApp {
             chrome_hidden: false,
             window_visible: true,
             window_active: window.is_window_active(),
+            city_scroll: CityScroll::new(now, window.is_window_active()),
             debug_overlay_enabled: false,
             bg_image_count: 0,
             bg_epoch: 0,

@@ -7,7 +7,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -146,33 +146,84 @@ pub fn trapezoid_group_heading(label: String, colors: &Colors) -> impl IntoEleme
         )
 }
 
-/// 启动游戏按钮内部 40 秒横向无限卷动的原版城市天际线剪影（基于 GPUI Scene 级 `TimedTransformation`，
-/// 推进时不触发任何视图重绘或布局重算）。
-pub fn launch_city_svg(color: gpui::Hsla, ambient: Option<Duration>) -> impl IntoElement + use<> {
-    // 按钮高度 38px，viewBox 1440×100：整幅宽 547.2px，单周期 720 单位对应 273.6px。
-    let icon = svg()
-        .path("custom/launch-city.svg")
-        .w(px(547.2))
-        .h(px(38.0))
-        .flex_shrink_0()
-        .text_color(color);
-    let animated = if let Some(period) = ambient {
-        icon.with_timed_transformation(
-            TimedTransformation::new(period)
-                .from(Transformation::translate(point(px(0.0), px(0.0))))
-                .to(Transformation::translate(point(px(-273.6), px(0.0)))),
-        )
-    } else {
-        icon
-    };
+/// 场景时钟由 GPUI 连续推进。恢复时扣除暂停时间，失焦与隐藏重叠也只计一次。
+pub(crate) struct CityScroll {
+    started: Instant,
+    paused_since: Option<Instant>,
+    paused: Duration,
+}
 
-    div()
-        .absolute()
-        .inset_0()
-        .overflow_hidden()
-        .flex()
-        .items_end()
-        .child(animated)
+impl CityScroll {
+    pub(crate) fn new(now: Instant, active: bool) -> Self {
+        Self {
+            started: now,
+            paused_since: (!active).then_some(now),
+            paused: Duration::ZERO,
+        }
+    }
+
+    pub(crate) fn set_running(&mut self, running: bool, now: Instant) {
+        if running {
+            if let Some(since) = self.paused_since.take() {
+                self.paused += now.saturating_duration_since(since);
+            }
+        } else {
+            self.paused_since.get_or_insert(now);
+        }
+    }
+
+    fn offset(&self, period: Duration) -> f32 {
+        if period.is_zero() {
+            return 0.;
+        }
+        let phase =
+            |elapsed: Duration| (elapsed.as_secs_f64() / period.as_secs_f64()).fract() as f32;
+        if let Some(stop) = self.paused_since {
+            -phase(
+                stop.saturating_duration_since(self.started)
+                    .saturating_sub(self.paused),
+            )
+        } else {
+            phase(self.paused) - 1.
+        }
+    }
+
+    pub(crate) fn render(
+        &self,
+        color: gpui::Hsla,
+        period: Duration,
+        scale: f32,
+    ) -> impl IntoElement + use<> {
+        // 三个相同周期让起点可在前两个周期之间移动，暂停后接续时左右都不留空隙。
+        const TRAVEL: f32 = 273.6;
+        let icon = svg()
+            .path("custom/launch-city.svg")
+            .w(px(3. * TRAVEL))
+            .h(px(38.))
+            .flex_shrink_0()
+            .text_color(color);
+        let offset = self.offset(period) * TRAVEL;
+        let translate = |x| Transformation::translate(point(px(x), px(0.)));
+        let skyline = if self.paused_since.is_some() || period.is_zero() {
+            icon.with_transformation(translate(offset))
+        } else {
+            // 只有场景装饰在动时，按每四分之一个物理像素提交一次。交互仍跟随窗口刷新。
+            let max_fps = TRAVEL * scale * 4. / period.as_secs_f32();
+            icon.with_timed_transformation(
+                TimedTransformation::new(period)
+                    .from(translate(offset))
+                    .to(translate(offset - TRAVEL))
+                    .with_max_fps(max_fps),
+            )
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .overflow_hidden()
+            .flex()
+            .items_end()
+            .child(skyline)
+    }
 }
 
 // 布局和矩形绘制都会对齐到整像素，滑动中的高亮用路径保留小数位置。
@@ -403,5 +454,27 @@ impl GroupBorders {
         )
         .absolute()
         .inset_0()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skyline_freezes_once_across_blur_and_hide_then_resumes_at_the_same_phase() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let period = Duration::from_secs(40);
+        let mut city = CityScroll::new(start, true);
+        city.set_running(false, at(10));
+        city.set_running(false, at(20));
+        assert_eq!(city.offset(period), -0.25);
+        city.set_running(true, at(60));
+        city.set_running(true, at(65));
+        assert_eq!((city.offset(period) - 1.5).rem_euclid(1.), 0.75);
+        city.set_running(false, at(70));
+        assert_eq!(city.offset(period), -0.5);
+        assert_eq!(city.offset(Duration::ZERO), 0.);
     }
 }

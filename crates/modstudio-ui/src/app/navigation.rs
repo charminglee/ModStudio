@@ -93,6 +93,7 @@ impl ModStudioApp {
         }
         let now = cx.background_executor().now();
         self.chrome_hidden = hidden;
+        self.sync_city_scroll(cx);
         self.shell_opacity.set_target(
             if hidden { 0.0 } else { 1.0 },
             ThemeManager::current(cx).motion.chrome,
