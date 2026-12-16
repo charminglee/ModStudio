@@ -1,6 +1,6 @@
-# ModStudio（NTE 模组管理器）
+# ModStudio
 
-适用于 Neverness To Everness 的纯 Rust 原生 Windows 桌面模组管理器，前端基于 GPUI（`gpui-kit`）构建。支持模组全生命周期管理、GameBanana 与 AyakaMods 双社区浏览下载、UE 5.6 资源浏览器（含离线 `model-viewer` 3D 预览）、模组项目烘焙校验与 Spine 2D 骨骼编辑。
+ModStudio 是基于 Rust 和 GPUI（`gpui-kit`）的 Windows 桌面模组管理器。可在顶栏切换游戏，适配规则见[游戏切换与适配](#游戏切换与适配)。当前异环支持模组全生命周期管理、GameBanana 与 AyakaMods 双社区浏览下载、UE 5.6 资源浏览器（含离线 `model-viewer` 3D 预览）、模组项目烘焙校验与 Spine 2D 骨骼编辑。
 
 ## 目录结构
 
@@ -11,7 +11,7 @@
 - `crates/modstudio-workbench/`：CUE4Parse 资源索引与四合一预览、快照对比、蓝图／JSON 词法高亮、UE 5.6 模组项目构建校验、UE Spine 二进制读写与 `IceBone` 骨骼求解。
 - `crates/modstudio-render/`：`wgpu` 2D 离屏渲染管线。
 - `crates/modstudio-ui/`：GPUI 桌面主壳、900ms 策略 A 交叉淡化背景、WebView2 托管（AyakaMods 与离线 3D 预览）及全部业务页面视图。
-- `assets/`：角色分类头像（`category-bg/`）、离线 3D 预览引擎（`model-viewer/`）与应用图标（`icons/`）。
+- `assets/`：内置游戏规则和标志（`games/`）、角色分类头像（`category-bg/`）、离线 3D 预览引擎（`model-viewer/`）与应用图标（`icons/`）。
 - `LICENSES/`：第三方工具与开源组件许可声明。
 - `release.cmd`：一键构建并整理绿色便携发布包的根目录脚本。
 
@@ -44,10 +44,33 @@ release.cmd
 
 在设置中指定背景服务程序（INI 的 `[BgService] exe_path`）后，ModStudio 托管所启动的服务进程，使用协议默认管道 `\\.\pipe\smart-background` 连接。更换路径时重连，清空路径后停止托管并使用暖白底色。
 
+## 游戏切换与适配
+
+点击「启动」左侧的 Logo 打开菜单，选中另一款游戏后，主题和可用功能随之更新。按钮和菜单只显示 PNG 标志，勾号表示当前游戏。也可以按方向键选择，按回车确认，按 Esc 关闭。切换不会启动游戏。
+
+内置异环和白银之城。白银之城暂时提供主题和示例分类，未核实的启动、模组、工作台和社区规则留空，对应操作不可用。
+
+| 配置文件 | 用途 |
+| --- | --- |
+| `~/.mod_studio/config.ini` | 全局设置，含 `[Preferences]` 下的 `last_game`、背景服务、通用偏好、帧率显示和分栏布局。所有游戏在高级设置中编辑同一份文件。 |
+| `~/.mod_studio/games/<id>/game.ini` | 该游戏的适配规则、本机路径、工作台密钥和分类设置。首次启动时补齐缺失的内置模板。 |
+
+切换游戏时，全局配置只更新 `last_game`。启动时，程序将旧的 `[Game.nte]`、`[Game.sp]` 等区段中的已知字段迁到对应的 `game.ini`。缺少有效游戏规则的区段暂时保留。游戏文件可能包含本机路径和密钥，分享规则时请使用仓库里的空白模板。
+
+首次启动时，如果还没有 `config.ini`，程序会从 `~/.ntemm/NteModManager.ini` 导入原配置，保留旧文件和模组库。环境变量 `NTEMM_CONFIG` 可指定全局配置文件，`NTEMM_USER_DATA` 可替代配置根目录。指定任一变量时跳过旧配置导入。
+
+要添加游戏，可参考[异环规则](assets/games/nte/game.ini)或[白银之城模板](assets/games/sp/game.ini)，在 `~/.mod_studio/games/` 下创建目录，放入 `game.ini` 和透明的 `logo.png` 后重启。目录名是游戏标识，可用小写英文字母、数字、连字符和下划线。规则用 UTF-8 编码，列表以英文逗号分隔。
+
+- `[Game]` 里填 `version=1`、名称和已注册的主题标识（`NTE` 或 `SP`）。名称供读屏和日志使用。
+- `[Paths]` 里的启动器、模组和资源路径相对游戏安装目录。同一节里的 `game_directory`、`backups_directory` 和 `workbench_mapping` 保存本机路径。`game_launcher` 和 `mods_directory` 的绝对路径优先。更改游戏安装目录后重新按规则推导。
+- `[Mods]` 和 `[Process]` 定义模组格式、包文件后缀和运行进程。当前支持 `ue_iostore`。安装前需配置进程名或名称片段，并为游戏选择独立的备份目录。
+- `[Categories]` 中的 `names`、`mod_category_order`、`exclusive_install_exempt_groups` 和 `last_category` 分别保存分类、显示顺序、豁免组和上次选择。旧版 `order`、`exempt_groups` 仍可读取。
+- `[Community]` 分别使用 GameBanana 的游戏编号和 AyakaMods 的站内路径。任一留空只关闭对应入口。
+- `[Workbench]` 定义工程名、引擎、封包版本、修补方式和默认映射文件名。游戏密钥由 `aes_key` 单独保存。现有打包工具支持 `UE5_6`、`V11`，修补方式可选 `nte` 或 `none`。
+
 ## 数据目录说明
 
-- 主配置文件：`~/.ntemm/NteModManager.ini`（支持环境变量 `NTEMM_CONFIG` 覆盖，与旧版键名兼容）。
 - 运行日志：`~/.ntemm/logs/NteModManager.log`（设置 `NTEMM_USER_DATA` 时自动隔离至 `<NTEMM_USER_DATA>/logs/`）。
-- 窗口状态、项目本地绑定与有道 DPAPI 凭据：`~/.ntemm/modstudio/`（支持环境变量 `NTEMM_USER_DATA` 隔离）。
+- 窗口状态、异环项目本地绑定与有道 DPAPI 凭据：`~/.ntemm/modstudio/`（支持环境变量 `NTEMM_USER_DATA` 隔离）。
 - 磁盘缓存：`~/.ntemm/cache/`。
-- 社区临时下载：`~/.mod_studio/.downloading/`。按任务隔离，完成后复制到最新备份目录并导入。成功后清理下载文件，导入失败时保留完整压缩包。
+- 社区临时下载：`~/.mod_studio/.downloading/`。按任务隔离，完成后复制到所属游戏的最新备份目录并导入。成功后清理下载文件，导入失败时保留完整压缩包。
