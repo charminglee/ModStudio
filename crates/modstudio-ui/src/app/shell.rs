@@ -2,16 +2,16 @@ use super::header::window_control_btn;
 use super::navigation::AppIntent;
 use super::{AppPage, FPS_PUBLISH_INTERVAL, ModStudioApp, Overlay, TOAST_AUTO_DISMISS};
 use crate::app::Session;
+use crate::app::modals::ActiveModal;
 use crate::assets::svg_icon;
+use crate::features::library::{ActionBanner, BusyActivity};
 use crate::graphics::{operation_progress_bar, titlebar_tooltip_bubble};
-use crate::mod_actions::{ActionBanner, BusyActivity};
+use crate::motion::InteractionHost as _;
 use crate::motion::{
     MOTION_FAST, MOTION_TOAST_ICON, MotionCurve, OneShotTransition, clamp_opacity,
 };
 use crate::theme;
 use crate::views::community::{render_ayakamods_page, render_gamebanana_page};
-use crate::views::mod_library::render_mod_library_view;
-use crate::views::modals::ActiveModal;
 use crate::views::workbench::render_workbench_page;
 use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
@@ -90,7 +90,8 @@ impl ModStudioApp {
             Some(act) => {
                 if let Some(pct) = act.percent {
                     let target = pct.min(100) as f32;
-                    if self
+                    if cx
+                        .global::<Session>()
                         .busy_activity
                         .as_ref()
                         .and_then(|b| b.percent)
@@ -107,11 +108,11 @@ impl ModStudioApp {
                         );
                     }
                 }
-                self.busy_activity = Some(act.clone());
+                cx.global_mut::<Session>().busy_activity = Some(act.clone());
                 self.progress_presence.open(act, now, self.reduced_motion);
             }
             None => {
-                self.busy_activity = None;
+                cx.global_mut::<Session>().busy_activity = None;
                 self.progress_presence.close(now, self.reduced_motion);
             }
         }
@@ -193,9 +194,16 @@ impl ModStudioApp {
     }
 
     fn release_presses(&mut self, _: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let page_press = self.visible_page() == Some(AppPage::Mods)
+            && self.pages.library.update(cx, |page, _| {
+                page.interactions()
+                    .release_all_press(now, self.reduced_motion)
+            });
         if self
             .interactions
-            .release_all_press(Instant::now(), self.reduced_motion)
+            .release_all_press(now, self.reduced_motion)
+            || page_press
         {
             cx.notify();
         }
@@ -246,7 +254,7 @@ impl ModStudioApp {
     }
 
     /// 推进全部瞬态／交互过渡动画，返回是否需要下一帧 vsync 刷新（全部完成后自动返回 `false` 停止调度）。
-    fn advance_fast_motion(&mut self, now: Instant) -> bool {
+    fn advance_fast_motion(&mut self, now: Instant, cx: &mut Context<Self>) -> bool {
         let reduced = self.reduced_motion;
         let mut active = false;
         active |= self.bg_layer.tick_fade(now, reduced);
@@ -266,7 +274,10 @@ impl ModStudioApp {
         active |= self.drag_overlay.advance(now, reduced);
         active |= self.modal.advance_motion(now, reduced);
         active |= match self.visible_page() {
-            Some(AppPage::Mods) => self.mod_lib.advance_motion(now, reduced),
+            Some(AppPage::Mods) => self
+                .pages
+                .library
+                .update(cx, |page, _| page.advance_motion(now, reduced)),
             Some(AppPage::GameBanana | AppPage::AyakaMods) => {
                 self.community
                     .advance_motion(now, reduced, self.active_page == AppPage::GameBanana)
@@ -308,7 +319,7 @@ impl Render for ModStudioApp {
         }
 
         // 推进本帧全部短期／交互过渡动画，并在动画完成时释放退场快照。
-        let mut need_fast_frame = self.advance_fast_motion(now);
+        let mut need_fast_frame = self.advance_fast_motion(now, cx);
         self.prompt_next_download(window, cx);
         self.sync_webview_airspace(cx);
         if self.last_webview_airspace == Some((false, true))
@@ -567,7 +578,7 @@ impl Render for ModStudioApp {
             });
 
         let content_area = show_shell.then(|| match self.active_page {
-            AppPage::Mods => render_mod_library_view(self, cx).into_any_element(),
+            AppPage::Mods => self.pages.library.clone().into_any_element(),
             AppPage::Workbench => render_workbench_page(self, cx).into_any_element(),
             AppPage::GameBanana => render_gamebanana_page(self, cx).into_any_element(),
             AppPage::AyakaMods => render_ayakamods_page(self, cx).into_any_element(),
@@ -594,14 +605,13 @@ impl Render for ModStudioApp {
             .is_active(now, self.reduced_motion);
         need_fast_frame |= self.titlebar_tooltip.is_animating(now, self.reduced_motion);
         need_fast_frame |= match self.visible_page() {
-            Some(AppPage::Mods) => self.mod_lib.has_pending_motion(now, self.reduced_motion),
             Some(AppPage::GameBanana | AppPage::AyakaMods) => self.community.has_pending_motion(
                 now,
                 self.reduced_motion,
                 self.active_page == AppPage::GameBanana,
             ),
             Some(AppPage::Workbench) => self.workbench.has_pending_motion(now, self.reduced_motion),
-            Some(AppPage::Logs | AppPage::Settings) | None => false,
+            Some(AppPage::Mods | AppPage::Logs | AppPage::Settings) | None => false,
         };
         if self.window_visible && (need_fast_frame || self.fps_counter_active(cx)) {
             window.request_animation_frame();
@@ -630,7 +640,7 @@ impl Render for ModStudioApp {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release_presses))
             .on_drag_move(
                 cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
-                    if this.busy_activity.is_none()
+                    if cx.global::<Session>().busy_activity.is_none()
                         && this.top_overlay.is_none()
                         && !this.drag_overlay.is_open()
                     {

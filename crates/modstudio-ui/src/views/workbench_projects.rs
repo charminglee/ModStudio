@@ -1,6 +1,7 @@
 //! 工作台 UE 5.6 模组项目视图：项目创建／打开、引擎与工程绑定、资产清单、Files 素材库回收站与异步烘焙校验。
 
 use crate::app::Session;
+use crate::motion::InteractionHost as _;
 use std::path::PathBuf;
 
 use gpui_kit::component::Sizable as _;

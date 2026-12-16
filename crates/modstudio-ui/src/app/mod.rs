@@ -1,6 +1,7 @@
 //! 应用主壳持有窗口、导航、跨页任务和当前会话的页面缓存。
 
 mod header;
+pub(crate) mod modals;
 mod navigation;
 mod overlays;
 mod pages;
@@ -20,9 +21,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::component::input::InputEvent;
-use gpui::{
-    App, Bounds, Context, FocusHandle, Pixels, Subscription, Task, Window, WindowVisibility,
-};
+use gpui::{Bounds, Context, FocusHandle, Pixels, Subscription, Task, Window, WindowVisibility};
 use modstudio_core::background_client::{
     BackgroundClientEvent, BackgroundClientHandle, spawn_background_client,
 };
@@ -34,19 +33,17 @@ use overlays::Overlay;
 use smart_background_protocol::ViewportSize;
 use tracing::warn;
 
+use crate::app::modals::{ActiveModal, ModalState};
 use crate::assets::BrandImages;
-use crate::avatar_cache::AvatarCache;
 use crate::background::BackgroundLayerState;
+use crate::features::library::{ActionBanner, BusyActivity};
 use crate::hosted_webview::HostedWebView;
-use crate::mod_actions::{ActionBanner, BusyActivity};
 use crate::motion::{
     InteractionMotionBank, InteractionSample, MOTION_EXIT, MOTION_FAST, MOTION_NORMAL, MOTION_SLOW,
     MOTION_TOAST, MOTION_TOOLTIP_IN, MOTION_TOOLTIP_OUT, MotionCurve, NavHighlightState,
     OneShotTransition, PresenceTransition, ScalarTransition,
 };
 use crate::views::community::CommunityState;
-use crate::views::mod_library::ModLibraryState;
-use crate::views::modals::{ActiveModal, ModalState};
 use crate::views::workbench::{WorkbenchState, WorkbenchSubTab};
 use pages::PageCache;
 
@@ -93,13 +90,10 @@ pub struct ModStudioApp {
     top_overlay: Option<Overlay>,
     _subscriptions: Vec<Subscription>,
     pub(crate) brand_images: BrandImages,
-    pub(crate) avatars: AvatarCache,
-    pub(crate) mod_lib: Box<ModLibraryState>,
-    pages: PageCache,
+    pub(crate) pages: PageCache,
     pub(crate) community: Box<CommunityState>,
     pub(crate) workbench: Box<WorkbenchState>,
     pub(crate) modal: ModalState,
-    pub(crate) busy_activity: Option<BusyActivity>,
     pub(crate) active_page: AppPage,
     chrome_hidden: bool,
     window_visible: bool,
@@ -147,6 +141,12 @@ pub struct ModStudioApp {
     fps_display: Option<usize>,
 }
 
+impl crate::motion::InteractionHost for ModStudioApp {
+    fn interactions(&mut self) -> &mut InteractionMotionBank {
+        &mut self.interactions
+    }
+}
+
 impl ModStudioApp {
     pub fn new(
         window: &mut Window,
@@ -161,9 +161,7 @@ impl ModStudioApp {
         let now = Instant::now();
         let focus_handle = cx.focus_handle();
         let brand_images = BrandImages::load();
-        let avatars = AvatarCache::new();
-        let mut mod_lib = ModLibraryState::new(&config, window, cx);
-        let pages = PageCache::new(cx);
+        let pages = PageCache::new(&config, window, cx);
         let community = CommunityState::new(window, cx);
         let mut workbench = WorkbenchState::new(window, cx);
         let modal = ModalState::new(window, cx);
@@ -177,16 +175,13 @@ impl ModStudioApp {
             && let Ok(smoke_page) = std::env::var("MODSTUDIO_SMOKE_PAGE")
         {
             match smoke_page.trim() {
-                "mods-char" => {
-                    if let Some(first) = config.categories.first() {
-                        mod_lib.selected_category = first.clone();
-                    }
-                }
-                "mods-detail" => {
-                    if let Some(first) = config.categories.first() {
-                        mod_lib.selected_category = first.clone();
-                    }
-                    mod_lib.open_first_on_scan = true;
+                "mods-char" | "mods-detail" => {
+                    pages.library.update(cx, |page, _| {
+                        if let Some(first) = config.categories.first() {
+                            page.selected_category = first.clone();
+                        }
+                        page.open_first_on_scan = smoke_page.trim() == "mods-detail";
+                    });
                 }
                 "workbench-assets" => {
                     initial_page = AppPage::Workbench;
@@ -265,15 +260,12 @@ impl ModStudioApp {
         });
 
         // 订阅各页面实时搜索框内容变化与焦点高亮（光标闪烁不触发重绘）。
-        subscriptions.push(cx.subscribe(
-            &mod_lib.search_input,
-            |this, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    this.mod_lib.mark_filter_changed();
-                    cx.notify();
-                }
-            },
-        ));
+        subscriptions.push(cx.subscribe_in(&pages.library, window, Self::on_library_event));
+        subscriptions.push(cx.observe(&pages.library, |this, _, cx| {
+            if this.visible_page() == Some(AppPage::Mods) {
+                cx.notify();
+            }
+        }));
         subscriptions.push(cx.subscribe(
             &community.search_input,
             |this, _, event: &InputEvent, cx| match event {
@@ -345,13 +337,10 @@ impl ModStudioApp {
             top_overlay: None,
             _subscriptions: subscriptions,
             brand_images,
-            avatars,
-            mod_lib: Box::new(mod_lib),
             pages,
             community: Box::new(community),
             workbench: Box::new(workbench),
             modal,
-            busy_activity: None,
             active_page: initial_page,
             chrome_hidden: false,
             window_visible: true,
@@ -442,45 +431,6 @@ impl ModStudioApp {
     pub(crate) fn interaction_sample(&self, key: &str) -> InteractionSample {
         self.interactions
             .sample(key, self.frame_now, self.reduced_motion)
-    }
-
-    /// 生成标准的悬停事件处理器，驱动 `InteractionMotionBank` 的 140ms/240ms 平滑过渡。
-    pub(crate) fn bind_hover(
-        cx: &mut Context<Self>,
-        key: impl Into<String>,
-    ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
-        let key = key.into();
-        cx.listener(move |this, &hovered: &bool, _, cx| {
-            this.interactions
-                .set_hover(key.clone(), hovered, Instant::now(), this.reduced_motion);
-            cx.notify();
-        })
-    }
-
-    /// 生成标准的鼠标按下事件处理器，驱动 70ms `scale: 0.975` 按压反馈。
-    pub(crate) fn bind_press_down(
-        cx: &mut Context<Self>,
-        key: impl Into<String>,
-    ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
-        let key = key.into();
-        cx.listener(move |this, _: &gpui::MouseDownEvent, _, cx| {
-            this.interactions
-                .set_press(key.clone(), true, Instant::now(), this.reduced_motion);
-            cx.notify();
-        })
-    }
-
-    /// 生成标准的鼠标抬起事件处理器，驱动 140ms 按压弹回。
-    pub(crate) fn bind_press_up(
-        cx: &mut Context<Self>,
-        key: impl Into<String>,
-    ) -> impl Fn(&gpui::MouseUpEvent, &mut Window, &mut App) + 'static {
-        let key = key.into();
-        cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| {
-            this.interactions
-                .set_press(key.clone(), false, Instant::now(), this.reduced_motion);
-            cx.notify();
-        })
     }
 
     /// 打开清除缓存选择对话框（默认仅勾选图片缓存，并刷新各分项大小）。
@@ -791,7 +741,9 @@ impl ModStudioApp {
             || before.workbench_aes_key != current.workbench_aes_key;
         let background_changed = before.bg_service_exe != current.bg_service_exe;
         if library_changed {
-            self.reset_mod_library(cx);
+            self.pages
+                .library
+                .update(cx, |page, cx| page.reset_mod_library(cx));
         } else if before.categories != current.categories {
             self.sync_settings_groups(cx);
         }

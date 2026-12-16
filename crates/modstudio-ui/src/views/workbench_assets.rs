@@ -1,6 +1,7 @@
 //! 工作台原生资源浏览器：CUE4Parse 百万级目录索引、快照差异对比、四合一预览（贴图／离线 3D／JSON／蓝图高亮）与批量导出。
 
 use crate::app::Session;
+use crate::motion::InteractionHost as _;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;

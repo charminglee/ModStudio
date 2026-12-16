@@ -36,6 +36,7 @@ use smallvec::smallvec;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+use crate::app::modals::ActiveModal;
 use crate::assets::{spinning_loader_icon, svg_icon};
 use crate::hosted_webview::InterceptedDownload;
 use crate::motion::{
@@ -43,7 +44,6 @@ use crate::motion::{
     PresenceTransition, ScalarTransition, clamp_opacity, content_in_offset_y,
 };
 use crate::views::gamebanana_detail::hash_html;
-use crate::views::modals::ActiveModal;
 use crate::{ModStudioApp, theme};
 
 /// 详情页独立异步数据请求状态（1:1 对齐原版 `DetailRequest<T>`）。

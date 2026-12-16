@@ -146,7 +146,6 @@ impl ModStudioApp {
                 now,
                 self.reduced_motion,
             );
-            self.mod_lib.trigger_entry_motion(now, self.reduced_motion);
         } else {
             self.header_mod_actions.close(now, self.reduced_motion);
             self.header_mod_actions_width.set_target(
@@ -156,9 +155,6 @@ impl ModStudioApp {
                 now,
                 self.reduced_motion,
             );
-            self.mod_lib.close_context_menu(now, self.reduced_motion);
-            self.mod_lib
-                .close_batch_invalid_menu(now, self.reduced_motion);
         }
         if page == AppPage::Workbench {
             self.workbench.assets.snapshots =

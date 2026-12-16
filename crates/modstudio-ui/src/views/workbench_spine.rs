@@ -1,6 +1,7 @@
 //! 工作台 Spine 2D 编辑器：游戏内提取、UE 二进制解析、IceBone 骨骼姿态检查器与 wgpu 2D 实时离屏画布。
 
 use crate::app::Session;
+use crate::motion::InteractionHost as _;
 use std::fs;
 use std::sync::Arc;
 use std::time::Instant;

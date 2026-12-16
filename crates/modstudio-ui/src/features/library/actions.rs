@@ -1,6 +1,10 @@
-//! Phase 2 模组异步写操作调度器：防重复提交、后台进度推送、游戏进程检测与启动游戏。
+//! 模组命令与窗口协调。写入任务在运行时继续执行，页面负责维护最新的扫描视图。
 
+use super::{LibraryEvent, LibraryPage};
 use crate::app::Session;
+use gpui::{App, Entity};
+use modstudio_core::config::AppConfigPatch;
+use modstudio_mods::logic::{normalize_categories, ordered_categories};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,7 +28,7 @@ use modstudio_mods::{BatchModAction, ModInfo, OperationResult};
 use tokio::sync::mpsc;
 
 use crate::ModStudioApp;
-use crate::views::modals::ActiveModal;
+use crate::app::modals::ActiveModal;
 
 /// 正在执行的后台写操作进度状态。
 #[derive(Debug, Clone)]
@@ -41,12 +45,95 @@ pub struct ActionBanner {
 }
 
 impl ModStudioApp {
-    fn find_mod_clone(&self, name: &str) -> Option<ModInfo> {
-        self.mod_lib.mods.iter().find(|m| m.name == name).cloned()
+    pub(crate) fn on_library_event(
+        &mut self,
+        _: &Entity<LibraryPage>,
+        event: &LibraryEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            LibraryEvent::Scanned => self.sync_settings_groups(cx),
+            LibraryEvent::SelectCategory(name) => self.apply_config_patch(
+                AppConfigPatch {
+                    last_category: Some(name.clone()),
+                    ..Default::default()
+                },
+                window,
+                cx,
+            ),
+            LibraryEvent::PickArchives => self.pick_and_enqueue_archives(window, cx),
+            LibraryEvent::Install(name) => self.start_install_mod(name.clone(), cx),
+            LibraryEvent::Uninstall(name) => self.start_uninstall_mod(name.clone(), cx),
+            LibraryEvent::Reinstall(name) => self.start_reinstall_mod(name.clone(), cx),
+            LibraryEvent::Repackage(name) => self.start_repackage_mod(name.clone(), window, cx),
+            LibraryEvent::AddArchive(name) => self.start_add_from_archive(name.clone(), window, cx),
+            LibraryEvent::ReplaceArchive(name) => {
+                self.start_replace_from_archive(name.clone(), window, cx)
+            }
+            LibraryEvent::ExportZip(name) => self.start_export_zip(name.clone(), window, cx),
+            LibraryEvent::ToggleInvalid(name, invalid) => {
+                self.start_toggle_invalid(name.clone(), *invalid, cx)
+            }
+            LibraryEvent::ToggleSubMod(name, sub, enabled) => {
+                self.start_toggle_sub_mod(name.clone(), sub.clone(), *enabled, cx)
+            }
+            LibraryEvent::SetCategoryInstalled(install) => {
+                self.start_install_or_uninstall_all(*install, cx)
+            }
+            LibraryEvent::Batch(action, names) => {
+                self.start_batch_action(*action, names.clone(), cx)
+            }
+            LibraryEvent::Modal(modal, Some(text)) => {
+                self.open_modal_with_text((**modal).clone(), text, window, cx)
+            }
+            LibraryEvent::Modal(modal, None) => self.open_modal((**modal).clone(), cx),
+        }
+    }
+
+    pub(crate) fn refresh_mod_library(&self, selection: Option<String>, cx: &mut Context<Self>) {
+        self.pages
+            .library
+            .update(cx, |page, cx| page.refresh_mod_library(selection, cx));
+    }
+
+    /// 调整配置文件中的分类显示顺序并立即持久化。
+    pub fn swap_category_order(
+        &mut self,
+        from_idx: usize,
+        to_idx: usize,
+        window: &mut Window,
+        cx: &mut Context<ModStudioApp>,
+    ) {
+        let config = &Session::config(cx);
+        let normalized = normalize_categories(&config.categories);
+        let mut ordered = ordered_categories(&normalized, &config.category_order);
+        if from_idx >= ordered.len() || to_idx >= ordered.len() || from_idx == to_idx {
+            return;
+        }
+        ordered.swap(from_idx, to_idx);
+        self.apply_config_patch(
+            AppConfigPatch {
+                category_order: Some(ordered),
+                ..Default::default()
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn find_mod_clone(&self, name: &str, cx: &App) -> Option<ModInfo> {
+        self.pages
+            .library
+            .read(cx)
+            .mods
+            .iter()
+            .find(|m| m.name == name)
+            .cloned()
     }
 
     fn guard_not_busy(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.busy_activity.is_some() {
+        if cx.global::<Session>().busy_activity.is_some() {
             self.show_toast(false, "当前已有模组操作正在执行，请等待完成后再试。", cx);
             return false;
         }
@@ -342,7 +429,7 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
             return;
         }
-        let Some(item) = self.find_mod_clone(&mod_name) else {
+        let Some(item) = self.find_mod_clone(&mod_name, cx) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -357,7 +444,7 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
             return;
         }
-        let Some(item) = self.find_mod_clone(&mod_name) else {
+        let Some(item) = self.find_mod_clone(&mod_name, cx) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -382,7 +469,7 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) {
             return;
         }
-        let Some(item) = self.find_mod_clone(&mod_name) else {
+        let Some(item) = self.find_mod_clone(&mod_name, cx) else {
             return;
         };
         if invalid && item.installed && !self.guard_game_not_running(cx) {
@@ -412,7 +499,7 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
             return;
         }
-        let Some(item) = self.find_mod_clone(&mod_name) else {
+        let Some(item) = self.find_mod_clone(&mod_name, cx) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -432,7 +519,7 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
             return;
         }
-        let Some(item) = self.find_mod_clone(&old_name) else {
+        let Some(item) = self.find_mod_clone(&old_name, cx) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -457,7 +544,7 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) {
             return;
         }
-        let Some(item) = self.find_mod_clone(&mod_name) else {
+        let Some(item) = self.find_mod_clone(&mod_name, cx) else {
             return;
         };
         if item.installed && !self.guard_game_not_running(cx) {
@@ -489,7 +576,7 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
             return;
         }
-        let Some(item) = self.find_mod_clone(&mod_name) else {
+        let Some(item) = self.find_mod_clone(&mod_name, cx) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -510,7 +597,7 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
             return;
         }
-        let Some(item) = self.find_mod_clone(&mod_name) else {
+        let Some(item) = self.find_mod_clone(&mod_name, cx) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -535,7 +622,7 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
             return;
         }
-        let Some(item) = self.find_mod_clone(&mod_name) else {
+        let Some(item) = self.find_mod_clone(&mod_name, cx) else {
             return;
         };
         if let Some(source_dir) = resolve_reusable_packaging_source(Session::config(cx), &mod_name)
@@ -570,7 +657,7 @@ impl ModStudioApp {
                 if !this.guard_not_busy(cx) || !this.guard_game_not_running(cx) {
                     return;
                 }
-                let Some(item) = this.find_mod_clone(&mod_name) else {
+                let Some(item) = this.find_mod_clone(&mod_name, cx) else {
                     return;
                 };
                 let source_dir = PathBuf::from(handle);
@@ -598,7 +685,7 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
             return;
         }
-        if self.find_mod_clone(&mod_name).is_none() {
+        if self.find_mod_clone(&mod_name, cx).is_none() {
             return;
         }
         let dialog = rfd::AsyncFileDialog::new()
@@ -613,7 +700,7 @@ impl ModStudioApp {
                 if !this.guard_not_busy(cx) || !this.guard_game_not_running(cx) {
                     return;
                 }
-                let Some(item) = this.find_mod_clone(&mod_name) else {
+                let Some(item) = this.find_mod_clone(&mod_name, cx) else {
                     return;
                 };
                 let archive = PathBuf::from(handle);
@@ -636,7 +723,7 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
             return;
         }
-        if self.find_mod_clone(&mod_name).is_none() {
+        if self.find_mod_clone(&mod_name, cx).is_none() {
             return;
         }
         let dialog = rfd::AsyncFileDialog::new()
@@ -651,7 +738,7 @@ impl ModStudioApp {
                 if !this.guard_not_busy(cx) || !this.guard_game_not_running(cx) {
                     return;
                 }
-                let Some(item) = this.find_mod_clone(&mod_name) else {
+                let Some(item) = this.find_mod_clone(&mod_name, cx) else {
                     return;
                 };
                 let archive = PathBuf::from(handle);
@@ -674,7 +761,7 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) {
             return;
         }
-        if self.find_mod_clone(&mod_name).is_none() {
+        if self.find_mod_clone(&mod_name, cx).is_none() {
             return;
         }
         let dialog = rfd::AsyncFileDialog::new()
@@ -690,7 +777,7 @@ impl ModStudioApp {
                 if !this.guard_not_busy(cx) {
                     return;
                 }
-                let Some(item) = this.find_mod_clone(&mod_name) else {
+                let Some(item) = this.find_mod_clone(&mod_name, cx) else {
                     return;
                 };
                 let dest = PathBuf::from(handle);
@@ -716,7 +803,7 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
             return;
         }
-        let category = self.mod_lib.selected_category.clone();
+        let category = self.pages.library.read(cx).selected_category.clone();
         if install_mode {
             self.install_batch(
                 BatchInstall {
@@ -726,10 +813,12 @@ impl ModStudioApp {
                 cx,
             );
         } else {
-            use modstudio_mods::logic::{ALL_CATEGORY, category_for_mod, normalize_categories};
+            use modstudio_mods::logic::{ALL_CATEGORY, category_for_mod};
             let categories = normalize_categories(&Session::config(cx).categories);
             let names = self
-                .mod_lib
+                .pages
+                .library
+                .read(cx)
                 .mods
                 .iter()
                 .filter(|item| {
@@ -786,7 +875,9 @@ impl ModStudioApp {
                     Ok(Err(request)) => view.install_batch(request, cx),
                     Ok(Ok(result)) => {
                         if result.success {
-                            view.mod_lib.clear_batch_selection(view.reduced_motion);
+                            view.pages.library.update(cx, |page, _| {
+                                page.clear_batch_selection(view.reduced_motion)
+                            });
                         }
                         view.refresh_mod_library(None, cx);
                         view.show_toast(result.success, result.message, cx);
@@ -818,7 +909,9 @@ impl ModStudioApp {
             return;
         }
         let cfg = Session::config(cx).clone();
-        self.mod_lib.clear_batch_selection(self.reduced_motion);
+        self.pages.library.update(cx, |page, _| {
+            page.clear_batch_selection(self.reduced_motion)
+        });
         self.run_mod_task(
             format!("正在批量{}（{} 个模组）……", action.label(), names.len()),
             move |report| {

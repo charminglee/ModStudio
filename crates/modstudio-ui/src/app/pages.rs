@@ -1,10 +1,12 @@
 use super::{AppPage, ModStudioApp};
+use crate::features::library::LibraryPage;
 use crate::features::logs::{LogHistory, LogsPage};
 use crate::features::settings::{CacheSizesState, PathField, SettingsEvent, SettingsPage};
 use gpui::{App, AppContext as _, Context, Entity, Window};
-use modstudio_core::config::LayoutChange;
+use modstudio_core::config::{AppConfigData, LayoutChange};
 
-pub(super) struct PageCache {
+pub(crate) struct PageCache {
+    pub(crate) library: Entity<LibraryPage>,
     visible: Option<AppPage>,
     pub(super) logs: Option<Entity<LogsPage>>,
     pub(super) history: Entity<LogHistory>,
@@ -12,8 +14,13 @@ pub(super) struct PageCache {
 }
 
 impl PageCache {
-    pub(super) fn new(cx: &mut Context<ModStudioApp>) -> Self {
+    pub(super) fn new(
+        config: &AppConfigData,
+        window: &mut Window,
+        cx: &mut Context<ModStudioApp>,
+    ) -> Self {
         Self {
+            library: cx.new(|cx| LibraryPage::new(config, window, cx)),
             visible: None,
             logs: None,
             settings: None,
@@ -29,6 +36,7 @@ impl ModStudioApp {
             return;
         }
         match self.pages.visible {
+            Some(AppPage::Mods) => self.pages.library.update(cx, |page, _| page.hide()),
             Some(AppPage::Logs) => {
                 if let Some(logs) = &self.pages.logs {
                     logs.update(cx, |page, _| page.hide());
@@ -43,6 +51,9 @@ impl ModStudioApp {
         }
         self.pages.visible = page;
         match page {
+            Some(AppPage::Mods) => self.pages.library.update(cx, |page, cx| {
+                page.show(std::time::Instant::now(), cx.reduce_motion())
+            }),
             Some(AppPage::Logs) => {
                 let logs = self.pages.logs.get_or_insert_with(|| {
                     cx.new(|cx| LogsPage::new(self.pages.history.clone(), window, cx))
@@ -98,7 +109,7 @@ impl ModStudioApp {
         if self.visible_page() == Some(AppPage::Settings)
             && let Some(page) = &self.pages.settings
         {
-            let groups = self.mod_lib.available_exempt_groups(cx);
+            let groups = self.pages.library.read(cx).available_exempt_groups(cx);
             page.update(cx, |page, cx| page.set_groups(groups, cx));
         }
     }

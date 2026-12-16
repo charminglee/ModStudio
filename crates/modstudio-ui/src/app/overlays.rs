@@ -1,13 +1,13 @@
+use crate::app::modals::render_active_modal;
+use crate::features::library::{
+    render_batch_menu_overlay, render_mod_context_menu_overlay, render_mod_detail_overlay,
+    render_more_menu_overlay,
+};
 use crate::features::settings::{SettingsSection, render_group_picker};
 use crate::views::community::render_download_drawer;
 use crate::views::gamebanana_detail::{
     render_gamebanana_detail_overlay, render_gamebanana_lightbox_overlay,
 };
-use crate::views::mod_library::{
-    render_batch_menu_overlay, render_mod_context_menu_overlay, render_mod_detail_overlay,
-    render_more_menu_overlay,
-};
-use crate::views::modals::render_active_modal;
 use crate::{AppPage, ModStudioApp};
 use gpui::base::FocusTrapElement as _;
 use gpui::prelude::FluentBuilder as _;
@@ -88,10 +88,22 @@ impl ModStudioApp {
                     });
                 }
             }
-            Some(Overlay::ContextMenu) => self.mod_lib.close_context_menu(now, reduced),
-            Some(Overlay::BatchMenu) => self.mod_lib.close_batch_invalid_menu(now, reduced),
-            Some(Overlay::MoreMenu) => self.mod_lib.close_detail_more(now, reduced),
-            Some(Overlay::ModDetail) => self.mod_lib.close_detail(now, reduced),
+            Some(Overlay::ContextMenu) => self
+                .pages
+                .library
+                .update(cx, |page, _| page.close_context_menu(now, reduced)),
+            Some(Overlay::BatchMenu) => self
+                .pages
+                .library
+                .update(cx, |page, _| page.close_batch_invalid_menu(now, reduced)),
+            Some(Overlay::MoreMenu) => self
+                .pages
+                .library
+                .update(cx, |page, _| page.close_detail_more(now, reduced)),
+            Some(Overlay::ModDetail) => self
+                .pages
+                .library
+                .update(cx, |page, _| page.close_detail(now, reduced)),
             _ => return,
         }
         cx.notify();
@@ -137,34 +149,36 @@ impl ModStudioApp {
         // 以实际挂载的绘制顺序决定输入归属。退场快照也独占命中区域，直到完全卸载。
         let mut layers = SmallVec::<[(Overlay, bool, AnyElement); 4]>::new();
         if !self.chrome_hidden && self.active_page == AppPage::Mods {
-            if let Some(detail) = render_mod_detail_overlay(self, cx) {
-                layers.push((
-                    Overlay::ModDetail,
-                    !self.mod_lib.is_detail_open(),
-                    detail.into_any_element(),
-                ));
-            }
-            if let Some(menu) = render_more_menu_overlay(self, cx) {
-                layers.push((
-                    Overlay::MoreMenu,
-                    !self.mod_lib.is_detail_more_open(),
-                    menu.into_any_element(),
-                ));
-            }
-            if let Some(menu) = render_batch_menu_overlay(self, cx) {
-                layers.push((
-                    Overlay::BatchMenu,
-                    !self.mod_lib.is_batch_invalid_menu_open(),
-                    menu.into_any_element(),
-                ));
-            }
-            if let Some(menu) = render_mod_context_menu_overlay(self, cx) {
-                layers.push((
-                    Overlay::ContextMenu,
-                    !self.mod_lib.is_context_menu_open(),
-                    menu.into_any_element(),
-                ));
-            }
+            self.pages.library.update(cx, |page, cx| {
+                if let Some(detail) = render_mod_detail_overlay(page, cx) {
+                    layers.push((
+                        Overlay::ModDetail,
+                        !page.is_detail_open(),
+                        detail.into_any_element(),
+                    ));
+                }
+                if let Some(menu) = render_more_menu_overlay(page, cx) {
+                    layers.push((
+                        Overlay::MoreMenu,
+                        !page.is_detail_more_open(),
+                        menu.into_any_element(),
+                    ));
+                }
+                if let Some(menu) = render_batch_menu_overlay(page, cx) {
+                    layers.push((
+                        Overlay::BatchMenu,
+                        !page.is_batch_invalid_menu_open(),
+                        menu.into_any_element(),
+                    ));
+                }
+                if let Some(menu) = render_mod_context_menu_overlay(page, cx) {
+                    layers.push((
+                        Overlay::ContextMenu,
+                        !page.is_context_menu_open(),
+                        menu.into_any_element(),
+                    ));
+                }
+            });
         }
         if !self.chrome_hidden && self.active_page == AppPage::GameBanana {
             let vp = window.viewport_size();

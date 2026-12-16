@@ -1,0 +1,486 @@
+use super::{LibraryEvent, LibraryPage};
+use crate::app::{Session, modals::ActiveModal};
+use crate::assets::svg_icon;
+use crate::graphics::{popup_menu_separator, popup_menu_surface};
+use crate::motion::{InteractionHost as _, InteractionSample};
+use crate::theme;
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    Anchor, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, anchored, div, point, px,
+};
+use modstudio_mods::BatchModAction;
+use std::time::Instant;
+
+/// 渲染原版 `.menu-item`（140ms 平滑悬停淡入浅桃红高亮或危险红高亮）。
+#[allow(clippy::too_many_arguments)]
+fn render_menu_item<F>(
+    id: &'static str,
+    icon_path: &'static str,
+    label: &'static str,
+    destructive: bool,
+    interactive: bool,
+    sample: InteractionSample,
+    on_click: F,
+    cx: &mut Context<LibraryPage>,
+) -> impl IntoElement + use<F>
+where
+    F: Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+{
+    let t = if interactive { sample.hover_fast } else { 0.0 };
+    let (bg, fg) = if destructive {
+        (
+            theme::lerp_hsla(
+                gpui::transparent_black(),
+                theme::menu_destructive_hover(),
+                t,
+            ),
+            theme::destructive(),
+        )
+    } else {
+        (
+            theme::lerp_hsla(gpui::transparent_black(), theme::peach(), t),
+            theme::lerp_hsla(theme::ink(), theme::menu_accent_fg(), t),
+        )
+    };
+    div()
+        .id(id)
+        .mx(px(4.0))
+        .px(px(8.0))
+        .py(px(6.0))
+        .rounded(px(6.0))
+        .bg(bg)
+        .when(interactive, |b| {
+            b.cursor_pointer()
+                .on_hover(LibraryPage::bind_hover(cx, id))
+                .on_click(on_click)
+        })
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .text_size(px(13.0))
+        .text_color(fg)
+        .child(svg_icon(icon_path, 15.0, fg))
+        .child(label)
+}
+
+/// 顶层渲染模组行右键上下文菜单（1:1 复刻原版 `ModCardMenu` 与 `.menu-surface` 200ms 弹出／120ms 退场动效）。
+pub(crate) fn render_mod_context_menu_overlay(
+    app: &LibraryPage,
+    cx: &mut Context<LibraryPage>,
+) -> Option<impl IntoElement + use<>> {
+    let now = app.frame_now;
+    let reduced = app.reduced_motion;
+    let frame = app.context_menu.sample(now, reduced)?;
+    let ctx = frame.value.clone();
+    let item = app.mods.iter().find(|m| m.name == ctx.mod_name)?;
+    let interactive = !frame.exiting;
+    let is_selected = app.selected_batch.contains(&item.name);
+    let installed = item.installed;
+    let invalid = item.invalid;
+
+    let n_detail = item.name.clone();
+    let n_select = item.name.clone();
+    let n_toggle = item.name.clone();
+    let n_reins = item.name.clone();
+    let n_rename = item.name.clone();
+    let n_repack = item.name.clone();
+    let n_add = item.name.clone();
+    let n_rep = item.name.clone();
+    let n_exp = item.name.clone();
+    let src_open = item.source_path.clone();
+    let ins_open = Session::config(cx).mods_directory.clone();
+    let n_inv = item.name.clone();
+    let n_del = item.name.clone();
+
+    let mut menu_items = div()
+        .flex()
+        .flex_col()
+        .child(render_menu_item(
+            "ctx-detail",
+            "icons/info.svg",
+            "查看详情",
+            false,
+            interactive,
+            app.interaction_sample("ctx-detail"),
+            cx.listener(move |this, _, _, cx| {
+                let t = Instant::now();
+                this.close_context_menu(t, this.reduced_motion);
+                this.open_detail(n_detail.clone(), t, this.reduced_motion);
+                cx.notify();
+            }),
+            cx,
+        ))
+        .child(render_menu_item(
+            "ctx-select",
+            "icons/list-checks.svg",
+            if is_selected {
+                "取消选中"
+            } else {
+                "选中"
+            },
+            false,
+            interactive,
+            app.interaction_sample("ctx-select"),
+            cx.listener(move |this, _, _, cx| {
+                let t = Instant::now();
+                this.close_context_menu(t, this.reduced_motion);
+                if !this.selected_batch.remove(&n_select) {
+                    this.selected_batch.insert(n_select.clone());
+                }
+                this.sync_batch_presence(t, this.reduced_motion);
+                cx.notify();
+            }),
+            cx,
+        ))
+        .child(popup_menu_separator())
+        .child(render_menu_item(
+            "ctx-install",
+            "icons/package-open.svg",
+            if installed {
+                "卸载"
+            } else if invalid {
+                "仍要安装"
+            } else {
+                "安装"
+            },
+            false,
+            interactive,
+            app.interaction_sample("ctx-install"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_context_menu(Instant::now(), this.reduced_motion);
+                if installed {
+                    cx.emit(LibraryEvent::Uninstall(n_toggle.clone()));
+                } else {
+                    cx.emit(LibraryEvent::Install(n_toggle.clone()));
+                }
+            }),
+            cx,
+        ));
+
+    if installed {
+        menu_items = menu_items.child(render_menu_item(
+            "ctx-reinstall",
+            "icons/refresh-cw.svg",
+            "重新安装",
+            false,
+            interactive,
+            app.interaction_sample("ctx-reinstall"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_context_menu(Instant::now(), this.reduced_motion);
+                cx.emit(LibraryEvent::Reinstall(n_reins.clone()));
+            }),
+            cx,
+        ));
+    }
+
+    menu_items = menu_items
+        .child(popup_menu_separator())
+        .child(render_menu_item(
+            "ctx-rename",
+            "icons/pencil.svg",
+            "重命名",
+            false,
+            interactive,
+            app.interaction_sample("ctx-rename"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_context_menu(Instant::now(), this.reduced_motion);
+                cx.emit(LibraryEvent::Modal(
+                    Box::new(ActiveModal::RenameMod {
+                        mod_name: n_rename.clone(),
+                    }),
+                    Some(n_rename.clone()),
+                ));
+            }),
+            cx,
+        ))
+        .child(render_menu_item(
+            "ctx-repack",
+            "icons/package.svg",
+            "重新打包",
+            false,
+            interactive,
+            app.interaction_sample("ctx-repack"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_context_menu(Instant::now(), this.reduced_motion);
+                cx.emit(LibraryEvent::Repackage(n_repack.clone()));
+            }),
+            cx,
+        ))
+        .child(render_menu_item(
+            "ctx-add",
+            "icons/folder-input.svg",
+            "添加",
+            false,
+            interactive,
+            app.interaction_sample("ctx-add"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_context_menu(Instant::now(), this.reduced_motion);
+                cx.emit(LibraryEvent::AddArchive(n_add.clone()));
+            }),
+            cx,
+        ))
+        .child(render_menu_item(
+            "ctx-replace",
+            "icons/circle-arrow-up.svg",
+            "更新／替换",
+            false,
+            interactive,
+            app.interaction_sample("ctx-replace"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_context_menu(Instant::now(), this.reduced_motion);
+                cx.emit(LibraryEvent::ReplaceArchive(n_rep.clone()));
+            }),
+            cx,
+        ))
+        .child(render_menu_item(
+            "ctx-export",
+            "icons/download.svg",
+            "导出",
+            false,
+            interactive,
+            app.interaction_sample("ctx-export"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_context_menu(Instant::now(), this.reduced_motion);
+                cx.emit(LibraryEvent::ExportZip(n_exp.clone()));
+            }),
+            cx,
+        ))
+        .child(popup_menu_separator())
+        .child(render_menu_item(
+            "ctx-open-src",
+            "icons/folder-open.svg",
+            "打开源目录",
+            false,
+            interactive,
+            app.interaction_sample("ctx-open-src"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_context_menu(Instant::now(), this.reduced_motion);
+                crate::open_path_detached(src_open.clone());
+                cx.notify();
+            }),
+            cx,
+        ));
+
+    if installed {
+        menu_items = menu_items.child(render_menu_item(
+            "ctx-open-ins",
+            "icons/folder-open.svg",
+            "打开安装目录",
+            false,
+            interactive,
+            app.interaction_sample("ctx-open-ins"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_context_menu(Instant::now(), this.reduced_motion);
+                crate::open_path_detached(ins_open.clone());
+                cx.notify();
+            }),
+            cx,
+        ));
+    }
+
+    menu_items = menu_items
+        .child(popup_menu_separator())
+        .child(render_menu_item(
+            "ctx-invalid",
+            "icons/triangle-alert.svg",
+            if invalid {
+                "取消失效标记"
+            } else {
+                "标记为失效"
+            },
+            false,
+            interactive,
+            app.interaction_sample("ctx-invalid"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_context_menu(Instant::now(), this.reduced_motion);
+                cx.emit(LibraryEvent::ToggleInvalid(n_inv.clone(), !invalid));
+            }),
+            cx,
+        ))
+        .child(popup_menu_separator())
+        .child(render_menu_item(
+            "ctx-delete",
+            "icons/trash.svg",
+            "删除模组",
+            true,
+            interactive,
+            app.interaction_sample("ctx-delete"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_context_menu(Instant::now(), this.reduced_motion);
+                cx.emit(LibraryEvent::Modal(
+                    Box::new(ActiveModal::ConfirmDeleteMod {
+                        mod_name: n_del.clone(),
+                    }),
+                    None,
+                ));
+            }),
+            cx,
+        ));
+
+    Some(
+        anchored()
+            .position(point(px(ctx.x), px(ctx.y)))
+            .snap_to_window()
+            .child(popup_menu_surface(
+                196.0,
+                frame.progress,
+                frame.exiting,
+                reduced,
+                menu_items,
+            )),
+    )
+}
+
+pub(crate) fn render_batch_menu_overlay(
+    app: &LibraryPage,
+    cx: &mut Context<LibraryPage>,
+) -> Option<impl IntoElement + use<>> {
+    let reduced = app.reduced_motion;
+    let frame = app.batch_invalid_menu.sample(app.frame_now, reduced)?;
+    let names = app.batch_bar_presence.value()?;
+    let names_mark_inv = names.clone();
+    let names_unmark_inv = names.clone();
+    let interactive = !frame.exiting && app.batch_bar_presence.is_open();
+    let item_mark = render_menu_item(
+        "batch-menu-mark-inv",
+        "icons/triangle-alert.svg",
+        "标记为失效",
+        false,
+        interactive,
+        app.interaction_sample("batch-menu-mark-inv"),
+        cx.listener(move |this, _, _, cx| {
+            this.close_batch_invalid_menu(Instant::now(), this.reduced_motion);
+            cx.emit(LibraryEvent::Batch(
+                BatchModAction::MarkInvalid,
+                names_mark_inv.to_vec(),
+            ));
+        }),
+        cx,
+    );
+    let item_unmark = render_menu_item(
+        "batch-menu-unmark-inv",
+        "icons/check.svg",
+        "取消失效标记",
+        false,
+        interactive,
+        app.interaction_sample("batch-menu-unmark-inv"),
+        cx.listener(move |this, _, _, cx| {
+            this.close_batch_invalid_menu(Instant::now(), this.reduced_motion);
+            cx.emit(LibraryEvent::Batch(
+                BatchModAction::UnmarkInvalid,
+                names_unmark_inv.to_vec(),
+            ));
+        }),
+        cx,
+    );
+    Some(
+        anchored()
+            .anchor(Anchor::BottomRight)
+            .attach(app.batch_anchor.get(), Anchor::TopRight)
+            .offset(point(px(0.), px(-8.)))
+            .snap_to_window()
+            .child(popup_menu_surface(
+                150.0,
+                frame.progress,
+                frame.exiting,
+                reduced,
+                div().flex().flex_col().child(item_mark).child(item_unmark),
+            )),
+    )
+}
+
+pub(crate) fn render_more_menu_overlay(
+    app: &LibraryPage,
+    cx: &mut Context<LibraryPage>,
+) -> Option<impl IntoElement + use<>> {
+    let reduced = app.reduced_motion;
+    let frame = app.detail_more_presence.sample(app.frame_now, reduced)?;
+    let item = app.detail_presence.value()?;
+    let invalid = item.invalid;
+    let interactive = !frame.exiting && app.is_detail_open();
+    let n_rep = item.name.clone();
+    let n_exp = item.name.clone();
+    let n_inv = item.name.clone();
+    let n_del = item.name.clone();
+    let menu_list = div()
+        .flex()
+        .flex_col()
+        .child(render_menu_item(
+            "d-more-replace",
+            "icons/circle-arrow-up.svg",
+            "更新／替换",
+            false,
+            interactive,
+            app.interaction_sample("d-more-replace"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_detail_more(Instant::now(), this.reduced_motion);
+                cx.emit(LibraryEvent::ReplaceArchive(n_rep.clone()));
+            }),
+            cx,
+        ))
+        .child(render_menu_item(
+            "d-more-export",
+            "icons/download.svg",
+            "导出",
+            false,
+            interactive,
+            app.interaction_sample("d-more-export"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_detail_more(Instant::now(), this.reduced_motion);
+                cx.emit(LibraryEvent::ExportZip(n_exp.clone()));
+            }),
+            cx,
+        ))
+        .child(popup_menu_separator())
+        .child(render_menu_item(
+            "d-more-invalid",
+            "icons/triangle-alert.svg",
+            if invalid {
+                "取消失效标记"
+            } else {
+                "标记为失效"
+            },
+            false,
+            interactive,
+            app.interaction_sample("d-more-invalid"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_detail_more(Instant::now(), this.reduced_motion);
+                cx.emit(LibraryEvent::ToggleInvalid(n_inv.clone(), !invalid));
+            }),
+            cx,
+        ))
+        .child(popup_menu_separator())
+        .child(render_menu_item(
+            "d-more-delete",
+            "icons/trash.svg",
+            "删除模组",
+            true,
+            interactive,
+            app.interaction_sample("d-more-delete"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_detail_more(Instant::now(), this.reduced_motion);
+                cx.emit(LibraryEvent::Modal(
+                    Box::new(ActiveModal::ConfirmDeleteMod {
+                        mod_name: n_del.clone(),
+                    }),
+                    None,
+                ));
+            }),
+            cx,
+        ));
+    Some(
+        anchored()
+            .anchor(Anchor::BottomRight)
+            .attach(app.more_anchor.get(), Anchor::TopRight)
+            .offset(point(px(0.), px(-10.)))
+            .snap_to_window()
+            .child(popup_menu_surface(
+                188.0,
+                frame.progress,
+                frame.exiting,
+                reduced,
+                menu_list,
+            )),
+    )
+}

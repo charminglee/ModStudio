@@ -24,10 +24,10 @@ use modstudio_community::{
 use modstudio_core::cache::format_bytes;
 use modstudio_mods::repository::sanitize_directory_name;
 
+use crate::app::modals::ActiveModal;
 use crate::assets::{spinning_loader_icon, svg_icon, svg_icon_transformed};
 use crate::motion::{MOTION_SHOT_HOVER, MotionCurve, clamp_opacity};
 use crate::views::community::DetailRequest;
-use crate::views::modals::ActiveModal;
 use crate::views::rich_text::{open_external_url, render_rich_blocks};
 use crate::{ModStudioApp, theme};
 

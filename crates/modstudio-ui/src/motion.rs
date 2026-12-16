@@ -1,8 +1,52 @@
 //! 统一 UI 动效引擎：沿用原版 `motion.css`、`motion-presence.tsx`、`use-mod-list-motion.ts`
 //! 与 `nav-selection-highlight.tsx` 的时长、延迟卸载、错峰入场与减少动态效果规则。
 
+use gpui::{App, Context, Window};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
+
+pub(crate) trait InteractionHost: Sized + 'static {
+    fn interactions(&mut self) -> &mut InteractionMotionBank;
+
+    /// 生成标准的悬停事件处理器，驱动 `InteractionMotionBank` 的 140ms/240ms 平滑过渡。
+    fn bind_hover(
+        cx: &mut Context<Self>,
+        key: impl Into<String>,
+    ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+        let key = key.into();
+        cx.listener(move |this, &hovered: &bool, _, cx| {
+            this.interactions()
+                .set_hover(key.clone(), hovered, Instant::now(), cx.reduce_motion());
+            cx.notify();
+        })
+    }
+
+    /// 生成标准的鼠标按下事件处理器，驱动 70ms `scale: 0.975` 按压反馈。
+    fn bind_press_down(
+        cx: &mut Context<Self>,
+        key: impl Into<String>,
+    ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+        let key = key.into();
+        cx.listener(move |this, _: &gpui::MouseDownEvent, _, cx| {
+            this.interactions()
+                .set_press(key.clone(), true, Instant::now(), cx.reduce_motion());
+            cx.notify();
+        })
+    }
+
+    /// 生成标准的鼠标抬起事件处理器，驱动 140ms 按压弹回。
+    fn bind_press_up(
+        cx: &mut Context<Self>,
+        key: impl Into<String>,
+    ) -> impl Fn(&gpui::MouseUpEvent, &mut Window, &mut App) + 'static {
+        let key = key.into();
+        cx.listener(move |this, _: &gpui::MouseUpEvent, _, cx| {
+            this.interactions()
+                .set_press(key.clone(), false, Instant::now(), cx.reduce_motion());
+            cx.notify();
+        })
+    }
+}
 
 /// 短促响应时长（`--motion-fast: 140ms`）。
 pub const MOTION_FAST: Duration = Duration::from_millis(140);

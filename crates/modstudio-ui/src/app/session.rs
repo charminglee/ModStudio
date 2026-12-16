@@ -1,3 +1,4 @@
+use crate::features::library::BusyActivity;
 use gpui::{App, Global};
 use modstudio_core::config::{AppConfigData, load_config};
 use modstudio_core::logger::AppLogger;
@@ -21,6 +22,7 @@ pub(crate) struct Session {
     pub(super) game: GameId,
     pub(super) config: AppConfigData,
     pub(crate) bg_connected: bool,
+    pub(crate) busy_activity: Option<BusyActivity>,
     runtime: Handle,
 }
 
@@ -50,6 +52,7 @@ impl Session {
             game: GameId::Nte,
             config,
             bg_connected: false,
+            busy_activity: None,
             runtime,
         };
         ThemeManager::install(ThemeRegistry::builtins(), session.game.theme(), cx)

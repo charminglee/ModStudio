@@ -181,7 +181,8 @@ pub fn render_active_modal(
     let frame = app.modal.presence.sample(now, reduced)?;
     let modal = frame.value.clone();
     let interactive = !frame.exiting;
-    let busy_notice = app
+    let busy_notice = cx
+        .global::<crate::app::Session>()
         .busy_activity
         .as_ref()
         .map(|_| "当前有后台模组任务正在执行，请稍候……");
