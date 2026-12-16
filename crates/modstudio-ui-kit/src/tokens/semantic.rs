@@ -64,6 +64,19 @@ semantic_colors!(
     switch_thumb,
     background_mask,
     overlay,
+    row,
+    row_hover,
+    row_selected,
+    card_border,
+    icon_border,
+    inverse_panel_border,
+    inverse_accent,
+    inverse_heading,
+    inverse_success,
+    inverse_subtle_hover,
+    inverse_control_hover,
+    drawer_overlay,
+    placeholder_icon,
 );
 
 #[derive(Clone, Copy, Debug, PartialEq)]

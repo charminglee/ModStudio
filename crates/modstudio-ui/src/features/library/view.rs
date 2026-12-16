@@ -6,12 +6,11 @@ use crate::motion::{
     InteractionHost as _, InteractionSample, ModStatusKind, clamp_opacity, content_in_offset_y,
     stagger_delay,
 };
-use crate::theme;
 use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Render,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use modstudio_mods::BatchModAction;
 use modstudio_mods::logic::{ALL_CATEGORY, OTHER_CATEGORY};
@@ -21,6 +20,7 @@ use modstudio_ui_kit::form::{TextInput, Toggle, ToggleKind};
 use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
 use modstudio_ui_kit::theme::ThemeManager;
 use modstudio_ui_kit::tokens::CategoryPaint;
+use modstudio_ui_kit::tokens::Colors;
 use std::time::{Duration, Instant};
 
 impl Render for LibraryPage {
@@ -153,6 +153,7 @@ fn render_mod_list(
 ) -> impl IntoElement + use<> {
     let now = app.frame_now;
     let reduced = app.reduced_motion;
+    let colors = ThemeManager::current(cx).colors;
     let category = app.selected_category.clone();
     let heading_title = if category == ALL_CATEGORY {
         "全部模组".to_string()
@@ -215,13 +216,17 @@ fn render_mod_list(
                        cx: &mut Context<LibraryPage>| {
         let active = status_filter == target;
         let bg = if active {
-            theme::lerp_hsla(
-                theme::vermilion(),
-                theme::vermilion_hover(),
+            modstudio_ui_kit::motion::mix_color(
+                colors.accent,
+                colors.accent_hover,
                 sample.hover_fast,
             )
         } else {
-            theme::lerp_hsla(theme::sand_pill(), rgb(0xdad0bf).into(), sample.hover_fast)
+            modstudio_ui_kit::motion::mix_color(
+                colors.surface_hover,
+                colors.surface_pressed,
+                sample.hover_fast,
+            )
         };
         let press_inset = sample.press_inset(reduced);
         div()
@@ -260,7 +265,7 @@ fn render_mod_list(
                     .gap(px(8.0))
                     .text_size(px(12.0))
                     .font_bold()
-                    .text_color(if active { theme::cream() } else { theme::ink() })
+                    .text_color(if active { colors.surface } else { colors.text })
                     .child(label)
                     .child(count.to_string()),
             )
@@ -318,12 +323,13 @@ fn render_mod_list(
                 .flex_shrink_0()
                 .p_2()
                 .text_sm()
-                .text_color(theme::destructive())
+                .text_color(colors.danger)
                 .child(warning.clone()),
         );
     }
     if app.scanning && app.mods.is_empty() {
         scroll = scroll.child(render_empty_library_state(
+            &colors,
             "正在扫描模组库……",
             "",
             None,
@@ -332,6 +338,7 @@ fn render_mod_list(
         ));
     } else if app.backups_unavailable {
         scroll = scroll.child(render_empty_library_state(
+            &colors,
             "无法读取模组库",
             "请检查备份路径、访问权限及状态清单后重新扫描。",
             None,
@@ -340,6 +347,7 @@ fn render_mod_list(
         ));
     } else if app.mods.is_empty() && app.scan_warning.is_some() {
         scroll = scroll.child(render_empty_library_state(
+            &colors,
             "扫描未完成",
             "请查看上方的读取错误。",
             None,
@@ -368,6 +376,7 @@ fn render_mod_list(
                 }))
         };
         scroll = scroll.child(render_empty_library_state(
+            &colors,
             if filtered {
                 "没有匹配的模组"
             } else {
@@ -401,7 +410,7 @@ fn render_mod_list(
                     })
                     .size_full(),
                 )
-                .child(borders.overlay()),
+                .child(borders.overlay(colors.card_border)),
         );
     }
 
@@ -506,9 +515,9 @@ fn render_mod_list(
                     .justify_center()
                     .p(px(10.0))
                     .rounded(px(12.0))
-                    .bg(theme::ink())
+                    .bg(colors.text)
                     .border_1()
-                    .border_color(rgb(0x8a8377))
+                    .border_color(colors.inverse_border)
                     .flex()
                     .items_center()
                     .gap(px(6.0))
@@ -517,17 +526,17 @@ fn render_mod_list(
                             .px(px(8.0))
                             .text_size(px(12.0))
                             .font_semibold()
-                            .text_color(theme::paper())
+                            .text_color(colors.canvas)
                             .child(format!("已选 {count} 个")),
                     )
-                    .child(div().w(px(1.0)).h(px(20.0)).bg(theme::dark_rule()))
+                    .child(div().w(px(1.0)).h(px(20.0)).bg(colors.inverse_rule))
                     .child(b_all)
                     .child(b_ins)
                     .child(b_un)
                     .child(b_re)
                     .child(b_inv_group)
                     .child(b_del)
-                    .child(div().w(px(1.0)).h(px(20.0)).bg(theme::dark_rule()))
+                    .child(div().w(px(1.0)).h(px(20.0)).bg(colors.inverse_rule))
                     .child(b_cancel),
             )
     });
@@ -541,7 +550,7 @@ fn render_mod_list(
         .flex_col()
         .px(px(18.0))
         .pb(px(16.0))
-        .bg(theme::surface_paper())
+        .bg(colors.page)
         .child(
             div()
                 .relative()
@@ -568,22 +577,16 @@ fn render_mod_list(
                                         .text_size(px(40.0))
                                         .font_black()
                                         .line_height(px(44.0))
-                                        .text_color(theme::ink())
+                                        .text_color(colors.text)
                                         .child(heading_title),
                                 )
-                                .child(
-                                    div()
-                                        .w(px(38.0))
-                                        .h(px(4.0))
-                                        .mb(px(8.0))
-                                        .bg(theme::vermilion()),
-                                ),
+                                .child(div().w(px(38.0)).h(px(4.0)).mb(px(8.0)).bg(colors.accent)),
                         )
                         .child(
                             div()
                                 .mt(px(8.0))
                                 .text_size(px(12.0))
-                                .text_color(theme::ink())
+                                .text_color(colors.text)
                                 .child(format!(
                                     "{count_all} 个模组  ·  {count_installed} 个已安装"
                                 )),
@@ -596,7 +599,7 @@ fn render_mod_list(
                         .pb(px(10.0))
                         .mb(px(6.0))
                         .border_b_1()
-                        .border_color(theme::rule())
+                        .border_color(colors.rule)
                         .flex()
                         .items_center()
                         .gap(px(6.0))
@@ -616,6 +619,7 @@ fn render_mod_row(
     borders: GroupBorders,
     cx: &mut Context<LibraryPage>,
 ) -> gpui::AnyElement {
+    let colors = ThemeManager::current(cx).colors;
     let Some(item) = app.cache.rows.get(index) else {
         return div().into_any_element();
     };
@@ -649,24 +653,20 @@ fn render_mod_row(
 
     // 原版 `.mod-row` 240ms 平滑背景过渡
     let row_bg = if is_active || is_checked {
-        theme::mod_row_active()
+        colors.row_selected
     } else {
-        theme::lerp_hsla(
-            theme::mod_row_bg(),
-            theme::mod_row_hover(),
-            row_sample.hover_normal,
-        )
+        modstudio_ui_kit::motion::mix_color(colors.row, colors.row_hover, row_sample.hover_normal)
     };
 
     // 原版 `.mod-status` 状态变更 240ms 淡入与 140ms 颜色平滑过渡
     let status_kind = ModStatusKind::from_flags(item.installed, item.invalid);
-    let (status_icon, status_text, target_status_color) = status_visual(status_kind);
+    let (status_icon, status_text, target_status_color) = status_visual(&colors, status_kind);
     let (status_color, status_alpha) = if let Some((prev_kind, color_t, fade_alpha)) =
         app.status_tracker.sample(&item.name, now, reduced)
     {
-        let (_, _, prev_color) = status_visual(prev_kind);
+        let (_, _, prev_color) = status_visual(&colors, prev_kind);
         (
-            theme::lerp_hsla(prev_color, target_status_color, color_t),
+            modstudio_ui_kit::motion::mix_color(prev_color, target_status_color, color_t),
             fade_alpha,
         )
     } else {
@@ -748,11 +748,11 @@ fn render_mod_row(
         .flex_shrink_0()
         .rounded(px(6.0))
         .border_1()
-        .border_color(theme::mod_package_border())
+        .border_color(colors.icon_border)
         .flex()
         .items_center()
         .justify_center()
-        .child(svg_icon(pkg_icon_path, 23.0, theme::ink()));
+        .child(svg_icon(pkg_icon_path, 23.0, colors.text));
 
     let row_el = div()
         .id(gpui::SharedString::from(row_hover_key.clone()))
@@ -770,7 +770,7 @@ fn render_mod_row(
         .flex()
         .items_center()
         .gap(px(9.0))
-        .when(!is_last, |el| el.border_b_1().border_color(theme::rule()))
+        .when(!is_last, |el| el.border_b_1().border_color(colors.rule))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
@@ -813,7 +813,7 @@ fn render_mod_row(
                     .top_0()
                     .bottom_0()
                     .w(px(3.0))
-                    .bg(theme::vermilion()),
+                    .bg(colors.accent),
             )
         })
         .child(checkbox)
@@ -830,7 +830,7 @@ fn render_mod_row(
                     div()
                         .text_size(px(15.0))
                         .font_bold()
-                        .text_color(theme::ink())
+                        .text_color(colors.text)
                         .truncate()
                         .child(item.display_name.clone()),
                 )
@@ -840,12 +840,12 @@ fn render_mod_row(
                         .items_center()
                         .gap(px(8.0))
                         .text_size(px(10.0))
-                        .text_color(theme::muted_ink())
+                        .text_color(colors.text_muted)
                         .when_some(item.bundle_badge.clone(), |meta, badge| {
                             meta.child(
                                 div()
                                     .font_extrabold()
-                                    .text_color(theme::vermilion())
+                                    .text_color(colors.accent)
                                     .child(badge),
                             )
                         })
@@ -889,7 +889,7 @@ fn render_mod_row(
         .flex()
         .flex_col()
         .when_some(item.heading.clone(), |el, label| {
-            el.child(trapezoid_group_heading(label))
+            el.child(trapezoid_group_heading(label, &colors))
         })
         .child(body)
         .when(item.last, |el| el.pb(px(ESTIMATED_GROUP_GAP)))
@@ -897,6 +897,7 @@ fn render_mod_row(
 }
 
 fn render_empty_library_state(
+    colors: &Colors,
     title: &'static str,
     description: &'static str,
     action: Option<Button>,
@@ -921,27 +922,27 @@ fn render_empty_library_state(
         .items_center()
         .justify_center()
         .gap(px(14.0))
-        .child(svg_icon("icons/blocks.svg", 42.0, rgb(0x9a8d7a).into()))
+        .child(svg_icon("icons/blocks.svg", 42.0, colors.placeholder_icon))
         .child(
             div()
                 .text_size(px(19.0))
                 .font_bold()
-                .text_color(theme::ink())
+                .text_color(colors.text)
                 .child(title),
         )
         .child(
             div()
                 .text_size(px(12.0))
-                .text_color(rgb(0x766b5e))
+                .text_color(colors.text_muted)
                 .child(description),
         )
         .when_some(action, |col, btn| col.child(btn))
 }
 
-fn status_visual(kind: ModStatusKind) -> (&'static str, &'static str, gpui::Hsla) {
+fn status_visual(colors: &Colors, kind: ModStatusKind) -> (&'static str, &'static str, gpui::Hsla) {
     match kind {
-        ModStatusKind::Invalid => ("icons/triangle-alert.svg", "已失效", theme::warning()),
-        ModStatusKind::Installed => ("icons/check.svg", "已安装", theme::success()),
-        ModStatusKind::Uninstalled => ("icons/circle.svg", "未安装", theme::muted_ink()),
+        ModStatusKind::Invalid => ("icons/triangle-alert.svg", "已失效", colors.warning),
+        ModStatusKind::Installed => ("icons/check.svg", "已安装", colors.success),
+        ModStatusKind::Uninstalled => ("icons/circle.svg", "未安装", colors.text_muted),
     }
 }

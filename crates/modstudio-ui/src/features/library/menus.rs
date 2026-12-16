@@ -3,13 +3,13 @@ use crate::app::{Session, modals::ActiveModal};
 use crate::assets::svg_icon;
 use crate::graphics::{popup_menu_separator, popup_menu_surface};
 use crate::motion::{InteractionHost as _, InteractionSample};
-use crate::theme;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Anchor, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, anchored, div, point, px,
 };
 use modstudio_mods::BatchModAction;
+use modstudio_ui_kit::theme::ThemeManager;
 use std::time::Instant;
 
 /// 渲染原版 `.menu-item`（140ms 平滑悬停淡入浅桃红高亮或危险红高亮）。
@@ -27,20 +27,21 @@ fn render_menu_item<F>(
 where
     F: Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 {
+    let colors = ThemeManager::current(cx).colors;
     let t = if interactive { sample.hover_fast } else { 0.0 };
     let (bg, fg) = if destructive {
         (
-            theme::lerp_hsla(
+            modstudio_ui_kit::motion::mix_color(
                 gpui::transparent_black(),
-                theme::menu_destructive_hover(),
+                colors.danger.opacity(0.15),
                 t,
             ),
-            theme::destructive(),
+            colors.danger,
         )
     } else {
         (
-            theme::lerp_hsla(gpui::transparent_black(), theme::peach(), t),
-            theme::lerp_hsla(theme::ink(), theme::menu_accent_fg(), t),
+            modstudio_ui_kit::motion::mix_color(gpui::transparent_black(), colors.highlight, t),
+            modstudio_ui_kit::motion::mix_color(colors.text, colors.on_highlight, t),
         )
     };
     div()
@@ -70,6 +71,7 @@ pub(crate) fn render_mod_context_menu_overlay(
     cx: &mut Context<LibraryPage>,
 ) -> Option<impl IntoElement + use<>> {
     let now = app.frame_now;
+    let colors = ThemeManager::current(cx).colors;
     let reduced = app.reduced_motion;
     let frame = app.context_menu.sample(now, reduced)?;
     let ctx = frame.value.clone();
@@ -133,7 +135,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             }),
             cx,
         ))
-        .child(popup_menu_separator())
+        .child(popup_menu_separator(&colors))
         .child(render_menu_item(
             "ctx-install",
             "icons/package-open.svg",
@@ -175,7 +177,7 @@ pub(crate) fn render_mod_context_menu_overlay(
     }
 
     menu_items = menu_items
-        .child(popup_menu_separator())
+        .child(popup_menu_separator(&colors))
         .child(render_menu_item(
             "ctx-rename",
             "icons/pencil.svg",
@@ -246,7 +248,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             }),
             cx,
         ))
-        .child(popup_menu_separator())
+        .child(popup_menu_separator(&colors))
         .child(render_menu_item(
             "ctx-open-src",
             "icons/folder-open.svg",
@@ -280,7 +282,7 @@ pub(crate) fn render_mod_context_menu_overlay(
     }
 
     menu_items = menu_items
-        .child(popup_menu_separator())
+        .child(popup_menu_separator(&colors))
         .child(render_menu_item(
             "ctx-invalid",
             "icons/triangle-alert.svg",
@@ -298,7 +300,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             }),
             cx,
         ))
-        .child(popup_menu_separator())
+        .child(popup_menu_separator(&colors))
         .child(render_menu_item(
             "ctx-delete",
             "icons/trash.svg",
@@ -323,6 +325,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             .position(point(px(ctx.x), px(ctx.y)))
             .snap_to_window()
             .child(popup_menu_surface(
+                &colors,
                 196.0,
                 frame.progress,
                 frame.exiting,
@@ -336,6 +339,7 @@ pub(crate) fn render_batch_menu_overlay(
     app: &LibraryPage,
     cx: &mut Context<LibraryPage>,
 ) -> Option<impl IntoElement + use<>> {
+    let colors = ThemeManager::current(cx).colors;
     let reduced = app.reduced_motion;
     let frame = app.batch_invalid_menu.sample(app.frame_now, reduced)?;
     let names = app.batch_bar_presence.value()?;
@@ -381,6 +385,7 @@ pub(crate) fn render_batch_menu_overlay(
             .offset(point(px(0.), px(-8.)))
             .snap_to_window()
             .child(popup_menu_surface(
+                &colors,
                 150.0,
                 frame.progress,
                 frame.exiting,
@@ -394,6 +399,7 @@ pub(crate) fn render_more_menu_overlay(
     app: &LibraryPage,
     cx: &mut Context<LibraryPage>,
 ) -> Option<impl IntoElement + use<>> {
+    let colors = ThemeManager::current(cx).colors;
     let reduced = app.reduced_motion;
     let frame = app.detail_more_presence.sample(app.frame_now, reduced)?;
     let item = app.detail_presence.value()?;
@@ -432,7 +438,7 @@ pub(crate) fn render_more_menu_overlay(
             }),
             cx,
         ))
-        .child(popup_menu_separator())
+        .child(popup_menu_separator(&colors))
         .child(render_menu_item(
             "d-more-invalid",
             "icons/triangle-alert.svg",
@@ -450,7 +456,7 @@ pub(crate) fn render_more_menu_overlay(
             }),
             cx,
         ))
-        .child(popup_menu_separator())
+        .child(popup_menu_separator(&colors))
         .child(render_menu_item(
             "d-more-delete",
             "icons/trash.svg",
@@ -476,6 +482,7 @@ pub(crate) fn render_more_menu_overlay(
             .offset(point(px(0.), px(-10.)))
             .snap_to_window()
             .child(popup_menu_surface(
+                &colors,
                 188.0,
                 frame.progress,
                 frame.exiting,

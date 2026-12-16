@@ -533,7 +533,7 @@ pub(crate) fn render_group_picker(
         .flex_col()
         .on_click(|_, _, cx| cx.stop_propagation())
         .child(clear)
-        .child(div().flex_shrink_0().child(popup_menu_separator()))
+        .child(div().flex_shrink_0().child(popup_menu_separator(&colors)))
         .children(groups.iter().map(|group| {
             let group = group.to_owned();
             let checked = Session::config(cx)
@@ -559,6 +559,7 @@ pub(crate) fn render_group_picker(
             .offset(point(px(0.), gap))
             .snap_to_window_with_margin(margin)
             .child(popup_menu_surface(
+                &colors,
                 128.0,
                 frame.progress,
                 frame.exiting,

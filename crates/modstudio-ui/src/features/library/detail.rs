@@ -6,18 +6,19 @@ use super::{LibraryEvent, LibraryPage, format_imported_at};
 use crate::app::{Session, modals::ActiveModal};
 use crate::assets::{svg_icon, svg_icon_transformed};
 use crate::motion::{ScalarTransition, clamp_opacity, content_in_offset_y};
-use crate::theme;
 use gpui::base::motion::MotionReveal;
 use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Transformation, div, px, radians, rgb,
+    StatefulInteractiveElement as _, Styled as _, Transformation, div, px, radians,
 };
 use modstudio_core::cache::format_bytes;
 use modstudio_mods::logic::{category_for_mod, normalize_categories};
 use modstudio_mods::{Installation, ModFileEntry};
 use modstudio_ui_kit::button::{Button, ButtonVariant};
+use modstudio_ui_kit::theme::ThemeManager;
+use modstudio_ui_kit::tokens::Colors;
 
 /// 顶层渲染右侧通顶 440px 暗墨详情抽屉（支持 180ms 滑入／150ms 滑出退场与可中断反向过渡）。
 pub(crate) fn render_mod_detail_overlay(
@@ -41,6 +42,7 @@ fn render_mod_detail_drawer(
     categories: &[String],
     cx: &mut Context<LibraryPage>,
 ) -> Option<impl IntoElement + use<>> {
+    let colors = ThemeManager::current(cx).colors;
     let now = app.frame_now;
     let reduced = app.reduced_motion;
     let frame = app.detail_presence.sample(now, reduced)?;
@@ -54,7 +56,7 @@ fn render_mod_detail_drawer(
     } else {
         (1.0 - drawer_progress) * 440.0
     };
-    let overlay_bg = theme::rgb_with_alpha(0x000000, 0.28 * drawer_progress);
+    let overlay_bg = colors.drawer_overlay.opacity(drawer_progress);
 
     let content_p = app
         .detail_content_enter
@@ -68,11 +70,11 @@ fn render_mod_detail_drawer(
     };
 
     let (status_icon, status_text, status_color) = if item.invalid {
-        ("icons/triangle-alert.svg", "已失效", theme::warning())
+        ("icons/triangle-alert.svg", "已失效", colors.warning)
     } else if item.installed {
-        ("icons/check.svg", "已安装", theme::success())
+        ("icons/check.svg", "已安装", colors.success)
     } else {
-        ("icons/circle.svg", "未安装", theme::muted_ink())
+        ("icons/circle.svg", "未安装", colors.text_muted)
     };
 
     let file_count = count_files(&item.files);
@@ -86,7 +88,7 @@ fn render_mod_detail_drawer(
         .rounded(px(6.0))
         .when(interactive, |b| {
             b.cursor_pointer()
-                .hover(|s| s.bg(theme::window_control_hover()))
+                .hover(|s| s.bg(colors.inverse_control_hover))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(LibraryEvent::Modal(
                         Box::new(ActiveModal::RenameMod {
@@ -99,7 +101,11 @@ fn render_mod_detail_drawer(
         .flex()
         .items_center()
         .justify_center()
-        .child(svg_icon("icons/pencil.svg", 17.0, theme::ink_muted()));
+        .child(svg_icon(
+            "icons/pencil.svg",
+            17.0,
+            colors.inverse_text_muted,
+        ));
 
     // 整合包子模组区
     let bundle_section = item
@@ -111,7 +117,7 @@ fn render_mod_detail_drawer(
                 .p(px(6.0))
                 .rounded(px(8.0))
                 .border_1()
-                .border_color(theme::dark_panel_border())
+                .border_color(colors.inverse_panel_border)
                 .flex()
                 .flex_col()
                 .gap(px(2.0));
@@ -126,7 +132,7 @@ fn render_mod_detail_drawer(
                         .px(px(8.0))
                         .py(px(6.0))
                         .rounded(px(4.0))
-                        .hover(|s| s.bg(theme::rgb_with_alpha(0xffffff, 0.05)))
+                        .hover(|s| s.bg(colors.inverse_subtle_hover))
                         .flex()
                         .items_center()
                         .justify_between()
@@ -156,9 +162,9 @@ fn render_mod_detail_drawer(
                                     },
                                     14.0,
                                     if sub.enabled {
-                                        rgb(0x7ac79b).into()
+                                        colors.inverse_success
                                     } else {
-                                        theme::ink_muted()
+                                        colors.inverse_text_muted
                                     },
                                 ))
                                 .child(
@@ -167,14 +173,14 @@ fn render_mod_detail_drawer(
                                         .min_w_0()
                                         .truncate()
                                         .text_size(px(13.0))
-                                        .text_color(theme::paper())
+                                        .text_color(colors.canvas)
                                         .child(sub.name.clone()),
                                 ),
                         )
                         .child(
                             div()
                                 .text_size(px(11.0))
-                                .text_color(theme::ink_muted())
+                                .text_color(colors.inverse_text_muted)
                                 .child(format_bytes(sub.size_bytes)),
                         )
                         .child(
@@ -184,7 +190,7 @@ fn render_mod_detail_drawer(
                                 .rounded(px(4.0))
                                 .when(interactive, |b| {
                                     b.cursor_pointer()
-                                        .hover(|s| s.bg(theme::window_control_hover()))
+                                        .hover(|s| s.bg(colors.inverse_control_hover))
                                         .on_click(cx.listener(move |_, _, _, cx| {
                                             cx.emit(LibraryEvent::Modal(
                                                 Box::new(ActiveModal::RenameSubMod {
@@ -195,7 +201,11 @@ fn render_mod_detail_drawer(
                                             ));
                                         }))
                                 })
-                                .child(svg_icon("icons/pencil.svg", 13.0, theme::ink_muted())),
+                                .child(svg_icon(
+                                    "icons/pencil.svg",
+                                    13.0,
+                                    colors.inverse_text_muted,
+                                )),
                         ),
                 );
             }
@@ -203,7 +213,7 @@ fn render_mod_detail_drawer(
                 .mb(px(20.0))
                 .flex()
                 .flex_col()
-                .child(drawer_section_heading("子模组"))
+                .child(drawer_section_heading(&colors, "子模组"))
                 .child(list)
         });
 
@@ -215,7 +225,7 @@ fn render_mod_detail_drawer(
         .p(px(6.0))
         .rounded(px(8.0))
         .border_1()
-        .border_color(theme::dark_panel_border())
+        .border_color(colors.inverse_panel_border)
         .flex()
         .flex_col()
         .gap(px(2.0));
@@ -224,7 +234,7 @@ fn render_mod_detail_drawer(
             div()
                 .p(px(14.0))
                 .text_size(px(13.0))
-                .text_color(theme::ink_muted())
+                .text_color(colors.inverse_text_muted)
                 .child("此模组暂无文件"),
         );
     } else {
@@ -253,7 +263,7 @@ fn render_mod_detail_drawer(
         .p(px(12.0))
         .rounded(px(8.0))
         .border_1()
-        .border_color(theme::dark_panel_border())
+        .border_color(colors.inverse_panel_border)
         .flex()
         .flex_col()
         .gap(px(10.0))
@@ -263,16 +273,29 @@ fn render_mod_detail_drawer(
                 Installation::Copy => "复制安装",
                 Installation::NeedsRepair => "需要修复，请检查源文件后重新安装",
             };
-            panel.child(drawer_meta_row("安装方式", label.to_string()))
+            panel.child(drawer_meta_row(&colors, "安装方式", label.to_string()))
         })
-        .child(drawer_meta_row("文件大小", format_bytes(item.size_bytes)))
-        .child(drawer_meta_row("文件数量", format!("{file_count} 个")))
         .child(drawer_meta_row(
+            &colors,
+            "文件大小",
+            format_bytes(item.size_bytes),
+        ))
+        .child(drawer_meta_row(
+            &colors,
+            "文件数量",
+            format!("{file_count} 个"),
+        ))
+        .child(drawer_meta_row(
+            &colors,
             "导入时间",
             format_imported_at(&item.imported_at),
         ))
-        .child(drawer_meta_row("角色分类", mod_category.to_string()))
-        .child(drawer_meta_row("源目录", item.source_path.clone()));
+        .child(drawer_meta_row(
+            &colors,
+            "角色分类",
+            mod_category.to_string(),
+        ))
+        .child(drawer_meta_row(&colors, "源目录", item.source_path.clone()));
 
     let n_repack = item.name.clone();
     let n_reins = item.name.clone();
@@ -375,10 +398,10 @@ fn render_mod_detail_drawer(
                     .h_full()
                     .mr(px(-slide_offset))
                     .flex_shrink_0()
-                    .bg(theme::dark_panel())
-                    .text_color(theme::paper())
+                    .bg(colors.inverse_panel)
+                    .text_color(colors.canvas)
                     .border_l(px(3.0))
-                    .border_color(theme::dark_border())
+                    .border_color(colors.inverse_border)
                     .flex()
                     .flex_col()
                     .child(
@@ -388,9 +411,9 @@ fn render_mod_detail_drawer(
                             .px(px(30.0))
                             .pt(px(60.0))
                             .pb(px(22.0))
-                            .bg(theme::dark_header())
+                            .bg(colors.inverse_header)
                             .border_b_1()
-                            .border_color(theme::dark_rule())
+                            .border_color(colors.inverse_rule)
                             .flex()
                             .flex_col()
                             .items_start()
@@ -406,7 +429,7 @@ fn render_mod_detail_drawer(
                                             .text_size(px(28.0))
                                             .font_extrabold()
                                             .line_height(px(34.0))
-                                            .text_color(theme::paper())
+                                            .text_color(colors.canvas)
                                             .child(item.name.clone()),
                                     )
                                     .child(rename_btn),
@@ -416,7 +439,7 @@ fn render_mod_detail_drawer(
                                     .px(px(8.0))
                                     .py(px(4.0))
                                     .rounded(px(4.0))
-                                    .bg(theme::cream())
+                                    .bg(colors.surface)
                                     .flex()
                                     .items_center()
                                     .gap(px(4.0))
@@ -440,9 +463,13 @@ fn render_mod_detail_drawer(
                             .flex()
                             .flex_col()
                             .when_some(bundle_section, |body, sec| body.child(sec))
-                            .child(drawer_section_heading("文件"))
+                            .child(drawer_section_heading(&colors, "文件"))
                             .child(file_panel)
-                            .child(div().mt(px(24.0)).child(drawer_section_heading("信息")))
+                            .child(
+                                div()
+                                    .mt(px(24.0))
+                                    .child(drawer_section_heading(&colors, "信息")),
+                            )
                             .child(meta_panel),
                     )
                     .child(
@@ -453,7 +480,7 @@ fn render_mod_detail_drawer(
                             .pt(px(12.0))
                             .pb(px(16.0))
                             .border_t_1()
-                            .border_color(theme::dark_rule())
+                            .border_color(colors.inverse_rule)
                             .flex()
                             .flex_col()
                             .child(
@@ -493,23 +520,27 @@ fn render_mod_detail_drawer(
     )
 }
 
-fn drawer_section_heading(title: &'static str) -> impl IntoElement + use<> {
+fn drawer_section_heading(colors: &Colors, title: &'static str) -> impl IntoElement + use<> {
     div()
         .mb(px(14.0))
         .flex()
         .items_center()
         .gap(px(10.0))
-        .child(div().w(px(3.0)).h(px(17.0)).bg(theme::section_accent()))
+        .child(div().w(px(3.0)).h(px(17.0)).bg(colors.inverse_accent))
         .child(
             div()
                 .text_size(px(17.0))
                 .font_semibold()
-                .text_color(rgb(0xf3e9dc))
+                .text_color(colors.inverse_heading)
                 .child(title),
         )
 }
 
-fn drawer_meta_row(label: &'static str, value: String) -> impl IntoElement + use<> {
+fn drawer_meta_row(
+    colors: &Colors,
+    label: &'static str,
+    value: String,
+) -> impl IntoElement + use<> {
     div()
         .flex()
         .items_start()
@@ -519,14 +550,14 @@ fn drawer_meta_row(label: &'static str, value: String) -> impl IntoElement + use
             div()
                 .w(px(64.0))
                 .flex_shrink_0()
-                .text_color(theme::ink_muted())
+                .text_color(colors.inverse_text_muted)
                 .child(label),
         )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_color(theme::paper())
+                .text_color(colors.canvas)
                 .child(value),
         )
 }
@@ -545,6 +576,7 @@ fn build_file_tree_elements(
     counter: &mut usize,
     cx: &mut Context<LibraryPage>,
 ) -> Vec<gpui::AnyElement> {
+    let colors = ThemeManager::current(cx).colors;
     let mut out = Vec::with_capacity(entries.len());
     for entry in entries {
         let rel = if base_rel.is_empty() {
@@ -567,7 +599,7 @@ fn build_file_tree_elements(
             let chevron = svg_icon_transformed(
                 "icons/chevron-right.svg",
                 13.0,
-                theme::ink_muted(),
+                colors.inverse_text_muted,
                 Transformation::rotate(radians(FRAC_PI_2 * reveal_progress)),
             );
 
@@ -579,7 +611,7 @@ fn build_file_tree_elements(
                 .rounded(px(4.0))
                 .when(interactive, |b| {
                     b.cursor_pointer()
-                        .hover(|s| s.bg(theme::rgb_with_alpha(0xffffff, 0.05)))
+                        .hover(|s| s.bg(colors.inverse_subtle_hover))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.toggle_dir_expanded(
                                 k_click.clone(),
@@ -593,9 +625,13 @@ fn build_file_tree_elements(
                 .items_center()
                 .gap(px(6.0))
                 .text_size(px(13.0))
-                .text_color(theme::paper())
+                .text_color(colors.canvas)
                 .child(chevron)
-                .child(svg_icon("icons/folder.svg", 14.0, theme::ink_muted()))
+                .child(svg_icon(
+                    "icons/folder.svg",
+                    14.0,
+                    colors.inverse_text_muted,
+                ))
                 .child(div().flex_1().truncate().child(entry.name.clone()));
 
             let mut node = div().w_full().flex().flex_col().child(header);
@@ -605,7 +641,7 @@ fn build_file_tree_elements(
                         .pl(px(26.0 + (depth + 1) as f32 * 14.0))
                         .py(px(4.0))
                         .text_size(px(11.0))
-                        .text_color(theme::ink_muted())
+                        .text_color(colors.inverse_text_muted)
                         .child("空文件夹")
                         .into_any_element()
                 } else {
@@ -650,13 +686,13 @@ fn build_file_tree_elements(
                 .pr(px(8.0))
                 .py(px(5.0))
                 .rounded(px(4.0))
-                .hover(|s| s.bg(theme::rgb_with_alpha(0xffffff, 0.05)))
+                .hover(|s| s.bg(colors.inverse_subtle_hover))
                 .flex()
                 .items_center()
                 .gap(px(8.0))
                 .text_size(px(13.0))
-                .text_color(theme::paper())
-                .child(svg_icon("icons/file.svg", 14.0, theme::ink_muted()))
+                .text_color(colors.canvas)
+                .child(svg_icon("icons/file.svg", 14.0, colors.inverse_text_muted))
                 .child(
                     div()
                         .flex_1()
@@ -667,7 +703,7 @@ fn build_file_tree_elements(
                 .child(
                     div()
                         .text_size(px(11.0))
-                        .text_color(theme::ink_muted())
+                        .text_color(colors.inverse_text_muted)
                         .child(format_bytes(entry.size_bytes)),
                 )
                 .child(
@@ -677,7 +713,7 @@ fn build_file_tree_elements(
                         .rounded(px(4.0))
                         .when(interactive, |b| {
                             b.cursor_pointer()
-                                .hover(|s| s.bg(theme::window_control_hover()))
+                                .hover(|s| s.bg(colors.inverse_control_hover))
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.emit(LibraryEvent::Modal(
                                         Box::new(ActiveModal::RenameFile {
@@ -689,7 +725,11 @@ fn build_file_tree_elements(
                                     ));
                                 }))
                         })
-                        .child(svg_icon("icons/pencil.svg", 12.0, theme::ink_muted())),
+                        .child(svg_icon(
+                            "icons/pencil.svg",
+                            12.0,
+                            colors.inverse_text_muted,
+                        )),
                 );
             out.push(row.into_any_element());
         }

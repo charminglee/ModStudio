@@ -19,6 +19,7 @@ use gpui_kit::{
 use crate::assets::spinning_loader_icon;
 use crate::motion::clamp_opacity;
 use crate::theme;
+use modstudio_ui_kit::tokens::Colors;
 
 /// 品牌条朱红斜杠：`6×21px`，严格等价于原版 `transform: skew(-28deg)`。
 pub fn brand_slash() -> impl IntoElement + use<> {
@@ -89,9 +90,9 @@ pub fn brand_barcode() -> impl IntoElement + use<> {
 }
 
 /// 模组分组斜切墨黑梯形标签（精确 `polygon(0 0, 100% 0, calc(100% - 9px) 100%, 0 100%)` ＋ 底部通栏 1px 黑线）。
-pub fn trapezoid_group_heading(label: String) -> impl IntoElement + use<> {
-    let ink = theme::ink();
-    let paper = theme::paper();
+pub fn trapezoid_group_heading(label: String, colors: &Colors) -> impl IntoElement + use<> {
+    let ink = colors.text;
+    let paper = colors.canvas;
 
     div()
         .flex()
@@ -345,13 +346,14 @@ pub fn titlebar_tooltip_bubble(
 }
 
 /// 原版 `.menu-surface` 暖白黑框硬投影弹出菜单外壳（`200ms --motion-out` 缩放淡入 / `120ms ease-in` 退场）。
-pub fn popup_menu_surface(
+pub fn popup_menu_surface<T: IntoElement>(
+    colors: &Colors,
     min_width_px: f32,
     progress: f32,
     exiting: bool,
     reduced_motion: bool,
-    content: impl IntoElement,
-) -> impl IntoElement {
+    content: T,
+) -> impl IntoElement + use<T> {
     let alpha = clamp_opacity(progress);
     let inset_scale = if reduced_motion {
         0.0
@@ -367,7 +369,7 @@ pub fn popup_menu_surface(
     } else {
         (1.0 - alpha) * -4.0
     };
-    let shadow_color = theme::rgb_with_alpha(0x20201e, 0.135 * alpha);
+    let shadow_color = colors.text.opacity(0.135 * alpha);
 
     div()
         .occlude()
@@ -392,10 +394,10 @@ pub fn popup_menu_surface(
                 .w_full()
                 .py(px(4.0))
                 .rounded(px(12.0))
-                .bg(theme::cream())
-                .text_color(theme::ink())
+                .bg(colors.surface)
+                .text_color(colors.text)
                 .border_1()
-                .border_color(theme::ink())
+                .border_color(colors.text)
                 .flex()
                 .flex_col()
                 .child(content),
@@ -403,12 +405,8 @@ pub fn popup_menu_surface(
 }
 
 /// 弹出菜单水平分割线（对齐 `.menu-separator`）。
-pub fn popup_menu_separator() -> impl IntoElement + use<> {
-    div()
-        .my(px(4.0))
-        .h(px(1.0))
-        .w_full()
-        .bg(theme::border_control())
+pub fn popup_menu_separator(colors: &Colors) -> impl IntoElement + use<> {
+    div().my(px(4.0)).h(px(1.0)).w_full().bg(colors.border)
 }
 
 struct GroupBounds {
@@ -444,7 +442,7 @@ impl GroupBorders {
         .inset_0()
     }
 
-    pub(crate) fn overlay(self) -> impl IntoElement {
+    pub(crate) fn overlay(self, border: gpui::Hsla) -> impl IntoElement {
         canvas(
             |_, _, _| (),
             move |viewport, _, window, _| {
@@ -454,7 +452,7 @@ impl GroupBorders {
                         window.paint_quad(
                             gpui::outline(
                                 bounds,
-                                theme::card_border().opacity(group.opacity),
+                                border.opacity(group.opacity),
                                 Default::default(),
                             )
                             .border_widths(px(2.))
