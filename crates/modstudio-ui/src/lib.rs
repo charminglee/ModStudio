@@ -55,7 +55,6 @@ use crate::avatar_cache::AvatarCache;
 use crate::background::BackgroundLayerState;
 use crate::graphics::{
     brand_barcode, brand_slash, launch_city_svg, operation_progress_bar, titlebar_tooltip_bubble,
-    toast_card_view,
 };
 use crate::hosted_webview::HostedWebView;
 use crate::mod_actions::{ActionBanner, BusyActivity};
@@ -70,6 +69,7 @@ use crate::views::mod_library::{ModLibraryState, render_mod_library_view};
 use crate::views::modals::{ActiveModal, ModalState};
 use crate::views::settings::{SettingsSection, SettingsViewState, render_settings_view};
 use crate::views::workbench::{WorkbenchState, WorkbenchSubTab, render_workbench_page};
+use modstudio_ui_kit::feedback::{Toast, ToastKind};
 
 /// 供 Win32 单实例锁唤醒定位使用的主窗口标题。
 pub const WINDOW_TITLE: &str = "Mod Studio";
@@ -2103,31 +2103,24 @@ impl Render for ModStudioApp {
             .sample(now, self.reduced_motion)
             .map(|frame| {
                 let banner = frame.value;
-                let (icon_path, accent) = if banner.success {
-                    ("icons/circle-check.svg", theme::vermilion())
+                let (kind, icon) = if banner.success {
+                    (ToastKind::Success, "icons/circle-check.svg")
                 } else {
-                    ("icons/circle-x.svg", theme::vermilion())
+                    (ToastKind::Error, "icons/circle-x.svg")
                 };
+                let toast = Toast::new("toast-dismiss", kind, banner.message.clone())
+                    .icon(icon)
+                    .when(!self.reduced_motion, |toast| {
+                        toast.transition(frame.progress, toast_icon_progress)
+                    })
+                    .when(!frame.exiting, |toast| {
+                        toast.on_dismiss(cx.listener(|this, _, _, cx| this.dismiss_toast(cx)))
+                    });
                 div()
-                    .id("toast-dismiss")
-                    .occlude()
                     .absolute()
                     .right(px(20.0))
                     .bottom(px(20.0))
-                    .when(!frame.exiting, |el| {
-                        el.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
-                            this.dismiss_toast(cx);
-                        }))
-                    })
-                    .child(toast_card_view(
-                        banner.success,
-                        banner.message.clone(),
-                        icon_path,
-                        accent,
-                        frame.progress,
-                        toast_icon_progress,
-                        self.reduced_motion,
-                    ))
+                    .child(toast)
             });
 
         let drag_overlay = self

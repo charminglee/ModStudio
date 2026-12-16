@@ -164,11 +164,6 @@ pub fn dark_header() -> Hsla {
     rgb(0x302d28).into()
 }
 
-/// 暗暖墨弹层页脚背景（`#24231f`）。
-pub fn dark_footer() -> Hsla {
-    rgb(0x24231f).into()
-}
-
 /// 暗暖墨外框描边（`#82796c`）。
 pub fn dark_border() -> Hsla {
     rgb(0x82796c).into()

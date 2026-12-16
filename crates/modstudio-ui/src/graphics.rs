@@ -12,11 +12,11 @@ use std::time::Duration;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Bounds, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, Pixels,
+    Bounds, InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, Pixels,
     Styled as _, TimedTransformation, Transformation, canvas, div, fill, point, px, size, svg,
 };
 
-use crate::assets::{spinning_loader_icon, svg_icon_transformed};
+use crate::assets::spinning_loader_icon;
 use crate::motion::clamp_opacity;
 use crate::theme;
 
@@ -301,67 +301,6 @@ pub fn operation_progress_bar(
                     )
                     .size_full(),
                 ),
-        )
-}
-
-/// 右下角原版 Toast 浮动通知卡片（`.toast-surface`：`360ms` 进出过渡＋图标 `280ms --motion-settle` 弹入缩放）。
-pub fn toast_card_view(
-    success: bool,
-    message: String,
-    icon_path: &'static str,
-    accent: Hsla,
-    presence_progress: f32,
-    icon_progress: f32,
-    reduced_motion: bool,
-) -> impl IntoElement + use<> {
-    let border = if success {
-        theme::ink()
-    } else {
-        theme::vermilion()
-    };
-    let opacity = clamp_opacity(presence_progress);
-    let offset_y = if reduced_motion {
-        0.0
-    } else {
-        (1.0 - presence_progress) * 24.0
-    };
-    let icon_scale = if reduced_motion {
-        1.0
-    } else {
-        (0.85 + 0.15 * icon_progress).clamp(0.82, 1.06)
-    };
-    let icon_alpha = if reduced_motion {
-        1.0
-    } else {
-        clamp_opacity(icon_progress)
-    };
-    div()
-        .relative()
-        .top(px(offset_y))
-        .opacity(opacity)
-        .w(px(360.0))
-        .p(px(16.0))
-        .rounded(px(8.0))
-        .bg(theme::cream())
-        .text_color(theme::ink())
-        .border_1()
-        .border_color(border)
-        .flex()
-        .items_center()
-        .gap(px(12.0))
-        .child(svg_icon_transformed(
-            icon_path,
-            20.0,
-            accent,
-            Transformation::scale(size(icon_scale, icon_scale)).with_alpha(icon_alpha),
-        ))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(13.0))
-                .font_medium()
-                .child(message),
         )
 }
 

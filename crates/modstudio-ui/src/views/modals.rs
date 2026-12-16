@@ -17,6 +17,7 @@ use modstudio_core::cache::{CacheKind, format_bytes};
 use modstudio_core::config::AppConfigPatch;
 use modstudio_mods::BatchModAction;
 use modstudio_ui_kit::button::{Button, ButtonVariant};
+use modstudio_ui_kit::feedback::Dialog;
 use modstudio_ui_kit::form::{ControlSurface, InputState, TextInput, Toggle, ToggleKind};
 
 use crate::motion::{
@@ -180,7 +181,16 @@ pub fn render_active_modal(
     let frame = app.modal.presence.sample(now, reduced)?;
     let modal = frame.value.clone();
     let interactive = !frame.exiting;
-    let busy = app.busy_activity.is_some();
+    let busy_notice = app
+        .busy_activity
+        .as_ref()
+        .map(|_| "当前有后台模组任务正在执行，请稍候……");
+    let dialog_input = || {
+        TextInput::new(&app.modal.text_input)
+            .surface(ControlSurface::Inverse)
+            .disabled(!interactive)
+    };
+    let colors = modstudio_ui_kit::theme::ThemeManager::current(cx).colors;
 
     let progress = clamp_opacity(frame.progress);
     let overlay_progress = app
@@ -189,7 +199,7 @@ pub fn render_active_modal(
         .sample(now, reduced)
         .map(|f| clamp_opacity(f.progress))
         .unwrap_or(progress);
-    let overlay_bg = theme::rgb_with_alpha(0x11100e, 0.78 * overlay_progress);
+    let overlay_bg = colors.overlay.opacity(overlay_progress);
     let panel_offset_y = if reduced || frame.exiting {
         0.0
     } else {
@@ -285,23 +295,13 @@ pub fn render_active_modal(
                     );
                 }));
 
-            dark_dialog_shell(
-                title,
-                Some(desc),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.0))
-                    .child(TextInput::new(&app.modal.text_input).surface(ControlSurface::Inverse))
-                    .when_some(switch_row, |col, row| col.child(row)),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(skip_btn)
-                    .child(confirm_btn),
-                busy,
-            )
+            Dialog::new("modal-import", title)
+                .description(desc)
+                .body(dialog_input())
+                .when_some(switch_row, Dialog::body)
+                .when_some(busy_notice, Dialog::notice)
+                .action(skip_btn)
+                .action(confirm_btn)
         }
         ActiveModal::PackageImport { source_dir } => {
             let desc = format!(
@@ -328,18 +328,12 @@ pub fn render_active_modal(
                     this.close_modal(cx);
                     this.start_package_and_import(dir.clone(), name, cx);
                 }));
-            dark_dialog_shell(
-                "原生打包并导入模组".to_string(),
-                Some(desc),
-                TextInput::new(&app.modal.text_input).surface(ControlSurface::Inverse),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(cancel_btn)
-                    .child(confirm_btn),
-                busy,
-            )
+            Dialog::new("modal-package", "原生打包并导入模组")
+                .description(desc)
+                .body(dialog_input())
+                .when_some(busy_notice, Dialog::notice)
+                .action(cancel_btn)
+                .action(confirm_btn)
         }
         ActiveModal::RenameMod { mod_name } => {
             let desc = format!("原名称：{mod_name}");
@@ -363,18 +357,12 @@ pub fn render_active_modal(
                     this.close_modal(cx);
                     this.start_rename_mod(old_name.clone(), next, cx);
                 }));
-            dark_dialog_shell(
-                "重命名模组".to_string(),
-                Some(desc),
-                TextInput::new(&app.modal.text_input).surface(ControlSurface::Inverse),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(cancel_btn)
-                    .child(confirm_btn),
-                busy,
-            )
+            Dialog::new("modal-rename-mod", "重命名模组")
+                .description(desc)
+                .body(dialog_input())
+                .when_some(busy_notice, Dialog::notice)
+                .action(cancel_btn)
+                .action(confirm_btn)
         }
         ActiveModal::RenameSubMod {
             mod_name,
@@ -402,18 +390,12 @@ pub fn render_active_modal(
                     this.close_modal(cx);
                     this.start_rename_sub_mod(m_name.clone(), c_name.clone(), next, cx);
                 }));
-            dark_dialog_shell(
-                "重命名子模组".to_string(),
-                Some(desc),
-                TextInput::new(&app.modal.text_input).surface(ControlSurface::Inverse),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(cancel_btn)
-                    .child(confirm_btn),
-                busy,
-            )
+            Dialog::new("modal-rename-sub", "重命名子模组")
+                .description(desc)
+                .body(dialog_input())
+                .when_some(busy_notice, Dialog::notice)
+                .action(cancel_btn)
+                .action(confirm_btn)
         }
         ActiveModal::RenameFile {
             mod_name,
@@ -448,18 +430,12 @@ pub fn render_active_modal(
                     this.close_modal(cx);
                     this.start_rename_file(m_name.clone(), r_path.clone(), next, cx);
                 }));
-            dark_dialog_shell(
-                "重命名文件".to_string(),
-                Some(desc),
-                TextInput::new(&app.modal.text_input).surface(ControlSurface::Inverse),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(cancel_btn)
-                    .child(confirm_btn),
-                busy,
-            )
+            Dialog::new("modal-rename-file", "重命名文件")
+                .description(desc)
+                .body(dialog_input())
+                .when_some(busy_notice, Dialog::notice)
+                .action(cancel_btn)
+                .action(confirm_btn)
         }
         ActiveModal::ConfirmDeleteMod { mod_name } => {
             let desc =
@@ -480,18 +456,11 @@ pub fn render_active_modal(
                     this.close_modal(cx);
                     this.start_remove_mod(target.clone(), cx);
                 }));
-            dark_dialog_shell(
-                "删除模组".to_string(),
-                Some(desc),
-                div(),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(cancel_btn)
-                    .child(confirm_btn),
-                busy,
-            )
+            Dialog::new("modal-delete", "删除模组")
+                .description(desc)
+                .when_some(busy_notice, Dialog::notice)
+                .action(cancel_btn)
+                .action(confirm_btn)
         }
         ActiveModal::InstallChoice { request, selection } => {
             let (index, group) = request.pending()?;
@@ -521,9 +490,9 @@ pub fn render_active_modal(
                         .items_center()
                         .gap_2()
                         .bg(if checked {
-                            theme::vermilion()
+                            colors.accent
                         } else {
-                            theme::dark_header()
+                            colors.inverse_header
                         })
                         .when(interactive, |el| {
                             el.cursor_pointer()
@@ -573,16 +542,17 @@ pub fn render_active_modal(
                     }
                     this.install_batch(request, cx);
                 }));
-            dark_dialog_shell(
+            Dialog::new(
+                "modal-install-choice",
                 format!("选择要安装的模组（{}／{count}）", index + 1),
-                Some(format!(
-                    "{} · {}　同组只能安装一个模组。",
-                    group.category, group.group
-                )),
-                options,
-                div().flex().gap_2().child(cancel).child(confirm),
-                false,
             )
+            .description(format!(
+                "{} · {}　同组只能安装一个模组。",
+                group.category, group.group
+            ))
+            .body(options)
+            .action(cancel)
+            .action(confirm)
         }
         ActiveModal::ConfirmBatchDelete { mod_names } => {
             let preview = mod_names
@@ -611,18 +581,11 @@ pub fn render_active_modal(
                     this.close_modal(cx);
                     this.start_batch_action(BatchModAction::Remove, targets.clone(), cx);
                 }));
-            dark_dialog_shell(
-                "删除模组".to_string(),
-                Some(desc),
-                div(),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(cancel_btn)
-                    .child(confirm_btn),
-                busy,
-            )
+            Dialog::new("modal-batch-delete", "删除模组")
+                .description(desc)
+                .when_some(busy_notice, Dialog::notice)
+                .action(cancel_btn)
+                .action(confirm_btn)
         }
         ActiveModal::CommunityDownload {
             source,
@@ -691,23 +654,13 @@ pub fn render_active_modal(
                         cx,
                     );
                 }));
-            dark_dialog_shell(
-                format!("下载 {} 模组", source.label()),
-                Some(desc),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.0))
-                    .child(TextInput::new(&app.modal.text_input).surface(ControlSurface::Inverse))
-                    .child(switch_row),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(cancel_btn)
-                    .child(confirm_btn),
-                busy,
-            )
+            Dialog::new("modal-download", format!("下载 {} 模组", source.label()))
+                .description(desc)
+                .body(dialog_input())
+                .body(switch_row)
+                .when_some(busy_notice, Dialog::notice)
+                .action(cancel_btn)
+                .action(confirm_btn)
         }
         ActiveModal::ClearCache {
             selection,
@@ -803,18 +756,11 @@ pub fn render_active_modal(
                     this.start_clear_cache(cx);
                 }));
 
-            dark_dialog_shell(
-                "清除缓存".to_string(),
-                Some("勾选需要清理的项目。".to_string()),
-                list,
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(cancel_btn)
-                    .child(confirm_btn),
-                false,
-            )
+            Dialog::new("modal-clear-cache", "清除缓存")
+                .description("勾选需要清理的项目。")
+                .body(list)
+                .action(cancel_btn)
+                .action(confirm_btn)
         }
     };
 
@@ -838,87 +784,9 @@ pub fn render_active_modal(
                     .max_w_full()
                     .top(px(panel_offset_y))
                     .opacity(progress)
-                    .occlude()
                     .child(panel),
             ),
     )
-}
-
-/// 原版 `.dialog-panel` 暗暖墨壳体（`#272623` 本体、`#302d28` 头部、`#24231f` 页脚、`2px solid #82796c`、`rounded 12px`）。
-fn dark_dialog_shell(
-    title: String,
-    description: Option<String>,
-    body: impl IntoElement,
-    footer: impl IntoElement,
-    busy: bool,
-) -> gpui_kit::Div {
-    div()
-        .w_full()
-        .rounded(px(12.0))
-        .overflow_hidden()
-        .bg(theme::dark_panel())
-        .text_color(theme::paper())
-        .border_2()
-        .border_color(theme::dark_border())
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .px(px(30.0))
-                .pt(px(23.0))
-                .pb(px(20.0))
-                .bg(theme::dark_header())
-                .border_b_1()
-                .border_color(theme::dark_rule())
-                .flex()
-                .flex_col()
-                .gap(px(7.0))
-                .child(
-                    div()
-                        .text_size(px(24.0))
-                        .font_semibold()
-                        .text_color(theme::paper())
-                        .child(title),
-                )
-                .when_some(description, |hdr, desc| {
-                    hdr.child(
-                        div()
-                            .text_size(px(14.0))
-                            .text_color(theme::paper())
-                            .child(desc),
-                    )
-                }),
-        )
-        .child(
-            div()
-                .px(px(30.0))
-                .py(px(22.0))
-                .bg(theme::dark_panel())
-                .flex()
-                .flex_col()
-                .gap(px(16.0))
-                .child(body)
-                .when(busy, |b| {
-                    b.child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(gpui_kit::rgb(0xefbf69))
-                            .child("当前有后台模组任务正在执行，请稍候……"),
-                    )
-                }),
-        )
-        .child(
-            div()
-                .px(px(30.0))
-                .py(px(16.0))
-                .bg(theme::dark_footer())
-                .border_t_1()
-                .border_color(gpui_kit::rgb(0x514b42))
-                .flex()
-                .items_center()
-                .justify_end()
-                .child(footer),
-        )
 }
 
 fn dialog_switch_row<F>(
