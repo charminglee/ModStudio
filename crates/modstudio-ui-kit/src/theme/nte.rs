@@ -160,6 +160,7 @@ pub fn nte() -> ThemeDefinition {
             extrabold: FontWeight::EXTRA_BOLD,
             black: FontWeight::BLACK,
             mono: px(13.0),
+            editor_line: px(13.0 * 1.65),
             line_height: px(5.0 * UNIT),
         },
         dimensions: Dimensions {

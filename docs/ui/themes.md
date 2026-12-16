@@ -5,7 +5,7 @@
 ## 三层令牌
 
 1. Kit 内部的 `tokens/primitive.rs` 维护原始色板与基础数值。
-2. `theme/nte.rs` 把色板和数值映射到 `Colors`、`Typography`、`Dimensions`、`Elevation`、`MotionTokens`。NTE 沿用暖白纸面、墨黑正文与朱红强调，界面字体为 Microsoft YaHei UI，等宽字体为 Consolas。
+2. `theme/nte.rs` 把色板和数值映射到 `Colors`、`Typography`、`Dimensions`、`Elevation`、`MotionTokens`。NTE 沿用暖白纸面、墨黑正文与朱红强调，界面字体为 Microsoft YaHei UI，等宽字体为 Consolas。多行编辑器从 `Typography` 读取 `mono` 字号和 `editor_line` 行高。
 3. 注册时解析 `ComponentTokens`。主按钮默认继承 `accent` 和 `on_accent`，主题的 `primary_button` 按字段覆盖。单个按钮的 `token_override` 优先级最高，不改写缓存。
 
 `ThemeDefinition` 的必填字段由 Rust 检查。空标识、空字体、异常尺寸、越界字重、负圆角、无效投影、无效禁用透明度和零循环周期会被拒绝。重复注册不覆盖现有主题。未注册的标识返回 `ThemeError::Unknown`，切换失败保留当前快照。

@@ -135,6 +135,7 @@ pub struct Typography {
     pub extrabold: FontWeight,
     pub black: FontWeight,
     pub mono: Pixels,
+    pub editor_line: Pixels,
     pub line_height: Pixels,
 }
 

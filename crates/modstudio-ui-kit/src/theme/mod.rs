@@ -81,6 +81,7 @@ impl ThemeRegistry {
             ty.heading,
             ty.dialog_heading,
             ty.mono,
+            ty.editor_line,
             ty.line_height,
             ty.badge,
             ty.hint,

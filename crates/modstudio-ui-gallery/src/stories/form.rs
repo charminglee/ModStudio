@@ -5,6 +5,7 @@ use gpui::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Styled as _, Window, div, px,
 };
 use modstudio_ui_kit::button::{Button, ButtonVariant};
+use modstudio_ui_kit::editor::{CodeDocument, CodeEditor};
 use modstudio_ui_kit::form::{
     ControlSurface, FormField, InputState, TextInput, Toggle, ToggleKind,
 };
@@ -13,6 +14,7 @@ use modstudio_ui_kit::theme::ResolvedTheme;
 #[derive(Default)]
 pub struct FormStory {
     input: Option<Entity<InputState>>,
+    document: Option<CodeDocument>,
     disabled: bool,
     invalid: bool,
     checked: bool,
@@ -24,9 +26,20 @@ impl FormStory {
         self.input.get_or_insert_with(|| {
             cx.new(|cx| InputState::new(window, cx).placeholder("输入名称"))
         });
+        self.document.get_or_insert_with(|| {
+            let document = CodeDocument::new(window, cx);
+            document.input().update(cx, |input, cx| {
+                input.set_value("title = \"模组库\"\nwidth = 320", window, cx)
+            });
+            document
+        });
     }
 
-    pub fn render(&self, t: &ResolvedTheme, cx: &Context<Gallery>) -> impl IntoElement + use<> {
+    pub fn render(
+        &mut self,
+        t: &ResolvedTheme,
+        cx: &mut Context<Gallery>,
+    ) -> impl IntoElement + use<> {
         let state = self.input.as_ref().expect("输入框尚未初始化");
         let disabled = self.disabled;
         let invalid = self.invalid;
@@ -104,7 +117,10 @@ Toggle::new("save", ToggleKind::Switch, "自动保存")
 Toggle::new("confirm", ToggleKind::Checkbox, "操作前确认")
     .checked({}).disabled({disabled});
 Button::new("reset-field").icon_only("icons/trash.svg", "清空名称")
-    .disabled({disabled});"#,
+    .disabled({disabled});
+
+CodeEditor::new(&mut document, "编辑示例", cx)
+    .height(px(92.0)).disabled({disabled});"#,
             self.enabled, self.checked
         );
         div()
@@ -132,6 +148,17 @@ Button::new("reset-field").icon_only("icons/trash.svg", "清空名称")
                     .p(px(16.0))
                     .child("自动保存")
                     .child(switch("save-inverse", ControlSurface::Inverse)),
+            )
+            .child(
+                panel(t, "多行编辑").child(
+                    CodeEditor::new(
+                        self.document.as_mut().expect("编辑器尚未初始化"),
+                        "编辑示例",
+                        cx,
+                    )
+                    .height(px(92.0))
+                    .disabled(disabled),
+                ),
             )
             .child(code(t, sample))
     }

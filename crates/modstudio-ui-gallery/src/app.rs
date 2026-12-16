@@ -73,7 +73,8 @@ impl Render for Gallery {
         if self.story == Story::Form {
             self.form.init(window, cx);
         }
-        let theme = ThemeManager::current(cx);
+        let snapshot = ThemeManager::snapshot(cx);
+        let theme = &snapshot;
         let c = theme.colors;
         let ty = theme.typography;
         let d = theme.dimensions;

@@ -51,6 +51,25 @@ Toggle::new("save", ToggleKind::Switch, "自动保存")
     }));
 ```
 
+## 多行编辑器
+
+表单示例中的 `CodeEditor` 和高级设置使用同一组件。宿主只创建一次 `CodeDocument`，通过 `input()` 订阅 `InputEvent`、读取选区或设置整段文字。编辑器不自动换行，支持行号、键盘操作和禁用状态。
+
+```rust
+use modstudio_ui_kit::editor::{CodeDocument, CodeEditor, Syntax};
+
+let mut document = CodeDocument::new(window, cx);
+document.input().update(cx, |editor, cx| {
+    editor.set_value("key=值", window, cx);
+});
+document.set_highlights(vec![(0..3, Syntax::Property), (4..7, Syntax::String)]);
+CodeEditor::new(&mut document, "编辑示例", cx)
+    .height(px(92.0))
+    .disabled(false)
+```
+
+程序载入和用户编辑后，宿主按新文本的 UTF-8 字节区间提交高亮并通知视图更新。分类支持注释、关键字、属性、字符串和错误。换色时复用同一批区间，按当前主题更新样式，保留输入实体、选区与撤销记录。INI 语法和保存策略留在设置页。
+
 ## 对话框和通知
 
 `feedback.rs` 在画廊展示常规、处理中、失败和长文本。可点取消、保存、重试和重新预览。正式界面的遮罩、焦点约束、退场快照、业务任务与通知计时由应用框架持有。
