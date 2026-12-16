@@ -101,7 +101,9 @@ pub(crate) struct CommunityPage {
     pub revealed_spoilers: HashSet<String>,
     images: HashMap<String, Option<CachedCommunityImage>>,
     pending: HashMap<ReadKey, PendingRead>,
-    list_scroll: ScrollHandle,
+    list_scroll: gpui::UniformListScrollHandle,
+    query: Option<gpui::SharedString>,
+    matches: Vec<usize>,
     pub(crate) ayaka_download_tx: mpsc::UnboundedSender<InterceptedDownload>,
     pending_ayaka_downloads: VecDeque<InterceptedDownload>,
     pub download_tasks: Vec<CommunityDownloadTask>,
@@ -166,7 +168,9 @@ impl CommunityPage {
             revealed_spoilers: HashSet::new(),
             images: HashMap::new(),
             pending: HashMap::new(),
-            list_scroll: ScrollHandle::new(),
+            list_scroll: gpui::UniformListScrollHandle::new(),
+            query: None,
+            matches: Vec::new(),
             ayaka_download_tx,
             pending_ayaka_downloads: VecDeque::new(),
             download_tasks: Vec::new(),
@@ -192,6 +196,29 @@ impl CommunityPage {
         };
         page.load_marks(cx);
         page
+    }
+
+    fn filter_list(&mut self, cx: &gpui::App) {
+        let value = self.search_input.read(cx).value();
+        if self.query.as_ref() == Some(&value) {
+            return;
+        }
+        let query = value.trim().to_lowercase();
+        self.query = Some(value);
+        self.matches.clear();
+        self.matches.extend(
+            self.mods
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| {
+                    query.is_empty()
+                        || item.name.to_lowercase().contains(&query)
+                        || item.authors.to_lowercase().contains(&query)
+                })
+                .map(|(index, _)| index),
+        );
+        self.list_scroll
+            .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
     }
 
     pub(crate) fn show(&mut self, route: AppPage, cx: &mut Context<Self>) {

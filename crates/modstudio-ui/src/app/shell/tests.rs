@@ -970,6 +970,59 @@ fn cancelling_second_install_choice_preserves_selection(cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
+fn community_grid_virtualizes_and_filters_names_and_authors(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(940.), px(660.)));
+    window.edit(cx, |app, w, c| {
+        app.active_page = AppPage::GameBanana;
+        app.page_enter = crate::motion::OneShotTransition::settled();
+        app.community_page(w, c).update(c, |page, c| {
+            page.mods = (1..=2000)
+                .map(|id| modstudio_community::GameBananaMod {
+                    id,
+                    name: format!("NTE 模组 {id:04}"),
+                    authors: format!("作者 {id:04}"),
+                    ..Default::default()
+                })
+                .collect();
+            page.page = 2;
+            page.search_input
+                .update(c, |input, c| input.set_value("nte", w, c));
+        });
+    });
+    let card = cx.debug_bounds("gb-card-1").unwrap();
+    assert!(cx.debug_bounds("gb-card-4").is_some());
+    assert!(cx.debug_bounds("gb-card-2000").is_none());
+    cx.simulate_event(ScrollEvent {
+        position: card.center(),
+        delta: ScrollDelta::Lines(point(0., -60.)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("gb-card-1").is_none());
+    for (query, id) in [
+        ("作者 2000", Some("gb-card-2000")),
+        ("模组 0140", Some("gb-card-140")),
+        ("未匹配", None),
+    ] {
+        window.edit(cx, |app, w, c| {
+            app.community_page(w, c)
+                .read(c)
+                .search_input
+                .clone()
+                .update(c, |input, c| input.set_value(query, w, c));
+        });
+        if let Some(id) = id {
+            let hit = cx.debug_bounds(id).unwrap();
+            assert_eq!(hit.left(), card.left());
+            assert_eq!(hit.top(), card.top());
+        }
+        assert!(cx.debug_bounds("gb-card-1").is_none());
+        assert!(cx.debug_bounds("gb-prev-page").unwrap().bottom() <= px(660.));
+    }
+}
+
+#[gpui::test]
 fn both_communities_reuse_the_same_drawer_and_search_state(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
     window.edit(cx, |a, w, c| {

@@ -148,7 +148,7 @@ impl CommunityPage {
                 Ok(mods) => {
                     page.mods = mods;
                     page.list_error = None;
-                    page.list_scroll.set_offset(point(px(0.), px(0.)));
+                    page.query = None;
                     if !page.is_detail_mounted() {
                         page.release_detail(false);
                     }
