@@ -190,3 +190,62 @@ fn late_previews_cannot_restore_a_different_model(cx: &mut TestAppContext) {
         })
     });
 }
+
+#[gpui::test]
+fn code_find_scrolls_past_the_old_limit_preserves_case_and_wraps(cx: &mut TestAppContext) {
+    use gpui::Focusable as _;
+    let timer = cx.background_executor.clone();
+    let (_runtime, view, cx) = open(cx);
+    let mut lines = vec!["    \"计数\": 123,"; 2001];
+    lines[12] = "    \"示例一\": \"Target\",";
+    lines[2000] = "    \"示例二\": \"target\"";
+    let code = RenderedAssetPreview::try_from(AssetPreview {
+        name: "示例.json".into(),
+        format: AssetPreviewFormat::Json,
+        bytes: lines.join("\n").into_bytes(),
+    })
+    .unwrap();
+    cx.update(|w, cx| {
+        view.update(cx, |page, cx| {
+            page.assets.active_entry = Some(entry("x", "D/示例.uasset"));
+            page.assets.preview = RenderedAssetPreview::Loading;
+            page.finish_preview(Ok(code), cx);
+            w.focus(&page.assets.code_find_input.focus_handle(cx), cx);
+        })
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("wb-code-line-0").is_some());
+    assert!(cx.debug_bounds("wb-code-line-2000").is_none());
+    cx.simulate_input("target");
+    cx.run_until_parked();
+    let flush = |cx: &mut VisualTestContext| {
+        timer.advance_clock(Duration::from_millis(65));
+        cx.run_until_parked();
+    };
+    let click = |id, cx: &mut VisualTestContext| {
+        let bounds = cx.debug_bounds(id).unwrap();
+        cx.simulate_click(bounds.center(), Modifiers::default());
+        cx.run_until_parked();
+    };
+    flush(cx);
+    click("wb-find-next", cx);
+    assert!(cx.debug_bounds("wb-code-line-2000").is_some());
+    click("wb-find-next", cx);
+    assert!(cx.debug_bounds("wb-code-line-12").is_some());
+    click("wb-find-prev", cx);
+    assert!(cx.debug_bounds("wb-code-line-2000").is_some());
+    click("wb-find-case", cx);
+    cx.update(|_, cx| view.update(cx, |page, cx| page.select_tab(WorkbenchSubTab::Spine, cx)));
+    flush(cx);
+    cx.update(|_, cx| {
+        view.update(cx, |page, cx| {
+            assert!(page.assets.find.pending);
+            page.select_tab(WorkbenchSubTab::Assets, cx);
+        })
+    });
+    cx.run_until_parked();
+    flush(cx);
+    click("wb-find-next", cx);
+    assert!(cx.debug_bounds("wb-code-line-2000").is_some());
+    assert!(cx.debug_bounds("wb-code-line-12").is_none());
+}

@@ -10,19 +10,15 @@ use gpui::StyledImage as _;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderImage, StatefulInteractiveElement as _, Styled as _, Window, div, img, px,
+    AppContext as _, Context, Entity, IntoElement, ParentElement as _, RenderImage, Styled as _,
+    Window, div, img, px,
 };
 use image::{Frame, RgbaImage};
 use modstudio_core::logger::AppLogger;
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
-use modstudio_ui_kit::form::TextInput;
 use modstudio_workbench::assets::{
     AssetDirectory, AssetEntry, AssetIndexCache, AssetMode, AssetPreview, AssetPreviewFormat,
     AssetPreviewMode, AssetQuery, export_assets, list_snapshots, preview_asset,
-};
-use modstudio_workbench::blueprint_lex::{
-    TokenKind, find_matching_lines, lex_blueprint_line, lex_json_line,
 };
 use smallvec::smallvec;
 
@@ -33,6 +29,7 @@ use crate::motion::{
 };
 use modstudio_ui_kit::theme::ThemeManager;
 
+mod code;
 mod tree;
 
 pub(super) use tree::{render_assets_toolbar, render_assets_view};
@@ -56,17 +53,13 @@ enum RenderedAssetPreview {
         name: String,
         pending: Option<Vec<u8>>,
     },
-    Code {
-        name: String,
-        is_blueprint: bool,
-        lines: Vec<String>,
-    },
+    Code(code::CodePreview),
 }
 
 pub struct AssetBrowserState {
     index_cache: Arc<AssetIndexCache>,
-    pub(super) query_task: Option<gpui::Task<()>>,
-    pub(super) query_dirty: bool,
+    query_task: Option<gpui::Task<()>>,
+    query_dirty: bool,
     query_error: Option<String>,
     tree_scroll: gpui::UniformListScrollHandle,
     pub total_count: usize,
@@ -78,8 +71,7 @@ pub struct AssetBrowserState {
     pub current_dir: String,
     pub search_input: Entity<InputState>,
     pub code_find_input: Entity<InputState>,
-    pub code_find_case_sensitive: bool,
-    pub code_find_cursor: usize,
+    find: code::FindState,
     pub directory_view: AssetDirectory,
     selected: BTreeMap<String, AssetEntry>,
     pub active_entry: Option<AssetEntry>,
@@ -114,8 +106,7 @@ impl AssetBrowserState {
             current_dir: String::new(),
             search_input,
             code_find_input,
-            code_find_case_sensitive: false,
-            code_find_cursor: 0,
+            find: code::FindState::default(),
             directory_view: AssetDirectory::default(),
             selected: BTreeMap::new(),
             active_entry: None,
@@ -159,6 +150,7 @@ impl AssetBrowserState {
         self.active_entry = None;
         self.preview = RenderedAssetPreview::Empty;
         self.preview_pending = false;
+        self.find.clear_document();
         self.status_notice = Some("资源配置已更改，请重新建立索引。".into());
     }
 
@@ -403,14 +395,24 @@ impl WorkbenchPage {
         state.preview_mode = mode;
         state.preview = RenderedAssetPreview::Loading;
         state.preview_pending = true;
-        state.code_find_cursor = 0;
+        state.find.clear_document();
         cx.emit(super::WorkbenchEvent::ModelChanged);
         self.start_preview(cx);
         cx.notify();
     }
 
     // CUE4Parse 在外部进程运行，连续选择期间最多保留当前任务和最后一次选择。
-    pub(super) fn start_preview(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn resume_reads(&mut self, cx: &mut Context<Self>) {
+        self.start_preview(cx);
+        if self.assets.query_dirty {
+            self.refresh_query(cx);
+        }
+        if self.assets.find.pending {
+            self.refresh_find(cx);
+        }
+    }
+
+    fn start_preview(&mut self, cx: &mut Context<Self>) {
         let state = &mut self.assets;
         if !self.visible
             || self.tab != super::WorkbenchSubTab::Assets
@@ -457,6 +459,7 @@ impl WorkbenchPage {
             RenderedAssetPreview::Failed(reason)
         });
         state.trigger_preview_enter(Instant::now(), self.reduced_motion);
+        self.refresh_find(cx);
         cx.emit(super::WorkbenchEvent::ModelChanged);
         cx.notify();
     }
@@ -480,14 +483,23 @@ impl TryFrom<AssetPreview> for RenderedAssetPreview {
                 name,
                 pending: Some(bytes),
             },
-            AssetPreviewFormat::Json | AssetPreviewFormat::Blueprint => Self::Code {
-                name,
-                is_blueprint: format == AssetPreviewFormat::Blueprint,
-                lines: String::from_utf8_lossy(&bytes)
+            AssetPreviewFormat::Json | AssetPreviewFormat::Blueprint => {
+                let lines: Arc<[String]> = String::from_utf8_lossy(&bytes)
                     .lines()
                     .map(str::to_owned)
-                    .collect(),
-            },
+                    .collect();
+                let longest = lines
+                    .iter()
+                    .enumerate()
+                    .max_by_key(|(_, s)| s.len())
+                    .map_or(0, |(i, _)| i);
+                Self::Code(code::CodePreview {
+                    name,
+                    blueprint: format == AssetPreviewFormat::Blueprint,
+                    lines,
+                    longest,
+                })
+            }
         })
     }
 }
@@ -617,154 +629,7 @@ fn render_preview_pane(
                     .into_any_element()
             }
         }
-        RenderedAssetPreview::Code {
-            name,
-            is_blueprint,
-            lines,
-        } => {
-            let query = st.code_find_input.read(cx).value().to_string();
-            let case_sensitive = st.code_find_case_sensitive;
-            let matches = find_matching_lines(lines, &query, case_sensitive);
-            let match_count = matches.len();
-            let cur_match_line = matches
-                .get(st.code_find_cursor % match_count.max(1))
-                .copied();
-
-            let case_btn = {
-                let b = Button::new("wb-find-case")
-                    .size(ButtonSize::Small)
-                    .label("区分大小写");
-                let b = if case_sensitive {
-                    b.variant(ButtonVariant::Primary)
-                } else {
-                    b
-                };
-                b.on_click(cx.listener(|this, _, _, cx| {
-                    this.assets.code_find_case_sensitive = !this.assets.code_find_case_sensitive;
-                    this.assets.code_find_cursor = 0;
-                    cx.notify();
-                }))
-            };
-            let prev_hit = Button::new("wb-find-prev")
-                .size(ButtonSize::Small)
-                .label("↑")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if match_count > 0 {
-                        this.assets.code_find_cursor =
-                            (this.assets.code_find_cursor + match_count - 1) % match_count;
-                        cx.notify();
-                    }
-                }));
-            let next_hit = Button::new("wb-find-next")
-                .size(ButtonSize::Small)
-                .label("↓")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if match_count > 0 {
-                        this.assets.code_find_cursor =
-                            (this.assets.code_find_cursor + 1) % match_count;
-                        cx.notify();
-                    }
-                }));
-
-            // 窗口化渲染：大文本默认显示当前命中行附近或前 600 行，保持 60fps 流畅滚动。
-            let start_line = cur_match_line.map(|m| m.saturating_sub(20)).unwrap_or(0);
-            let end_line = (start_line + 600).min(lines.len());
-
-            let mut code_scroll = div()
-                .id("wb-code-preview-scroll")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .p_3()
-                .bg(colors.canvas)
-                .flex()
-                .flex_col()
-                .gap(px(2.0));
-
-            for (offset, line) in lines[start_line..end_line].iter().enumerate() {
-                let line_no = start_line + offset;
-                let is_hit = cur_match_line == Some(line_no);
-                let tokens = if *is_blueprint {
-                    lex_blueprint_line(line)
-                } else {
-                    lex_json_line(line)
-                };
-                let mut line_row = div()
-                    .flex()
-                    .gap_2()
-                    .px_1()
-                    .rounded(px(3.0))
-                    .bg(if is_hit {
-                        colors.highlight
-                    } else {
-                        gpui_kit::transparent_black()
-                    })
-                    .text_xs()
-                    .child(
-                        div()
-                            .w(px(44.0))
-                            .flex_shrink_0()
-                            .text_color(colors.text_muted)
-                            .child(format!("{:>4}", line_no + 1)),
-                    );
-
-                let mut spans = div().flex().flex_wrap().flex_1();
-                for tok in tokens {
-                    let color = match tok.kind {
-                        TokenKind::Keyword | TokenKind::BoolOrNull => colors.syntax_keyword,
-                        TokenKind::TypeName | TokenKind::Property => colors.syntax_property,
-                        TokenKind::Function => colors.syntax_function,
-                        TokenKind::LabelOrOp | TokenKind::Number => colors.syntax_number,
-                        TokenKind::String => colors.syntax_string,
-                        TokenKind::Comment => colors.syntax_comment,
-                        TokenKind::Plain => colors.text,
-                    };
-                    spans = spans.child(div().text_color(color).child(tok.text));
-                }
-                line_row = line_row.child(spans);
-                code_scroll = code_scroll.child(line_row);
-            }
-
-            div()
-                .flex()
-                .flex_col()
-                .size_full()
-                .child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .bg(colors.surface_translucent)
-                        .border_b_1()
-                        .border_color(colors.rule)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .w(px(200.0))
-                                        .child(TextInput::new(&st.code_find_input)),
-                                )
-                                .child(case_btn)
-                                .child(prev_hit)
-                                .child(next_hit)
-                                .child(div().text_xs().text_color(colors.text_muted).child(
-                                    if query.is_empty() {
-                                        format!("{name}（共 {} 行）", lines.len())
-                                    } else {
-                                        format!("匹配 {match_count} 行")
-                                    },
-                                )),
-                        ),
-                )
-                .child(code_scroll)
-                .into_any_element()
-        }
+        RenderedAssetPreview::Code(code) => code::render_code(code, st, cx).into_any_element(),
     };
 
     let mut pane = div()

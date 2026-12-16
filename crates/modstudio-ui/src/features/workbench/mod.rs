@@ -78,8 +78,7 @@ impl WorkbenchPage {
             &assets.code_find_input,
             |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
-                    this.assets.code_find_cursor = 0;
-                    cx.notify();
+                    this.refresh_find(cx);
                 }
             },
         );
@@ -115,7 +114,7 @@ impl WorkbenchPage {
 
     fn pause_tab(&mut self) {
         self.snapshots_read = None;
-        self.assets.query_task = None;
+        self.assets.pause_reads();
     }
 
     fn select_tab(&mut self, tab: WorkbenchSubTab, cx: &mut Context<Self>) {
@@ -134,10 +133,7 @@ impl WorkbenchPage {
         if !self.visible || self.tab != WorkbenchSubTab::Assets {
             return;
         }
-        self.start_preview(cx);
-        if self.assets.query_dirty {
-            self.refresh_query(cx);
-        }
+        self.resume_reads(cx);
         let config = Session::config(cx).clone();
         let read = cx
             .background_executor()
