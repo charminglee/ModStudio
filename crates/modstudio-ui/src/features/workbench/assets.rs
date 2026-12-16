@@ -1,7 +1,7 @@
 //! 工作台原生资源浏览器：CUE4Parse 百万级目录索引、快照差异对比、四合一预览（贴图／离线 3D／JSON／蓝图高亮）与批量导出。
 
 use crate::app::Session;
-use std::collections::HashSet;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,7 +17,7 @@ use modstudio_core::cache::format_bytes;
 use modstudio_core::config::{LayoutChange, SplitLayout};
 use modstudio_core::logger::AppLogger;
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
-use modstudio_ui_kit::form::TextInput;
+use modstudio_ui_kit::form::{TextInput, Toggle, ToggleKind};
 use modstudio_ui_kit::split::SplitPane;
 use modstudio_workbench::assets::{
     AssetDirectory, AssetEntry, AssetIndexCache, AssetMode, AssetPreviewFormat, AssetPreviewMode,
@@ -69,7 +69,7 @@ pub struct AssetBrowserState {
     pub code_find_cursor: usize,
     pub directory_view: AssetDirectory,
     pub visible_limit: usize,
-    pub selected_keys: HashSet<String>,
+    selected: BTreeMap<String, AssetEntry>,
     pub active_entry: Option<AssetEntry>,
     pub preview_mode: AssetPreviewMode,
     pub preview: RenderedAssetPreview,
@@ -102,7 +102,7 @@ impl AssetBrowserState {
             code_find_cursor: 0,
             directory_view: AssetDirectory::default(),
             visible_limit: PAGE_LIMIT,
-            selected_keys: HashSet::new(),
+            selected: BTreeMap::new(),
             active_entry: None,
             preview_mode: AssetPreviewMode::Auto,
             preview: RenderedAssetPreview::Empty,
@@ -122,7 +122,7 @@ impl AssetBrowserState {
         self.snapshots.clear();
         self.selected_snapshot_idx = 0;
         self.current_dir.clear();
-        self.selected_keys.clear();
+        self.selected.clear();
         self.directory_view = AssetDirectory::default();
         self.active_entry = None;
         self.preview = RenderedAssetPreview::Empty;
@@ -398,30 +398,16 @@ impl WorkbenchPage {
         .detach();
     }
 
-    /// 将多选或当前激活的资源批量导出至用户指定目录（自动记忆上次导出目录）。
+    /// 导出勾选时记录的资源，跨目录、筛选和切换包体后仍对应同一批文件。
     pub(crate) fn wb_export_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.assets.busy {
             return;
         }
-        let mut targets: Vec<AssetEntry> = self
-            .assets
-            .directory_view
-            .rows
-            .iter()
-            .filter(|r| self.assets.selected_keys.contains(&entry_key(r)))
-            .cloned()
-            .collect();
-        if targets.is_empty()
-            && let Some(active) = &self.assets.active_entry
-        {
-            targets.push(active.clone());
-        }
-        if targets.is_empty() {
-            self.assets.status_notice = Some("请先勾选或选择一个资源再导出。".to_string());
-            cx.notify();
+        if self.assets.selected.is_empty() {
             return;
         }
-
+        let targets: Vec<_> = self.assets.selected.values().cloned().collect();
+        let original = self.assets.index_cache.clone();
         let mut dlg = rfd::AsyncFileDialog::new()
             .set_parent(window)
             .set_title("选择资源导出目录");
@@ -435,7 +421,7 @@ impl WorkbenchPage {
             cx,
             || dlg.pick_folder(),
             move |this, handle, _, cx| {
-                if this.assets.busy {
+                if this.assets.busy || !Arc::ptr_eq(&original, &this.assets.index_cache) {
                     return;
                 }
                 let dest_dir = PathBuf::from(handle);
@@ -456,6 +442,10 @@ impl WorkbenchPage {
                         .await;
                     let _ = this.update(cx, |view, cx| {
                         view.assets.busy = false;
+                        if !Arc::ptr_eq(&original, &view.assets.index_cache) {
+                            cx.notify();
+                            return;
+                        }
                         match res {
                             Ok(Ok(rep)) => {
                                 let msg = if rep.failures.is_empty() {
@@ -573,10 +563,10 @@ pub fn render_assets_toolbar(
                     cx.notify();
                 })),
         );
-    if !st.selected_keys.is_empty() {
+    if !st.selected.is_empty() {
         row = row.child(
             Button::new("wb-idx-export")
-                .label(format!("导出（{}）", st.selected_keys.len()))
+                .label(format!("导出（{}）", st.selected.len()))
                 .variant(ButtonVariant::Primary)
                 .disabled(st.busy)
                 .on_click(cx.listener(|this, _, window, cx| this.wb_export_selected(window, cx))),
@@ -673,7 +663,7 @@ pub fn render_assets_view(
         for (idx, entry) in st.directory_view.rows.iter().take(visible_rows).enumerate() {
             let key = entry_key(entry);
             let is_active = active_key.as_deref() == Some(key.as_str());
-            let is_checked = st.selected_keys.contains(&key);
+            let is_checked = st.selected.contains_key(&key);
             let file_name = entry
                 .path
                 .rsplit('/')
@@ -682,7 +672,7 @@ pub fn render_assets_view(
                 .to_string();
             let class_tag = entry.asset_class.clone().unwrap_or_default();
             let entry_click = entry.clone();
-            let key_toggle = key.clone();
+            let entry_toggle = entry.clone();
 
             tree_list = tree_list.child(
                 div()
@@ -713,34 +703,24 @@ pub fn render_assets_view(
                             .min_w_0()
                             .flex_1()
                             .child(
-                                div()
-                                    .id(("wb-chk", idx))
-                                    .w(px(16.0))
-                                    .h(px(16.0))
-                                    .rounded(px(3.0))
-                                    .border_1()
-                                    .border_color(if is_checked {
-                                        theme::vermilion()
-                                    } else {
-                                        theme::rule()
-                                    })
-                                    .bg(if is_checked {
-                                        theme::vermilion()
-                                    } else {
-                                        theme::paper()
-                                    })
-                                    .text_color(theme::paper())
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        if !this.assets.selected_keys.remove(&key_toggle) {
-                                            this.assets.selected_keys.insert(key_toggle.clone());
+                                Toggle::new(
+                                    gpui::SharedString::from(format!("wb-chk-{key}")),
+                                    ToggleKind::Checkbox,
+                                    file_name.clone(),
+                                )
+                                .checked(is_checked)
+                                .on_change(cx.listener(
+                                    move |this, &checked, _, cx| {
+                                        if checked {
+                                            this.assets
+                                                .selected
+                                                .insert(key.clone(), entry_toggle.clone());
+                                        } else {
+                                            this.assets.selected.remove(&key);
                                         }
                                         cx.notify();
-                                    }))
-                                    .child(if is_checked { "✓" } else { "" }),
+                                    },
+                                )),
                             )
                             .child(div().truncate().child(file_name)),
                     )
@@ -1137,3 +1117,6 @@ fn render_preview_pane(
             .child(content),
     )
 }
+
+#[cfg(test)]
+mod tests;
