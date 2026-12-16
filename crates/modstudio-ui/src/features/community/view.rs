@@ -483,9 +483,22 @@ fn render_card(
             .flex()
             .items_center()
             .justify_center()
-            .child(svg_icon("icons/download.svg", 22.0, colors.canvas)),
+            .child(svg_icon(
+                "icons/package.svg",
+                26.0,
+                colors.inverse_text_muted,
+            )),
     };
 
+    let metrics = |left: &'static str, a, right: &'static str, b| {
+        div()
+            .flex()
+            .justify_between()
+            .text_size(px(11.))
+            .text_color(colors.text_muted)
+            .child(format!("{left} {}", super::detail::format_number_zh(a)))
+            .child(format!("{right} {}", super::detail::format_number_zh(b)))
+    };
     div()
         .id(("gb-card", id))
         .role(gpui::Role::Button)
@@ -521,11 +534,11 @@ fn render_card(
         .child(cover)
         .child(
             div()
-                .px(px(13.0))
-                .py(px(12.0))
+                .px(px(12.0))
+                .py(px(8.0))
                 .flex()
                 .flex_col()
-                .gap(px(6.0))
+                .gap(px(3.0))
                 .child(
                     div()
                         .text_size(px(15.0))
@@ -541,15 +554,7 @@ fn render_card(
                         .truncate()
                         .child(item.authors.clone()),
                 )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(colors.text_muted)
-                        .truncate()
-                        .child(format!(
-                            "{} 下载 · {} 喜欢 · {} 浏览 · {} 评论",
-                            item.downloads, item.likes, item.views, item.comments
-                        )),
-                ),
+                .child(metrics("下载", item.downloads, "喜欢", item.likes))
+                .child(metrics("浏览", item.views, "评论", item.comments)),
         )
 }

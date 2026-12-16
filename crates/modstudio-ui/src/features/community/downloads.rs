@@ -1,11 +1,8 @@
 use super::{CommunityEvent, CommunityPage};
+use crate::ModStudioApp;
 use crate::app::{Session, modals::ActiveModal};
 use crate::motion::clamp_opacity;
-use crate::{ModStudioApp, theme};
-use gpui::component::{
-    Sizable as _, StyledExt as _,
-    button::{Button, ButtonVariants as _},
-};
+use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -18,6 +15,10 @@ use modstudio_core::cache::format_bytes;
 use modstudio_core::logger::AppLogger;
 use modstudio_core::paths::community_download_dir;
 use modstudio_mods::repository::{import_download, sanitize_directory_name};
+use modstudio_ui_kit::{
+    button::{Button, ButtonSize},
+    theme::ThemeManager,
+};
 use std::path::Path;
 use std::time::Instant;
 use tokio::sync::mpsc;
@@ -266,6 +267,7 @@ pub fn render_download_drawer(
     app: &CommunityPage,
     cx: &mut Context<CommunityPage>,
 ) -> Option<impl IntoElement + use<>> {
+    let colors = ThemeManager::current(cx).colors;
     let now = app.frame_now;
     let reduced = app.reduced_motion;
     let frame = app.drawer_presence.sample(now, reduced)?;
@@ -276,28 +278,29 @@ pub fn render_download_drawer(
     } else {
         (1.0 - progress) * 440.0
     };
-    let overlay_bg = theme::rgb_with_alpha(0x000000, 0.28 * progress);
+    let overlay_bg = colors.drawer_overlay.opacity(progress);
 
-    let tasks = app.download_tasks.clone();
+    let tasks = &app.download_tasks;
+    let is_finished = |t: &CommunityDownloadTask| {
+        matches!(
+            t.status,
+            DownloadTaskStatus::Completed
+                | DownloadTaskStatus::Partial
+                | DownloadTaskStatus::Failed
+        )
+    };
     let clear_done = Button::new("drawer-clear-done")
-        .secondary()
-        .xsmall()
+        .size(ButtonSize::Small)
         .label("清理已完成")
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.download_tasks.retain(|t| {
-                !matches!(
-                    t.status,
-                    DownloadTaskStatus::Completed
-                        | DownloadTaskStatus::Partial
-                        | DownloadTaskStatus::Failed
-                )
-            });
+        .disabled(!interactive || !tasks.iter().any(is_finished))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.download_tasks.retain(|t| !is_finished(t));
             cx.notify();
         }));
     let close_drawer = Button::new("drawer-close")
-        .secondary()
-        .xsmall()
+        .size(ButtonSize::Small)
         .label("收起")
+        .disabled(!interactive)
         .on_click(cx.listener(|this, _, _, cx| {
             this.close_drawer(Instant::now(), this.reduced_motion);
             cx.notify();
@@ -314,36 +317,48 @@ pub fn render_download_drawer(
         .gap_2();
 
     if tasks.is_empty() {
-        list =
-            list.child(div().p_3().text_xs().text_color(theme::muted_ink()).child(
-                "暂无社区下载任务。在 GameBanana 点击文件或在 AyakaMods 点击下载即可接管。",
-            ));
+        list = list.child(
+            div()
+                .p_3()
+                .text_xs()
+                .text_color(colors.inverse_text_muted)
+                .child("暂无社区下载任务。在 GameBanana 点击文件或在 AyakaMods 点击下载即可接管。"),
+        );
     } else {
         for task in tasks {
+            let downloading = task.status == DownloadTaskStatus::Downloading;
+            let ratio = task
+                .total_bytes
+                .filter(|n| downloading && *n > 0)
+                .map(|n| (task.downloaded_bytes as f32 / n as f32).clamp(0., 1.));
             let progress_text = match task.total_bytes {
-                Some(total) if total > 0 => {
+                Some(total) if downloading && total > 0 => {
                     let pct = ((task.downloaded_bytes as u128 * 100) / total as u128).min(100);
                     format!(
-                        "{} ／ {}（{pct}%）",
+                        "{} ／ {}（{pct}％）",
                         format_bytes(task.downloaded_bytes),
                         format_bytes(total)
                     )
                 }
-                _ if task.downloaded_bytes > 0 => format_bytes(task.downloaded_bytes),
+                _ if downloading && task.downloaded_bytes > 0 => {
+                    format_bytes(task.downloaded_bytes)
+                }
                 _ => String::new(),
             };
             let badge_color = match task.status {
-                DownloadTaskStatus::Completed => theme::success(),
-                DownloadTaskStatus::Failed => theme::vermilion(),
-                _ => theme::warning(),
+                DownloadTaskStatus::Completed => colors.success,
+                DownloadTaskStatus::Failed => colors.accent,
+                _ => colors.warning,
             };
             list = list.child(
                 div()
                     .p_3()
                     .rounded(px(6.0))
-                    .bg(theme::paper())
+                    .bg(colors.canvas)
+                    .text_color(colors.text)
+                    .flex_shrink_0()
                     .border_1()
-                    .border_color(theme::rule())
+                    .border_color(colors.rule)
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -353,15 +368,20 @@ pub fn render_download_drawer(
                             .items_center()
                             .justify_between()
                             .gap_2()
-                            .child(div().text_xs().font_semibold().truncate().child(format!(
-                                "[{}] {}",
-                                task.source.label(),
-                                task.mod_name
-                            )))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .truncate()
+                                    .child(format!("【{}】{}", task.source.label(), task.mod_name)),
+                            )
                             .child(
                                 div()
                                     .text_xs()
                                     .font_semibold()
+                                    .flex_shrink_0()
                                     .text_color(badge_color)
                                     .child(task.status.label()),
                             ),
@@ -369,13 +389,29 @@ pub fn render_download_drawer(
                     .child(
                         div()
                             .text_xs()
-                            .text_color(theme::muted_ink())
+                            .text_color(colors.text_muted)
                             .truncate()
-                            .child(task.file_name),
+                            .child(task.file_name.clone()),
                     )
-                    .child(div().text_xs().text_color(theme::muted_ink()).child(
+                    .when_some(ratio, |el, value| {
+                        el.child(
+                            div()
+                                .w_full()
+                                .h(px(4.))
+                                .rounded(px(2.))
+                                .bg(colors.rule)
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(gpui::relative(value))
+                                        .rounded(px(2.))
+                                        .bg(colors.accent),
+                                ),
+                        )
+                    })
+                    .child(div().text_xs().text_color(colors.text_muted).child(
                         if progress_text.is_empty() {
-                            task.message
+                            task.message.clone()
                         } else {
                             format!("{} · {progress_text}", task.message)
                         },
@@ -409,10 +445,10 @@ pub fn render_download_drawer(
                     .h_full()
                     .mr(px(-slide_offset))
                     .flex_shrink_0()
-                    .bg(theme::dark_panel())
-                    .text_color(theme::paper())
+                    .bg(colors.inverse_panel)
+                    .text_color(colors.canvas)
                     .border_l(px(3.0))
-                    .border_color(theme::dark_border())
+                    .border_color(colors.inverse_border)
                     .flex()
                     .flex_col()
                     .child(
@@ -420,9 +456,9 @@ pub fn render_download_drawer(
                             .px(px(28.0))
                             .pt(px(56.0))
                             .pb(px(22.0))
-                            .bg(theme::dark_header())
+                            .bg(colors.inverse_header)
                             .border_b_1()
-                            .border_color(theme::dark_rule())
+                            .border_color(colors.inverse_rule)
                             .flex()
                             .items_center()
                             .justify_between()
@@ -430,7 +466,7 @@ pub fn render_download_drawer(
                                 div()
                                     .text_size(px(22.0))
                                     .font_extrabold()
-                                    .text_color(theme::paper())
+                                    .text_color(colors.canvas)
                                     .child("下载列表"),
                             )
                             .child(div().flex().gap_2().child(clear_done).child(close_drawer)),

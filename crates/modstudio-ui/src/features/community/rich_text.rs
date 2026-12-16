@@ -7,13 +7,13 @@ use gpui_kit::component::StyledExt as _;
 use gpui_kit::{
     AnyElement, Context, ElementId, FontStyle, FontWeight, HighlightStyle, InteractiveElement as _,
     InteractiveText, IntoElement, ObjectFit, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, StyledText, UnderlineStyle, div, img, px, rgb,
+    Styled as _, StyledImage as _, StyledText, UnderlineStyle, div, img, px,
 };
 use modstudio_community::rich_html::{RichBlock, RichInline};
 
 use super::CommunityPage;
 use crate::assets::svg_icon;
-use crate::theme;
+use modstudio_ui_kit::{theme::ThemeManager, tokens::Colors};
 
 /// 将安全 HTML AST 块列表渲染为对齐原版 `gamebanana-html.tsx` 的暗色纵向文档流。
 pub fn render_rich_blocks(
@@ -47,10 +47,11 @@ fn render_block(
     in_quote: bool,
     cx: &mut Context<CommunityPage>,
 ) -> AnyElement {
+    let colors = ThemeManager::current(cx).colors;
     let body_color = if in_quote {
-        rgb(0xc9c0b3)
+        colors.inverse_text_muted
     } else {
-        rgb(0xeee5d8)
+        colors.inverse_heading
     };
 
     match block {
@@ -68,8 +69,8 @@ fn render_block(
                 .text_size(px(font_size))
                 .line_height(px(line_h))
                 .font_semibold()
-                .text_color(rgb(0xf3e9dc))
-                .child(render_inlines(inlines, key))
+                .text_color(colors.inverse_heading)
+                .child(render_inlines(&colors, inlines, key))
                 .into_any_element()
         }
         RichBlock::Paragraph(inlines) => div()
@@ -78,7 +79,7 @@ fn render_block(
             .text_size(px(14.0))
             .line_height(px(25.0))
             .text_color(body_color)
-            .child(render_inlines(inlines, key))
+            .child(render_inlines(&colors, inlines, key))
             .into_any_element(),
         RichBlock::Quote(children) => {
             let mut inner = div()
@@ -87,7 +88,7 @@ fn render_block(
                 .pl(px(16.0))
                 .py(px(2.0))
                 .border_l(px(3.0))
-                .border_color(rgb(0xc27b64))
+                .border_color(colors.inverse_accent)
                 .flex()
                 .flex_col()
                 .gap(px(8.0));
@@ -130,15 +131,14 @@ fn render_block(
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_color(rgb(0xc9c0b3))
+                                .text_color(colors.inverse_text_muted)
                                 .child(bullet),
                         )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(render_inlines(inlines, &format!("{key}-li{i}"))),
-                        ),
+                        .child(div().flex_1().min_w_0().child(render_inlines(
+                            &colors,
+                            inlines,
+                            &format!("{key}-li{i}"),
+                        ))),
                 );
             }
             list.into_any_element()
@@ -148,13 +148,13 @@ fn render_block(
             .min_w_0()
             .p(px(12.0))
             .rounded(px(6.0))
-            .bg(theme::rgb_with_alpha(0xffffff, 0.04))
+            .bg(colors.surface.opacity(0.04))
             .border_1()
-            .border_color(rgb(0x4c473f))
+            .border_color(colors.inverse_rule)
             .font_family("Consolas")
             .text_size(px(13.0))
             .line_height(px(21.0))
-            .text_color(rgb(0xeee5d8))
+            .text_color(colors.inverse_heading)
             .child(code.clone())
             .into_any_element(),
         RichBlock::Table { headers, rows } => {
@@ -163,21 +163,21 @@ fn render_block(
                 .min_w_0()
                 .rounded(px(4.0))
                 .border_1()
-                .border_color(rgb(0x696358))
+                .border_color(colors.inverse_panel_border)
                 .overflow_hidden()
                 .flex()
                 .flex_col()
                 .text_size(px(13.0))
                 .line_height(px(21.0))
-                .text_color(rgb(0xeee5d8));
+                .text_color(colors.inverse_heading);
             if !headers.is_empty() {
                 let mut h_row = div()
                     .w_full()
                     .min_w_0()
                     .flex()
-                    .bg(theme::rgb_with_alpha(0xffffff, 0.05))
+                    .bg(colors.inverse_subtle_hover)
                     .border_b_1()
-                    .border_color(rgb(0x696358))
+                    .border_color(colors.inverse_panel_border)
                     .font_semibold();
                 for (c_idx, cell) in headers.iter().enumerate() {
                     let mut cell_el = div()
@@ -187,7 +187,9 @@ fn render_block(
                         .py(px(8.0))
                         .child(cell.clone());
                     if c_idx > 0 {
-                        cell_el = cell_el.border_l_1().border_color(rgb(0x696358));
+                        cell_el = cell_el
+                            .border_l_1()
+                            .border_color(colors.inverse_panel_border);
                     }
                     h_row = h_row.child(cell_el);
                 }
@@ -196,7 +198,7 @@ fn render_block(
             for (r_idx, row) in rows.iter().enumerate() {
                 let mut r_el = div().w_full().min_w_0().flex();
                 if r_idx + 1 < rows.len() {
-                    r_el = r_el.border_b_1().border_color(rgb(0x696358));
+                    r_el = r_el.border_b_1().border_color(colors.inverse_panel_border);
                 }
                 for (c_idx, cell) in row.iter().enumerate() {
                     let mut cell_el = div()
@@ -206,7 +208,9 @@ fn render_block(
                         .py(px(8.0))
                         .child(cell.clone());
                     if c_idx > 0 {
-                        cell_el = cell_el.border_l_1().border_color(rgb(0x696358));
+                        cell_el = cell_el
+                            .border_l_1()
+                            .border_color(colors.inverse_panel_border);
                     }
                     r_el = r_el.child(cell_el);
                 }
@@ -234,11 +238,11 @@ fn render_block(
                     .px(px(12.0))
                     .py(px(10.0))
                     .rounded(px(6.0))
-                    .bg(rgb(0x1d1c1a))
+                    .bg(colors.inverse_media)
                     .border_1()
-                    .border_color(rgb(0x565047))
+                    .border_color(colors.inverse_rule)
                     .text_size(px(12.0))
-                    .text_color(rgb(0xbcb1a1))
+                    .text_color(colors.inverse_text_muted)
                     .child(if alt.is_empty() {
                         "正在加载图片……".to_string()
                     } else {
@@ -265,11 +269,11 @@ fn render_block(
                         .max_w(px(560.0))
                         .h(px(240.0))
                         .rounded(px(6.0))
-                        .bg(rgb(0x1d1c1a))
+                        .bg(colors.inverse_media)
                         .border_1()
-                        .border_color(rgb(0x5a544b))
+                        .border_color(colors.inverse_rule)
                         .cursor_pointer()
-                        .hover(|s| s.border_color(rgb(0xdba283)))
+                        .hover(|s| s.border_color(colors.inverse_emphasis))
                         .flex()
                         .flex_col()
                         .items_center()
@@ -283,23 +287,23 @@ fn render_block(
                                 .w(px(54.0))
                                 .h(px(38.0))
                                 .rounded(px(8.0))
-                                .bg(theme::vermilion())
+                                .bg(colors.accent)
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(svg_icon("icons/play.svg", 18.0, theme::cream())),
+                                .child(svg_icon("icons/play.svg", 18.0, colors.surface)),
                         )
                         .child(
                             div()
                                 .text_size(px(13.0))
                                 .font_semibold()
-                                .text_color(rgb(0xeee5d8))
+                                .text_color(colors.inverse_heading)
                                 .child("YouTube 视频"),
                         )
                         .child(
                             div()
                                 .text_size(px(11.0))
-                                .text_color(rgb(0xbcb1a1))
+                                .text_color(colors.inverse_text_muted)
                                 .child(format!("视频 ID：{video_id}")),
                         ),
                 )
@@ -308,7 +312,7 @@ fn render_block(
                         .id(link_id)
                         .cursor_pointer()
                         .text_size(px(13.0))
-                        .text_color(rgb(0xf2b6a1))
+                        .text_color(colors.inverse_link)
                         .underline()
                         .on_click(move |_, _, _| {
                             open_external_url(&link_url);
@@ -328,11 +332,11 @@ fn render_block(
                 .min_w_0()
                 .rounded(px(6.0))
                 .border_1()
-                .border_color(rgb(0x61574a))
+                .border_color(colors.inverse_rule)
                 .bg(if revealed {
-                    theme::rgb_with_alpha(0xffffff, 0.03)
+                    colors.surface.opacity(0.03)
                 } else {
-                    rgb(0x555555).into()
+                    colors.inverse_surface_muted
                 })
                 .overflow_hidden()
                 .flex()
@@ -343,10 +347,10 @@ fn render_block(
                         .px(px(12.0))
                         .py(px(7.0))
                         .cursor_pointer()
-                        .hover(|s| s.bg(theme::rgb_with_alpha(0xffffff, 0.06)))
+                        .hover(|s| s.bg(colors.surface.opacity(0.06)))
                         .text_size(px(12.0))
                         .font_semibold()
-                        .text_color(rgb(0xf3e9dc))
+                        .text_color(colors.inverse_heading)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if !this.revealed_spoilers.remove(&toggle_key) {
                                 this.revealed_spoilers.insert(toggle_key.clone());
@@ -361,7 +365,7 @@ fn render_block(
                     .min_w_0()
                     .p(px(12.0))
                     .border_t_1()
-                    .border_color(rgb(0x565047))
+                    .border_color(colors.inverse_rule)
                     .flex()
                     .flex_col()
                     .gap(px(8.0));
@@ -390,7 +394,7 @@ fn render_block(
                     div()
                         .text_size(px(11.0))
                         .line_height(px(18.0))
-                        .text_color(rgb(0xdcb893))
+                        .text_color(colors.inverse_emphasis)
                         .child(cat.to_string()),
                 );
             }
@@ -410,12 +414,12 @@ fn render_block(
             .my(px(4.0))
             .h(px(1.0))
             .w_full()
-            .bg(rgb(0x625c52))
+            .bg(colors.inverse_panel_border)
             .into_any_element(),
     }
 }
 
-fn render_inlines(inlines: &[RichInline], key: &str) -> AnyElement {
+fn render_inlines(colors: &Colors, inlines: &[RichInline], key: &str) -> AnyElement {
     let mut text = String::new();
     let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
     let mut link_ranges: Vec<Range<usize>> = Vec::new();
@@ -462,8 +466,8 @@ fn render_inlines(inlines: &[RichInline], key: &str) -> AnyElement {
                     highlights.push((
                         start..end,
                         HighlightStyle {
-                            color: Some(rgb(0xf3e9dc).into()),
-                            background_color: Some(theme::rgb_with_alpha(0xffffff, 0.08)),
+                            color: Some(colors.inverse_heading),
+                            background_color: Some(colors.surface.opacity(0.08)),
                             ..HighlightStyle::default()
                         },
                     ));
@@ -477,10 +481,10 @@ fn render_inlines(inlines: &[RichInline], key: &str) -> AnyElement {
                     highlights.push((
                         start..end,
                         HighlightStyle {
-                            color: Some(rgb(0xf2b6a1).into()),
+                            color: Some(colors.inverse_link),
                             underline: Some(UnderlineStyle {
                                 thickness: px(1.0),
-                                color: Some(rgb(0xf2b6a1).into()),
+                                color: Some(colors.inverse_link),
                                 wavy: false,
                             }),
                             ..HighlightStyle::default()

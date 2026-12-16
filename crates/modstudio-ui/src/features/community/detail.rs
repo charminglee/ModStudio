@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, ElementId, InteractiveElement as _, IntoElement, MouseButton, ObjectFit,
     ParentElement as _, ScrollEvent, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Transformation, Window, div, img, px, radians, rgb,
+    StyledImage as _, Transformation, Window, div, img, px, radians,
 };
 use modstudio_community::rich_html::{
     RichBlock, build_update_translation_html, extract_translatable_text, parse_safe_html,
@@ -30,7 +30,8 @@ use super::{CommunityEvent, DetailRequest};
 use crate::app::modals::ActiveModal;
 use crate::assets::{spinning_loader_icon, svg_icon, svg_icon_transformed};
 use crate::motion::{MOTION_SHOT_HOVER, MotionCurve, clamp_opacity};
-use crate::theme;
+use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
+use modstudio_ui_kit::{theme::ThemeManager, tokens::Colors};
 
 /// 按 Windows 本地时区将 Unix 秒时间戳格式化为 `YYYY/M/D HH:MM:SS`（对齐 JS `toLocaleString('zh-CN', { hour12: false })`）。
 pub(crate) fn format_unix_timestamp(timestamp: u64) -> String {
@@ -96,13 +97,14 @@ pub fn render_gamebanana_detail_overlay(
     vh: f32,
     cx: &mut Context<CommunityPage>,
 ) -> Option<impl IntoElement + use<>> {
+    let colors = ThemeManager::current(cx).colors;
     let now = app.frame_now;
     let reduced = app.reduced_motion;
     let frame = app.detail_dialog_presence.sample(now, reduced)?;
     let initial = frame.value.clone();
     let interactive = !frame.exiting;
     let progress = clamp_opacity(frame.progress);
-    let overlay_bg = theme::rgb_with_alpha(0x11100e, 0.78 * progress);
+    let overlay_bg = colors.overlay.opacity(progress);
     let panel_offset_y = if reduced || frame.exiting {
         0.0
     } else {
@@ -140,12 +142,12 @@ pub fn render_gamebanana_detail_overlay(
             .px(if narrow { px(10.0) } else { px(16.0) })
             .rounded(px(6.0))
             .border_1()
-            .border_color(rgb(0x7d7160))
+            .border_color(colors.inverse_border)
             .bg(gpui_kit::transparent_black())
             .flex_shrink_0()
             .when(interactive, |el| {
                 el.cursor_pointer()
-                    .hover(|s| s.bg(theme::rgb_with_alpha(0xffffff, 0.08)))
+                    .hover(|s| s.bg(colors.surface.opacity(0.08)))
                     .active(|s| s.opacity(0.9))
                     .on_click(move |_, _, _| {
                         open_external_url(&profile_url);
@@ -156,11 +158,11 @@ pub fn render_gamebanana_detail_overlay(
             .gap(px(8.0))
             .text_size(px(14.0))
             .font_semibold()
-            .text_color(rgb(0xeee5d8))
+            .text_color(colors.inverse_heading)
             .child(svg_icon(
                 "icons/external-link.svg",
                 15.0,
-                rgb(0xeee5d8).into(),
+                colors.inverse_heading,
             ))
             .child("查看原页面")
     });
@@ -170,9 +172,9 @@ pub fn render_gamebanana_detail_overlay(
         .px(if narrow { px(18.0) } else { px(30.0) })
         .pt(if narrow { px(20.0) } else { px(25.0) })
         .pb(if narrow { px(18.0) } else { px(22.0) })
-        .bg(theme::dark_header())
+        .bg(colors.inverse_header)
         .border_b_1()
-        .border_color(theme::dark_rule())
+        .border_color(colors.inverse_rule)
         .flex()
         .items_center()
         .justify_between()
@@ -187,7 +189,7 @@ pub fn render_gamebanana_detail_overlay(
                     div()
                         .text_size(px(10.0))
                         .font_extrabold()
-                        .text_color(rgb(0xd6a084))
+                        .text_color(colors.inverse_emphasis)
                         .child(format!("GAMEBANANA ／ MOD #{}", initial.id)),
                 )
                 .child(
@@ -199,7 +201,7 @@ pub fn render_gamebanana_detail_overlay(
                         .text_size(if narrow { px(22.0) } else { px(28.0) })
                         .line_height(if narrow { px(29.0) } else { px(36.0) })
                         .font_semibold()
-                        .text_color(theme::paper())
+                        .text_color(colors.canvas)
                         .child(title_text),
                 ),
         )
@@ -210,15 +212,15 @@ pub fn render_gamebanana_detail_overlay(
             .flex_1()
             .min_h(px(250.0))
             .p(px(25.0))
-            .bg(theme::dark_panel())
+            .bg(colors.inverse_panel)
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
             .gap(px(12.0))
             .text_size(px(14.0))
-            .text_color(rgb(0xd5c8b4))
-            .child(spinning_loader_icon(26.0, rgb(0xd5c8b4).into(), !reduced))
+            .text_color(colors.inverse_body)
+            .child(spinning_loader_icon(26.0, colors.inverse_body, !reduced))
             .child("正在加载模组资料……")
             .into_any_element(),
         DetailRequest::Error(message) => {
@@ -227,23 +229,23 @@ pub fn render_gamebanana_detail_overlay(
                 .flex_1()
                 .min_h(px(250.0))
                 .p(px(25.0))
-                .bg(theme::dark_panel())
+                .bg(colors.inverse_panel)
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
                 .gap(px(12.0))
-                .text_color(rgb(0xd5c8b4))
+                .text_color(colors.inverse_body)
                 .child(svg_icon(
                     "icons/triangle-alert.svg",
                     28.0,
-                    rgb(0xd5c8b4).into(),
+                    colors.inverse_body,
                 ))
                 .child(
                     div()
                         .text_size(px(16.0))
                         .font_semibold()
-                        .text_color(theme::paper())
+                        .text_color(colors.canvas)
                         .child("详情加载失败"),
                 )
                 .child(
@@ -252,32 +254,15 @@ pub fn render_gamebanana_detail_overlay(
                         .text_size(px(13.0))
                         .line_height(px(21.0))
                         .text_center()
-                        .text_color(rgb(0xd5c8b4))
+                        .text_color(colors.inverse_body)
                         .child(err_msg),
                 )
                 .child(
-                    div()
-                        .id("gb-detail-retry-profile")
-                        .mt(px(4.0))
-                        .h(px(36.0))
-                        .px(px(18.0))
-                        .rounded(px(6.0))
-                        .bg(theme::vermilion())
-                        .when(interactive, |el| {
-                            el.cursor_pointer()
-                                .hover(|s| s.bg(theme::vermilion_hover()))
-                                .active(|s| s.opacity(0.9))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.retry_gamebanana_profile(cx);
-                                }))
-                        })
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(14.0))
-                        .font_semibold()
-                        .text_color(theme::cream())
-                        .child("重试"),
+                    Button::new("gb-detail-retry-profile")
+                        .label("重试")
+                        .variant(ButtonVariant::Primary)
+                        .disabled(!interactive)
+                        .on_click(cx.listener(|this, _, _, cx| this.retry_gamebanana_profile(cx))),
                 )
                 .into_any_element()
         }
@@ -313,10 +298,10 @@ pub fn render_gamebanana_detail_overlay(
                     .h(px(panel_h))
                     .rounded(px(12.0))
                     .overflow_hidden()
-                    .bg(theme::dark_panel())
-                    .text_color(theme::paper())
+                    .bg(colors.inverse_panel)
+                    .text_color(colors.canvas)
                     .border_2()
-                    .border_color(theme::dark_border())
+                    .border_color(colors.inverse_border)
                     .shadow_xl()
                     .flex()
                     .flex_col()
@@ -336,6 +321,7 @@ fn render_detail_ready_body(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
+    let colors = ThemeManager::current(cx).colors;
     let updates_state = app.detail_updates.clone();
     let has_updates = matches!(&updates_state, DetailRequest::Ready(list) if !list.is_empty());
     let show_updates_section =
@@ -349,7 +335,7 @@ fn render_detail_ready_body(
         .min_h_0()
         .w_full()
         .overflow_y_scroll()
-        .bg(theme::dark_panel())
+        .bg(colors.inverse_panel)
         .px(if narrow { px(18.0) } else { px(30.0) })
         .pt(if narrow { px(20.0) } else { px(26.0) })
         .pb(if narrow { px(30.0) } else { px(38.0) })
@@ -419,6 +405,7 @@ fn render_overview_section(
     narrow: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
+    let colors = ThemeManager::current(cx).colors;
     let author_el = render_author(app, &detail.author, false, false, "overview", cx);
 
     let stats_items = [
@@ -431,8 +418,8 @@ fn render_overview_section(
         .w_full()
         .rounded(px(8.0))
         .border_1()
-        .border_color(rgb(0x5a544b))
-        .bg(theme::rgb_with_alpha(0xffffff, 0.016))
+        .border_color(colors.inverse_rule)
+        .bg(colors.surface.opacity(0.016))
         .flex()
         .items_stretch();
     for (idx, (label, value)) in stats_items.into_iter().enumerate() {
@@ -447,7 +434,7 @@ fn render_overview_section(
             .child(
                 div()
                     .text_size(px(12.0))
-                    .text_color(rgb(0xc3b8a7))
+                    .text_color(colors.inverse_text_muted)
                     .child(label),
             )
             .child(
@@ -455,11 +442,11 @@ fn render_overview_section(
                     .text_size(if narrow { px(20.0) } else { px(25.0) })
                     .line_height(if narrow { px(26.0) } else { px(32.0) })
                     .font_semibold()
-                    .text_color(theme::paper())
+                    .text_color(colors.canvas)
                     .child(format_number_zh(value)),
             );
         if idx > 0 {
-            cell = cell.border_l_1().border_color(rgb(0x5a544b));
+            cell = cell.border_l_1().border_color(colors.inverse_rule);
         }
         stats_row = stats_row.child(cell);
     }
@@ -486,13 +473,13 @@ fn render_overview_section(
                     .child(
                         div()
                             .text_size(px(11.0))
-                            .text_color(rgb(0xb5a995))
+                            .text_color(colors.inverse_text_subtle)
                             .child(label),
                     )
                     .child(
                         div()
                             .text_size(px(12.0))
-                            .text_color(rgb(0xe4dacb))
+                            .text_color(colors.inverse_body)
                             .child(value),
                     ),
             );
@@ -512,13 +499,13 @@ fn render_overview_section(
                     .child(
                         div()
                             .text_size(px(11.0))
-                            .text_color(rgb(0xb5a995))
+                            .text_color(colors.inverse_text_subtle)
                             .child(label),
                     )
                     .child(
                         div()
                             .text_size(px(12.0))
-                            .text_color(rgb(0xe4dacb))
+                            .text_color(colors.inverse_body)
                             .child(value),
                     ),
             );
@@ -548,6 +535,7 @@ fn render_author(
     id_suffix: &str,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
+    let colors = ThemeManager::current(cx).colors;
     let avatar_size = if compact { 34.0 } else { 42.0 };
     let avatar_img = (!author.avatar_url.is_empty())
         .then(|| app.request_image(&author.avatar_url, cx))
@@ -567,7 +555,7 @@ fn render_author(
             .rounded_full()
             .overflow_hidden()
             .border_1()
-            .border_color(rgb(0x736b60))
+            .border_color(colors.inverse_border)
             .child(img(image).size_full().object_fit(ObjectFit::Cover))
             .into_any_element(),
         None => div()
@@ -576,14 +564,14 @@ fn render_author(
             .flex_shrink_0()
             .rounded_full()
             .border_1()
-            .border_color(rgb(0x736b60))
-            .bg(rgb(0x554335))
+            .border_color(colors.inverse_border)
+            .bg(colors.inverse_badge)
             .flex()
             .items_center()
             .justify_center()
             .text_size(px(if compact { 14.0 } else { 16.0 }))
             .font_semibold()
-            .text_color(rgb(0xf3cfb2))
+            .text_color(colors.inverse_emphasis)
             .child(initial_char)
             .into_any_element(),
     };
@@ -595,8 +583,8 @@ fn render_author(
             .cursor_pointer()
             .text_size(px(17.0))
             .font_semibold()
-            .text_color(rgb(0xf4e9d9))
-            .hover(|s| s.text_color(rgb(0xf1b197)).underline())
+            .text_color(colors.inverse_heading)
+            .hover(|s| s.text_color(colors.inverse_link).underline())
             .on_click(move |_, _, _| {
                 open_external_url(&profile_url);
             })
@@ -606,7 +594,7 @@ fn render_author(
         div()
             .text_size(px(17.0))
             .font_semibold()
-            .text_color(rgb(0xf4e9d9))
+            .text_color(colors.inverse_heading)
             .child(author.name.clone())
             .into_any_element()
     };
@@ -618,7 +606,9 @@ fn render_author(
         .gap(px(11.0))
         .child(avatar)
         .child(name_el)
-        .when(is_mod_author, |row| row.child(render_accent_badge("作者")))
+        .when(is_mod_author, |row| {
+            row.child(render_accent_badge(&colors, "作者"))
+        })
 }
 
 fn render_screenshots_section(
@@ -628,11 +618,16 @@ fn render_screenshots_section(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let heading =
-        render_section_heading("模组截图", Some(detail.screenshots.len().to_string()), None);
+    let colors = ThemeManager::current(cx).colors;
+    let heading = render_section_heading(
+        &colors,
+        "模组截图",
+        Some(detail.screenshots.len().to_string()),
+        None,
+    );
 
     let content: AnyElement = if detail.screenshots.is_empty() {
-        render_empty_text("作者没有提供截图。").into_any_element()
+        render_empty_text(&colors, "作者没有提供截图。").into_any_element()
     } else {
         let cols = if narrow { 2 } else { 3 };
         let shot_h = if narrow { 145.0 } else { 190.0 };
@@ -648,9 +643,9 @@ fn render_screenshots_section(
                 });
                 let shot_key = format!("gb-detail-shot::{}::{idx}", detail.id);
                 let shot_t = app.interaction_sample(&shot_key).hover_fast;
-                let border_color = theme::lerp_hsla(
-                    rgb(0x665d50).into(),
-                    rgb(0xdba283).into(),
+                let border_color = modstudio_ui_kit::motion::mix_color(
+                    colors.inverse_panel_border,
+                    colors.inverse_emphasis,
                     if interactive { shot_t } else { 0.0 },
                 );
                 // 原版 `.gamebanana-screenshots button:hover img { transform: scale(1.025); }`（180ms ease）
@@ -665,7 +660,7 @@ fn render_screenshots_section(
                     .flex_1()
                     .min_w_0()
                     .h(px(shot_h))
-                    .bg(rgb(0x1d1c1a))
+                    .bg(colors.inverse_media)
                     .border_1()
                     .border_color(border_color)
                     .overflow_hidden()
@@ -701,7 +696,7 @@ fn render_screenshots_section(
                             .child(img(img_data).size_full().object_fit(ObjectFit::Contain))
                             .into_any_element(),
                         None => {
-                            spinning_loader_icon(20.0, rgb(0x8e8373).into(), !app.reduced_motion)
+                            spinning_loader_icon(20.0, colors.inverse_border, !app.reduced_motion)
                                 .into_any_element()
                         }
                     });
@@ -715,7 +710,7 @@ fn render_screenshots_section(
         grid.into_any_element()
     };
 
-    render_detail_section(heading, content)
+    render_detail_section(colors.inverse_rule, heading, content)
 }
 
 fn render_updates_section(
@@ -725,15 +720,19 @@ fn render_updates_section(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
+    let colors = ThemeManager::current(cx).colors;
     let count_badge = match updates_state {
         DetailRequest::Ready(list) => Some(list.len().to_string()),
         _ => None,
     };
-    let heading = render_section_heading("更新信息", count_badge, None);
+    let heading = render_section_heading(&colors, "更新信息", count_badge, None);
 
     let content: AnyElement = match updates_state {
-        DetailRequest::Loading => render_empty_text("正在加载更新信息……").into_any_element(),
+        DetailRequest::Loading => {
+            render_empty_text(&colors, "正在加载更新信息……").into_any_element()
+        }
         DetailRequest::Error(msg) => render_section_error(
+            &colors,
             "更新信息",
             msg,
             "gb-retry-updates",
@@ -764,10 +763,10 @@ fn render_updates_section(
 
                 let mut badges = Vec::new();
                 if !update.version.trim().is_empty() {
-                    badges.push(render_tag_badge(&update.version).into_any_element());
+                    badges.push(render_tag_badge(&colors, &update.version).into_any_element());
                 }
                 if index == 0 {
-                    badges.push(render_accent_badge("最新").into_any_element());
+                    badges.push(render_accent_badge(&colors, "最新").into_any_element());
                 }
 
                 let trans_btn = render_translation_button(
@@ -791,7 +790,7 @@ fn render_updates_section(
                     )
                     .into_any_element()
                 } else {
-                    render_empty_text("作者没有填写更新说明。").into_any_element()
+                    render_empty_text(&colors, "作者没有填写更新说明。").into_any_element()
                 };
 
                 list = list.child(render_collapsible(
@@ -812,7 +811,7 @@ fn render_updates_section(
         }
     };
 
-    render_detail_section(heading, content)
+    render_detail_section(colors.inverse_rule, heading, content)
 }
 
 fn render_description_section(
@@ -821,6 +820,7 @@ fn render_description_section(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
+    let colors = ThemeManager::current(cx).colors;
     let mod_updated_at = detail
         .uploaded_at
         .max(detail.modified_at)
@@ -840,11 +840,11 @@ fn render_description_section(
         })
         .flatten();
 
-    let heading = render_section_heading("模组介绍", None, desc_trans_btn);
+    let heading = render_section_heading(&colors, "模组介绍", None, desc_trans_btn);
 
     let mut content = div().w_full().min_w_0().flex().flex_col();
     if detail.description.trim().is_empty() {
-        content = content.child(render_empty_text("作者没有提供介绍。"));
+        content = content.child(render_empty_text(&colors, "作者没有提供介绍。"));
     } else {
         content = content.child(render_translated_html_body(
             app,
@@ -879,7 +879,7 @@ fn render_description_section(
                         div()
                             .text_size(px(14.0))
                             .font_semibold()
-                            .text_color(rgb(0xf3e9dc))
+                            .text_color(colors.inverse_heading)
                             .child("安装说明"),
                     )
                     .when_some(inst_btn, |row, btn| row.child(btn)),
@@ -893,7 +893,7 @@ fn render_description_section(
             ));
     }
 
-    render_detail_section(heading, content.into_any_element())
+    render_detail_section(colors.inverse_rule, heading, content.into_any_element())
 }
 
 fn render_files_section(
@@ -903,11 +903,12 @@ fn render_files_section(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
+    let colors = ThemeManager::current(cx).colors;
     let total_files = detail.files.len() + detail.archived_files.len();
-    let heading = render_section_heading("模组文件", Some(total_files.to_string()), None);
+    let heading = render_section_heading(&colors, "模组文件", Some(total_files.to_string()), None);
 
     let content: AnyElement = if total_files == 0 {
-        render_empty_text("暂无可下载文件。").into_any_element()
+        render_empty_text(&colors, "暂无可下载文件。").into_any_element()
     } else {
         let mut stack = div().w_full().min_w_0().flex().flex_col().gap(px(22.0));
         if !detail.files.is_empty() {
@@ -930,8 +931,8 @@ fn render_files_section(
                 cx,
             )
             .into_any_element();
-            let count_tag =
-                render_tag_badge(&detail.archived_files.len().to_string()).into_any_element();
+            let count_tag = render_tag_badge(&colors, &detail.archived_files.len().to_string())
+                .into_any_element();
             stack = stack.child(render_collapsible(
                 app,
                 "archived-files",
@@ -949,7 +950,7 @@ fn render_files_section(
         stack.into_any_element()
     };
 
-    render_detail_section(heading, content)
+    render_detail_section(colors.inverse_rule, heading, content)
 }
 
 fn render_file_list(
@@ -960,6 +961,7 @@ fn render_file_list(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
+    let colors = ThemeManager::current(cx).colors;
     let mut list = div().w_full().min_w_0().flex().flex_col();
     let total = files.len();
     let mod_id = detail.id;
@@ -991,44 +993,26 @@ fn render_file_list(
         let f_size = file.size_bytes;
         let mod_name_for_modal = default_mod_name.clone();
 
-        let dl_btn = div()
-            .id(ElementId::from(format!("gb-dl-{group_tag}-{}", file.id)))
-            .h(px(36.0))
-            .px(px(16.0))
-            .rounded(px(6.0))
-            .bg(theme::vermilion())
-            .border_1()
-            .border_color(theme::vermilion())
-            .flex_shrink_0()
-            .when(interactive, |el| {
-                el.cursor_pointer()
-                    .hover(|s| s.bg(theme::vermilion_hover()))
-                    .active(|s| s.opacity(0.9))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        let auto_install = Session::config(cx).gamebanana_install_after_download;
-                        cx.emit(CommunityEvent::ConfirmDownload(
-                            Box::new(ActiveModal::CommunityDownload {
-                                source: DownloadSource::GameBanana,
-                                mod_id: Some(mod_id),
-                                file_id: Some(f_id.clone()),
-                                file_name: f_name.clone(),
-                                download_url: f_url.clone(),
-                                size_bytes: Some(f_size),
-                                auto_install,
-                            }),
-                            mod_name_for_modal.clone(),
-                        ));
-                    }))
-            })
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(px(8.0))
-            .text_size(px(14.0))
-            .font_semibold()
-            .text_color(theme::cream())
-            .child(svg_icon("icons/download.svg", 15.0, theme::cream()))
-            .child("下载");
+        let dl_btn = Button::new(format!("gb-dl-{group_tag}-{}", file.id))
+            .label("下载")
+            .icon("icons/download.svg")
+            .variant(ButtonVariant::Primary)
+            .disabled(!interactive || f_url.is_empty())
+            .on_click(cx.listener(move |_, _, _, cx| {
+                let auto_install = Session::config(cx).gamebanana_install_after_download;
+                cx.emit(CommunityEvent::ConfirmDownload(
+                    Box::new(ActiveModal::CommunityDownload {
+                        source: DownloadSource::GameBanana,
+                        mod_id: Some(mod_id),
+                        file_id: Some(f_id.clone()),
+                        file_name: f_name.clone(),
+                        download_url: f_url.clone(),
+                        size_bytes: Some(f_size),
+                        auto_install,
+                    }),
+                    mod_name_for_modal.clone(),
+                ));
+            }));
 
         let mut info = div()
             .flex_1()
@@ -1049,23 +1033,23 @@ fn render_file_list(
                         div()
                             .text_size(px(14.0))
                             .font_semibold()
-                            .text_color(rgb(0xf1e0c8))
+                            .text_color(colors.inverse_body)
                             .child(file.name.clone()),
                     )
                     .when(is_last_downloaded, |row| {
-                        row.child(render_accent_badge("上次下载"))
+                        row.child(render_accent_badge(&colors, "上次下载"))
                     }),
             )
             .child(
                 div()
                     .text_size(px(11.0))
-                    .text_color(rgb(0xbcad96))
+                    .text_color(colors.inverse_text_subtle)
                     .child(meta_line),
             )
             .child(
                 div()
                     .text_size(px(11.0))
-                    .text_color(rgb(0xbcad96))
+                    .text_color(colors.inverse_text_subtle)
                     .child(format!(
                         "上传时间：{}",
                         format_unix_timestamp(file.uploaded_at)
@@ -1079,7 +1063,7 @@ fn render_file_list(
                     .mt(px(3.0))
                     .text_size(px(13.0))
                     .line_height(px(21.0))
-                    .text_color(rgb(0xd6cabb))
+                    .text_color(colors.inverse_body)
                     .child(file.description.clone()),
             );
         }
@@ -1097,7 +1081,10 @@ fn render_file_list(
             row = row.pt(px(18.0));
         }
         if !is_last {
-            row = row.pb(px(18.0)).border_b_1().border_color(rgb(0x554c40));
+            row = row
+                .pb(px(18.0))
+                .border_b_1()
+                .border_color(colors.inverse_rule);
         }
         list = list.child(row);
     }
@@ -1111,7 +1098,13 @@ fn render_comments_section(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let heading = render_section_heading("用户评论", Some(format_number_zh(detail.comments)), None);
+    let colors = ThemeManager::current(cx).colors;
+    let heading = render_section_heading(
+        &colors,
+        "用户评论",
+        Some(format_number_zh(detail.comments)),
+        None,
+    );
 
     let comments = app.detail_comments.clone();
     let next_page = app.detail_comments_next_page;
@@ -1145,6 +1138,7 @@ fn render_comments_section(
                     px(16.0)
                 })
                 .child(render_section_error(
+                    &colors,
                     label,
                     &err_msg,
                     "gb-retry-comments",
@@ -1156,7 +1150,7 @@ fn render_comments_section(
         );
     } else if next_page.is_none() {
         if comments.is_empty() {
-            content = content.child(render_empty_text("暂无评论。"));
+            content = content.child(render_empty_text(&colors, "暂无评论。"));
         }
     } else {
         let status_label = if next_page == Some(1) {
@@ -1183,10 +1177,10 @@ fn render_comments_section(
                 .justify_center()
                 .gap(px(8.0))
                 .text_size(px(13.0))
-                .text_color(rgb(0xbcb1a1))
+                .text_color(colors.inverse_text_muted)
                 .when(can_click, |el| {
                     el.cursor_pointer()
-                        .hover(|s| s.text_color(rgb(0xe4dacb)))
+                        .hover(|s| s.text_color(colors.inverse_body))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.load_next_gamebanana_comments(cx);
                         }))
@@ -1194,7 +1188,7 @@ fn render_comments_section(
                 .when(loading, |el| {
                     el.child(spinning_loader_icon(
                         14.0,
-                        rgb(0xbcb1a1).into(),
+                        colors.inverse_text_muted,
                         !app.reduced_motion,
                     ))
                 })
@@ -1202,7 +1196,7 @@ fn render_comments_section(
         );
     }
 
-    render_detail_section(heading, content.into_any_element())
+    render_detail_section(colors.inverse_rule, heading, content.into_any_element())
 }
 
 fn render_comment_thread(
@@ -1214,6 +1208,7 @@ fn render_comment_thread(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
+    let colors = ThemeManager::current(cx).colors;
     let mut thread = div().w_full().min_w_0().flex().flex_col();
     for (idx, comment) in comments.iter().enumerate() {
         let section_key = format!("comment:{}", comment.id);
@@ -1249,7 +1244,7 @@ fn render_comment_thread(
             .gap_x(px(14.0))
             .gap_y(px(6.0))
             .text_size(px(10.0))
-            .text_color(rgb(0xb7a68e))
+            .text_color(colors.inverse_text_subtle)
             .child(format!(
                 "发布于 {}",
                 format_unix_timestamp(comment.uploaded_at)
@@ -1270,7 +1265,7 @@ fn render_comment_thread(
                 el.mt(px(24.0))
                     .pt(px(24.0))
                     .border_t_1()
-                    .border_color(rgb(0x514b42))
+                    .border_color(colors.inverse_footer_rule)
             })
             .child(
                 div()
@@ -1299,7 +1294,7 @@ fn render_comment_thread(
                     .ml(if narrow { px(0.0) } else { px(15.0) })
                     .pl(if narrow { px(12.0) } else { px(22.0) })
                     .border_l_2()
-                    .border_color(rgb(0x766148))
+                    .border_color(colors.inverse_panel_border)
                     .child(render_comment_thread(
                         app,
                         mod_id,
@@ -1332,6 +1327,7 @@ fn render_collapsible(
     body: AnyElement,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
+    let colors = ThemeManager::current(cx).colors;
     let is_open = app.is_collapsible_open(collapse_key, default_open);
     let progress = app.collapsible_progress(
         collapse_key,
@@ -1342,7 +1338,7 @@ fn render_collapsible(
     let chevron = svg_icon_transformed(
         "icons/chevron-right.svg",
         15.0,
-        rgb(0xc2b39d).into(),
+        colors.inverse_text_muted,
         Transformation::rotate(radians(FRAC_PI_2 * progress)),
     );
 
@@ -1383,7 +1379,7 @@ fn render_collapsible(
                     div()
                         .text_size(if large_title { px(15.0) } else { px(14.0) })
                         .font_semibold()
-                        .text_color(theme::paper())
+                        .text_color(colors.canvas)
                         .child(title),
                 )
                 .children(badges),
@@ -1394,7 +1390,7 @@ fn render_collapsible(
                     .ml_auto()
                     .flex_shrink_0()
                     .text_size(px(11.0))
-                    .text_color(rgb(0xc2b29c))
+                    .text_color(colors.inverse_text_muted)
                     .child(meta_text),
             )
         });
@@ -1414,8 +1410,8 @@ fn render_collapsible(
         .min_w_0()
         .rounded(px(8.0))
         .border_1()
-        .border_color(rgb(0x61574a))
-        .bg(theme::rgb_with_alpha(0xffffff, 0.012))
+        .border_color(colors.inverse_rule)
+        .bg(colors.surface.opacity(0.012))
         .overflow_hidden()
         .flex()
         .flex_col()
@@ -1427,7 +1423,7 @@ fn render_collapsible(
                     .min_w_0()
                     .p(px(18.0))
                     .border_t_1()
-                    .border_color(rgb(0x5b5042))
+                    .border_color(colors.inverse_rule)
                     .child(body),
             )
         })
@@ -1443,6 +1439,7 @@ fn render_translation_button(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> Option<AnyElement> {
+    let colors = ThemeManager::current(cx).colors;
     if extract_translatable_text(html).is_empty() {
         return None;
     }
@@ -1456,9 +1453,9 @@ fn render_translation_button(
         spinning_loader_icon(
             15.0,
             if is_translated {
-                theme::cream()
+                colors.surface
             } else {
-                rgb(0xd9b79a).into()
+                colors.inverse_emphasis
             },
             !app.reduced_motion,
         )
@@ -1468,9 +1465,9 @@ fn render_translation_button(
             "icons/globe.svg",
             15.0,
             if is_translated {
-                theme::cream()
+                colors.surface
             } else {
-                rgb(0xd9b79a).into()
+                colors.inverse_emphasis
             },
         )
         .into_any_element()
@@ -1485,12 +1482,12 @@ fn render_translation_button(
             .rounded(px(6.0))
             .border_1()
             .border_color(if is_translated {
-                theme::vermilion()
+                colors.accent
             } else {
                 gpui_kit::transparent_black()
             })
             .bg(if is_translated {
-                theme::vermilion()
+                colors.accent
             } else {
                 gpui_kit::transparent_black()
             })
@@ -1499,9 +1496,9 @@ fn render_translation_button(
                 el.cursor_pointer()
                     .hover(move |s| {
                         if is_translated {
-                            s.bg(theme::vermilion_hover())
+                            s.bg(colors.accent_hover)
                         } else {
-                            s.bg(rgb(0x402a24))
+                            s.bg(colors.inverse_alert)
                         }
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1529,6 +1526,7 @@ fn render_translated_html_body(
     update_categories: Option<&[String]>,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
+    let colors = ThemeManager::current(cx).colors;
     let error = app
         .detail_translations
         .get(section_key)
@@ -1544,7 +1542,7 @@ fn render_translated_html_body(
                 .mb(px(6.0))
                 .text_size(px(11.0))
                 .line_height(px(17.0))
-                .text_color(rgb(0xf0a393))
+                .text_color(colors.inverse_danger)
                 .child(err_text),
         );
     }
@@ -1585,14 +1583,18 @@ fn get_or_parse_section_blocks(
     entry.cached_orig_blocks.clone()
 }
 
-fn render_detail_section(heading: impl IntoElement, content: AnyElement) -> impl IntoElement {
+fn render_detail_section(
+    rule: gpui::Hsla,
+    heading: impl IntoElement,
+    content: AnyElement,
+) -> impl IntoElement {
     div()
         .w_full()
         .min_w_0()
         .mt(px(27.0))
         .pt(px(30.0))
         .border_t_1()
-        .border_color(rgb(0x565047))
+        .border_color(rule)
         .flex()
         .flex_col()
         .child(heading)
@@ -1600,6 +1602,7 @@ fn render_detail_section(heading: impl IntoElement, content: AnyElement) -> impl
 }
 
 fn render_section_heading(
+    colors: &Colors,
     title: &'static str,
     badge: Option<String>,
     action: Option<AnyElement>,
@@ -1616,13 +1619,13 @@ fn render_section_heading(
                 .w(px(3.0))
                 .h(px(17.0))
                 .flex_shrink_0()
-                .bg(theme::section_accent()),
+                .bg(colors.inverse_accent),
         )
         .child(
             div()
                 .text_size(px(17.0))
                 .font_semibold()
-                .text_color(rgb(0xf3e9dc))
+                .text_color(colors.inverse_heading)
                 .child(title),
         )
         .when_some(badge, |row, count| {
@@ -1632,51 +1635,52 @@ fn render_section_heading(
                     .py(px(1.0))
                     .rounded(px(4.0))
                     .border_1()
-                    .border_color(rgb(0x72624f))
+                    .border_color(colors.inverse_panel_border)
                     .text_size(px(11.0))
-                    .text_color(rgb(0xd1b28b))
+                    .text_color(colors.inverse_emphasis)
                     .child(count),
             )
         })
         .when_some(action, |row, act| row.child(div().ml_auto().child(act)))
 }
 
-fn render_tag_badge(label: &str) -> impl IntoElement + use<> {
+fn render_tag_badge(colors: &Colors, label: &str) -> impl IntoElement + use<> {
     div()
         .px(px(7.0))
         .py(px(2.0))
         .rounded(px(4.0))
         .border_1()
-        .border_color(rgb(0x76634b))
+        .border_color(colors.inverse_panel_border)
         .text_size(px(10.0))
-        .text_color(rgb(0xd7c1a3))
+        .text_color(colors.inverse_emphasis)
         .child(label.to_string())
 }
 
-fn render_accent_badge(label: &'static str) -> impl IntoElement + use<> {
+fn render_accent_badge(colors: &Colors, label: &'static str) -> impl IntoElement + use<> {
     div()
         .px(px(7.0))
         .py(px(2.0))
         .rounded(px(4.0))
         .border_1()
-        .border_color(rgb(0x99664e))
-        .bg(theme::rgb_with_alpha(0xa95735, 0.10))
+        .border_color(colors.inverse_accent)
+        .bg(colors.inverse_accent.opacity(0.1))
         .text_size(px(10.0))
-        .text_color(rgb(0xf1b59f))
+        .text_color(colors.inverse_link)
         .child(label)
 }
 
-fn render_empty_text(text: &str) -> impl IntoElement + use<> {
+fn render_empty_text(colors: &Colors, text: &str) -> impl IntoElement + use<> {
     div()
         .w_full()
         .min_w_0()
         .text_size(px(13.0))
         .line_height(px(22.0))
-        .text_color(rgb(0xbcb1a1))
+        .text_color(colors.inverse_text_muted)
         .child(text.to_string())
 }
 
 fn render_section_error<F>(
+    colors: &Colors,
     label: &'static str,
     message: &str,
     btn_id: &'static str,
@@ -1693,28 +1697,16 @@ where
         .flex_col()
         .items_start()
         .gap(px(10.0))
-        .child(render_empty_text(&format!("{label}加载失败：{message}")))
+        .child(render_empty_text(
+            colors,
+            &format!("{label}加载失败：{message}"),
+        ))
         .child(
-            div()
-                .id(btn_id)
-                .h(px(32.0))
-                .px(px(12.0))
-                .rounded(px(6.0))
-                .bg(rgb(0x3a3935))
-                .border_1()
-                .border_color(rgb(0x7d7160))
-                .when(interactive, |el| {
-                    el.cursor_pointer()
-                        .hover(|s| s.bg(rgb(0x47453f)))
-                        .on_click(on_retry)
-                })
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(12.0))
-                .font_semibold()
-                .text_color(theme::paper())
-                .child(format!("重试{label}")),
+            Button::new(btn_id)
+                .label(format!("重试{label}"))
+                .size(ButtonSize::Small)
+                .disabled(!interactive)
+                .on_click(on_retry),
         )
 }
 
@@ -1725,6 +1717,7 @@ pub fn render_gamebanana_lightbox_overlay(
     vh: f32,
     cx: &mut Context<CommunityPage>,
 ) -> Option<impl IntoElement + use<>> {
+    let colors = ThemeManager::current(cx).colors;
     let now = app.frame_now;
     let reduced = app.reduced_motion;
     let frame = app.lightbox_presence.sample(now, reduced)?;
@@ -1740,7 +1733,7 @@ pub fn render_gamebanana_lightbox_overlay(
     let shot = &detail.screenshots[idx];
     let interactive = !frame.exiting;
     let progress = clamp_opacity(frame.progress);
-    let overlay_bg = theme::rgb_with_alpha(0x11100e, 0.78 * progress);
+    let overlay_bg = colors.overlay.opacity(progress);
     let panel_offset_y = if reduced || frame.exiting {
         0.0
     } else {
@@ -1760,7 +1753,7 @@ pub fn render_gamebanana_lightbox_overlay(
             .min_h_0()
             .w_full()
             .overflow_scroll()
-            .bg(rgb(0x121210))
+            .bg(colors.lightbox)
             .child(
                 div()
                     .id("gb-lightbox-img-toggle")
@@ -1782,7 +1775,7 @@ pub fn render_gamebanana_lightbox_overlay(
             .min_h_0()
             .w_full()
             .overflow_hidden()
-            .bg(rgb(0x121210))
+            .bg(colors.lightbox)
             .when(interactive, |el| {
                 el.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
                     this.lightbox_original_size = !this.lightbox_original_size;
@@ -1798,15 +1791,19 @@ pub fn render_gamebanana_lightbox_overlay(
             .flex_1()
             .min_h_0()
             .w_full()
-            .bg(rgb(0x121210))
+            .bg(colors.lightbox)
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
             .gap(px(10.0))
             .text_size(px(13.0))
-            .text_color(rgb(0xc3b49e))
-            .child(spinning_loader_icon(24.0, rgb(0xc3b49e).into(), !reduced))
+            .text_color(colors.inverse_text_muted)
+            .child(spinning_loader_icon(
+                24.0,
+                colors.inverse_text_muted,
+                !reduced,
+            ))
             .child("正在加载高清截图……")
             .into_any_element(),
     };
@@ -1818,12 +1815,12 @@ pub fn render_gamebanana_lightbox_overlay(
         .px(px(16.0))
         .rounded(px(6.0))
         .border_1()
-        .border_color(rgb(0x8a765b))
+        .border_color(colors.inverse_border)
         .bg(gpui_kit::transparent_black())
         .opacity(if total < 2 { 0.45 } else { 1.0 })
         .when(nav_enabled, |el| {
             el.cursor_pointer()
-                .hover(|s| s.bg(theme::rgb_with_alpha(0xffffff, 0.08)))
+                .hover(|s| s.bg(colors.surface.opacity(0.08)))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.step_gamebanana_lightbox(-1, cx);
                 }))
@@ -1833,7 +1830,7 @@ pub fn render_gamebanana_lightbox_overlay(
         .justify_center()
         .text_size(px(14.0))
         .font_semibold()
-        .text_color(rgb(0xede1d0))
+        .text_color(colors.inverse_heading)
         .child("上一张");
 
     let next_btn = div()
@@ -1842,12 +1839,12 @@ pub fn render_gamebanana_lightbox_overlay(
         .px(px(16.0))
         .rounded(px(6.0))
         .border_1()
-        .border_color(rgb(0x8a765b))
+        .border_color(colors.inverse_border)
         .bg(gpui_kit::transparent_black())
         .opacity(if total < 2 { 0.45 } else { 1.0 })
         .when(nav_enabled, |el| {
             el.cursor_pointer()
-                .hover(|s| s.bg(theme::rgb_with_alpha(0xffffff, 0.08)))
+                .hover(|s| s.bg(colors.surface.opacity(0.08)))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.step_gamebanana_lightbox(1, cx);
                 }))
@@ -1857,7 +1854,7 @@ pub fn render_gamebanana_lightbox_overlay(
         .justify_center()
         .text_size(px(14.0))
         .font_semibold()
-        .text_color(rgb(0xede1d0))
+        .text_color(colors.inverse_heading)
         .child("下一张");
 
     Some(
@@ -1888,10 +1885,10 @@ pub fn render_gamebanana_lightbox_overlay(
                     .h(px(panel_h))
                     .rounded(px(12.0))
                     .overflow_hidden()
-                    .bg(rgb(0x1d1c19))
-                    .text_color(rgb(0xeee5d8))
+                    .bg(colors.inverse_media)
+                    .text_color(colors.inverse_heading)
                     .border_2()
-                    .border_color(rgb(0x7b6b55))
+                    .border_color(colors.inverse_panel_border)
                     .shadow_xl()
                     .flex()
                     .flex_col()
@@ -1905,9 +1902,9 @@ pub fn render_gamebanana_lightbox_overlay(
                             .px(px(30.0))
                             .pt(px(23.0))
                             .pb(px(20.0))
-                            .bg(theme::dark_header())
+                            .bg(colors.inverse_header)
                             .border_b_1()
-                            .border_color(theme::dark_rule())
+                            .border_color(colors.inverse_rule)
                             .flex()
                             .items_center()
                             .justify_between()
@@ -1916,13 +1913,13 @@ pub fn render_gamebanana_lightbox_overlay(
                                 div()
                                     .text_size(px(26.0))
                                     .font_semibold()
-                                    .text_color(theme::paper())
+                                    .text_color(colors.canvas)
                                     .child("截图预览"),
                             )
                             .child(
                                 div()
                                     .text_size(px(12.0))
-                                    .text_color(rgb(0xc3b49e))
+                                    .text_color(colors.inverse_text_muted)
                                     .child(format!(
                                         "{} ／ {total}  ·  点击图片切换原始尺寸",
                                         idx + 1
@@ -1943,7 +1940,7 @@ pub fn render_gamebanana_lightbox_overlay(
                             .child(
                                 div()
                                     .text_size(if narrow { px(10.0) } else { px(12.0) })
-                                    .text_color(rgb(0xc1ad8f))
+                                    .text_color(colors.inverse_text_muted)
                                     .child(if original_size {
                                         "原始尺寸"
                                     } else {

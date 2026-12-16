@@ -77,6 +77,14 @@ semantic_colors!(
     inverse_control_hover,
     drawer_overlay,
     placeholder_icon,
+    inverse_surface_muted,
+    inverse_body,
+    inverse_link,
+    inverse_emphasis,
+    inverse_badge,
+    inverse_alert,
+    inverse_media,
+    lightbox,
 );
 
 #[derive(Clone, Copy, Debug, PartialEq)]
