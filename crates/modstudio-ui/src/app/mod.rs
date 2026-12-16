@@ -1,5 +1,6 @@
 //! 应用主壳持有窗口、导航、跨页任务和当前会话的页面缓存。
 
+mod background;
 mod header;
 pub(crate) mod modals;
 mod navigation;
@@ -8,36 +9,31 @@ mod pages;
 mod session;
 mod shell;
 pub(crate) mod sidebar;
+mod webviews;
 pub(crate) use session::Session;
 
 use crate::WINDOW_TITLE;
 pub use navigation::AppPage;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
-use std::os::windows::process::CommandExt as _;
-use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{Bounds, Context, FocusHandle, Pixels, Subscription, Task, Window, WindowVisibility};
-use modstudio_core::background_client::{
-    BackgroundClientEvent, BackgroundClientHandle, spawn_background_client,
-};
+use modstudio_core::background_client::BackgroundClientHandle;
 use modstudio_core::cache::{CacheKind, clear_cache};
 use modstudio_core::config::{AppConfigData, AppConfigPatch, update_config};
 use modstudio_core::logger::AppLogger;
 use modstudio_core::window_state::{SavedWindowState, save_window_state};
 use overlays::Overlay;
-use smart_background_protocol::ViewportSize;
-use tracing::warn;
 
 use crate::app::modals::{ActiveModal, ModalState};
 use crate::assets::BrandImages;
-use crate::background::BackgroundLayerState;
 use crate::features::library::{ActionBanner, BusyActivity};
 use crate::features::workbench::WorkbenchSubTab;
-use crate::hosted_webview::HostedWebView;
+use crate::integrations::background::BackgroundLayerState;
+use crate::integrations::webview::HostedWebView;
 use crate::motion::{
     InteractionMotionBank, InteractionSample, MOTION_EXIT, MOTION_FAST, MOTION_NORMAL, MOTION_SLOW,
     MOTION_TOAST, MOTION_TOOLTIP_IN, MOTION_TOOLTIP_OUT, MotionCurve, NavHighlightState,
@@ -45,7 +41,6 @@ use crate::motion::{
 };
 use pages::PageCache;
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const TOAST_AUTO_DISMISS: Duration = Duration::from_millis(4200);
 const FPS_PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -448,191 +443,6 @@ impl ModStudioApp {
         .detach();
     }
 
-    fn stop_managed_bg_service(&mut self) {
-        self.bg_service_launch_gen = self.bg_service_launch_gen.wrapping_add(1);
-        if let Some(mut child) = self.bg_service_process.take() {
-            let _ = std::thread::Builder::new()
-                .name("modstudio-bg-stop".to_string())
-                .spawn(move || {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                });
-        }
-        self.bg_service_launched_exe = None;
-    }
-
-    fn ensure_bg_service_started(&mut self, exe: &str, cx: &mut Context<Self>) {
-        if self.bg_service_launched_exe.as_deref() == Some(exe) {
-            match self.bg_service_process.as_mut() {
-                Some(child) => match child.try_wait() {
-                    Ok(None) => return,
-                    Ok(Some(_)) | Err(_) => {
-                        self.bg_service_process = None;
-                        self.bg_service_launched_exe = None;
-                    }
-                },
-                None => return,
-            }
-        } else {
-            self.stop_managed_bg_service();
-        }
-
-        let exe_path = Path::new(exe);
-        if !exe_path.is_file() {
-            AppLogger::global().warning(format!(
-                "配置的 SmartBackground 程序不存在，无法自动启动：{exe}"
-            ));
-            return;
-        }
-
-        self.bg_service_launch_gen = self.bg_service_launch_gen.wrapping_add(1);
-        let launch_gen = self.bg_service_launch_gen;
-        self.bg_service_launched_exe = Some(exe.to_string());
-
-        let mut cmd = Command::new(exe_path);
-        cmd.arg("--parent-pid")
-            .arg(std::process::id().to_string())
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        if let Some(parent) = exe_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            cmd.current_dir(parent);
-        }
-
-        let exe_owned = exe.to_string();
-        let runtime = Session::runtime(cx);
-        // 将 `CreateProcessW` 移至后台阻塞池，避免在 `AppCell` 借用期内被系统钩子或消息泵重入。
-        cx.spawn(async move |this, cx| {
-            let result = runtime.spawn_blocking(move || cmd.spawn()).await;
-            let mut spawned_child = match result {
-                Ok(Ok(child)) => Some(child),
-                Ok(Err(error)) => {
-                    AppLogger::global().warning(format!(
-                        "自动启动 SmartBackground 背景服务失败（{exe_owned}）：{error}"
-                    ));
-                    None
-                }
-                Err(error) => {
-                    AppLogger::global().warning(format!(
-                        "自动启动 SmartBackground 背景服务任务异常（{exe_owned}）：{error}"
-                    ));
-                    None
-                }
-            };
-
-            let updated = this.update(cx, |view, _| {
-                if view.bg_service_launch_gen != launch_gen {
-                    return;
-                }
-                if let Some(child) = spawned_child.take() {
-                    AppLogger::global()
-                        .info(format!("已自动启动 SmartBackground 背景服务：{exe_owned}"));
-                    view.bg_service_process = Some(child);
-                } else {
-                    view.bg_service_launched_exe = None;
-                }
-            });
-            if (updated.is_err() || spawned_child.is_some())
-                && let Some(mut stale) = spawned_child
-            {
-                let _ = std::thread::Builder::new()
-                    .name("modstudio-bg-stop".to_string())
-                    .spawn(move || {
-                        let _ = stale.kill();
-                        let _ = stale.wait();
-                    });
-            }
-        })
-        .detach();
-    }
-
-    /// 按当前配置启动或停止 SmartBackground 背景服务，并重新连接命名管道客户端。
-    pub(crate) fn reconnect_background(&mut self, cx: &mut Context<Self>) {
-        self.bg_epoch = self.bg_epoch.wrapping_add(1);
-        let epoch = self.bg_epoch;
-        self.bg_handle = None;
-        cx.global_mut::<Session>().bg_connected = false;
-        self.bg_image_count = 0;
-
-        let exe = Session::config(cx).bg_service_exe.trim().to_string();
-        if exe.is_empty() {
-            self.stop_managed_bg_service();
-            self.bg_layer.clear();
-            AppLogger::global().info("未配置 SmartBackground 服务路径，主界面使用暖白底色");
-            cx.notify();
-            return;
-        }
-
-        self.ensure_bg_service_started(&exe, cx);
-
-        let initial_viewport = ViewportSize {
-            width: self.last_viewport.0.max(1),
-            height: self.last_viewport.1.max(1),
-        };
-        let (handle, mut rx) = {
-            let runtime = Session::runtime(cx);
-            let _guard = runtime.enter();
-            spawn_background_client(None, initial_viewport)
-        };
-        if self.debug_overlay_enabled {
-            handle.set_debug_overlay(true);
-        }
-        if self.bg_suspended {
-            handle.set_suspended(true);
-        }
-        self.bg_handle = Some(handle);
-
-        cx.spawn(async move |this, cx| {
-            while let Some(event) = rx.recv().await {
-                let updated = this.update(cx, |view, cx| {
-                    if view.bg_epoch != epoch {
-                        return;
-                    }
-                    view.apply_background_event(event, cx);
-                    cx.notify();
-                });
-                if updated.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
-    fn apply_background_event(&mut self, event: BackgroundClientEvent, cx: &mut Context<Self>) {
-        match event {
-            BackgroundClientEvent::Connected {
-                model_ready,
-                image_count,
-            } => {
-                cx.global_mut::<Session>().bg_connected = true;
-                self.bg_image_count = image_count;
-                AppLogger::global().info(format!(
-                    "已连接 SmartBackground 服务（图库 {} 张，AI 引擎：{}）",
-                    image_count,
-                    if model_ready {
-                        "已就绪"
-                    } else {
-                        "显著性降级"
-                    }
-                ));
-            }
-            BackgroundClientEvent::Disconnected => {
-                cx.global_mut::<Session>().bg_connected = false;
-            }
-            BackgroundClientEvent::Cleared => {
-                self.bg_layer.clear();
-            }
-            BackgroundClientEvent::Frame(frame) => {
-                cx.global_mut::<Session>().bg_connected = true;
-                let _ = self
-                    .bg_layer
-                    .apply_frame(frame, Instant::now(), self.reduced_motion);
-            }
-        }
-    }
-
     pub(crate) fn apply_config_patch(
         &mut self,
         patch: AppConfigPatch,
@@ -700,134 +510,5 @@ impl ModStudioApp {
             self.reconnect_background(cx);
         }
         cx.notify();
-    }
-
-    pub(crate) fn ensure_active_webview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.webview_building || self.webview_error.is_some() || self.visible_page().is_none() {
-            return;
-        }
-
-        let target = if self.active_page == AppPage::AyakaMods
-            && self.ayakamods_webview.is_none()
-            && std::env::var("MODSTUDIO_SMOKE_OFFLINE").is_err()
-        {
-            Some(true)
-        } else if self.active_page == AppPage::Workbench
-            && self
-                .pages
-                .workbench
-                .as_ref()
-                .is_some_and(|page| page.read(cx).should_show_model_webview())
-            && self.model_webview.is_none()
-        {
-            Some(false)
-        } else {
-            None
-        };
-
-        let Some(is_ayaka) = target else {
-            return;
-        };
-
-        let label = if is_ayaka { "AyakaMods" } else { "离线 3D" };
-        let prepared = if is_ayaka {
-            let tx = self
-                .community_page(window, cx)
-                .read(cx)
-                .ayaka_download_tx
-                .clone();
-            HostedWebView::prepare_ayakamods(window, tx)
-        } else {
-            HostedWebView::prepare_offline_model_viewer(window)
-        };
-
-        let pending = match prepared {
-            Ok(pending) => pending,
-            Err(error) => {
-                warn!("准备 {label} WebView2 失败：{error:#}");
-                AppLogger::global().error(format!("准备 {label} WebView2 失败：{error:#}"));
-                self.webview_error = Some(format!("{error:#}"));
-                return;
-            }
-        };
-
-        self.webview_building = true;
-        let weak_app = cx.weak_entity();
-        // 延迟到下一个前景任务轮次（此时 GPUI 不持有任何 `AppCell`／`Window` 借用）再执行
-        // `wry::WebViewBuilder::build_as_child`，避免 WebView2 同步消息泵重入 GPUI 触发双重借用崩溃。
-        window
-            .spawn(cx, async move |cx| {
-                let build_result = pending.build_raw();
-                let _ = cx.update(|window, cx| {
-                    let _ = weak_app.update(cx, |view, cx| {
-                        view.webview_building = false;
-                        match build_result {
-                            Ok(built) => {
-                                let hosted = built.attach(window, cx);
-                                if is_ayaka {
-                                    view.ayakamods_webview = Some(hosted);
-                                } else {
-                                    if let Some(page) = &view.pages.workbench {
-                                        page.update(cx, |page, cx| {
-                                            page.model_webview = Some(hosted.entity().clone());
-                                            cx.notify();
-                                        });
-                                    }
-                                    view.model_webview = Some(hosted);
-                                }
-                                view.webview_error = None;
-                                view.last_webview_airspace = None;
-                                view.sync_webview_airspace(cx);
-                                cx.notify();
-                                // 若初始化期间切换到另一个需要 WebView2 的页面，顺延初始化该页面。
-                                view.ensure_active_webview(window, cx);
-                            }
-                            Err(error) => {
-                                warn!("创建 {label} WebView2 失败：{error:#}");
-                                AppLogger::global()
-                                    .error(format!("创建 {label} WebView2 失败：{error:#}"));
-                                view.webview_error = Some(format!("{error:#}"));
-                                cx.notify();
-                            }
-                        }
-                    });
-                });
-            })
-            .detach();
-    }
-
-    pub(crate) fn sync_webview_airspace(&mut self, cx: &mut Context<Self>) {
-        let modal_blocking = self.modal.is_mounted();
-        let drawer_blocking = self
-            .pages
-            .community
-            .as_ref()
-            .is_some_and(|page| page.read(cx).is_drawer_mounted());
-        let drag_blocking = self.drag_overlay.is_mounted();
-        let visible = self.visible_page();
-        let show_ayaka = !modal_blocking
-            && !drawer_blocking
-            && !drag_blocking
-            && visible == Some(AppPage::AyakaMods);
-        let show_model = !modal_blocking
-            && !drag_blocking
-            && visible == Some(AppPage::Workbench)
-            && self
-                .pages
-                .workbench
-                .as_ref()
-                .is_some_and(|page| page.read(cx).should_show_model_webview());
-
-        if self.last_webview_airspace == Some((show_ayaka, show_model)) {
-            return;
-        }
-        self.last_webview_airspace = Some((show_ayaka, show_model));
-
-        if let Some(hosted) = &self.ayakamods_webview {
-            hosted.sync_visibility(show_ayaka, cx);
-        }
-        if let Some(hosted) = &self.model_webview {
-            hosted.sync_visibility(show_model, cx);
-        }
     }
 }

@@ -12,7 +12,7 @@ pub(crate) use view::render_ayakamods_page;
 
 use crate::app::AppPage;
 use crate::assets::BrandImages;
-use crate::hosted_webview::InterceptedDownload;
+use crate::integrations::webview::InterceptedDownload;
 use crate::motion::{
     InteractionMotionBank, InteractionSample, MOTION_DIALOG_IN, MOTION_DRAWER_IN,
     MOTION_DRAWER_OUT, MOTION_EXIT, MOTION_NORMAL, MotionCurve, PresenceTransition,

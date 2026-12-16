@@ -1112,7 +1112,7 @@ fn queued_downloads_prompt_in_order_with_focus(cx: &mut gpui::TestAppContext) {
             a.community_page(w, c)
                 .read(c)
                 .ayaka_download_tx
-                .send(crate::hosted_webview::InterceptedDownload {
+                .send(crate::integrations::webview::InterceptedDownload {
                     url: format!("https://example.invalid/{name}"),
                     suggested_file_name: name.into(),
                 })

@@ -1,4 +1,4 @@
-//! 策略 A 双槽背景渲染层：900ms 交叉淡化、按识别焦点等比铺满视口与系统减少动态效果检测。
+//! 双槽背景按识别焦点等比铺满视口，换代时交叉淡化。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,7 +25,6 @@ pub struct BackgroundSlot {
     pub crop: BackgroundRect,
     pub image: Arc<RenderImage>,
     pub debug_overlay: Option<Arc<RenderImage>>,
-    pub debug_status: String,
 }
 
 /// 双槽交叉淡化背景状态机。
@@ -194,24 +193,5 @@ fn decode_slot(frame: DecodedBackgroundFrame) -> Option<BackgroundSlot> {
         crop: frame.crop,
         image,
         debug_overlay,
-        debug_status: frame.debug_status,
     })
-}
-
-/// 查询 Windows 系统「减少动态效果」设置（SPI_GETCLIENTAREAANIMATION 为 false 时关闭过渡动画）。
-pub fn prefers_reduced_motion() -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
-    };
-
-    let mut animations_enabled: i32 = 1;
-    let ok = unsafe {
-        SystemParametersInfoW(
-            SPI_GETCLIENTAREAANIMATION,
-            0,
-            Some((&mut animations_enabled as *mut i32).cast()),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-    };
-    ok.is_ok() && animations_enabled == 0
 }

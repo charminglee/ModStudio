@@ -4,10 +4,9 @@ extern crate gpui_kit as gpui;
 
 mod app;
 pub mod assets;
-pub mod background;
 mod features;
 pub mod graphics;
-pub mod hosted_webview;
+mod integrations;
 pub mod motion;
 pub mod theme;
 
