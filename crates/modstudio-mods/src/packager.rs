@@ -29,12 +29,12 @@ pub struct PackagedOutput {
 }
 
 /// 自动定位 `libs/` 下的 `NteMorphTargetPatch.exe`、`repak.exe` 与 `retoc.exe`。
-pub fn locate_packager_tools() -> Result<PackagerTools> {
+fn locate_packager_tools(patch: bool) -> Result<PackagerTools> {
     for libs_root in modstudio_core::paths::tool_dirs() {
         let morph = libs_root.join("packager").join("NteMorphTargetPatch.exe");
         let repak = libs_root.join("repak").join("repak.exe");
         let retoc = libs_root.join("retoc").join("retoc.exe");
-        if morph.is_file() && repak.is_file() && retoc.is_file() {
+        if (!patch || morph.is_file()) && repak.is_file() && retoc.is_file() {
             return Ok(PackagerTools {
                 morph_patch_exe: morph,
                 repak_exe: repak,
@@ -49,7 +49,11 @@ pub fn locate_packager_tools() -> Result<PackagerTools> {
 }
 
 /// 执行纯原生 5 步封包：隔离复制 → MorphTarget 修复 → repak V11 → retoc UE5_6 → 校验三件套。
-pub fn run_native_packager<F>(source_dir: &Path, mut report: F) -> Result<PackagedOutput>
+pub fn run_native_packager<F>(
+    game: &modstudio_core::config::GameRules,
+    source_dir: &Path,
+    mut report: F,
+) -> Result<PackagedOutput>
 where
     F: FnMut(&str, u8),
 {
@@ -65,30 +69,35 @@ where
         .file_name()
         .ok_or_else(|| anyhow::anyhow!("无法解析源文件夹名称"))?;
 
-    let tools = locate_packager_tools()?;
+    if !game.supports_packages() {
+        bail!("当前游戏的打包规则不完整或暂不支持。");
+    }
+    let patch = game.morph_patch == "nte";
+    let tools = locate_packager_tools(patch)?;
     let workspace = tempfile::Builder::new()
         .prefix("ntemm-pack-")
         .tempdir()
         .context("创建临时打包工作目录失败")?;
 
     let xg_root = workspace.path().join("xg");
-    let content_target = xg_root.join("HT").join("Content").join(folder_name);
+    let content_target = xg_root
+        .join(&game.project)
+        .join("Content")
+        .join(folder_name);
 
-    // 1. 隔离复制源目录至 xg/HT/Content/<源目录名>
     report("［1／5］正在准备打包内容目录……", 10);
     copy_dir_recursive(&canonical_source, &content_target)
         .with_context(|| format!("复制源目录至临时打包区失败：{}", source_dir.display()))?;
 
-    // 2. 修复 Morph Target 数据
-    report("［2／5］正在修复 Morph Target 数据……", 35);
-    run_tool(
-        &tools.morph_patch_exe,
-        workspace.path(),
-        &[xg_root.as_os_str()],
-        "NteMorphTargetPatch 修复",
-    )?;
-
-    // 3. 调用 repak 压制 V11 基础 Pak
+    if patch {
+        report("［2／5］正在修复 Morph Target 数据……", 35);
+        run_tool(
+            &tools.morph_patch_exe,
+            workspace.path(),
+            &[xg_root.as_os_str()],
+            "NteMorphTargetPatch 修复",
+        )?;
+    }
     report("［3／5］正在压制基础 Pak（V11）……", 60);
     let temp_base_pak = workspace.path().join("temp_base.pak");
     run_tool(
@@ -97,7 +106,7 @@ where
         &[
             "pack".as_ref(),
             "--version".as_ref(),
-            "V11".as_ref(),
+            game.pak_version.as_ref(),
             xg_root.as_os_str(),
             temp_base_pak.as_os_str(),
         ],
@@ -118,7 +127,7 @@ where
             temp_base_pak.as_os_str(),
             final_utoc.as_os_str(),
             "--version".as_ref(),
-            "UE5_6".as_ref(),
+            game.engine.as_ref(),
         ],
         "Retoc IO Store 转换",
     )?;

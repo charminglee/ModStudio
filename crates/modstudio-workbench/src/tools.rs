@@ -51,12 +51,11 @@ pub fn cue4parse_executable() -> Result<PathBuf> {
     )
 }
 
-pub fn default_usmap_path() -> Result<PathBuf> {
-    find_tool(
-        tool_dirs(),
-        "cue4parse/Mappings",
-        &["HT-5.6.1-0+UE5-0196ef29.usmap"],
-    )
+pub fn default_usmap_path(filename: &str) -> Result<PathBuf> {
+    if filename.is_empty() {
+        bail!("请先在设置中选择当前游戏的映射文件。");
+    }
+    find_tool(tool_dirs(), "cue4parse/Mappings", &[filename])
 }
 
 pub fn oodle_dll_path() -> Result<PathBuf> {

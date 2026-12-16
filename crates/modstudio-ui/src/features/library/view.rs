@@ -43,7 +43,32 @@ fn render_mod_library_view(
     );
 
     let sidebar = render_category_sidebar(app, cx);
-    let library = render_mod_list(app, &search_lower, cx);
+    let library = if Session::config(cx).library_ready() {
+        render_mod_list(app, &search_lower, cx).into_any_element()
+    } else {
+        let theme = ThemeManager::current(cx);
+        let config = Session::config(cx);
+        let has_rules = config.game.supports_library()
+            && (!config.game.mods.is_empty() || !config.mods_directory.is_empty());
+        div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .items_center()
+            .bg(theme.colors.page)
+            .child(render_empty_library_state(
+                theme,
+                "尚未配置模组库",
+                if has_rules {
+                    "请在设置中选择游戏安装目录和模组备份目录。"
+                } else {
+                    "当前游戏的模组适配规则待补充，请检查 game.ini。"
+                },
+                None,
+                1.,
+            ))
+            .into_any_element()
+    };
 
     div()
         .relative()
@@ -365,7 +390,7 @@ fn render_mod_list(
             if filtered {
                 "试试其他搜索词，或清空筛选条件。"
             } else {
-                "导入压缩包，开始整理你的异环模组。"
+                "导入压缩包，开始整理当前游戏的模组。"
             },
             Some(action_btn),
             empty_p,

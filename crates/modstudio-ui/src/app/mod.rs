@@ -1,6 +1,7 @@
 //! 应用主壳持有窗口、导航、跨页任务和当前会话的页面缓存。
 
 mod background;
+mod game_picker;
 mod header;
 pub(crate) mod modals;
 mod navigation;
@@ -15,13 +16,16 @@ pub(crate) use session::Session;
 use crate::WINDOW_TITLE;
 use modstudio_ui_kit::theme::ThemeManager;
 pub use navigation::AppPage;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::process::Child;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{Bounds, Context, FocusHandle, Pixels, Subscription, Task, Window, WindowVisibility};
+use gpui::{
+    AppContext as _, Bounds, Context, FocusHandle, Pixels, Subscription, Task, Window,
+    WindowVisibility,
+};
 use modstudio_core::background_client::BackgroundClientHandle;
 use modstudio_core::cache::{CacheKind, clear_cache};
 use modstudio_core::config::{AppConfigData, AppConfigPatch, update_config};
@@ -112,6 +116,11 @@ pub struct ModStudioApp {
     shell_opacity: ScalarTransition,
     mask_visibility: ScalarTransition,
     page_enter: OneShotTransition,
+    game_focus: FocusHandle,
+    game_scroll: gpui::ScrollHandle,
+    game_anchor: Rc<Cell<Bounds<Pixels>>>,
+    game_picker: PresenceTransition<usize>,
+    communities: HashMap<String, gpui::Entity<crate::features::community::CommunityPage>>,
     header_nav_bounds: Rc<RefCell<NavBoundsCollector>>,
     header_nav_highlight: NavHighlightState,
     header_mod_actions: PresenceTransition<()>,
@@ -152,7 +161,8 @@ impl ModStudioApp {
         let now = cx.background_executor().now();
         let focus_handle = cx.focus_handle();
         let brand_images = BrandImages::load();
-        let mut pages = PageCache::new(&config, window, cx);
+        let history = cx.new(crate::features::logs::LogHistory::new);
+        let mut pages = PageCache::new(&config, history, window, cx);
         let modal = ModalState::new(window, cx);
         let fps_force_env = std::env::var("NTEMM_FPS")
             .ok()
@@ -190,6 +200,10 @@ impl ModStudioApp {
                 "settings" => initial_page = AppPage::Settings,
                 _ => {}
             }
+        }
+
+        if !initial_page.available(&config) {
+            initial_page = AppPage::Mods;
         }
 
         // 订阅窗口可见性与激活状态，确保最小化／隐藏时零刷新。
@@ -249,14 +263,6 @@ impl ModStudioApp {
             true
         });
 
-        // 订阅各页面实时搜索框内容变化与焦点高亮（光标闪烁不触发重绘）。
-        subscriptions.push(cx.subscribe_in(&pages.library, window, Self::on_library_event));
-        subscriptions.push(cx.observe(&pages.library, |this, _, cx| {
-            if this.visible_page() == Some(AppPage::Mods) {
-                cx.notify();
-            }
-        }));
-
         let init_w = initial_window_state.width.round().max(1.0) as u32;
         let init_h = initial_window_state.height.round().max(1.0) as u32;
 
@@ -306,6 +312,11 @@ impl ModStudioApp {
             shell_opacity: ScalarTransition::new(1.0),
             mask_visibility: ScalarTransition::new(1.0),
             page_enter: OneShotTransition::start(now, motion.enter),
+            game_focus: cx.focus_handle().tab_stop(true),
+            game_scroll: gpui::ScrollHandle::new(),
+            game_anchor: Rc::default(),
+            game_picker: PresenceTransition::new(motion.popover),
+            communities: HashMap::new(),
             header_nav_bounds: Rc::new(RefCell::new(NavBoundsCollector::default())),
             header_nav_highlight: NavHighlightState::default(),
             header_mod_actions,
@@ -371,8 +382,11 @@ impl ModStudioApp {
         cx.notify();
 
         let runtime = Session::runtime(cx);
+        let data_root = Session::config(cx).game.data_dir();
         cx.spawn(async move |this, cx| {
-            let res = runtime.spawn_blocking(move || clear_cache(&selected)).await;
+            let res = runtime
+                .spawn_blocking(move || clear_cache(&selected, &data_root))
+                .await;
             let _ = this.update(cx, |view, cx| {
                 if let Some(ActiveModal::ClearCache { clearing, .. }) = view.modal.active_mut() {
                     *clearing = false;
@@ -420,14 +434,15 @@ impl ModStudioApp {
         patch: AppConfigPatch,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let saving_layout = patch.split_layout.is_some();
-        match update_config(patch.clone()) {
+        match update_config(Session::config(cx), patch.clone()) {
             Ok(next) => {
                 if saving_layout {
                     AppLogger::global().info("工作台分栏布局已保存。");
                 }
                 self.apply_saved_config(next, window, cx);
+                true
             }
             Err(error) => {
                 if let Some(page) = &self.pages.settings {
@@ -443,6 +458,7 @@ impl ModStudioApp {
                 let message = format!("更新配置失败：{error:#}");
                 AppLogger::global().error(&message);
                 self.show_toast(false, message, cx);
+                false
             }
         }
     }

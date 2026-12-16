@@ -23,6 +23,7 @@ pub(super) enum Overlay {
     BatchMenu,
     ContextMenu,
     GroupPicker,
+    GamePicker,
     GameBananaDetail,
     GameBananaLightbox,
     Downloads,
@@ -83,6 +84,7 @@ impl ModStudioApp {
                 }
                 return;
             }
+            Some(Overlay::GamePicker) => self.game_picker.close(now),
             Some(Overlay::GroupPicker) => {
                 if let Some(page) = &self.pages.settings {
                     page.update(cx, |page, cx| {
@@ -118,6 +120,13 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.top_overlay == Some(Overlay::GamePicker)
+            && self.handle_game_key(&event.keystroke.key, window, cx)
+        {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if self.top_overlay == Some(Overlay::GameBananaLightbox) {
             match event.keystroke.key.as_str() {
                 "left" => {
@@ -233,6 +242,13 @@ impl ModStudioApp {
                 picker.into_any_element(),
             ));
         }
+        if let Some(menu) = self.render_game_menu(cx) {
+            layers.push((
+                Overlay::GamePicker,
+                !self.game_picker.is_open(),
+                menu.into_any_element(),
+            ));
+        }
         if let Some(drag) = drag_overlay {
             layers.push((
                 Overlay::Drag,
@@ -264,6 +280,7 @@ impl ModStudioApp {
                             Overlay::MoreMenu
                                 | Overlay::BatchMenu
                                 | Overlay::ContextMenu
+                                | Overlay::GamePicker
                                 | Overlay::GroupPicker
                         ),
                         |layer| {

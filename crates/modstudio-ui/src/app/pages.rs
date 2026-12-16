@@ -14,6 +14,7 @@ pub(crate) struct PageCache {
     pub(super) workbench: Option<Entity<WorkbenchPage>>,
     pub(super) initial_tab: WorkbenchSubTab,
     visible: Option<AppPage>,
+    subscriptions: Vec<gpui::Subscription>,
     pub(super) logs: Option<Entity<LogsPage>>,
     pub(super) history: Entity<LogHistory>,
     pub(super) settings: Option<Entity<SettingsPage>>,
@@ -22,29 +23,47 @@ pub(crate) struct PageCache {
 impl PageCache {
     pub(super) fn new(
         config: &AppConfigData,
+        history: Entity<LogHistory>,
         window: &mut Window,
         cx: &mut Context<ModStudioApp>,
     ) -> Self {
+        let library = cx.new(|cx| LibraryPage::new(config, window, cx));
+        let subscriptions = vec![
+            cx.subscribe_in(&library, window, ModStudioApp::on_library_event),
+            cx.observe(&library, |this: &mut ModStudioApp, _, cx| {
+                if this.visible_page() == Some(AppPage::Mods) {
+                    cx.notify();
+                }
+            }),
+        ];
         Self {
-            library: cx.new(|cx| LibraryPage::new(config, window, cx)),
+            library,
+            subscriptions,
             visible: None,
             workbench: None,
             initial_tab: WorkbenchSubTab::Assets,
             community: None,
             logs: None,
             settings: None,
-            history: cx.new(LogHistory::new),
+            history,
         }
     }
 }
 
 impl ModStudioApp {
     pub(super) fn sync_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let page = self.visible_page();
+        let page = self
+            .visible_page()
+            .filter(|page| page.available(super::Session::config(cx)));
         if self.pages.visible == page {
             return;
         }
-        match self.pages.visible {
+        self.hide_page(cx);
+        self.pages.visible = page;
+        self.show_page(page, window, cx);
+    }
+    pub(super) fn hide_page(&mut self, cx: &mut Context<Self>) {
+        match self.pages.visible.take() {
             Some(AppPage::GameBanana | AppPage::AyakaMods) => {
                 if let Some(page) = &self.pages.community {
                     page.update(cx, |page, _| page.hide());
@@ -68,7 +87,8 @@ impl ModStudioApp {
             }
             None => {}
         }
-        self.pages.visible = page;
+    }
+    fn show_page(&mut self, page: Option<AppPage>, window: &mut Window, cx: &mut Context<Self>) {
         match page {
             Some(route @ (AppPage::GameBanana | AppPage::AyakaMods)) => {
                 self.community_page(window, cx)
@@ -103,7 +123,7 @@ impl ModStudioApp {
             .workbench
             .get_or_insert_with(|| {
                 let page = cx.new(|cx| WorkbenchPage::new(self.pages.initial_tab, window, cx));
-                self._subscriptions.push(cx.subscribe_in(
+                self.pages.subscriptions.push(cx.subscribe_in(
                     &page,
                     window,
                     |this, _, event, window, cx| match event {
@@ -149,33 +169,42 @@ impl ModStudioApp {
             .community
             .get_or_insert_with(|| {
                 let page = cx.new(|cx| CommunityPage::new(self.brand_images.clone(), window, cx));
-                self._subscriptions.push(cx.observe(&page, |this, _, cx| {
-                    if matches!(
-                        this.visible_page(),
-                        Some(AppPage::GameBanana | AppPage::AyakaMods)
-                    ) {
-                        cx.notify();
-                    }
-                }));
+                self._subscriptions
+                    .push(cx.observe(&page, |this, entity, cx| {
+                        if this.pages.community.as_ref() != Some(&entity) {
+                            return;
+                        }
+                        if matches!(
+                            this.visible_page(),
+                            Some(AppPage::GameBanana | AppPage::AyakaMods)
+                        ) {
+                            cx.notify();
+                        }
+                    }));
                 self._subscriptions.push(cx.subscribe_in(
                     &page,
                     window,
-                    |this, _, event, window, cx| match event {
-                        CommunityEvent::PendingDownload => cx.notify(),
-                        CommunityEvent::ConfirmDownload(file, name) => {
-                            let auto_install =
-                                super::Session::config(cx).gamebanana_install_after_download;
-                            this.open_modal_with_text(
-                                super::modals::ActiveModal::CommunityDownload {
-                                    file: file.clone(),
-                                    auto_install,
-                                },
-                                name,
-                                window,
-                                cx,
-                            )
+                    |this, entity, event, window, cx| {
+                        if this.pages.community.as_ref() != Some(entity) {
+                            return;
                         }
-                        CommunityEvent::Imported => this.refresh_mod_library(None, cx),
+                        match event {
+                            CommunityEvent::PendingDownload => cx.notify(),
+                            CommunityEvent::ConfirmDownload(file, name) => {
+                                let auto_install =
+                                    super::Session::config(cx).gamebanana_install_after_download;
+                                this.open_modal_with_text(
+                                    super::modals::ActiveModal::CommunityDownload {
+                                        file: file.clone(),
+                                        auto_install,
+                                    },
+                                    name,
+                                    window,
+                                    cx,
+                                )
+                            }
+                            CommunityEvent::Imported => this.refresh_mod_library(None, cx),
+                        }
                     },
                 ));
                 page
@@ -192,17 +221,19 @@ impl ModStudioApp {
             .settings
             .get_or_insert_with(|| {
                 let page = cx.new(|cx| SettingsPage::new(window, cx));
-                self._subscriptions.push(cx.observe(&page, |this, _, cx| {
-                    if this.visible_page() == Some(AppPage::Settings) {
-                        cx.notify();
-                    }
-                }));
-                self._subscriptions.push(cx.subscribe_in(
+                self.pages
+                    .subscriptions
+                    .push(cx.observe(&page, |this, _, cx| {
+                        if this.visible_page() == Some(AppPage::Settings) {
+                            cx.notify();
+                        }
+                    }));
+                self.pages.subscriptions.push(cx.subscribe_in(
                     &page,
                     window,
                     |this, _, event, window, cx| match event {
                         SettingsEvent::Update(patch) => {
-                            this.apply_config_patch((**patch).clone(), window, cx)
+                            this.apply_config_patch((**patch).clone(), window, cx);
                         }
                         SettingsEvent::IniSaved(config) => {
                             this.apply_saved_config((**config).clone(), window, cx)
@@ -232,13 +263,14 @@ impl ModStudioApp {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         // 窗口关闭时不会再分派窗口事件，先同步写回本次编辑。
         if let Some(settings) = &self.pages.settings
             && let Some(patch) = settings.update(cx, |page, cx| page.flush(window, cx))
         {
-            self.apply_config_patch(patch, window, cx);
+            return self.apply_config_patch(patch, window, cx);
         }
+        true
     }
 
     pub(crate) fn cache_sizes(&self, cx: &App) -> CacheSizesState {

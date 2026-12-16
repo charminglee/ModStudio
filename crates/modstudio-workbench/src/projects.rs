@@ -7,10 +7,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
+use modstudio_core::config::GameRules;
 use modstudio_core::logger::AppLogger;
-use modstudio_core::paths::{modstudio_data_dir, ntemm_home_dir};
+use modstudio_core::paths::ntemm_home_dir;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
+use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::retry_workbench_io;
@@ -22,6 +24,8 @@ const DEFAULT_UE56_DIR: &str = r"E:\NteMod\UE_5.6";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WorkbenchProject {
+    #[serde(skip)]
+    pub game: Arc<GameRules>,
     pub directory: PathBuf,
     pub engine: String,
     pub uproject: String,
@@ -118,8 +122,8 @@ fn binding_hash_key(directory: &Path) -> String {
     hex
 }
 
-fn new_binding_path(directory: &Path) -> PathBuf {
-    modstudio_data_dir()
+fn new_binding_path(directory: &Path, game: &GameRules) -> PathBuf {
+    game.data_dir()
         .join("workbench-projects")
         .join(format!("{}.json", binding_hash_key(directory)))
 }
@@ -132,8 +136,8 @@ fn legacy_binding_path(directory: &Path) -> PathBuf {
         .join(format!("{}.json", binding_hash_key(directory)))
 }
 
-fn read_local_binding(directory: &Path) -> LocalBindingFile {
-    let target = new_binding_path(directory);
+fn read_local_binding(directory: &Path, game: &GameRules) -> LocalBindingFile {
+    let target = new_binding_path(directory, game);
     if target.is_file()
         && let Ok(raw) = fs::read_to_string(&target)
         && let Ok(parsed) = serde_json::from_str::<LocalBindingFile>(&raw)
@@ -142,7 +146,8 @@ fn read_local_binding(directory: &Path) -> LocalBindingFile {
     }
     // 首次打开旧版项目时只读兼容拷贝旧绑定，绝不修改或删除旧文件。
     let legacy = legacy_binding_path(directory);
-    if legacy.is_file()
+    if game.id == "nte"
+        && legacy.is_file()
         && let Ok(raw) = fs::read_to_string(&legacy)
         && let Ok(parsed) = serde_json::from_str::<LocalBindingFile>(&raw)
     {
@@ -184,22 +189,24 @@ fn refresh_files(project: &mut WorkbenchProject) -> Result<()> {
 }
 
 /// 在空目录中新建工作台模组项目。
-pub fn create_project(directory: &Path) -> Result<WorkbenchProject> {
+pub fn create_project(directory: &Path, game: Arc<GameRules>) -> Result<WorkbenchProject> {
     fs::create_dir_all(directory)?;
     if fs::read_dir(directory)?.next().is_some() {
         bail!("新项目需要一个空目录。");
     }
-    let engine = if Path::new(DEFAULT_UE56_DIR)
-        .join("Engine")
-        .join("Build")
-        .join("Build.version")
-        .is_file()
+    let engine = if game.id == "nte"
+        && Path::new(DEFAULT_UE56_DIR)
+            .join("Engine")
+            .join("Build")
+            .join("Build.version")
+            .is_file()
     {
         DEFAULT_UE56_DIR.to_string()
     } else {
         String::new()
     };
     let mut project = WorkbenchProject {
+        game,
         directory: directory.to_path_buf(),
         engine,
         uproject: String::new(),
@@ -216,7 +223,7 @@ pub fn create_project(directory: &Path) -> Result<WorkbenchProject> {
 }
 
 /// 打开已有工作台模组项目（兼容读取旧 Electron 本地绑定）。
-pub fn open_project(directory: &Path) -> Result<WorkbenchProject> {
+pub fn open_project(directory: &Path, game: Arc<GameRules>) -> Result<WorkbenchProject> {
     let manifest_path = directory.join(PROJECT_MANIFEST_NAME);
     let raw = fs::read_to_string(&manifest_path)
         .with_context(|| format!("找不到模组项目清单：{}", manifest_path.display()))?;
@@ -232,8 +239,9 @@ pub fn open_project(directory: &Path) -> Result<WorkbenchProject> {
             bail!("模组项目清单中存在重复资源：{asset}");
         }
     }
-    let binding = read_local_binding(directory);
+    let binding = read_local_binding(directory, &game);
     let mut project = WorkbenchProject {
+        game,
         directory: directory.to_path_buf(),
         engine: binding.engine,
         uproject: binding.uproject,
@@ -283,7 +291,10 @@ fn save_binding(project: &WorkbenchProject) -> Result<()> {
         engine: project.engine.clone(),
         uproject: project.uproject.clone(),
     };
-    write_json_atomically(&new_binding_path(&project.directory), &binding)
+    write_json_atomically(
+        &new_binding_path(&project.directory, &project.game),
+        &binding,
+    )
 }
 
 pub fn bind_engine(project: &mut WorkbenchProject, engine_dir: &Path) -> Result<()> {
@@ -447,6 +458,9 @@ pub fn build_project<F>(project: &WorkbenchProject, mut report: F) -> Result<Pat
 where
     F: FnMut(&str),
 {
+    if !project.game.supports_packages() {
+        bail!("当前游戏的打包规则不完整或暂不支持。");
+    }
     if project.engine.trim().is_empty()
         || project.uproject.trim().is_empty()
         || project.assets.is_empty()
@@ -570,9 +584,9 @@ where
                 bail!("不支持的烘焙伴随文件：{part}");
             }
             let rel_out = if rel_dir.is_empty() {
-                format!("HT/Content/{part}")
+                format!("{}/Content/{part}", project.game.project)
             } else {
-                format!("HT/Content/{rel_dir}/{part}")
+                format!("{}/Content/{rel_dir}/{part}", project.game.project)
             };
             let dst = input_dir.join(&rel_out);
             if let Some(p) = dst.parent() {
@@ -593,14 +607,14 @@ where
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "Mod".to_string());
-    let stem = result_dir.join(format!("{folder_stem}_P"));
+    let stem = result_dir.join(format!("{folder_stem}{}", project.game.rename_suffix));
     let utoc = PathBuf::from(format!("{}.utoc", stem.display()));
     let pak = PathBuf::from(format!("{}.pak", stem.display()));
     let ucas = PathBuf::from(format!("{}.ucas", stem.display()));
 
     let zen = Command::new(&retoc)
         .creation_flags(CREATE_NO_WINDOW)
-        .args(["to-zen", "--version", "UE5_6"])
+        .args(["to-zen", "--version", &project.game.engine])
         .arg(&input_dir)
         .arg(&utoc)
         .output()
@@ -702,18 +716,18 @@ mod tests {
     fn creates_and_reopens_project_manifest() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("MyModProject");
-        let created = create_project(&dir).unwrap();
+        let created = create_project(&dir, Arc::default()).unwrap();
         assert!(dir.join(PROJECT_MANIFEST_NAME).is_file());
         assert!(dir.join("Files").is_dir());
 
-        let reopened = open_project(&dir).unwrap();
+        let reopened = open_project(&dir, Arc::default()).unwrap();
         assert_eq!(reopened.directory, created.directory);
         assert!(reopened.assets.is_empty());
     }
     #[test]
     fn importing_files_preserves_existing_data_and_rolls_back_publish_conflicts() {
         let tmp = tempfile::tempdir().unwrap();
-        let mut project = create_project(&tmp.path().join("Project")).unwrap();
+        let mut project = create_project(&tmp.path().join("Project"), Arc::default()).unwrap();
         let src = tmp.path().join("a.txt");
         fs::write(&src, "原文").unwrap();
         let next = tmp.path().join("b.txt");
@@ -729,7 +743,9 @@ mod tests {
         }
         import_project_files(&mut project, &[next]).unwrap();
         assert_eq!(
-            open_project(&project.directory).unwrap().files,
+            open_project(&project.directory, Arc::default())
+                .unwrap()
+                .files,
             ["a.txt", "b.txt"]
         );
     }
@@ -756,14 +772,14 @@ mod tests {
     fn failed_binding_restores_manifest_without_reformatting_it() {
         use std::os::windows::fs::OpenOptionsExt as _;
         let temp = tempfile::tempdir().unwrap();
-        let mut project = create_project(&temp.path().join("Mod")).unwrap();
+        let mut project = create_project(&temp.path().join("Mod"), Arc::default()).unwrap();
         let manifest = project.directory.join(PROJECT_MANIFEST_NAME);
         let original = r#"{"version":1,"assets":[]}"#;
         fs::write(&manifest, original).unwrap();
         let locked = fs::OpenOptions::new()
             .read(true)
             .share_mode(0)
-            .open(new_binding_path(&project.directory))
+            .open(new_binding_path(&project.directory, &project.game))
             .unwrap();
         project.assets.push("Game/Test.uasset".into());
         assert!(save_project(&project).is_err());
@@ -771,7 +787,9 @@ mod tests {
         drop(locked);
         save_project(&project).unwrap();
         assert_eq!(
-            open_project(&project.directory).unwrap().assets,
+            open_project(&project.directory, Arc::default())
+                .unwrap()
+                .assets,
             project.assets
         );
     }

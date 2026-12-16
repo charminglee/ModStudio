@@ -22,8 +22,6 @@ use wry::raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
 
-const AYAKA_MODS_URL: &str = "https://ayakamods.com/games/neverness-to-everness.417/";
-
 /// AyakaMods 下载拦截记录（供社区统一下载队列接管）。
 #[derive(Debug, Clone)]
 pub struct InterceptedDownload {
@@ -60,6 +58,7 @@ impl HasWindowHandle for ParentHwnd {
 
 enum PendingKind {
     AyakaMods {
+        url: String,
         download_tx: mpsc::UnboundedSender<InterceptedDownload>,
     },
     OfflineModelViewer {
@@ -103,11 +102,11 @@ impl PendingWebView {
         let mut web_context = wry::WebContext::new(Some(data_dir));
 
         let build_result = match self.kind {
-            PendingKind::AyakaMods { download_tx } => {
+            PendingKind::AyakaMods { url, download_tx } => {
                 wry::WebViewBuilder::new_with_web_context(&mut web_context)
                     .with_visible(false)
                     .with_focused(false)
-                    .with_url(AYAKA_MODS_URL)
+                    .with_url(&url)
                     .with_navigation_handler(|url| {
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             let allowed = is_ayakamods_url(&url);
@@ -251,12 +250,13 @@ impl HostedWebView {
     /// 准备 AyakaMods 社区内嵌 WebView2 的构建配置（提取句柄但不触发嵌套消息循环）。
     pub fn prepare_ayakamods(
         window: &Window,
+        url: String,
         download_tx: mpsc::UnboundedSender<InterceptedDownload>,
     ) -> Result<PendingWebView> {
         let parent = ParentHwnd::from_window(window)?;
         Ok(PendingWebView {
             parent,
-            kind: PendingKind::AyakaMods { download_tx },
+            kind: PendingKind::AyakaMods { url, download_tx },
             model: ModelStore::default(),
         })
     }

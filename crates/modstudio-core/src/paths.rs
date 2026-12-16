@@ -1,4 +1,4 @@
-//! 运行时数据目录（沿用 ~/.ntemm 布局以保持配置与模组库无缝兼容）。
+//! 全局配置和游戏规则保存在 ~/.mod_studio，旧版运行数据保留原位置。
 
 use std::path::PathBuf;
 
@@ -14,15 +14,20 @@ pub fn community_download_dir() -> anyhow::Result<PathBuf> {
     Ok(home.join(".mod_studio").join(".downloading"))
 }
 
-/// 主配置文件 `~/.ntemm/NteModManager.ini`（支持 `NTEMM_CONFIG` 环境变量覆盖）。
-pub fn config_file_path() -> PathBuf {
-    if let Ok(override_path) = std::env::var("NTEMM_CONFIG") {
-        let trimmed = override_path.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed);
-        }
+pub fn config_root() -> PathBuf {
+    if let Some(dir) = std::env::var_os("NTEMM_USER_DATA").filter(|s| !s.is_empty()) {
+        return PathBuf::from(dir);
     }
-    ntemm_home_dir().join("NteModManager.ini")
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".mod_studio")
+}
+
+pub fn config_file_path() -> PathBuf {
+    std::env::var_os("NTEMM_CONFIG")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| config_root().join("config.ini"))
 }
 
 /// Rust 版专属运行数据目录 `~/.ntemm/modstudio/`（支持 `NTEMM_USER_DATA` 隔离）。

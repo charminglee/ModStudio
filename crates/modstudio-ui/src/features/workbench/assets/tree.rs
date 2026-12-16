@@ -73,7 +73,7 @@ pub(crate) fn render_assets_toolbar(
                     if st.only_ht_content {
                         "显示全部目录"
                     } else {
-                        "只显示 HT 内容"
+                        "只显示当前游戏内容"
                     },
                 )
                 .variant(if st.only_ht_content {

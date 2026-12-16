@@ -76,12 +76,13 @@ impl CommunityPage {
     }
 
     pub(super) fn load_marks(&mut self, cx: &mut Context<Self>) {
+        let root = Session::config(cx).game.data_dir();
         self.request(
             ReadKey::Marks,
-            async {
-                Ok(tokio::task::spawn_blocking(
-                    modstudio_community::download_marks::load_download_marks,
-                )
+            async move {
+                Ok(tokio::task::spawn_blocking(move || {
+                    modstudio_community::download_marks::load_download_marks(&root)
+                })
                 .await?)
             },
             cx,
@@ -136,30 +137,38 @@ impl CommunityPage {
         if self.loading_list {
             return;
         }
+        let Some(game_id) = Session::config(cx).game.gamebanana_id else {
+            return;
+        };
         let target_page = page.max(1);
         self.loading_list = true;
         self.loaded_once = true;
         self.list_error = None;
         self.page = target_page;
         cx.notify();
-        self.request(ReadKey::List, list_mods(target_page), cx, |page, result| {
-            page.loading_list = false;
-            match result {
-                Ok(mods) => {
-                    page.mods = mods;
-                    page.list_error = None;
-                    page.query = None;
-                    if !page.is_detail_mounted() {
-                        page.release_detail(false);
+        self.request(
+            ReadKey::List,
+            list_mods(game_id, target_page),
+            cx,
+            |page, result| {
+                page.loading_list = false;
+                match result {
+                    Ok(mods) => {
+                        page.mods = mods;
+                        page.list_error = None;
+                        page.query = None;
+                        if !page.is_detail_mounted() {
+                            page.release_detail(false);
+                        }
+                    }
+                    Err(error) => {
+                        let msg = format!("{error:#}");
+                        AppLogger::global().warning(format!("加载 GameBanana 列表失败：{msg}"));
+                        page.list_error = Some(msg);
                     }
                 }
-                Err(error) => {
-                    let msg = format!("{error:#}");
-                    AppLogger::global().warning(format!("加载 GameBanana 列表失败：{msg}"));
-                    page.list_error = Some(msg);
-                }
-            }
-        });
+            },
+        );
     }
 
     /// 打开单个 GameBanana 模组详情居中模态弹窗（立刻展示初始标题，同时并发拉取资料、更新日志与第 1 页评论）。

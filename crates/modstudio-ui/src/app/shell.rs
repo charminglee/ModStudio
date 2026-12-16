@@ -170,7 +170,9 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.top_overlay.is_some_and(|layer| layer != Overlay::Drag) {
+        if !Session::config(cx).library_ready()
+            || self.top_overlay.is_some_and(|layer| layer != Overlay::Drag)
+        {
             return;
         }
         if self.drag_overlay.is_open() {
@@ -219,6 +221,7 @@ impl ModStudioApp {
         active |= self.interactions.advance(now);
         active |= self.header_nav_highlight.advance(now);
         active |= self.header_mod_actions.advance(now);
+        active |= self.game_picker.advance(now);
         active |= self.header_mod_actions_width.advance(now);
         active |= self.titlebar_tooltip.advance(now);
         active |= self.progress_presence.advance(now);
@@ -539,7 +542,8 @@ impl Render for ModStudioApp {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release_presses))
             .on_drag_move(
                 cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
-                    if cx.global::<Session>().busy_activity.is_none()
+                    if Session::config(cx).library_ready()
+                        && cx.global::<Session>().busy_activity.is_none()
                         && this.top_overlay.is_none()
                         && !this.drag_overlay.is_open()
                     {

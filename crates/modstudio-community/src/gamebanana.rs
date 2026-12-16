@@ -20,7 +20,6 @@ use crate::{
 
 const API_BASE: &str = "https://api.gamebanana.com";
 const APIV11_BASE: &str = "https://gamebanana.com/apiv11";
-const NTE_GAME_ID: u64 = 23012;
 const POST_STATUS_TRASHED: u64 = 3;
 
 const MOD_FIELDS: &str = "name,authors,Credits().aAuthors(),Credits().ssvAuthorNames(),Game().name,downloads,likes,views,postcount,date,udate,description,Files().aFiles(),Preview().sSubFeedImageUrl(),Url().sDownloadUrl(),Url().sProfileUrl(),install_instructions";
@@ -29,7 +28,7 @@ pub(crate) fn shared_http_client() -> &'static Client {
     static CLIENT: OnceLock<Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
         Client::builder()
-            .user_agent("ModStudio/0.1 (Windows; Neverness To Everness Mod Manager)")
+            .user_agent("ModStudio/0.1 (Windows)")
             .connect_timeout(Duration::from_secs(15))
             .timeout(Duration::from_secs(45))
             .build()
@@ -233,14 +232,14 @@ fn parse_screenshots(value: Option<&Value>) -> Vec<GameBananaScreenshot> {
         .collect()
 }
 
-/// 获取指定页的 NTE 模组列表（默认每页约 15 条，自动并发拉取摘要）。
-pub async fn list_mods(page: u32) -> Result<Vec<GameBananaMod>> {
+/// 获取指定游戏的模组列表（默认每页约 15 条，自动并发拉取摘要）。
+pub async fn list_mods(game_id: u64, page: u32) -> Result<Vec<GameBananaMod>> {
     let page_num = page.max(1);
     let rows = request_json(
         "/Core/List/New",
         &[
             ("itemtype", "Mod".to_string()),
-            ("gameid", NTE_GAME_ID.to_string()),
+            ("gameid", game_id.to_string()),
             ("page", page_num.to_string()),
             ("include_updated", "1".to_string()),
             ("format", "json_min".to_string()),
@@ -338,14 +337,7 @@ pub async fn get_mod_summary(id: u64) -> Result<GameBananaMod> {
             profile_url: String::new(),
         },
         authors,
-        game_name: {
-            let g = as_string(obj.get("Game().name"));
-            if g.is_empty() {
-                "Neverness To Everness".to_string()
-            } else {
-                g
-            }
-        },
+        game_name: as_string(obj.get("Game().name")),
         downloads: as_u64(obj.get("downloads")),
         likes: as_u64(obj.get("likes")),
         views: as_u64(obj.get("views")),
@@ -430,7 +422,7 @@ pub async fn get_mod(id: u64) -> Result<GameBananaMod> {
         },
         authors,
         author,
-        game_name: "Neverness To Everness".to_string(),
+        game_name: String::new(),
         downloads: as_u64(obj.get("_nDownloadCount")),
         likes: as_u64(obj.get("_nLikeCount")),
         views: as_u64(obj.get("_nViewCount")),

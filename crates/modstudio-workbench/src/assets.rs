@@ -240,12 +240,7 @@ pub fn redact_aes_key(text: &str) -> String {
 }
 
 pub fn game_paks_dir(config: &AppConfigData) -> PathBuf {
-    PathBuf::from(&config.game_directory)
-        .join("Client")
-        .join("WindowsNoEditor")
-        .join("HT")
-        .join("Content")
-        .join("Paks")
+    PathBuf::from(&config.game_directory).join(&config.game.paks)
 }
 
 pub fn asset_cache_root(config: &AppConfigData) -> PathBuf {
@@ -254,6 +249,11 @@ pub fn asset_cache_root(config: &AppConfigData) -> PathBuf {
         .to_string_lossy()
         .replace('\\', "/")
         .to_ascii_lowercase();
+    let key = if config.game.id == "nte" {
+        key
+    } else {
+        format!("{}/{}", config.game.id, key)
+    };
     let digest = Sha256::digest(key.as_bytes());
     let mut hex = String::with_capacity(64);
     for b in digest {
@@ -271,7 +271,10 @@ pub fn list_game_archives(config: &AppConfigData) -> Vec<String> {
         return Vec::new();
     };
     let mut archives = Vec::new();
-    for dir_name in ["Paks", "PatchPaks", "TagPatchPaks"] {
+    let Some(base) = paks.file_name().and_then(|name| name.to_str()) else {
+        return archives;
+    };
+    for dir_name in [base, "PatchPaks", "TagPatchPaks"] {
         let folder = content_dir.join(dir_name);
         let Ok(entries) = fs::read_dir(&folder) else {
             continue;
@@ -317,7 +320,7 @@ fn invoke_cue4parse(
 ) -> Result<()> {
     let tool = cue4parse_executable()?;
     let mapping = if config.workbench_mapping.trim().is_empty() {
-        default_usmap_path()?
+        default_usmap_path(&config.game.default_mapping)?
     } else {
         PathBuf::from(config.workbench_mapping.trim())
     };
@@ -514,6 +517,7 @@ impl AssetIndexCache {
         let mut files = Vec::new();
         let mut total_matches = 0usize;
 
+        let project_prefix = format!("{}/content/", config.game.project.to_ascii_lowercase());
         for row in source {
             let tree_path = row.path.trim_start_matches('/');
             if !tree_path.starts_with(&prefix) {
@@ -523,7 +527,7 @@ impl AssetIndexCache {
                 continue;
             }
             let lower_path = tree_path.to_ascii_lowercase();
-            if query.only_ht_content && !lower_path.starts_with("ht/content/") {
+            if query.only_ht_content && !lower_path.starts_with(&project_prefix) {
                 continue;
             }
             if !term.is_empty() && !lower_path.contains(&term) {

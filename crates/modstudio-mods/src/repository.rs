@@ -877,8 +877,9 @@ pub fn rename_sub_mod(
     finalize("重命名子模组", res)
 }
 
-/// 重命名模组内文件：防路径遍历、`.pak`/`.ucas`/`.utoc` 强制 `_P` 结尾并三件套原子联动改名与失败回滚。
+/// 按游戏规则校验文件主名，三件套联动改名，失败时回滚。
 pub fn rename_mod_file(
+    suffix: &str,
     paths: &RepoPaths,
     mod_info: &ModInfo,
     relative_file_path: &str,
@@ -932,8 +933,8 @@ pub fn rename_mod_file(
         }
 
         let target_stem = stem_of(&target_name).to_string();
-        if is_pkg && !target_stem.ends_with("_P") {
-            return OperationResult::err("文件名后缀名前必须以「_P」结尾，已取消重命名。");
+        if is_pkg && !target_stem.ends_with(suffix) {
+            return OperationResult::err(format!("文件主名必须以「{suffix}」结尾，已取消重命名。"));
         }
         if target_name == old_file_name {
             return OperationResult::ok("文件名未变更。");
@@ -1190,13 +1191,19 @@ fn ensure_backup(paths: &RepoPaths) -> AnyResult<()> {
 }
 
 pub fn import_download(
+    source: &AppConfigData,
     archive: &Path,
     preferred: &str,
     auto_install: bool,
     on_install: impl FnOnce(),
 ) -> AnyResult<(ImportedMod, Option<OperationResult>)> {
     loop {
-        let paths = RepoPaths::from_config(&modstudio_core::config::load_config()?);
+        let config = source.reload()?;
+        anyhow::ensure!(
+            config.library_ready(),
+            "所属游戏的模组路径或适配规则不完整。"
+        );
+        let paths = RepoPaths::from_config(&config);
         ensure_backup(&paths)?;
         let copy = tempfile::Builder::new()
             .prefix(".download-")
@@ -1208,11 +1215,10 @@ pub fn import_download(
         let staging =
             extract_to_staging(&paths, &local, "import").map_err(|e| anyhow::anyhow!(e.message))?;
         let _write = crate::LIBRARY_WRITE.lock();
-        let latest = modstudio_core::config::load_config();
-        if !latest
-            .as_ref()
-            .is_ok_and(|cfg| Path::new(&cfg.backups_directory) == paths.backups_dir)
-        {
+        let latest = source.reload();
+        if !latest.as_ref().is_ok_and(|cfg| {
+            cfg.library_ready() && Path::new(&cfg.backups_directory) == paths.backups_dir
+        }) {
             let _ = fs::remove_dir_all(&staging.staging_path);
             latest?;
             continue;
@@ -1221,6 +1227,9 @@ pub fn import_download(
         cleanup_archive(&mut imported, archive);
         let config = latest?;
         let install = auto_install.then(|| {
+            if let Some(name) = crate::operations::detect_running_game_process(&config.game) {
+                return OperationResult::err(format!("游戏进程「{name}」仍在运行。"));
+            }
             on_install();
             crate::operations::install_mod_exclusively(
                 &RepoPaths::from_config(&config),
@@ -1457,6 +1466,7 @@ pub fn import_packaged_mod(
     paths: &RepoPaths,
     mod_name: &str,
     package_dir: &Path,
+    suffix: &str,
 ) -> OperationResult {
     let _write = crate::LIBRARY_WRITE.lock();
     let res = (|| {
@@ -1487,8 +1497,11 @@ pub fn import_packaged_mod(
         if let Err(error) = fs::create_dir_all(&target_path) {
             return OperationResult::err(format!("无法创建目标模组目录：{error}"));
         }
-        for file_name in PACKAGED_MOD_FILES {
-            if let Err(error) = fs::copy(package_dir.join(file_name), target_path.join(file_name)) {
+        for (file_name, ext) in PACKAGED_MOD_FILES.into_iter().zip(PACKAGE_EXTENSIONS) {
+            if let Err(error) = fs::copy(
+                package_dir.join(file_name),
+                target_path.join(format!("Mod{suffix}.{ext}")),
+            ) {
                 let _ = fs::remove_dir_all(&target_path);
                 return OperationResult::err(format!("无法复制打包产物 {file_name}：{error}"));
             }
@@ -1779,15 +1792,15 @@ mod tests {
         let mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
 
         // 缺少 _P 必须拒绝
-        let rejected = rename_mod_file(&paths, &mods[0], "OldMod_P.pak", "BadName.pak");
+        let rejected = rename_mod_file("_P", &paths, &mods[0], "OldMod_P.pak", "BadName.pak");
         assert!(!rejected.success);
 
         // 路径遍历必须拒绝
-        let traversal = rename_mod_file(&paths, &mods[0], "../escape.pak", "Good_P.pak");
+        let traversal = rename_mod_file("_P", &paths, &mods[0], "../escape.pak", "Good_P.pak");
         assert!(!traversal.success);
 
         // 合法 _P 联动三件套重命名
-        let ok = rename_mod_file(&paths, &mods[0], "OldMod_P.pak", "NewMod_P");
+        let ok = rename_mod_file("_P", &paths, &mods[0], "OldMod_P.pak", "NewMod_P");
         assert!(ok.success, "{}", ok.message);
         for ext in PACKAGE_EXTENSIONS {
             assert!(mod_dir.join(format!("NewMod_P.{ext}")).is_file());

@@ -1,5 +1,6 @@
 use super::CommunityPage;
 use crate::ModStudioApp;
+use crate::app::Session;
 use crate::assets::{spinning_loader_icon, svg_icon};
 use crate::integrations::webview::WebViewSlot;
 use gpui::prelude::FluentBuilder as _;
@@ -67,7 +68,10 @@ pub fn render_gamebanana_page(
             div()
                 .text_size(ty.caption)
                 .text_color(colors.help)
-                .child("浏览 Neverness To Everness 社区模组。"),
+                .child(format!(
+                    "浏览「{}」社区模组。",
+                    Session::config(cx).game.name
+                )),
         );
 
     let list_view = render_gamebanana_list(app, cx);
@@ -221,7 +225,13 @@ pub fn render_ayakamods_page(
                     .font_family(ty.mono_family)
                     .text_size(ty.caption)
                     .text_color(colors.text_muted)
-                    .child("https://ayakamods.com/games/neverness-to-everness.417/"),
+                    .child(
+                        Session::config(cx)
+                            .game
+                            .ayakamods_url
+                            .clone()
+                            .unwrap_or_default(),
+                    ),
             )
             .into_any_element()
     };

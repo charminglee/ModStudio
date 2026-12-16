@@ -17,7 +17,7 @@ use crate::scanner::scan_mod_library;
 use crate::{BatchModAction, ModInfo, OperationResult};
 
 /// 检测游戏主体进程是否正在运行（若运行中返回命中的进程名，提醒用户避免 `.pak` 占用冲突）。
-pub fn detect_running_game_process() -> Option<String> {
+pub fn detect_running_game_process(game: &modstudio_core::config::GameRules) -> Option<String> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -40,9 +40,11 @@ pub fn detect_running_game_process() -> Option<String> {
                 .unwrap_or(entry.szExeFile.len());
             let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
             let lower = name.to_ascii_lowercase();
-            if lower == "ht-win64-shipping.exe"
-                || lower == "ht.exe"
-                || lower.contains("nevernesstoeverness")
+            if game.processes.iter().any(|p| lower.eq_ignore_ascii_case(p))
+                || game
+                    .process_fragments
+                    .iter()
+                    .any(|p| lower.contains(&p.to_ascii_lowercase()))
             {
                 matched = Some(name);
                 break;
@@ -377,7 +379,7 @@ where
         return saved_path;
     }
 
-    let packaged = match run_native_packager(source_dir, |msg, pct| {
+    let packaged = match run_native_packager(&config.game, source_dir, |msg, pct| {
         report(msg, ((pct as u16 * 75) / 100) as u8);
     }) {
         Ok(out) => out,

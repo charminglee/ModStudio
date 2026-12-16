@@ -16,6 +16,15 @@ pub enum AppPage {
 }
 
 impl AppPage {
+    pub(super) fn available(self, config: &modstudio_core::config::AppConfigData) -> bool {
+        match self {
+            Self::GameBanana => config.game.gamebanana_id.is_some(),
+            Self::AyakaMods => config.game.ayakamods_url.is_some(),
+            Self::Workbench => config.workbench_ready(),
+            _ => true,
+        }
+    }
+
     pub(super) const fn nav_key(self) -> &'static str {
         match self {
             Self::Mods => "nav-mods",
@@ -122,8 +131,13 @@ impl ModStudioApp {
         open_path_detached(path);
     }
 
-    fn switch_page(&mut self, page: AppPage, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_page == page {
+    pub(super) fn switch_page(
+        &mut self,
+        page: AppPage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_page == page || !page.available(super::Session::config(cx)) {
             return;
         }
         if self.active_page == AppPage::Settings {

@@ -63,8 +63,11 @@ fn failed_project_edits_preserve_the_active_project() {
         assets: vec!["A.uasset".to_string()],
         ..Default::default()
     });
-    let result = ProjectAction::Add(ProjectList::Assets, vec!["a.uasset".into()])
-        .run(Some(original.clone()), |_| {});
+    let result = ProjectAction::Add(ProjectList::Assets, vec!["a.uasset".into()]).run(
+        Some(original.clone()),
+        Arc::default(),
+        |_| {},
+    );
     assert!(result.unwrap_err().to_string().contains("先绑定虚幻工程"));
     assert_eq!(original.assets, ["A.uasset"]);
 }

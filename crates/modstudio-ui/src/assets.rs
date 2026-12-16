@@ -73,8 +73,38 @@ impl BrandImages {
     }
 }
 
+pub(crate) fn game_logo(id: &str) -> Option<Arc<RenderImage>> {
+    let path = modstudio_core::paths::config_root()
+        .join("games")
+        .join(id)
+        .join("logo.png");
+    if !cfg!(test) && path.is_file() {
+        if let Some(image) = std::fs::read(&path)
+            .ok()
+            .and_then(|raw| decode_game_logo(&raw))
+        {
+            return Some(image);
+        }
+        modstudio_core::logger::AppLogger::global()
+            .warning(format!("游戏标志读取失败：{}", path.display()));
+    }
+    decode_game_logo(match id {
+        "nte" => include_bytes!("../../../assets/games/nte/logo.png"),
+        "sp" => include_bytes!("../../../assets/games/sp/logo.png"),
+        _ => return None,
+    })
+}
+
+fn decode_game_logo(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+    let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?;
+    render_image(image.thumbnail(144, 64).to_rgba8())
+}
+
 fn decode_png_to_render_image(bytes: &[u8]) -> Option<Arc<RenderImage>> {
-    let decoded = image::load_from_memory(bytes).ok()?.to_rgba8();
+    render_image(image::load_from_memory(bytes).ok()?.to_rgba8())
+}
+
+fn render_image(decoded: RgbaImage) -> Option<Arc<RenderImage>> {
     let (w, h) = (decoded.width(), decoded.height());
     let mut bgra = decoded.into_raw();
     for px_bytes in bgra.as_chunks_mut::<4>().0 {

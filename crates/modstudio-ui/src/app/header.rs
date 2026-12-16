@@ -28,7 +28,15 @@ impl ModStudioApp {
         let is_fullscreen = window.is_fullscreen();
         let active_page = self.active_page;
         let busy = cx.global::<Session>().busy_activity.is_some();
-        let has_game_path = !Session::config(cx).game_directory.trim().is_empty();
+        let config = Session::config(cx);
+        let has_game_path = std::path::Path::new(&config.game_launcher).is_absolute();
+        let library_ready = config.library_ready();
+        let package_ready = library_ready && config.game.supports_packages();
+        let nav_padding = if window.viewport_size().width < px(1320.0) {
+            px(13.)
+        } else {
+            px(17.)
+        };
         let now = self.frame_now;
 
         // 将测得的顶栏导航按钮几何同步到 240ms 滑块状态机。
@@ -79,7 +87,9 @@ impl ModStudioApp {
                 .child(div().w(px(276.0)).h(px(35.0)).flex_shrink_0())
         });
 
-        let nav = |page, cx: &mut Context<Self>| self.toolbar_item(page, has_highlight_slider, cx);
+        let nav = |page, cx: &mut Context<Self>| {
+            self.toolbar_item(page, has_highlight_slider, nav_padding, cx)
+        };
 
         let import_sample = self.interaction_sample("hdr-import-mod");
         let package_sample = self.interaction_sample("hdr-package-mod");
@@ -120,7 +130,8 @@ impl ModStudioApp {
                                 .relative()
                                 .h(px(38.0))
                                 .w(px(88.0))
-                                .when(interactive, |b| {
+                                .opacity(if library_ready { 1. } else { 0.45 })
+                                .when(interactive && library_ready, |b| {
                                     b.cursor_pointer()
                                         .on_hover(Self::bind_hover(cx, "hdr-import-mod"))
                                         .on_mouse_down(
@@ -166,7 +177,8 @@ impl ModStudioApp {
                                 .relative()
                                 .h(px(38.0))
                                 .w(px(88.0))
-                                .when(interactive, |b| {
+                                .opacity(if package_ready { 1. } else { 0.45 })
+                                .when(interactive && package_ready, |b| {
                                     b.cursor_pointer()
                                         .on_hover(Self::bind_hover(cx, "hdr-package-mod"))
                                         .on_mouse_down(
@@ -236,7 +248,7 @@ impl ModStudioApp {
             .debug_selector(|| "hdr-launch-game".into())
             .relative()
             .h(px(38.0))
-            .w(px(122.0))
+            .w(px(84.0))
             .flex_shrink_0()
             .opacity(if launch_disabled { 0.55 } else { 1.0 })
             .when(!launch_disabled, |b| {
@@ -284,10 +296,12 @@ impl ModStudioApp {
                             .text_size(ty.body)
                             .font_weight(ty.extrabold)
                             .text_color(colors.text)
-                            .child("启动游戏"),
+                            .child("启动"),
                     ),
             );
 
+        let anchor = self.game_anchor.clone();
+        let selector = self.render_game_button(cx);
         let container_collector = Rc::clone(&self.header_nav_bounds);
         let global_toolbar = div()
             .w_full()
@@ -343,7 +357,15 @@ impl ModStudioApp {
                     .items_center()
                     .gap(d.block_gap)
                     .when_some(mod_actions_group, |r, g| r.child(g))
-                    .child(launch_btn),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(d.small_gap)
+                            .child(selector)
+                            .child(launch_btn)
+                            .on_children_prepainted(move |bounds, _, _| anchor.set(bounds[0])),
+                    ),
             );
 
         div()
@@ -361,6 +383,7 @@ impl ModStudioApp {
         &self,
         target: AppPage,
         has_highlight_slider: bool,
+        nav_padding: Pixels,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = ThemeManager::current(cx);
@@ -406,6 +429,7 @@ impl ModStudioApp {
             AppPage::Logs => ("运行日志", svg_icon("icons/file-text.svg")),
             AppPage::Settings => ("设置", svg_icon("icons/settings.svg")),
         };
+        let enabled = target.available(Session::config(cx));
         let is_active = target == active;
         let hover_bg = if is_active {
             if has_highlight_slider {
@@ -425,15 +449,19 @@ impl ModStudioApp {
             .id(id)
             .relative()
             .h(px(40.0))
-            .px(px(17.0))
+            .px(nav_padding)
             .rounded(d.control_radius)
-            .cursor_pointer()
-            .on_hover(ModStudioApp::bind_hover(cx, id))
-            .on_mouse_down(MouseButton::Left, ModStudioApp::bind_press_down(cx, id))
-            .on_mouse_up(MouseButton::Left, ModStudioApp::bind_press_up(cx, id))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.dispatch(AppIntent::Navigate(target), window, cx);
-            }))
+            .opacity(if enabled { 1. } else { 0.45 })
+            .when(enabled, |button| {
+                button
+                    .cursor_pointer()
+                    .on_hover(ModStudioApp::bind_hover(cx, id))
+                    .on_mouse_down(MouseButton::Left, ModStudioApp::bind_press_down(cx, id))
+                    .on_mouse_up(MouseButton::Left, ModStudioApp::bind_press_up(cx, id))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.dispatch(AppIntent::Navigate(target), window, cx);
+                    }))
+            })
             .flex()
             .items_center()
             .justify_center()

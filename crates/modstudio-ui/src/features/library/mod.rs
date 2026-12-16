@@ -168,10 +168,13 @@ impl LibraryPage {
         selection: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.scan_generation = self.scan_generation.wrapping_add(1);
+        if !Session::config(cx).library_ready() {
+            return;
+        }
         if selection.is_some() {
             self.pending_selection = selection;
         }
-        self.scan_generation = self.scan_generation.wrapping_add(1);
         if self.scanning {
             return;
         }
@@ -199,6 +202,10 @@ impl LibraryPage {
                     .and_then(|r| r);
                 if !this
                     .update(cx, |view, cx| {
+                        if !Session::config(cx).library_ready() {
+                            view.scanning = false;
+                            return false;
+                        }
                         if view.scan_generation != generation {
                             return true;
                         }

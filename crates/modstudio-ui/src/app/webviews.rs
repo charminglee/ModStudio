@@ -12,7 +12,10 @@ enum WebViewTarget {
 
 impl ModStudioApp {
     fn webview_target(&self, cx: &App) -> Option<WebViewTarget> {
-        if self.modal.is_mounted() || self.drag_overlay.is_mounted() {
+        if self.game_picker.is_mounted()
+            || self.modal.is_mounted()
+            || self.drag_overlay.is_mounted()
+        {
             return None;
         }
         match self.visible_page()? {
@@ -70,7 +73,10 @@ impl ModStudioApp {
                     .read(cx)
                     .ayaka_download_tx
                     .clone();
-                HostedWebView::prepare_ayakamods(window, tx)
+                let Some(url) = super::Session::config(cx).game.ayakamods_url.clone() else {
+                    return;
+                };
+                HostedWebView::prepare_ayakamods(window, url, tx)
             }
             WebViewTarget::Model => {
                 let Some(page) = &self.pages.workbench else {

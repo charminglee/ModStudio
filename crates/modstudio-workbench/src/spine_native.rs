@@ -186,7 +186,11 @@ pub fn unpack_native_atlas(body: &[u8]) -> Result<String> {
     String::from_utf8(body[start..end - 1].to_vec()).context("解码图集 UTF-8 文本失败")
 }
 
-fn parse_atlas_texture_packages(header: &[u8], body: &[u8]) -> Result<Vec<Option<String>>> {
+fn parse_atlas_texture_packages(
+    project: &str,
+    header: &[u8],
+    body: &[u8],
+) -> Result<Vec<Option<String>>> {
     let path_len = read_i32_le(header, 52)?;
     let fields = 56
         + if path_len < 0 {
@@ -264,7 +268,7 @@ fn parse_atlas_texture_packages(header: &[u8], body: &[u8]) -> Result<Vec<Option
         let outer = import_at(read_i32_le(header, tex_imp + 16)?)?;
         let pkg = name_at(outer + 20)?;
         if let Some(rest) = pkg.strip_prefix("/Game/") {
-            paths.push(Some(format!("HT/Content/{rest}.uasset")));
+            paths.push(Some(format!("{project}/Content/{rest}.uasset")));
         } else {
             paths.push(None);
         }
@@ -292,18 +296,19 @@ pub fn load_game_spine(config: &AppConfigData, skeleton_name: &str) -> Result<Ve
         bail!("请在工作台设置中填写有效的 64 位十六进制游戏 AES 密钥。");
     }
 
-    let content_dir = PathBuf::from(&config.game_directory)
-        .join("Client")
-        .join("WindowsNoEditor")
-        .join("HT")
-        .join("Content");
+    let paks = crate::assets::game_paks_dir(config);
+    let content_dir = paks.parent().context("未配置游戏资源目录")?;
+    let base = paks
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("游戏资源目录无效")?;
     if !content_dir.is_dir() {
         bail!("找不到游戏 Content 目录：{}", content_dir.display());
     }
 
     let temp = tempfile::Builder::new()
         .prefix(".ntemm-spine-")
-        .tempdir_in(&content_dir)
+        .tempdir_in(content_dir)
         .context("创建临时 Spine 提取目录失败")?;
     let staging = temp.path().join("containers");
     let output = temp.path().join("legacy");
@@ -312,7 +317,7 @@ pub fn load_game_spine(config: &AppConfigData, skeleton_name: &str) -> Result<Ve
 
     // 按基础包 → 热更新包顺序硬链接聚合容器。
     let mut sources: HashMap<String, PathBuf> = HashMap::new();
-    for group in ["Paks", "PatchPaks", "TagPatchPaks"] {
+    for group in [base, "PatchPaks", "TagPatchPaks"] {
         let dir = content_dir.join(group);
         if !dir.is_dir() {
             continue;
@@ -348,7 +353,7 @@ pub fn load_game_spine(config: &AppConfigData, skeleton_name: &str) -> Result<Ve
                 key,
                 "to-legacy",
                 "--version",
-                "UE5_6",
+                &config.game.engine,
                 "--no-shaders",
                 "--no-script-objects",
                 "--filter",
@@ -428,7 +433,8 @@ pub fn load_game_spine(config: &AppConfigData, skeleton_name: &str) -> Result<Ve
         },
     ];
 
-    let tex_refs = parse_atlas_texture_packages(&atlas_header, &atlas_body).unwrap_or_default();
+    let tex_refs = parse_atlas_texture_packages(&config.game.project, &atlas_header, &atlas_body)
+        .unwrap_or_default();
     for (idx, page) in pages.iter().enumerate() {
         let tex_stem = if pages.len() == 1 {
             atlas_name.to_string()

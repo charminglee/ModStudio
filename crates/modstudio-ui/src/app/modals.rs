@@ -46,7 +46,6 @@ pub enum ActiveModal {
         mod_name: String,
         child_name: String,
     },
-    /// 重命名模组内文件（支持 `_P` 三件套联动）。
     RenameFile {
         mod_name: String,
         rel_path: String,
@@ -389,9 +388,14 @@ pub fn render_active_modal(
             is_package_file,
         } => {
             let desc = if is_package_file {
-                format!(
-                    "文件：{rel_path}\n将自动联动重命名同目录 .pak ／ .ucas ／ .utoc 三件套（须保留 _P 后缀）。"
-                )
+                let suffix = &super::Session::config(cx).game.rename_suffix;
+                let mut message = format!(
+                    "文件：{rel_path}\n将自动联动重命名同目录的 .pak、.ucas 和 .utoc 文件。"
+                );
+                if !suffix.is_empty() {
+                    message.push_str(&format!("文件主名须以「{suffix}」结尾。"));
+                }
+                message
             } else {
                 format!("文件：{rel_path}")
             };
@@ -580,7 +584,12 @@ pub fn render_active_modal(
                 .size
                 .map(|s| format!("（{}）", format_bytes(s)))
                 .unwrap_or_default();
-            let desc = format!("即将下载 {file_name}{size_hint}，请输入保存到模组库的名称：");
+            let ready = super::Session::config(cx).library_ready();
+            let desc = if ready {
+                format!("即将下载 {file_name}{size_hint}，请输入保存到模组库的名称。")
+            } else {
+                "当前游戏尚未配置模组库，请先补全游戏规则和模组目录。".to_owned()
+            };
             let switch_row = dialog_switch_row(
                 theme,
                 "modal-community-auto-install",
@@ -614,7 +623,7 @@ pub fn render_active_modal(
             let confirm_btn = Button::new("modal-community-dl-confirm")
                 .label("开始下载")
                 .variant(ButtonVariant::Primary)
-                .disabled(!interactive)
+                .disabled(!interactive || !ready)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let mod_name = this.modal.text_input.read(cx).value().trim().to_string();
                     if mod_name.is_empty() {

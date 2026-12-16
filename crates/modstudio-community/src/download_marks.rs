@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use modstudio_core::logger::AppLogger;
-use modstudio_core::paths::modstudio_data_dir;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -105,16 +104,20 @@ fn record_download_mark_in(
 }
 
 /// 读取已记录的 GameBanana 模组上次下载文件映射（`mod_id -> file_id`）。
-pub fn load_download_marks() -> HashMap<u64, String> {
-    load_download_marks_in(&modstudio_data_dir()).unwrap_or_else(|error| {
+pub fn load_download_marks(root: &Path) -> HashMap<u64, String> {
+    load_download_marks_in(root).unwrap_or_else(|error| {
         AppLogger::global().warning(format!("{error:#}"));
         HashMap::new()
     })
 }
 
 /// 原子记录指定 GameBanana 模组最新下载的文件 ID，并返回更新后的完整映射。
-pub fn record_download_mark(mod_id: u64, file_id: &str) -> Result<HashMap<u64, String>> {
-    record_download_mark_in(&modstudio_data_dir(), mod_id, file_id)
+pub fn record_download_mark(
+    root: &Path,
+    mod_id: u64,
+    file_id: &str,
+) -> Result<HashMap<u64, String>> {
+    record_download_mark_in(root, mod_id, file_id)
 }
 
 #[cfg(test)]

@@ -217,7 +217,7 @@ fn render_general_section(
             0,
             settings_field_row(
                 "游戏安装目录",
-                "选择包含 Client 目录的游戏根目录。",
+                "选择当前游戏的安装根目录。",
                 div()
                     .flex()
                     .items_center()
@@ -726,7 +726,7 @@ fn render_advanced_section(
                         ),
                 )
                 .children(loaded.then(|| {
-                    CodeEditor::new(&mut app.ini_editor, "NteModManager.ini 配置文件", cx)
+                    CodeEditor::new(&mut app.ini_editor, "全局配置文件", cx)
                         .height(px(editor_height))
                 }))
                 .children(app.ini_error.iter().map(|error| {

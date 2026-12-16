@@ -68,6 +68,7 @@ pub(crate) struct DownloadFile {
 impl DownloadFile {
     async fn download_and_import(
         self,
+        config: modstudio_core::config::AppConfigData,
         task_id: String,
         mod_name: String,
         auto_install: bool,
@@ -111,9 +112,10 @@ impl DownloadFile {
             task.downloaded_bytes = received;
             task.total_bytes = total;
         });
+        let marks_dir = config.game.data_dir();
         let archive = path.clone();
         let (item, install) = tokio::task::spawn_blocking(move || {
-            import_download(&archive, &mod_name, auto_install, || {
+            import_download(&config, &archive, &mod_name, auto_install, || {
                 progress.send_modify(|task| {
                     task.status = DownloadTaskStatus::Installing;
                     task.message = "正在自动安装……".into();
@@ -143,10 +145,11 @@ impl DownloadFile {
         }
         if status == DownloadTaskStatus::Completed
             && let Some((id, file)) = self.gamebanana_mark
-            && let Err(error) = tokio::task::spawn_blocking(move || record_download_mark(id, &file))
-                .await
-                .map_err(anyhow::Error::from)
-                .and_then(|r| r)
+            && let Err(error) =
+                tokio::task::spawn_blocking(move || record_download_mark(&marks_dir, id, &file))
+                    .await
+                    .map_err(anyhow::Error::from)
+                    .and_then(|r| r)
         {
             status = DownloadTaskStatus::Partial;
             message.push_str(&format!("，保存下载标记失败：{error:#}"));
@@ -163,6 +166,11 @@ impl CommunityPage {
         auto_install: bool,
         cx: &mut Context<Self>,
     ) {
+        let config = Session::config(cx).clone();
+        if !config.library_ready() {
+            AppLogger::global().warning("当前游戏还未配置模组目录或安装规则。");
+            return;
+        }
         let id = Uuid::new_v4().to_string();
         let mod_name = sanitize_directory_name(&mod_name);
         let task = CommunityDownloadTask {
@@ -182,6 +190,7 @@ impl CommunityPage {
 
         let mark = file.gamebanana_mark.clone();
         let work = Session::runtime(cx).spawn(file.download_and_import(
+            config,
             id.clone(),
             mod_name,
             auto_install,

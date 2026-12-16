@@ -1,29 +1,25 @@
 use crate::features::library::BusyActivity;
 use gpui::{App, Context, Global, Window};
-use modstudio_core::config::{AppConfigData, load_config};
+use modstudio_core::config::{AppConfigData, GameRules};
 use modstudio_core::logger::AppLogger;
-use modstudio_ui_kit::theme::{NTE, ThemeId, ThemeManager, ThemeRegistry};
+use modstudio_core::paths::{config_file_path, config_root};
+use modstudio_ui_kit::theme::{ThemeId, ThemeManager, ThemeRegistry};
+use std::sync::Arc;
 use tokio::runtime::Handle;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum GameId {
-    Nte,
-}
-
-impl GameId {
-    fn theme(self) -> ThemeId {
-        match self {
-            Self::Nte => NTE,
-        }
-    }
+pub(super) struct GameChoice {
+    pub rules: Arc<GameRules>,
+    pub logo: Option<Arc<gpui::RenderImage>>,
+    pub theme: ThemeId,
 }
 
 pub(crate) struct Session {
-    pub(super) game: GameId,
+    pub(super) games: Vec<GameChoice>,
+    pub(super) game: usize,
     pub(super) config: AppConfigData,
     pub(crate) bg_connected: bool,
     pub(crate) busy_activity: Option<BusyActivity>,
-    file_dialog_open: bool,
+    pub(super) file_dialog_open: bool,
     runtime: Handle,
 }
 
@@ -31,34 +27,69 @@ impl Global for Session {}
 
 impl Session {
     pub(crate) fn start(runtime: Handle, cx: &mut App) {
-        let config = if cfg!(test) {
-            AppConfigData::default()
+        let registry = ThemeRegistry::builtins();
+        let root = config_root();
+        let mut rules = if cfg!(test) {
+            GameRules::builtins()
         } else {
-            match load_config() {
-                Ok(cfg) => {
-                    AppLogger::global()
-                        .info(format!("已加载配置文件：{}", cfg.config_path.display()));
-                    cfg
-                }
-                Err(error) => {
-                    AppLogger::global()
-                        .error(format!("加载配置文件失败，将使用默认配置：{error:#}"));
-                    AppConfigData::default()
-                }
-            }
+            GameRules::discover(&root).unwrap_or_else(|error| {
+                AppLogger::global().error(format!("读取游戏规则失败：{error:#}"));
+                Vec::new()
+            })
         };
-
-        // 当前只有 NTE，恢复上次游戏与恢复模组分类相互独立。
+        rules.retain(|game| {
+            let valid = registry.ids().any(|id| id.0 == game.theme);
+            if !valid {
+                AppLogger::global().warning(format!("已跳过未知主题：{}", game.theme));
+            }
+            valid
+        });
+        let missing_rules = rules.is_empty();
+        if missing_rules {
+            AppLogger::global().error("没有有效的游戏规则，请检查游戏目录下的 game.ini。");
+            rules.push(Arc::new(
+                GameRules::parse(
+                    "unconfigured",
+                    "[Game]\r\nversion=1\r\nname=未配置游戏\r\ntheme=NTE",
+                )
+                .expect("无法初始化空游戏配置"),
+            ));
+        }
+        let config = if cfg!(test) || missing_rules {
+            AppConfigData::defaults(rules[0].clone())
+        } else {
+            AppConfigData::load(&config_file_path(), &rules).unwrap_or_else(|error| {
+                AppLogger::global().error(format!("读取全局配置失败：{error:#}"));
+                let mut config = AppConfigData::defaults(rules[0].clone());
+                config.game_directory.clear();
+                config.mods_directory.clear();
+                config.backups_directory.clear();
+                config.game_launcher.clear();
+                config
+            })
+        };
+        let game = rules
+            .iter()
+            .position(|rule| rule.id == config.game.id)
+            .unwrap_or_default();
+        let games: Vec<_> = rules
+            .into_iter()
+            .map(|rules| GameChoice {
+                logo: crate::assets::game_logo(&rules.id),
+                theme: registry.ids().find(|id| id.0 == rules.theme).unwrap(),
+                rules,
+            })
+            .collect();
         let session = Self {
-            game: GameId::Nte,
+            games,
+            game,
             config,
             bg_connected: false,
             busy_activity: None,
             file_dialog_open: false,
             runtime,
         };
-        ThemeManager::install(ThemeRegistry::builtins(), session.game.theme(), cx)
-            .expect("无法应用游戏主题");
+        ThemeManager::install(registry, session.games[game].theme, cx).expect("无法应用游戏主题");
         cx.set_global(session);
     }
 

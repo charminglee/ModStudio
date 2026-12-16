@@ -16,9 +16,7 @@ use gpui::{
 use modstudio_community::YoudaoCredentialsStatus;
 use modstudio_community::youdao::{get_credentials_status, save_credentials};
 use modstudio_core::cache::{CacheKind, CacheSizes, format_bytes, measure_cache_sizes};
-use modstudio_core::config::{
-    AppConfigData, AppConfigPatch, ConfigFileConflict, read_config_file, save_config_file,
-};
+use modstudio_core::config::{AppConfigData, AppConfigPatch, ConfigFileConflict, save_config_file};
 use modstudio_core::logger::AppLogger;
 use modstudio_ui_kit::editor::CodeDocument;
 use modstudio_ui_kit::form::{InputEvent, InputState};
@@ -376,7 +374,7 @@ impl SettingsPage {
         }
     }
 
-    fn ini_dirty(&self, cx: &gpui::App) -> bool {
+    pub(crate) fn ini_dirty(&self, cx: &gpui::App) -> bool {
         self.ini_original.as_deref().is_some_and(|original| {
             self.ini_editor.input().read(cx).value().as_ref() != normalize_ini_text(original)
         })
@@ -389,7 +387,7 @@ impl SettingsPage {
     }
 
     fn reload_ini_text(&mut self, window: &mut Window, cx: &mut Context<SettingsPage>) {
-        match read_config_file() {
+        match Session::config(cx).read_config_file() {
             Ok(raw) => {
                 let text = normalize_ini_text(&raw);
                 self.ini_original = Some(raw);
@@ -416,9 +414,10 @@ impl SettingsPage {
             return;
         }
         self.cache_sizes = CacheSizesState::Loading;
+        let data_root = Session::config(cx).game.data_dir();
         let query = cx
             .background_executor()
-            .spawn(async { measure_cache_sizes() });
+            .spawn(async move { measure_cache_sizes(&data_root) });
         self.cache_query = Some(cx.spawn(async move |page, cx| {
             let measured = query.await;
             let _ = page.update(cx, |page, cx| {
@@ -576,7 +575,7 @@ impl SettingsPage {
             return;
         };
         let content = self.ini_editor.input().read(cx).value().to_string();
-        match save_config_file(original, &content) {
+        match save_config_file(Session::config(cx), original, &content) {
             Ok(next) => {
                 self.ini_original = Some(content);
                 cx.emit(SettingsEvent::IniSaved(Box::new(next)));

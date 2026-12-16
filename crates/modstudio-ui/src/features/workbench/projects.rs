@@ -70,13 +70,14 @@ impl ProjectAction {
     fn run(
         self,
         project: Option<Arc<WorkbenchProject>>,
+        game: Arc<modstudio_core::config::GameRules>,
         mut progress: impl FnMut(&str),
     ) -> anyhow::Result<(Arc<WorkbenchProject>, String)> {
         let label = self.label();
         let current = || project.ok_or_else(|| anyhow::anyhow!("请先打开模组项目。"));
         let next = match self {
-            Self::Create(path) => Arc::new(create_project(&path)?),
-            Self::Open(path) => Arc::new(open_project(&path)?),
+            Self::Create(path) => Arc::new(create_project(&path, game)?),
+            Self::Open(path) => Arc::new(open_project(&path, game)?),
             Self::Build => {
                 let project = current()?;
                 let dir = build_project(&project, &mut progress)?;
@@ -105,6 +106,10 @@ impl ProjectAction {
 }
 
 impl WorkbenchPage {
+    pub(crate) fn project_busy(&self) -> bool {
+        self.projects.activity.is_some()
+    }
+
     fn run_project_action(&mut self, action: ProjectAction, cx: &mut Context<Self>) {
         if self.projects.activity.is_some() {
             return;
@@ -123,8 +128,9 @@ impl WorkbenchPage {
         cx.notify();
 
         let (tx, mut rx) = mpsc::unbounded_channel();
+        let game = Session::config(cx).game.clone();
         let job = Session::runtime(cx).spawn_blocking(move || {
-            action.run(project, |message| {
+            action.run(project, game, |message| {
                 AppLogger::global().info(message);
                 let _ = tx.send(message.to_owned());
             })
@@ -427,7 +433,7 @@ pub fn render_projects_toolbar(
                     .size(ButtonSize::Small)
                     .label("烘焙并校验容器")
                     .loading(building)
-                    .disabled(busy)
+                    .disabled(busy || !Session::config(cx).game.supports_packages())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.run_project_action(ProjectAction::Build, cx)
                     })),

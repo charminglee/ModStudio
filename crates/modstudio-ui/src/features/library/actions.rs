@@ -54,14 +54,16 @@ impl ModStudioApp {
     ) {
         match event {
             LibraryEvent::Scanned => self.sync_settings_groups(cx),
-            LibraryEvent::SelectCategory(name) => self.apply_config_patch(
-                AppConfigPatch {
-                    last_category: Some(name.clone()),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            ),
+            LibraryEvent::SelectCategory(name) => {
+                self.apply_config_patch(
+                    AppConfigPatch {
+                        last_category: Some(name.clone()),
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                );
+            }
             LibraryEvent::PickArchives => self.pick_and_enqueue_archives(window, cx),
             LibraryEvent::Install(name) => self.start_install_mod(name.clone(), cx),
             LibraryEvent::Uninstall(name) => self.start_uninstall_mod(name.clone(), cx),
@@ -133,6 +135,10 @@ impl ModStudioApp {
     }
 
     fn guard_not_busy(&mut self, cx: &mut Context<Self>) -> bool {
+        if !Session::config(cx).library_ready() {
+            self.show_toast(false, "请先配置当前游戏的模组库。", cx);
+            return false;
+        }
         if cx.global::<Session>().busy_activity.is_some() {
             self.show_toast(false, "当前已有模组操作正在执行，请等待完成后再试。", cx);
             return false;
@@ -141,7 +147,7 @@ impl ModStudioApp {
     }
 
     fn guard_game_not_running(&mut self, cx: &mut Context<Self>) -> bool {
-        if let Some(proc_name) = detect_running_game_process() {
+        if let Some(proc_name) = detect_running_game_process(&Session::config(cx).game) {
             let msg =
                 format!("检测到游戏进程「{proc_name}」正在运行，请先退出游戏再修改模组文件。");
             AppLogger::global().warning(msg.clone());
@@ -386,10 +392,11 @@ impl ModStudioApp {
             return;
         }
         let paths = RepoPaths::from_config(Session::config(cx));
+        let game = Session::config(cx).game.clone();
         self.run_mod_task(
             format!("正在封包并导入 {mod_name}……"),
             move |report| {
-                let packaged = match run_native_packager(&source_dir, |msg, pct| {
+                let packaged = match run_native_packager(&game, &source_dir, |msg, pct| {
                     report(msg, Some(((pct as u16 * 85) / 100) as u8));
                 }) {
                     Ok(out) => out,
@@ -398,7 +405,12 @@ impl ModStudioApp {
                     }
                 };
                 report("正在导入打包产物……", Some(90));
-                let res = import_packaged_mod(&paths, &mod_name, &packaged.output_dir);
+                let res = import_packaged_mod(
+                    &paths,
+                    &mod_name,
+                    &packaged.output_dir,
+                    &game.rename_suffix,
+                );
                 let sel = res.success.then_some(mod_name);
                 (res, sel)
             },
@@ -601,11 +613,18 @@ impl ModStudioApp {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
+        let game = Session::config(cx).game.clone();
         self.run_mod_task(
             "正在重命名模组文件……",
             move |_| {
                 (
-                    rename_mod_file(&paths, &item, &rel_path, &new_file_name),
+                    rename_mod_file(
+                        &game.rename_suffix,
+                        &paths,
+                        &item,
+                        &rel_path,
+                        &new_file_name,
+                    ),
                     None,
                 )
             },

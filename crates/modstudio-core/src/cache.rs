@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 
 use crate::logger::AppLogger;
-use crate::paths::{cache_dir, modstudio_data_dir};
+use crate::paths::cache_dir;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CacheKind {
@@ -289,15 +289,15 @@ fn clear_cache_in(
 }
 
 /// 统计运行数据、翻译缓存与图片缓存的当前磁盘占用。
-pub fn measure_cache_sizes() -> Result<CacheSizes> {
-    measure_cache_sizes_in(&cache_dir(), &modstudio_data_dir()).inspect_err(|error| {
+pub fn measure_cache_sizes(data_root: &Path) -> Result<CacheSizes> {
+    measure_cache_sizes_in(&cache_dir(), data_root).inspect_err(|error| {
         AppLogger::global().warning(format!("读取应用缓存大小失败：{error:#}"));
     })
 }
 
 /// 按所选类别逐项清理缓存；单项失败不中断其余类别，全部结果汇总在 `ClearCacheReport` 中返回。
-pub fn clear_cache(kinds: &[CacheKind]) -> Result<ClearCacheReport> {
-    clear_cache_in(kinds, &cache_dir(), &modstudio_data_dir())
+pub fn clear_cache(kinds: &[CacheKind], data_root: &Path) -> Result<ClearCacheReport> {
+    clear_cache_in(kinds, &cache_dir(), data_root)
 }
 
 /// 将字节数格式化为易读中文体积文本。
