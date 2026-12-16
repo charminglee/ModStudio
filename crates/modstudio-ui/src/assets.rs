@@ -110,30 +110,18 @@ pub fn svg_icon_transformed(
         .with_transformation(transformation)
 }
 
-/// 渲染 GPUI Scene 级零重绘旋转矢量图标。
-pub fn spinning_icon(
-    path: &'static str,
-    size_px: f32,
-    color: Hsla,
-    animate: bool,
-) -> impl IntoElement + use<> {
-    let icon = svg()
-        .path(path)
-        .w(px(size_px))
-        .h(px(size_px))
+/// GPUI 在场景中旋转加载图标，无需每帧重新布局。
+pub fn spinning_loader_icon(size_px: f32, color: Hsla, cx: &gpui::App) -> impl IntoElement + use<> {
+    let spin = modstudio_ui_kit::theme::ThemeManager::current(cx)
+        .motion
+        .spin;
+    svg()
+        .path("icons/loader-circle.svg")
+        .size(px(size_px))
         .flex_shrink_0()
-        .text_color(color);
-    if animate {
-        icon.with_timed_transformation(gpui_kit::TimedTransformation::rotation(
-            std::time::Duration::from_secs(1),
-            gpui_kit::Transformation::default(),
+        .text_color(color)
+        .with_timed_transformation(gpui::TimedTransformation::rotation(
+            spin,
+            gpui::Transformation::default(),
         ))
-    } else {
-        icon
-    }
-}
-
-/// 渲染 GPUI Scene 级零重绘旋转加载图标。
-pub fn spinning_loader_icon(size_px: f32, color: Hsla, animate: bool) -> impl IntoElement + use<> {
-    spinning_icon("icons/loader-circle.svg", size_px, color, animate)
 }

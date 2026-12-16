@@ -92,6 +92,10 @@ semantic_colors!(
     syntax_string,
     syntax_function,
     syntax_number,
+    inverse_brand_rule,
+    inverse_navigation_hover,
+    drop_overlay,
+    illustration,
 );
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -186,6 +190,7 @@ pub struct MotionTokens {
     pub popover: PresenceMotion,
     pub stagger: Stagger,
     pub refresh: Duration,
+    pub ambient: Duration,
     pub theme: Motion,
     pub background: Motion,
     pub ripple: Motion,

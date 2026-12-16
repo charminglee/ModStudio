@@ -3,7 +3,6 @@ use super::{AppPage, ModStudioApp, TitlebarTooltip};
 use crate::app::Session;
 use crate::assets::svg_icon_transformed;
 use crate::graphics::{brand_barcode, brand_slash, launch_city_svg};
-use crate::theme;
 use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -12,7 +11,7 @@ use gpui::{
     WindowControlArea, canvas, div, img, px, size,
 };
 use modstudio_ui_kit::motion::InteractionHost as _;
-use modstudio_ui_kit::motion::{InteractionSample, fade};
+use modstudio_ui_kit::motion::{InteractionSample, fade, mix_color};
 use modstudio_ui_kit::theme::ThemeManager;
 use std::rc::Rc;
 
@@ -23,6 +22,7 @@ impl ModStudioApp {
         has_fps: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let colors = ThemeManager::current(cx).colors;
         let is_fullscreen = window.is_fullscreen();
         let active_page = self.active_page;
         let busy = cx.global::<Session>().busy_activity.is_some();
@@ -50,7 +50,7 @@ impl ModStudioApp {
                 .h(px(35.0))
                 .w_full()
                 .border_b_1()
-                .border_color(theme::brand_strip_border())
+                .border_color(colors.inverse_brand_rule)
                 .flex()
                 .items_center()
                 .child(
@@ -67,11 +67,11 @@ impl ModStudioApp {
                                 .text_size(px(18.0))
                                 .line_height(px(18.0))
                                 .font_black()
-                                .text_color(theme::paper())
+                                .text_color(colors.canvas)
                                 .child("Mod Studio"),
                         )
-                        .child(brand_slash())
-                        .child(brand_barcode())
+                        .child(brand_slash(colors.accent))
+                        .child(brand_barcode(colors.canvas.opacity(0.65)))
                         .child(div().flex_1().h_full()),
                 )
                 .child(div().w(px(276.0)).h(px(35.0)).flex_shrink_0())
@@ -86,16 +86,12 @@ impl ModStudioApp {
             let alpha = fade(frame.progress);
             let interactive = !frame.exiting;
             let container_w = 204.0 * actions_width_t;
-            let import_bg = theme::lerp_hsla(
-                theme::vermilion(),
-                theme::vermilion_hover(),
-                import_sample.hover_fast,
-            );
+            let import_bg = mix_color(colors.accent, colors.accent_hover, import_sample.hover_fast);
             let import_inset = import_sample.press_inset();
             let import_scale = import_sample.press_scale();
-            let pkg_bg = theme::lerp_hsla(
-                theme::cream(),
-                theme::sand_pill(),
+            let pkg_bg = mix_color(
+                colors.surface,
+                colors.surface_hover,
                 package_sample.hover_fast,
             );
             let pkg_inset = package_sample.press_inset();
@@ -144,18 +140,18 @@ impl ModStudioApp {
                                         .rounded(px(6.0))
                                         .bg(import_bg)
                                         .border_1()
-                                        .border_color(theme::border_control())
+                                        .border_color(colors.border)
                                         .flex()
                                         .items_center()
                                         .justify_center()
                                         .gap(px(8.0))
                                         .text_size(px(14.0))
                                         .font_semibold()
-                                        .text_color(theme::cream())
+                                        .text_color(colors.surface)
                                         .child(svg_icon_transformed(
                                             "icons/import.svg",
                                             16.0,
-                                            theme::cream(),
+                                            colors.surface,
                                             Transformation::scale(size(import_scale, import_scale)),
                                         ))
                                         .child("导入"),
@@ -190,33 +186,34 @@ impl ModStudioApp {
                                         .rounded(px(6.0))
                                         .bg(pkg_bg)
                                         .border_1()
-                                        .border_color(theme::border_control())
+                                        .border_color(colors.border)
                                         .flex()
                                         .items_center()
                                         .justify_center()
                                         .gap(px(8.0))
                                         .text_size(px(14.0))
                                         .font_semibold()
-                                        .text_color(theme::ink())
+                                        .text_color(colors.text)
                                         .child(svg_icon_transformed(
                                             "icons/package.svg",
                                             16.0,
-                                            theme::ink(),
+                                            colors.text,
                                             Transformation::scale(size(pkg_scale, pkg_scale)),
                                         ))
                                         .child("打包"),
                                 ),
                         )
-                        .child(toolbar_divider()),
+                        .child(toolbar_divider(colors.rule)),
                 )
         });
 
         let animate_city = self.window_visible && self.window_active && !self.chrome_hidden;
+        let ambient = animate_city.then_some(ThemeManager::current(cx).motion.ambient);
         let launch_disabled = busy || !has_game_path;
         let launch_sample = self.interaction_sample("hdr-launch-game");
-        let launch_bg = theme::lerp_hsla(
-            theme::cream(),
-            theme::sand_pill(),
+        let launch_bg = mix_color(
+            colors.surface,
+            colors.surface_hover,
             if launch_disabled {
                 0.0
             } else {
@@ -264,16 +261,16 @@ impl ModStudioApp {
                     .rounded(px(6.0))
                     .bg(launch_bg)
                     .border_1()
-                    .border_color(theme::paper())
+                    .border_color(colors.canvas)
                     .flex()
                     .items_center()
                     .justify_center()
                     .gap(px(9.0))
-                    .child(launch_city_svg(animate_city))
+                    .child(launch_city_svg(colors.illustration, ambient))
                     .child(div().relative().child(svg_icon_transformed(
                         "icons/play.svg",
                         17.0,
-                        theme::ink(),
+                        colors.text,
                         Transformation::scale(size(launch_scale, launch_scale)),
                     )))
                     .child(
@@ -281,7 +278,7 @@ impl ModStudioApp {
                             .relative()
                             .text_size(px(14.0))
                             .font_extrabold()
-                            .text_color(theme::ink())
+                            .text_color(colors.text)
                             .child("启动游戏"),
                     ),
             );
@@ -293,7 +290,7 @@ impl ModStudioApp {
             .pt(px(11.0))
             .pb(px(12.0))
             .border_b_1()
-            .border_color(theme::paper())
+            .border_color(colors.canvas)
             .flex()
             .flex_wrap()
             .items_center()
@@ -309,12 +306,14 @@ impl ModStudioApp {
                     .child(
                         canvas(
                             |_, _, _| (),
-                            move |bounds: Bounds<Pixels>, _, window, cx| {
+                            move |bounds: Bounds<Pixels>, _, window, _| {
                                 container_collector.borrow_mut().container = Some(bounds);
                                 if let Some(rect) = nav_highlight_rect {
-                                    let accent = ThemeManager::current(cx).colors.accent;
                                     crate::graphics::paint_nav_highlight(
-                                        window, bounds, rect, accent,
+                                        window,
+                                        bounds,
+                                        rect,
+                                        colors.accent,
                                     );
                                 }
                             },
@@ -324,10 +323,10 @@ impl ModStudioApp {
                     )
                     .child(nav(AppPage::Mods, cx))
                     .child(nav(AppPage::Workbench, cx))
-                    .child(toolbar_divider())
+                    .child(toolbar_divider(colors.rule))
                     .child(nav(AppPage::GameBanana, cx))
                     .child(nav(AppPage::AyakaMods, cx))
-                    .child(toolbar_divider())
+                    .child(toolbar_divider(colors.rule))
                     .child(nav(AppPage::Logs, cx))
                     .child(nav(AppPage::Settings, cx)),
             )
@@ -345,8 +344,8 @@ impl ModStudioApp {
         div()
             .flex_shrink_0()
             .w_full()
-            .bg(theme::surface_ink())
-            .text_color(theme::paper())
+            .bg(colors.inverse_surface)
+            .text_color(colors.canvas)
             .flex()
             .flex_col()
             .when_some(brand_strip, |hdr, strip| hdr.child(strip))
@@ -359,6 +358,7 @@ impl ModStudioApp {
         has_highlight_slider: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let colors = ThemeManager::current(cx).colors;
         let id = target.nav_key();
         let active = self.active_page;
         let sample = self.interaction_sample(id);
@@ -368,7 +368,7 @@ impl ModStudioApp {
             svg_icon_transformed(
                 path,
                 19.0,
-                theme::paper(),
+                colors.canvas,
                 Transformation::scale(size(scale, scale)),
             )
             .into_any_element()
@@ -403,10 +403,10 @@ impl ModStudioApp {
             if has_highlight_slider {
                 gpui::transparent_black()
             } else {
-                theme::vermilion()
+                colors.accent
             }
         } else {
-            theme::nav_hover().opacity(sample.hover_fast)
+            colors.inverse_navigation_hover.opacity(sample.hover_fast)
         };
         let press_inset = sample.press_inset();
 
@@ -456,19 +456,19 @@ impl ModStudioApp {
                     .gap(px(9.0))
                     .text_size(px(17.0))
                     .font_extrabold()
-                    .text_color(theme::paper())
+                    .text_color(colors.canvas)
                     .child(icon)
                     .child(label),
             )
     }
 }
 
-fn toolbar_divider() -> impl IntoElement + use<> {
+fn toolbar_divider(rule: gpui::Hsla) -> impl IntoElement + use<> {
     div()
         .w(px(1.0))
         .h(px(38.0))
         .mx(px(2.0))
-        .bg(theme::rgb_with_alpha(0xd4ccbf, 0.6))
+        .bg(rule.opacity(0.6))
         .flex_shrink_0()
 }
 
@@ -484,12 +484,13 @@ pub(super) fn window_control_btn(
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement {
+    let colors = ThemeManager::current(cx).colors;
     let target_bg = if is_close {
-        theme::vermilion()
+        colors.accent
     } else {
-        theme::window_control_hover()
+        colors.inverse_control_hover
     };
-    let bg = theme::lerp_hsla(gpui::transparent_black(), target_bg, sample.hover_fast);
+    let bg = mix_color(gpui::transparent_black(), target_bg, sample.hover_fast);
     let icon_scale = sample.press_scale();
 
     div()
@@ -527,7 +528,7 @@ pub(super) fn window_control_btn(
         .child(svg_icon_transformed(
             svg_path,
             14.0,
-            theme::paper(),
+            colors.canvas,
             Transformation::scale(size(icon_scale, icon_scale)),
         ))
 }

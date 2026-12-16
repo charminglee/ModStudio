@@ -7,7 +7,6 @@ use crate::assets::svg_icon;
 use crate::features::community::render_ayakamods_page;
 use crate::features::library::{ActionBanner, BusyActivity};
 use crate::graphics::{operation_progress_bar, titlebar_tooltip_bubble};
-use crate::theme;
 use gpui::component::StyledExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -309,6 +308,7 @@ impl Render for ModStudioApp {
 
         let fps = self.record_fps(now, cx);
 
+        let colors = ThemeManager::current(cx).colors;
         let vp = window.viewport_size();
         let vw = f32::from(vp.width);
         let vh = f32::from(vp.height);
@@ -429,6 +429,7 @@ impl Render for ModStudioApp {
             .flatten()
             .map(|frame| {
                 titlebar_tooltip_bubble(
+                    &colors,
                     frame.value.text,
                     frame.value.right_offset,
                     frame.progress,
@@ -449,6 +450,7 @@ impl Render for ModStudioApp {
                 smooth_pct,
                 sweep,
                 frame.progress,
+                cx,
             )
         });
 
@@ -462,9 +464,7 @@ impl Render for ModStudioApp {
             };
             let toast = Toast::new("toast-dismiss", kind, banner.message.clone())
                 .icon(icon)
-                .when(true, |toast| {
-                    toast.transition(frame.progress, toast_icon_progress)
-                })
+                .transition(frame.progress, toast_icon_progress)
                 .when(!frame.exiting, |toast| {
                     toast.on_dismiss(cx.listener(|this, _, _, cx| this.dismiss_toast(cx)))
                 });
@@ -482,7 +482,7 @@ impl Render for ModStudioApp {
                 .absolute()
                 .inset_0()
                 .on_drop(cx.listener(Self::handle_file_drop))
-                .bg(theme::rgb_with_alpha(0x11100e, 0.72 * backdrop_alpha))
+                .bg(colors.drop_overlay.opacity(backdrop_alpha))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -494,25 +494,25 @@ impl Render for ModStudioApp {
                         .px(px(40.0))
                         .py(px(30.0))
                         .rounded(px(12.0))
-                        .bg(theme::dark_panel())
+                        .bg(colors.inverse_panel)
                         .border_2()
-                        .border_color(theme::vermilion())
+                        .border_color(colors.accent)
                         .flex()
                         .flex_col()
                         .items_center()
                         .gap(px(10.0))
-                        .child(svg_icon("icons/package.svg", 42.0, theme::vermilion()))
+                        .child(svg_icon("icons/package.svg", 42.0, colors.accent))
                         .child(
                             div()
                                 .text_size(px(20.0))
                                 .font_extrabold()
-                                .text_color(theme::paper())
+                                .text_color(colors.canvas)
                                 .child("松开以导入模组"),
                         )
                         .child(
                             div()
                                 .text_size(px(13.0))
-                                .text_color(theme::ink_muted())
+                                .text_color(colors.inverse_text_muted)
                                 .child("支持 ZIP、RAR、7Z 压缩包或模组文件夹"),
                         ),
                 )
@@ -562,7 +562,6 @@ impl Render for ModStudioApp {
             window.request_animation_frame();
         }
 
-        let colors = ThemeManager::current(cx).colors;
         div()
             .relative()
             .size_full()
@@ -667,10 +666,10 @@ impl Render for ModStudioApp {
                         .px(px(8.0))
                         .py(px(4.0))
                         .rounded(px(4.0))
-                        .bg(theme::cream())
-                        .text_color(theme::ink())
+                        .bg(colors.surface)
+                        .text_color(colors.text)
                         .border_1()
-                        .border_color(theme::ink())
+                        .border_color(colors.text)
                         .text_size(px(11.0))
                         .text_center()
                         .child(format!("{value} FPS")),

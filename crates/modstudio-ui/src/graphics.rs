@@ -17,13 +17,12 @@ use gpui_kit::{
 };
 
 use crate::assets::spinning_loader_icon;
-use crate::theme;
-use modstudio_ui_kit::motion::fade;
+use modstudio_ui_kit::motion::{content_in_offset_y, fade, slide};
+use modstudio_ui_kit::theme::ThemeManager;
 use modstudio_ui_kit::tokens::Colors;
 
 /// 品牌条朱红斜杠：`6×21px`，严格等价于原版 `transform: skew(-28deg)`。
-pub fn brand_slash() -> impl IntoElement + use<> {
-    let color = theme::vermilion();
+pub fn brand_slash(color: gpui::Hsla) -> impl IntoElement + use<> {
     // tan(28deg) ≈ 0.53171，高度 21px 时水平偏移约 11.17px，总占位宽约 18px。
     canvas(
         |_, _, _| (),
@@ -55,8 +54,7 @@ pub fn brand_slash() -> impl IntoElement + use<> {
 }
 
 /// 品牌条 80×20 精准条形码（完全对齐原版 `repeating-linear-gradient(90deg, var(--paper) 0 1px, transparent 1px 3px, var(--paper) 3px 5px, transparent 5px 8px)`，`opacity: 0.65`）。
-pub fn brand_barcode() -> impl IntoElement + use<> {
-    let color = theme::rgb_with_alpha(0xf3efe6, 0.65);
+pub fn brand_barcode(color: gpui::Hsla) -> impl IntoElement + use<> {
     canvas(
         |_, _, _| (),
         move |bounds: Bounds<Pixels>, _, window, _| {
@@ -149,8 +147,7 @@ pub fn trapezoid_group_heading(label: String, colors: &Colors) -> impl IntoEleme
 
 /// 启动游戏按钮内部 40 秒横向无限卷动的原版城市天际线剪影（基于 GPUI Scene 级 `TimedTransformation`，
 /// 推进时不触发任何视图重绘或布局重算）。
-pub fn launch_city_svg(animate: bool) -> impl IntoElement + use<> {
-    let color = theme::rgb_with_alpha(0x8b8376, 0.28);
+pub fn launch_city_svg(color: gpui::Hsla, ambient: Option<Duration>) -> impl IntoElement + use<> {
     // 按钮高度 38px，viewBox 1440×100：整幅宽 547.2px，单周期 720 单位对应 273.6px。
     let icon = svg()
         .path("custom/launch-city.svg")
@@ -158,9 +155,9 @@ pub fn launch_city_svg(animate: bool) -> impl IntoElement + use<> {
         .h(px(38.0))
         .flex_shrink_0()
         .text_color(color);
-    let animated = if animate {
+    let animated = if let Some(period) = ambient {
         icon.with_timed_transformation(
-            TimedTransformation::new(Duration::from_secs(40))
+            TimedTransformation::new(period)
                 .from(Transformation::translate(point(px(0.0), px(0.0))))
                 .to(Transformation::translate(point(px(-273.6), px(0.0)))),
         )
@@ -218,13 +215,15 @@ pub fn operation_progress_bar(
     smooth_percent: Option<f32>,
     sweep_phase: f32,
     presence_progress: f32,
+    cx: &gpui::App,
 ) -> impl IntoElement + use<> {
-    let vermilion = theme::vermilion();
-    let cream = theme::cream();
-    let ink = theme::ink();
-    let track_bg = theme::rgb_with_alpha(0xfffcf6, 0.26);
+    let colors = ThemeManager::current(cx).colors;
+    let vermilion = colors.accent;
+    let cream = colors.on_accent;
+    let ink = colors.text;
+    let track_bg = colors.on_accent.opacity(0.26);
     let opacity = fade(presence_progress);
-    let offset_y = (1.0 - presence_progress) * 8.0;
+    let offset_y = content_in_offset_y(presence_progress);
     let is_indeterminate = percent.is_none();
 
     div()
@@ -243,7 +242,7 @@ pub fn operation_progress_bar(
         .justify_between()
         .gap(px(10.0))
         .when(is_indeterminate, |bar| {
-            bar.child(spinning_loader_icon(15.0, cream, true))
+            bar.child(spinning_loader_icon(15.0, cream, cx))
         })
         .child(
             div()
@@ -301,18 +300,15 @@ pub fn operation_progress_bar(
 
 /// 标题栏 6 键专用带进退场动画的悬浮提示气泡（1:1 对齐原版 `[role='tooltip']`：`140ms --motion-out` 弹入、`100ms ease-in` 退场）。
 pub fn titlebar_tooltip_bubble(
+    colors: &Colors,
     text: &'static str,
     right_offset_px: f32,
     progress: f32,
     exiting: bool,
 ) -> impl IntoElement + use<> {
     let alpha = fade(progress);
-    let shift_y = if exiting {
-        (1.0 - alpha) * -3.0
-    } else {
-        (1.0 - alpha) * -4.0
-    };
-    let pad_scale = (1.0 - alpha) * 2.0;
+    let shift_y = slide(if exiting { -3.0 } else { -4.0 }, alpha);
+    let pad_scale = slide(2., alpha);
 
     div()
         .absolute()
@@ -322,10 +318,10 @@ pub fn titlebar_tooltip_bubble(
         .px(px((10.0 - pad_scale).max(6.0)))
         .py(px((5.0 - pad_scale * 0.4).max(3.0)))
         .rounded(px(6.0))
-        .bg(theme::cream())
-        .text_color(theme::ink())
+        .bg(colors.surface)
+        .text_color(colors.text)
         .border_1()
-        .border_color(theme::border_control())
+        .border_color(colors.border)
         .text_size(px(12.0))
         .whitespace_nowrap()
         .child(text)
@@ -340,16 +336,8 @@ pub fn popup_menu_surface<T: IntoElement>(
     content: T,
 ) -> impl IntoElement + use<T> {
     let alpha = fade(progress);
-    let inset_scale = if exiting {
-        (1.0 - alpha) * 2.5
-    } else {
-        (1.0 - alpha) * 4.5
-    };
-    let shift_y = if exiting {
-        (1.0 - alpha) * -2.0
-    } else {
-        (1.0 - alpha) * -4.0
-    };
+    let inset_scale = slide(if exiting { 2.5 } else { 4.5 }, alpha);
+    let shift_y = slide(if exiting { -2.0 } else { -4.0 }, alpha);
     let shadow_color = colors.text.opacity(0.135 * alpha);
 
     div()

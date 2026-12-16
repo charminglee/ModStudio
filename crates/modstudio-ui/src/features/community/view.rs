@@ -331,7 +331,7 @@ fn render_gamebanana_list(
                 .gap(px(10.0))
                 .text_size(px(12.0))
                 .text_color(colors.text_muted)
-                .child(spinning_loader_icon(34.0, colors.text_muted, true))
+                .child(spinning_loader_icon(34.0, colors.text_muted, cx))
                 .child("正在读取 GameBanana 模组……"),
         );
     } else if let Some(err) = error {

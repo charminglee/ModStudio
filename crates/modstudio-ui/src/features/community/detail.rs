@@ -218,7 +218,7 @@ pub fn render_gamebanana_detail_overlay(
             .gap(px(12.0))
             .text_size(px(14.0))
             .text_color(colors.inverse_body)
-            .child(spinning_loader_icon(26.0, colors.inverse_body, true))
+            .child(spinning_loader_icon(26.0, colors.inverse_body, cx))
             .child("正在加载模组资料……")
             .into_any_element(),
         DetailRequest::Error(message) => {
@@ -691,8 +691,9 @@ fn render_screenshots_section(
                             .justify_center()
                             .child(img(img_data).size_full().object_fit(ObjectFit::Contain))
                             .into_any_element(),
-                        None => spinning_loader_icon(20.0, colors.inverse_border, true)
-                            .into_any_element(),
+                        None => {
+                            spinning_loader_icon(20.0, colors.inverse_border, cx).into_any_element()
+                        }
                     });
                 row = row.child(tile);
             }
@@ -1177,7 +1178,7 @@ fn render_comments_section(
                         }))
                 })
                 .when(loading, |el| {
-                    el.child(spinning_loader_icon(14.0, colors.inverse_text_muted, true))
+                    el.child(spinning_loader_icon(14.0, colors.inverse_text_muted, cx))
                 })
                 .child(status_label),
         );
@@ -1434,7 +1435,7 @@ fn render_translation_button(
             } else {
                 colors.inverse_emphasis
             },
-            true,
+            cx,
         )
         .into_any_element()
     } else {
@@ -1775,7 +1776,7 @@ pub fn render_gamebanana_lightbox_overlay(
             .gap(px(10.0))
             .text_size(px(13.0))
             .text_color(colors.inverse_text_muted)
-            .child(spinning_loader_icon(24.0, colors.inverse_text_muted, true))
+            .child(spinning_loader_icon(24.0, colors.inverse_text_muted, cx))
             .child("正在加载高清截图……")
             .into_any_element(),
     };

@@ -121,6 +121,7 @@ impl ThemeRegistry {
             || !(0.0..=1.0).contains(&theme.elevation.disabled_opacity)
             || theme.motion.cycle.is_zero()
             || theme.motion.spin.is_zero()
+            || theme.motion.ambient.is_zero()
         {
             return Err(ThemeError::Invalid(id));
         }

@@ -3,11 +3,10 @@
 extern crate gpui_kit as gpui;
 
 mod app;
-pub mod assets;
+mod assets;
 mod features;
-pub mod graphics;
+mod graphics;
 mod integrations;
-pub mod theme;
 
 pub use app::{AppPage, ModStudioApp};
 use assets::ModStudioAssets;

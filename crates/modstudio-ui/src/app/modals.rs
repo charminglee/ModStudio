@@ -21,7 +21,7 @@ use modstudio_ui_kit::button::{Button, ButtonVariant};
 use modstudio_ui_kit::feedback::Dialog;
 use modstudio_ui_kit::form::{ControlSurface, InputState, TextInput, Toggle, ToggleKind};
 
-use crate::{ModStudioApp, theme};
+use crate::ModStudioApp;
 use modstudio_ui_kit::motion::{PresenceTransition, fade};
 
 /// 当前打开的模态对话框种类。
@@ -230,6 +230,7 @@ pub fn render_active_modal(
 
             let switch_row = (!is_folder).then(|| {
                 dialog_switch_row(
+                    &colors,
                     "modal-toggle-keep",
                     "导入后删除原压缩包",
                     !keep_archive,
@@ -493,8 +494,8 @@ pub fn render_active_modal(
                                 .size(px(14.))
                                 .rounded_full()
                                 .border_1()
-                                .border_color(theme::paper())
-                                .when(checked, |el| el.bg(theme::paper())),
+                                .border_color(colors.canvas)
+                                .when(checked, |el| el.bg(colors.canvas)),
                         )
                         .child(label),
                 );
@@ -579,6 +580,7 @@ pub fn render_active_modal(
                 .unwrap_or_default();
             let desc = format!("即将下载 {file_name}{size_hint}，请输入保存到模组库的名称：");
             let switch_row = dialog_switch_row(
+                &colors,
                 "modal-community-auto-install",
                 "下载完成后安装",
                 auto_install,
@@ -670,7 +672,9 @@ pub fn render_active_modal(
                     .items_center()
                     .gap(px(12.0))
                     .when(idx > 0, |r| {
-                        r.pt(px(12.0)).border_t_1().border_color(theme::dark_rule())
+                        r.pt(px(12.0))
+                            .border_t_1()
+                            .border_color(colors.inverse_rule)
                     })
                     .when(idx + 1 < CacheKind::ALL.len(), |r| r.pb(px(12.0)))
                     .when(clearing, |r| r.opacity(0.6))
@@ -688,14 +692,14 @@ pub fn render_active_modal(
                             .min_w_0()
                             .text_size(px(14.0))
                             .font_medium()
-                            .text_color(theme::paper())
+                            .text_color(colors.canvas)
                             .child(kind.label()),
                     )
                     .child(
                         div()
                             .flex_shrink_0()
                             .text_size(px(14.0))
-                            .text_color(theme::ink_muted())
+                            .text_color(colors.inverse_text_muted)
                             .child(size_text),
                     );
                 list = list.child(row);
@@ -757,6 +761,7 @@ pub fn render_active_modal(
 }
 
 fn dialog_switch_row<F>(
+    colors: &modstudio_ui_kit::tokens::Colors,
     id: &'static str,
     label: &'static str,
     checked: bool,
@@ -769,7 +774,7 @@ where
     div()
         .pt(px(12.0))
         .border_t_1()
-        .border_color(theme::dark_rule())
+        .border_color(colors.inverse_rule)
         .flex()
         .items_center()
         .justify_between()
@@ -777,7 +782,7 @@ where
         .child(
             div()
                 .text_size(px(14.0))
-                .text_color(theme::paper())
+                .text_color(colors.canvas)
                 .child(label),
         )
         .child(
