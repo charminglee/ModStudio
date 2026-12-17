@@ -31,6 +31,7 @@ use crate::open_external_url;
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
 use modstudio_ui_kit::motion::fade;
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
+use modstudio_ui_kit::tokens::ButtonOverride;
 
 /// 按 Windows 本地时区将 Unix 秒时间戳格式化为 `YYYY/M/D HH:MM:SS`（对齐 JS `toLocaleString('zh-CN', { hour12: false })`）。
 pub(crate) fn format_unix_timestamp(timestamp: u64) -> String {
@@ -1444,7 +1445,6 @@ fn render_collapsible(
         })
 }
 
-/// 渲染独立区块地球翻译按钮（严格对齐原版 `gamebanana-translation.tsx`）。
 fn render_translation_button(
     app: &CommunityPage,
     mod_id: u64,
@@ -1454,9 +1454,6 @@ fn render_translation_button(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> Option<AnyElement> {
-    let theme = ThemeManager::current(cx);
-    let d = theme.dimensions;
-    let colors = theme.colors;
     if extract_translatable_text(html).is_empty() {
         return None;
     }
@@ -1464,85 +1461,36 @@ fn render_translation_button(
     let loading = state.is_some_and(|s| s.loading);
     let is_translated = state.is_some_and(|s| s.translated_html.is_some() && s.show_translation);
 
+    let button = Button::new(format!("gb-trans-{section_key}"))
+        .variant(ButtonVariant::Inverse)
+        .disabled(!interactive);
+    if loading {
+        return Some(
+            button
+                .icon_only("icons/loader-circle.svg", "正在翻译")
+                .spin_icon(true)
+                .into_any_element(),
+        );
+    }
+
+    let button = if is_translated {
+        let colors = ThemeManager::current(cx).colors;
+        button
+            .icon_only("icons/globe.svg", "显示原文")
+            .token_override(ButtonOverride {
+                background: Some(colors.accent),
+                foreground: Some(colors.on_accent),
+            })
+    } else {
+        button.icon_only("icons/globe.svg", "翻译")
+    };
     let key_owned = section_key.to_string();
     let html_owned = html.to_string();
-    let icon: AnyElement = if loading {
-        spinning_loader_icon(
-            15.0,
-            if is_translated {
-                colors.surface
-            } else {
-                colors.inverse_emphasis
-            },
-            cx,
-        )
-        .into_any_element()
-    } else {
-        svg_icon(
-            "icons/globe.svg",
-            15.0,
-            if is_translated {
-                colors.surface
-            } else {
-                colors.inverse_emphasis
-            },
-        )
-        .into_any_element()
-    };
-
     Some(
-        div()
-            .id(ElementId::from(format!("gb-trans-{section_key}")))
-            .role(gpui::Role::Button)
-            .aria_label(if loading {
-                "正在翻译"
-            } else if is_translated {
-                "显示原文"
-            } else {
-                "翻译"
-            })
-            .w(px(28.0))
-            .h(px(28.0))
-            .flex_shrink_0()
-            .rounded(d.control_radius)
-            .border(d.border)
-            .border_color(if is_translated {
-                colors.accent
-            } else {
-                gpui_kit::transparent_black()
-            })
-            .bg(if is_translated {
-                colors.accent
-            } else {
-                gpui_kit::transparent_black()
-            })
-            .when(loading, |el| el.opacity(theme.elevation.busy_opacity))
-            .when(interactive && !loading, |el| {
-                el.cursor_pointer()
-                    .focusable()
-                    .tab_stop(true)
-                    .focus_visible(|style| style.shadow(d.focus_ring(colors.canvas)))
-                    .hover(move |s| {
-                        if is_translated {
-                            s.bg(colors.accent_hover)
-                        } else {
-                            s.bg(colors.inverse_alert)
-                        }
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_or_translate_section(
-                            mod_id,
-                            key_owned.clone(),
-                            updated_at,
-                            html_owned.clone(),
-                            cx,
-                        );
-                    }))
-            })
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(icon)
+        button
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.toggle_or_translate_section(mod_id, key_owned.clone(), updated_at, html_owned.clone(), cx);
+            }))
             .into_any_element(),
     )
 }
