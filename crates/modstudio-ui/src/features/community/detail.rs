@@ -558,7 +558,7 @@ fn render_author(
             .overflow_hidden()
             .border(d.border)
             .border_color(colors.inverse_border)
-            .child(img(image).size_full().object_fit(ObjectFit::Cover))
+            .child(img(image).size_full().rounded_full().object_fit(ObjectFit::Cover))
             .into_any_element(),
         None => div()
             .w(px(avatar_size))
