@@ -16,7 +16,9 @@ use modstudio_ui_kit::motion::mix_color;
 use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
 use modstudio_ui_kit::theme::ThemeManager;
 
-use super::{PathField, SettingsEvent, SettingsPage, SettingsSection, set_input_if_changed};
+use super::{
+    IniTarget, PathField, SettingsEvent, SettingsPage, SettingsSection, set_input_if_changed,
+};
 use crate::app::Session;
 use crate::app::sidebar::{render_sidebar, sidebar_layout};
 use crate::assets::svg_icon;
@@ -641,29 +643,8 @@ fn render_advanced_section(
     window: &Window,
     cx: &mut Context<SettingsPage>,
 ) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
-    let ty = theme.typography;
-    let d = theme.dimensions;
-    let colors = theme.colors;
+    let d = ThemeManager::current(cx).dimensions;
     let fps_enabled = Session::config(cx).fps_counter_enabled;
-    let config_path = Session::config(cx).config_path.display().to_string();
-
-    let loaded = app.ini_original.is_some();
-    let conflict = app.ini_conflict;
-    let editor_height = (f32::from(window.viewport_size().height) * 0.48).clamp(220.0, 460.0);
-    let reload_ini = Button::new("set-ini-reload")
-        .label(if conflict && app.ini_dirty(cx) {
-            "放弃修改并重新加载"
-        } else {
-            "重新加载"
-        })
-        .on_click(cx.listener(|this, _, window, cx| {
-            this.reload_ini_text(window, cx);
-            cx.notify();
-        }));
-
-    let ini_panel_progress = app.items_enter.item(app.frame_now, 1);
-    let ini_panel_opacity = fade(ini_panel_progress);
 
     div()
         .flex()
@@ -678,7 +659,7 @@ fn render_advanced_section(
                 "仅用于性能诊断，开启后在窗口左上角显示实时帧率角标。",
                 fps_enabled,
                 cx.listener(|this, &next: &bool, _, cx| {
-                    this.commit_ini_file(cx);
+                    this.commit_ini_files(cx);
                     cx.emit(SettingsEvent::Update(Box::new(AppConfigPatch {
                         fps_counter_enabled: Some(next),
                         ..Default::default()
@@ -686,65 +667,105 @@ fn render_advanced_section(
                 }),
             ),
         ))
-        .child(
-            div()
-                .id("set-ini-panel")
-                // 编辑器底板、行号栏和当前行分别绘制，父层淡入会让背景重复叠加。
-                .relative()
-                .top(px(content_in_offset_y(ini_panel_progress)))
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(d.block_gap)
-                .pb(px(24.0))
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    let key = &event.keystroke;
-                    if key.key.eq_ignore_ascii_case("s")
-                        && (key.modifiers.control || key.modifiers.platform)
-                    {
-                        cx.stop_propagation();
-                        this.commit_ini_file(cx);
-                    }
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(d.compact_gap)
-                        .opacity(ini_panel_opacity)
-                        .child(
-                            div()
-                                .text_size(ty.emphasis)
-                                .font_weight(ty.bold)
-                                .text_color(colors.text)
-                                .child("配置文件"),
-                        )
-                        .child(
-                            div()
-                                .text_size(ty.caption)
-                                .text_color(colors.help)
-                                .child(config_path),
-                        ),
-                )
-                .children(loaded.then(|| {
-                    CodeEditor::new(&mut app.ini_editor, "全局配置文件", cx)
-                        .height(px(editor_height))
-                }))
-                .children(app.ini_error.iter().map(|error| {
-                    div()
-                        .text_size(ty.caption)
-                        .text_color(colors.accent)
-                        .opacity(ini_panel_opacity)
-                        .child(error.clone())
-                }))
-                .children((conflict || !loaded).then(|| {
-                    div()
-                        .flex()
-                        .justify_end()
-                        .opacity(ini_panel_opacity)
-                        .child(reload_ini)
-                })),
+        .children(
+            (0..app.ini_editors.len()).filter_map(|index| render_ini_panel(app, index, window, cx)),
         )
+}
+
+fn render_ini_panel(
+    app: &mut SettingsPage,
+    index: usize,
+    window: &Window,
+    cx: &mut Context<SettingsPage>,
+) -> Option<impl IntoElement + use<>> {
+    let theme = ThemeManager::current(cx);
+    let ty = theme.typography;
+    let d = theme.dimensions;
+    let colors = theme.colors;
+    let ini = &mut app.ini_editors[index];
+    let title = ini.target.title();
+    let config_path = ini.target.path(Session::config(cx))?.display().to_string();
+    let (panel_id, reload_id) = match ini.target {
+        IniTarget::Global => ("set-ini-panel", "set-ini-reload"),
+        IniTarget::Game => ("set-game-ini-panel", "set-game-ini-reload"),
+    };
+    let loaded = ini.original.is_some();
+    let editor_height = (f32::from(window.viewport_size().height) * 0.48).clamp(220.0, 460.0);
+    let reload_ini = Button::new(reload_id)
+        .label(if ini.conflict && ini.dirty(cx) {
+            "放弃修改并重新加载"
+        } else {
+            "重新加载"
+        })
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.ini_editors[index].reload(window, cx);
+            cx.notify();
+        }));
+
+    let ini_panel_progress = app.items_enter.item(app.frame_now, index + 1);
+    let ini_panel_opacity = fade(ini_panel_progress);
+    Some(
+        div()
+            .id(panel_id)
+            .debug_selector(move || panel_id.into())
+            .flex_shrink_0()
+            // 编辑器底板、行号栏和当前行分别绘制，父层淡入会让背景重复叠加。
+            .relative()
+            .top(px(content_in_offset_y(ini_panel_progress)))
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(d.block_gap)
+            .pb(px(24.0))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                let key = &event.keystroke;
+                if key.key.eq_ignore_ascii_case("s")
+                    && (key.modifiers.control || key.modifiers.platform)
+                {
+                    cx.stop_propagation();
+                    this.ini_editors[index].commit(cx);
+                }
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(d.compact_gap)
+                    .opacity(ini_panel_opacity)
+                    .child(
+                        div()
+                            .text_size(ty.emphasis)
+                            .font_weight(ty.bold)
+                            .text_color(colors.text)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(ty.caption)
+                            .text_color(colors.help)
+                            .child(config_path),
+                    ),
+            )
+            .children(
+                loaded.then(|| {
+                    CodeEditor::new(&mut ini.document, title, cx).height(px(editor_height))
+                }),
+            )
+            .children(ini.error.iter().map(|error| {
+                div()
+                    .text_size(ty.caption)
+                    .text_color(colors.accent)
+                    .opacity(ini_panel_opacity)
+                    .child(error.clone())
+            }))
+            .children((ini.conflict || !loaded).then(|| {
+                div()
+                    .flex()
+                    .justify_end()
+                    .opacity(ini_panel_opacity)
+                    .child(reload_ini)
+            })),
+    )
 }
 
 pub(super) fn ini_highlights(text: &str) -> Vec<(std::ops::Range<usize>, Syntax)> {

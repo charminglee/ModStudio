@@ -19,6 +19,7 @@ use modstudio_community::youdao::{get_credentials_status, save_credentials};
 use modstudio_core::cache::{CacheKind, CacheSizes, format_bytes, measure_cache_sizes};
 use modstudio_core::config::{
     AppConfigData, AppConfigPatch, ConfigFileConflict, normalize_path_input, save_config_file,
+    save_game_config_file,
 };
 use modstudio_core::logger::AppLogger;
 use modstudio_ui_kit::editor::CodeDocument;
@@ -108,6 +109,37 @@ impl EventEmitter<SettingsEvent> for SettingsPage {}
 
 const INI_AUTOSAVE_DELAY: Duration = Duration::from_millis(500);
 
+#[derive(Clone, Copy)]
+enum IniTarget {
+    Global,
+    Game,
+}
+
+impl IniTarget {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Global => "全局配置",
+            Self::Game => "当前游戏配置",
+        }
+    }
+
+    fn path(self, config: &AppConfigData) -> Option<&Path> {
+        match self {
+            Self::Global => Some(&config.config_path),
+            Self::Game => config.game.config_path(),
+        }
+    }
+}
+
+struct IniEditor {
+    target: IniTarget,
+    document: CodeDocument,
+    original: Option<String>,
+    error: Option<String>,
+    conflict: bool,
+    save_task: Option<Task<()>>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsSection {
     General,
@@ -163,11 +195,7 @@ pub(crate) struct SettingsPage {
     youdao_id_input: Entity<InputState>,
     youdao_secret_input: Entity<InputState>,
     youdao_status: YoudaoCredentialsStatus,
-    ini_editor: CodeDocument,
-    ini_original: Option<String>,
-    ini_error: Option<String>,
-    ini_conflict: bool,
-    ini_save_task: Option<Task<()>>,
+    ini_editors: [IniEditor; 2],
     pub(crate) cache_sizes: CacheSizesState,
     cache_query: Option<Task<()>>,
     visible: bool,
@@ -232,7 +260,6 @@ impl SettingsPage {
                 .masked(true)
         });
 
-        let ini_editor = CodeDocument::new(window, cx);
         let now = cx.background_executor().now();
         let mut on_commit = |input: &Entity<InputState>, section| {
             cx.subscribe_in(
@@ -255,23 +282,39 @@ impl SettingsPage {
             on_commit(&aes_key_input, SettingsSection::Workbench),
             on_commit(&youdao_id_input, SettingsSection::Translation),
             on_commit(&youdao_secret_input, SettingsSection::Translation),
-            cx.subscribe(ini_editor.input(), |this, editor, event, cx| {
-                if matches!(event, InputEvent::Change) {
-                    this.ini_editor
+        ]);
+        let ini_editors = [IniTarget::Global, IniTarget::Game].map(|target| IniEditor {
+            target,
+            document: CodeDocument::new(window, cx),
+            original: None,
+            error: None,
+            conflict: false,
+            save_task: None,
+        });
+        for (index, ini) in ini_editors.iter().enumerate() {
+            subscriptions.push(cx.subscribe(
+                ini.document.input(),
+                move |this, editor, event, cx| {
+                    if !matches!(event, InputEvent::Change) {
+                        return;
+                    }
+                    let ini = &mut this.ini_editors[index];
+                    ini.document
                         .set_highlights(ini_highlights(&editor.read(cx).value()));
-                    if !this.ini_conflict {
-                        this.ini_error = None;
-                        this.ini_save_task = this.ini_dirty(cx).then(|| {
+                    if !ini.conflict {
+                        ini.error = None;
+                        ini.save_task = ini.dirty(cx).then(|| {
                             cx.spawn(async move |view, cx| {
                                 cx.background_executor().timer(INI_AUTOSAVE_DELAY).await;
-                                let _ = view.update(cx, |this, cx| this.commit_ini_file(cx));
+                                let _ =
+                                    view.update(cx, |this, cx| this.ini_editors[index].commit(cx));
                             })
                         });
                     }
                     cx.notify();
-                }
-            }),
-        ]);
+                },
+            ));
+        }
 
         let motion = ThemeManager::current(cx).motion;
         Self {
@@ -283,11 +326,7 @@ impl SettingsPage {
             youdao_id_input,
             youdao_secret_input,
             youdao_status,
-            ini_editor,
-            ini_original: None,
-            ini_error: None,
-            ini_conflict: false,
-            ini_save_task: None,
+            ini_editors,
             cache_sizes: CacheSizesState::Loading,
             cache_query: None,
             visible: false,
@@ -402,37 +441,20 @@ impl SettingsPage {
     }
 
     pub(crate) fn ini_dirty(&self, cx: &gpui::App) -> bool {
-        self.ini_original.as_deref().is_some_and(|original| {
-            self.ini_editor.input().read(cx).value().as_ref() != normalize_ini_text(original)
-        })
+        self.ini_editors.iter().any(|ini| ini.dirty(cx))
     }
 
     fn refresh_ini_text(&mut self, window: &mut Window, cx: &mut Context<SettingsPage>) {
-        if !self.ini_dirty(cx) {
-            self.reload_ini_text(window, cx);
+        for ini in &mut self.ini_editors {
+            if !ini.dirty(cx) {
+                ini.reload(window, cx);
+            }
         }
     }
 
-    fn reload_ini_text(&mut self, window: &mut Window, cx: &mut Context<SettingsPage>) {
-        match Session::config(cx).read_config_file() {
-            Ok(raw) => {
-                let text = normalize_ini_text(&raw);
-                self.ini_original = Some(raw);
-                self.ini_error = None;
-                self.ini_conflict = false;
-                self.ini_save_task = None;
-                if self.ini_editor.input().read(cx).value().as_ref() != text {
-                    self.ini_editor.set_highlights(ini_highlights(&text));
-                    self.ini_editor
-                        .input()
-                        .update(cx, |editor, cx| editor.set_value(text, window, cx));
-                }
-            }
-            Err(error) => {
-                let message = format!("读取 INI 失败：{error:#}");
-                AppLogger::global().error(&message);
-                self.ini_error = Some(message);
-            }
+    fn commit_ini_files(&mut self, cx: &mut Context<Self>) {
+        for ini in &mut self.ini_editors {
+            ini.commit(cx);
         }
     }
 
@@ -524,7 +546,7 @@ impl SettingsPage {
                     changed = true;
                 }
             }
-            SettingsSection::Advanced => self.commit_ini_file(cx),
+            SettingsSection::Advanced => self.commit_ini_files(cx),
             SettingsSection::Translation => self.commit_youdao_credentials(window, cx),
         }
         changed.then_some(patch)
@@ -564,29 +586,73 @@ impl SettingsPage {
             }
         }
     }
+}
 
-    fn commit_ini_file(&mut self, cx: &mut Context<Self>) {
-        self.ini_save_task = None;
-        if self.ini_conflict
-            || self.ini_editor.input().read(cx).is_composing()
-            || !self.ini_dirty(cx)
-        {
-            return;
-        }
-        let Some(original) = self.ini_original.as_deref() else {
+impl IniEditor {
+    fn dirty(&self, cx: &gpui::App) -> bool {
+        self.original.as_deref().is_some_and(|original| {
+            self.document.input().read(cx).value().as_ref() != normalize_ini_text(original)
+        })
+    }
+
+    fn reload(&mut self, window: &mut Window, cx: &mut Context<SettingsPage>) {
+        let config = Session::config(cx);
+        let Some(path) = self.target.path(config) else {
             return;
         };
-        let content = self.ini_editor.input().read(cx).value().to_string();
-        match save_config_file(Session::config(cx), original, &content) {
-            Ok(next) => {
-                self.ini_original = Some(content);
-                cx.emit(SettingsEvent::IniSaved(Box::new(next)));
-                AppLogger::global().info("已保存 INI 配置文件");
+        let result = match self.target {
+            IniTarget::Global => config.read_config_file(),
+            IniTarget::Game => std::fs::read_to_string(path).map_err(Into::into),
+        };
+        match result {
+            Ok(raw) => {
+                let text = normalize_ini_text(&raw);
+                self.original = Some(raw);
+                self.error = None;
+                self.conflict = false;
+                self.save_task = None;
+                if self.document.input().read(cx).value().as_ref() != text {
+                    self.document.set_highlights(ini_highlights(&text));
+                    self.document
+                        .input()
+                        .update(cx, |editor, cx| editor.set_value(text, window, cx));
+                }
             }
             Err(error) => {
-                let message = format!("保存 INI 失败：{error:#}");
-                self.ini_conflict = error.is::<ConfigFileConflict>();
-                self.ini_error = Some(message.clone());
+                let message = format!("读取{}失败：{error:#}", self.target.title());
+                AppLogger::global().error(&message);
+                self.error = Some(message);
+            }
+        }
+    }
+
+    fn commit(&mut self, cx: &mut Context<SettingsPage>) {
+        self.save_task = None;
+        if self.conflict || self.document.input().read(cx).is_composing() || !self.dirty(cx) {
+            return;
+        }
+        let Some(original) = self.original.as_deref() else {
+            return;
+        };
+        let content = self.document.input().read(cx).value().to_string();
+        let config = Session::config(cx);
+        let result = match self.target {
+            IniTarget::Global => save_config_file(config, original, &content),
+            IniTarget::Game => save_game_config_file(config, original, &content, |theme| {
+                ThemeManager::registry(cx).ids().any(|id| id.0 == theme)
+            }),
+        };
+        match result {
+            Ok(next) => {
+                self.original = Some(content.replace('\n', "\r\n"));
+                self.error = None;
+                cx.emit(SettingsEvent::IniSaved(Box::new(next)));
+                AppLogger::global().info(format!("已保存{}。", self.target.title()));
+            }
+            Err(error) => {
+                let message = format!("保存{}失败：{error:#}", self.target.title());
+                self.conflict = error.is::<ConfigFileConflict>();
+                self.error = Some(message.clone());
                 AppLogger::global().error(message);
             }
         }

@@ -13,7 +13,7 @@ fn settings_flush_only_active_section_and_reset_only_failed_edits(cx: &mut TestA
     let (page, cx) = cx.add_window_view(SettingsPage::new);
     cx.update(|window, cx| {
         page.update(cx, |page, cx| {
-            assert!(page.ini_original.is_none());
+            assert!(page.ini_editors.iter().all(|ini| ini.original.is_none()));
             let input = |field| {
                 page.path_inputs
                     .iter()
@@ -70,7 +70,7 @@ fn settings_flush_only_active_section_and_reset_only_failed_edits(cx: &mut TestA
             next.workbench_aes_key = "pending".into();
             page.sync_from_config(&next, None, window, cx);
             assert_eq!(page.aes_key_input.read(cx).value().as_ref(), "pending");
-            assert!(page.ini_original.is_none());
+            assert!(page.ini_editors.iter().all(|ini| ini.original.is_none()));
         });
     });
 }

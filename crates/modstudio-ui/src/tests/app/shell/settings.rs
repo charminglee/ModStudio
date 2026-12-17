@@ -1,6 +1,95 @@
 use super::*;
 
 #[gpui::test]
+fn advanced_editors_save_independently_and_preserve_conflicting_game_edits(
+    cx: &mut gpui::TestAppContext,
+) {
+    use modstudio_core::config::{AppConfigData, GameRules};
+    use std::{fs, path::PathBuf};
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp")
+        .join(format!("advanced-ini-{}", std::process::id()));
+    let games = GameRules::discover(&root).unwrap();
+    let global = root.join("config.ini");
+    let config = AppConfigData::load(&global, &games).unwrap();
+    let game = root.join("games/nte/game.ini");
+    let original = fs::read_to_string(&game).unwrap();
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    window.edit(cx, |app, w, c| {
+        c.global_mut::<Session>().config = config;
+        app.switch_page(AppPage::Settings, w, c);
+    });
+    window.settle(cx);
+    let click = |id: &'static str, cx: &mut VisualTestContext| {
+        let center = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_click(center, Modifiers::default());
+        cx.run_until_parked();
+    };
+    click("set-nav-advanced", cx);
+    window.settle(cx);
+    let first = cx.debug_bounds("set-ini-panel").unwrap();
+    let second = cx.debug_bounds("set-game-ini-panel").unwrap();
+    assert!(first.bottom() < second.top());
+    assert_eq!(first.size, second.size);
+    assert!(first.size.height > px(384.));
+    click("set-ini-panel", cx);
+    cx.simulate_keystrokes("ctrl-home");
+    cx.simulate_input("; 全局编辑\n");
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    assert!(fs::read_to_string(&global).unwrap().contains("; 全局编辑"));
+    assert_eq!(fs::read_to_string(&game).unwrap(), original);
+
+    cx.simulate_event(ScrollEvent {
+        position: point(first.left() + px(5.), first.top() + px(5.)),
+        delta: ScrollDelta::Lines(point(0., -38.)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("set-game-ini-panel").unwrap().center().y < px(800.));
+    click("set-game-ini-panel", cx);
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("[Game]\nversion=1\nname=异环\ntheme=NTE\n[Categories]\nnames=测试分类\n");
+    cx.run_until_parked();
+    window.settle(cx);
+    cx.update(|_, c| assert_eq!(Session::config(c).categories, ["测试分类"]));
+    let external = format!("{original}; 外部修改\r\n");
+    fs::write(&game, &external).unwrap();
+    cx.simulate_keystrokes("ctrl-home");
+    cx.simulate_input("; 待保存\n");
+    cx.simulate_keystrokes("ctrl-s");
+    cx.run_until_parked();
+    assert_eq!(fs::read_to_string(&game).unwrap(), external);
+    assert!(cx.debug_bounds("set-ini-reload").is_none());
+    assert!(cx.debug_bounds("set-game-ini-reload").is_some());
+    let settings = cx.update(|_, c| window.app.read(c).pages.settings.clone().unwrap());
+    cx.update(|_, c| assert!(settings.read(c).ini_dirty(c)));
+    click("hdr-switch-game", cx);
+    window.settle(cx);
+    click("game-demo", cx);
+    window.settle(cx);
+    cx.update(|_, c| assert_eq!(Session::config(c).game.id, "nte"));
+    cx.update(|_, c| c.background_executor().clone())
+        .advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    window.settle(cx);
+    let panel = cx.debug_bounds("set-game-ini-panel").unwrap();
+    cx.simulate_event(ScrollEvent {
+        position: point(panel.left() + px(5.), panel.top() + px(5.)),
+        delta: ScrollDelta::Lines(point(0., -10.)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    click("set-game-ini-reload", cx);
+    cx.update(|_, c| assert!(!settings.read(c).ini_dirty(c)));
+    assert_eq!(fs::read_to_string(&game).unwrap(), external);
+    assert!(fs::read_to_string(&global).unwrap().contains("; 全局编辑"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
 fn asset_export_updates_only_the_current_game_and_refreshes_settings(
     cx: &mut gpui::TestAppContext,
 ) {
