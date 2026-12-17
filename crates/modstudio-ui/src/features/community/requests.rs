@@ -9,6 +9,7 @@ use modstudio_community::GameBananaMod;
 use modstudio_community::gamebanana::{get_mod, get_mod_comments, get_mod_updates, list_mods};
 use modstudio_community::rich_html::extract_translatable_text;
 use modstudio_community::translation_cache::translate_section;
+use modstudio_community::view_marks::{load_view_marks, record_view};
 use modstudio_core::logger::AppLogger;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -22,6 +23,7 @@ pub(super) enum ReadKey {
     Translation(String),
     Image(String),
     Marks,
+    ViewMarks,
 }
 
 pub(super) struct PendingRead {
@@ -77,6 +79,18 @@ impl CommunityPage {
     }
 
     pub(super) fn load_marks(&mut self, cx: &mut Context<Self>) {
+        if !cfg!(test) {
+            let root = Session::config(cx).game.data_dir();
+            self.request(
+                ReadKey::ViewMarks,
+                async move { tokio::task::spawn_blocking(move || load_view_marks(&root)).await? },
+                cx,
+                |page, result| match result {
+                    Ok(marks) => page.view_marks = marks,
+                    Err(err) => AppLogger::global().warning(format!("加载 GameBanana 浏览记录失败：{err:#}")),
+                },
+            );
+        }
         let root = Session::config(cx).game.data_dir();
         self.request(
             ReadKey::Marks,
@@ -98,6 +112,26 @@ impl CommunityPage {
         );
     }
 
+    pub(super) fn is_unseen(&self, id: u64, revision: u64) -> bool {
+        !self.pending.contains_key(&ReadKey::ViewMarks) && self.view_marks.get(&id).is_none_or(|&seen| seen < revision)
+    }
+
+    pub(super) fn mark_viewed(&mut self, id: u64, revision: u64, cx: &mut Context<Self>) {
+        if !self.is_unseen(id, revision) {
+            return;
+        }
+        self.view_marks.insert(id, revision);
+        cx.notify();
+        if !cfg!(test) {
+            let root = Session::config(cx).game.data_dir();
+            Session::runtime(cx).spawn_blocking(move || {
+                if let Err(err) = record_view(&root, id, revision) {
+                    AppLogger::global().warning(format!("保存 GameBanana 模组 {id} 的浏览记录失败：{err:#}"));
+                }
+            });
+        }
+    }
+
     fn release_detail(&mut self, keep_images: bool) {
         let covers: HashSet<_> = self
             .mods
@@ -105,7 +139,7 @@ impl CommunityPage {
             .filter_map(|item| item.preview_url.as_deref())
             .collect();
         self.pending.retain(|key, _| match key {
-            ReadKey::List | ReadKey::Marks => true,
+            ReadKey::List | ReadKey::Marks | ReadKey::ViewMarks => true,
             ReadKey::Image(url) => covers.contains(url.as_str()),
             _ => false,
         });

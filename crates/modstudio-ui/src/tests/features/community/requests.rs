@@ -3,6 +3,59 @@ use crate::{app::AppPage, assets::BrandImages};
 use gpui::TestAppContext;
 
 #[gpui::test]
+fn new_badge_tracks_the_hovered_card_across_refreshes(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    cx.update(|cx| {
+        gpui::init(cx);
+        Session::start(runtime.handle().clone(), cx);
+    });
+    let (entity, cx) = cx.add_window_view(|w, cx| CommunityPage::new(BrandImages::load(), w, cx));
+    cx.simulate_resize(gpui::size(px(940.), px(660.)));
+    let refresh = |cx: &mut gpui::VisualTestContext, updated_at| {
+        cx.update(|_, cx| {
+            entity.update(cx, |page, cx| {
+                page.show(AppPage::GameBanana, cx);
+                let item = GameBananaMod {
+                    id: 1,
+                    uploaded_at: 10,
+                    updated_at,
+                    ..Default::default()
+                };
+                let other = GameBananaMod {
+                    id: 2,
+                    ..Default::default()
+                };
+                page.finish_list(1, Ok(vec![item, other]));
+                page.finish_list(2, Ok(Vec::new()));
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+    };
+    refresh(cx, 0);
+    let card = cx.debug_bounds("gb-card-1").unwrap();
+    let badge = cx.debug_bounds("gb-new-1").unwrap();
+    assert!(card.contains(&badge.origin));
+    assert!(badge.right() < card.center().x && badge.bottom() < card.center().y);
+    cx.simulate_mouse_move(
+        point(card.center().x, card.bottom() - px(12.)),
+        None,
+        Default::default(),
+    );
+    assert!(cx.debug_bounds("gb-new-1").is_none());
+    assert!(cx.debug_bounds("gb-new-2").is_some());
+    assert_eq!(cx.debug_bounds("gb-card-1").unwrap(), card);
+    cx.simulate_mouse_move(point(px(0.), px(0.)), None, Default::default());
+    refresh(cx, 10);
+    assert!(cx.debug_bounds("gb-new-1").is_none());
+    refresh(cx, 11);
+    assert!(cx.debug_bounds("gb-new-1").is_some());
+    cx.simulate_mouse_move(badge.center(), None, Default::default());
+    assert!(cx.debug_bounds("gb-new-1").is_none());
+    cx.update(|_, cx| assert_eq!(entity.read(cx).view_marks.get(&1), Some(&11)));
+}
+
+#[gpui::test]
 fn obsolete_reads_cannot_repopulate_a_detail_or_cleared_cache(cx: &mut TestAppContext) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

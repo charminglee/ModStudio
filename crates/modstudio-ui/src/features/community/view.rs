@@ -499,6 +499,8 @@ fn render_card(
         .and_then(|url| app.request_image(&url, cx));
     let item = &app.mods[idx];
     let id = item.id;
+    let revision = item.uploaded_at.max(item.updated_at);
+    let is_new = app.is_unseen(id, revision);
     let is_selected = app.detail_id() == Some(id);
     let cover = match thumb {
         Some(image) => div()
@@ -537,6 +539,7 @@ fn render_card(
         .focusable()
         .tab_stop(true)
         .debug_selector(move || format!("gb-card-{id}"))
+        .relative()
         .flex_1()
         .min_w_0()
         .rounded(d.panel_radius)
@@ -556,9 +559,15 @@ fn render_card(
         .hover(|s| s.border_color(colors.accent).bg(colors.row_hover))
         .flex()
         .flex_col()
+        .when(is_new, |card| {
+            card.on_mouse_move(cx.listener(move |this, _, _, cx| {
+                this.mark_viewed(id, revision, cx);
+            }))
+        })
         .on_click(cx.listener(move |this, _, _, cx| {
-            if let Some(item) = this.mods.get(idx).filter(|item| item.id == id) {
-                this.open_gamebanana_detail(item.clone(), cx);
+            if let Some(item) = this.mods.get(idx).filter(|item| item.id == id).cloned() {
+                this.mark_viewed(id, revision, cx);
+                this.open_gamebanana_detail(item, cx);
             }
         }))
         .child(cover)
@@ -599,4 +608,21 @@ fn render_card(
                         .child(metrics),
                 ),
         )
+        .when(is_new, |card| {
+            card.child(
+                div()
+                    .debug_selector(move || format!("gb-new-{id}"))
+                    .absolute()
+                    .top(d.gap)
+                    .left(d.gap)
+                    .px(d.small_gap)
+                    .rounded(d.badge_radius)
+                    .bg(colors.accent)
+                    .text_color(colors.on_accent)
+                    .text_size(ty.caption)
+                    .line_height(ty.label_line)
+                    .font_weight(ty.bold)
+                    .child("新"),
+            )
+        })
 }
