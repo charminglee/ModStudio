@@ -1,17 +1,19 @@
 //! GameBanana API v11 客户端：模组列表、详情、更新日志、嵌套评论与流式文件下载。
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::Write as _;
+use std::fs;
+use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use reqwest::Client;
+use modstudio_core::logger::AppLogger;
+use reqwest::header::{ACCEPT_ENCODING, CONTENT_RANGE, ETAG, IF_RANGE, RANGE};
+use reqwest::{Client, Response, StatusCode};
 use serde_json::Value;
+use tempfile::NamedTempFile;
 use url::Url;
-use uuid::Uuid;
 
 use crate::{
     GameBananaAuthor, GameBananaChangeItem, GameBananaComment, GameBananaCommentsPage,
@@ -571,62 +573,180 @@ pub async fn get_mod_comments(id: u64, page: u32) -> Result<GameBananaCommentsPa
     })
 }
 
-/// 流式下载模组压缩包至指定路径（先写 `.tmp` 再原子替换，实时汇报下载字节进度）。
-pub async fn download_file_streaming<F>(
-    url: &str,
-    dest_path: &Path,
-    mut on_progress: F,
-) -> Result<()>
-where
-    F: FnMut(u64, Option<u64>),
-{
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        bail!("下载地址不是 HTTP 或 HTTPS 地址。");
-    }
-    if let Some(parent) = dest_path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("创建下载目录失败：{}", parent.display()))?;
-    }
-
-    let mut response = shared_http_client()
+fn download_request(url: &str) -> reqwest::RequestBuilder {
+    shared_http_client()
         .get(url)
+        .header(ACCEPT_ENCODING, "identity")
         .timeout(Duration::from_secs(600))
-        .send()
-        .await
-        .context("发起文件下载请求失败")?;
+}
 
-    if !response.status().is_success() {
-        bail!("下载文件失败（HTTP {}）。", response.status().as_u16());
+fn range_total(response: &Response, start: u64, end: u64) -> Option<u64> {
+    if response.status() != StatusCode::PARTIAL_CONTENT {
+        return None;
     }
+    let range = response.headers().get(CONTENT_RANGE)?.to_str().ok()?;
+    let (bounds, total) = range.split_once('/')?;
+    let total = total.parse().ok()?;
+    (bounds == format!("bytes {start}-{end}") && end < total).then_some(total)
+}
 
-    let total_bytes = response.content_length().filter(|&n| n > 0);
-    on_progress(0, total_bytes);
+const FIRST_PART: u64 = 4 * 1024 * 1024;
 
-    let tmp_path = dest_path.with_extension(format!("download.{}.tmp", Uuid::new_v4()));
-    let write_res: Result<()> = async {
-        let mut file = File::create(&tmp_path).context("创建下载临时文件失败")?;
-        let mut downloaded = 0u64;
-        while let Some(chunk) = response.chunk().await.context("读取下载数据流失败")? {
-            file.write_all(&chunk).context("写入下载数据失败")?;
-            downloaded = downloaded.saturating_add(chunk.len() as u64);
-            on_progress(downloaded, total_bytes);
+fn download_parts(total: u64) -> impl Iterator<Item = (u64, u64)> {
+    let size = total
+        .saturating_sub(FIRST_PART)
+        .div_ceil(3)
+        .clamp(1, FIRST_PART);
+    (FIRST_PART..total)
+        .step_by(size as usize)
+        .map(move |start| (start, start + (total - start).min(size) - 1))
+}
+
+async fn write_response(
+    mut response: Response,
+    writer: &mut fs::File,
+    expected: Option<u64>,
+    mut progress: impl FnMut(u64),
+) -> Result<()> {
+    let mut received = 0;
+    while let Some(chunk) = response.chunk().await.context("读取下载数据流失败")? {
+        let bytes = chunk.len() as u64;
+        received += bytes;
+        if expected.is_some_and(|n| received > n) {
+            bail!("下载数据超出预期长度。");
         }
-        file.flush().context("刷新下载文件缓冲失败")?;
-        Ok(())
+        writer.write_all(&chunk).context("写入下载数据失败")?;
+        progress(bytes);
     }
-    .await;
-
-    if let Err(error) = write_res {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(error);
-    }
-
-    if dest_path.exists() {
-        let _ = fs::remove_file(dest_path);
-    }
-    if let Err(error) = fs::rename(&tmp_path, dest_path) {
-        let _ = fs::remove_file(&tmp_path);
-        bail!("保存已下载文件失败：{error}");
+    if expected.is_some_and(|n| received != n) {
+        bail!("下载数据不完整。");
     }
     Ok(())
 }
+
+async fn download_ranges(
+    url: &str,
+    file: &NamedTempFile,
+    on_progress: &mut impl FnMut(u64, Option<u64>),
+) -> Result<Option<Response>> {
+    let probe = download_request(url)
+        .header(RANGE, format!("bytes=0-{}", FIRST_PART - 1))
+        .send()
+        .await
+        .context("请求首段数据失败")?;
+    if probe.status() == StatusCode::OK {
+        return Ok(Some(probe));
+    }
+    let length = probe.content_length().unwrap_or(FIRST_PART);
+    let end = length.checked_sub(1).context("首段数据为空。")?;
+    let total = range_total(&probe, 0, end).context("服务器未提供有效的分段信息。")?;
+    if length != FIRST_PART.min(total) {
+        bail!("首段数据长度不正确。");
+    }
+    if length == total && probe.content_length().is_some() {
+        return Ok(Some(probe));
+    }
+    if total <= FIRST_PART {
+        bail!("首段缺少长度信息。");
+    }
+    let etag = probe
+        .headers()
+        .get(ETAG)
+        .filter(|v| {
+            v.len() >= 2 && v.as_bytes().starts_with(b"\"") && v.as_bytes().ends_with(b"\"")
+        })
+        .context("服务器未提供强实体标签。")?
+        .clone();
+    let url = probe.url().clone();
+
+    AppLogger::global().info(format!("GameBanana 使用 4 路并发下载，共 {total} 字节。"));
+    on_progress(0, Some(total));
+    let mut downloaded = 0;
+    let progress = Mutex::new(|bytes| {
+        downloaded += bytes;
+        on_progress(downloaded, Some(total));
+    });
+    let parts = Mutex::new(download_parts(total));
+    let worker = async |first: Option<Response>| -> Result<()> {
+        let mut writer = file.reopen().context("打开下载分段失败")?;
+        let report = |bytes| progress.lock().unwrap()(bytes);
+        if let Some(response) = first {
+            write_response(response, &mut writer, Some(FIRST_PART), report).await?;
+        }
+        loop {
+            let Some((start, end)) = parts.lock().unwrap().next() else {
+                return Ok(());
+            };
+            let response = download_request(url.as_str())
+                .header(RANGE, format!("bytes={start}-{end}"))
+                .header(IF_RANGE, &etag)
+                .send()
+                .await
+                .context("请求下载分段失败")?;
+            if range_total(&response, start, end) != Some(total)
+                || response.headers().get(ETAG) != Some(&etag)
+            {
+                bail!("服务器返回的分段范围或文件版本不一致。");
+            }
+            writer
+                .seek(SeekFrom::Start(start))
+                .context("定位下载分段失败")?;
+            write_response(response, &mut writer, Some(end - start + 1), report).await?;
+        }
+    };
+    tokio::try_join!(
+        worker(Some(probe)),
+        worker(None),
+        worker(None),
+        worker(None)
+    )?;
+    Ok(None)
+}
+
+pub async fn download_file_streaming(
+    url: &str,
+    dest_path: &Path,
+    mut on_progress: impl FnMut(u64, Option<u64>),
+) -> Result<()> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        bail!("下载地址不是 HTTP 或 HTTPS 地址。");
+    }
+    let parent = dest_path.parent().context("下载路径缺少文件名。")?;
+    fs::create_dir_all(parent)
+        .with_context(|| format!("创建下载目录失败：{}", parent.display()))?;
+    let mut file = NamedTempFile::new_in(parent).context("创建下载临时文件失败")?;
+    let full = match download_ranges(url, &file, &mut on_progress).await {
+        Ok(response) => response,
+        Err(err) => {
+            if err.downcast_ref::<std::io::Error>().is_some() {
+                return Err(err);
+            }
+            AppLogger::global().info(format!("改用单连接下载，原因：{err:#}"));
+            file.as_file().set_len(0).context("重置下载临时文件失败")?;
+            let response = download_request(url)
+                .send()
+                .await
+                .context("发起文件下载请求失败")?;
+            if response.status() != StatusCode::OK {
+                bail!("下载文件失败（HTTP {}）。", response.status().as_u16());
+            }
+            Some(response)
+        }
+    };
+    if let Some(response) = full {
+        let total = response.content_length();
+        on_progress(0, total);
+        let mut downloaded = 0;
+        write_response(response, file.as_file_mut(), total, |bytes| {
+            downloaded += bytes;
+            on_progress(downloaded, total);
+        })
+        .await?;
+    }
+    file.persist(dest_path).context("保存已下载文件失败")?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "tests/gamebanana.rs"]
+mod tests;
