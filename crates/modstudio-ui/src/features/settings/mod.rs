@@ -27,7 +27,8 @@ use modstudio_ui_kit::form::{InputEvent, InputState};
 
 use crate::app::Session;
 use crate::app::sidebar::SidebarMotionState;
-use modstudio_ui_kit::motion::{InteractionMotionBank, OneShotTransition, PresenceTransition};
+use modstudio_ui_kit::dropdown::DropdownMenuState;
+use modstudio_ui_kit::motion::{OneShotTransition, PresenceTransition};
 use modstudio_ui_kit::theme::ThemeManager;
 use view::ini_highlights;
 
@@ -187,7 +188,7 @@ impl CacheSizesState {
 
 pub(crate) struct SettingsPage {
     pub(crate) section: SettingsSection,
-    pub(crate) group_picker: PresenceTransition<InteractionMotionBank>,
+    pub(crate) group_picker: PresenceTransition<DropdownMenuState>,
     group_anchor: Rc<Cell<Bounds<Pixels>>>,
     path_inputs: [(PathField, Entity<InputState>); 8],
     aes_key_input: Entity<InputState>,

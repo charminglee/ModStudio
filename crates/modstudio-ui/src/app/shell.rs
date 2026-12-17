@@ -224,7 +224,7 @@ impl ModStudioApp {
         active |= self.header_mod_actions.advance(now);
         active |= self.game_picker.advance(now);
         if let Some(menu) = self.game_picker.value_mut() {
-            active |= menu.items.advance(now);
+            active |= menu.advance(now);
         }
         active |= self.header_mod_actions_width.advance(now);
         active |= self.titlebar_tooltip.advance(now);

@@ -311,3 +311,59 @@ fn settings_picker_aligns_and_scrolls(cx: &mut gpui::TestAppContext) {
     let button = cx.debug_bounds("set-exempt-groups-trigger").unwrap();
     assert_eq!(list.bottom(), button.top() - px(9.));
 }
+
+#[gpui::test]
+fn settings_picker_persists_each_toggle_and_clears_all(cx: &mut gpui::TestAppContext) {
+    use modstudio_core::config::{AppConfigData, GameRules};
+    use std::{fs, path::PathBuf};
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp")
+        .join(format!("exempt-groups-{}", std::process::id()));
+    let games = GameRules::discover(&root).unwrap();
+    let global = root.join("config.ini");
+    let config = AppConfigData::load(&global, &games).unwrap();
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(1280.), px(1080.)));
+    window.edit(cx, |app, w, cx| {
+        cx.global_mut::<Session>().config = config;
+        app.active_page = AppPage::Settings;
+        app.settings_page(w, cx)
+            .update(cx, |page, _| page.section = SettingsSection::Preferences);
+    });
+    window.edit(cx, |app, w, cx| {
+        app.settings_page(w, cx).update(cx, |page, cx| {
+            page.set_groups(Some(vec!["组000".into(), "组001".into()]), cx);
+        });
+    });
+    window.settle(cx);
+    let click = |id: &'static str, cx: &mut VisualTestContext| {
+        let row = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("未找到控件：{id}"));
+        cx.simulate_click(row.center(), Modifiers::default());
+        cx.run_until_parked();
+    };
+    click("set-exempt-groups-trigger", cx);
+    window.settle(cx);
+    click("set-exempt-group::组000", cx);
+    let label = cx.debug_bounds("set-exempt-group::组000-label").unwrap();
+    let dot = cx.debug_bounds("set-exempt-group::组000-dot").unwrap();
+    assert!(dot.left() > label.right());
+    click("set-exempt-group::组001", cx);
+    let saved = || {
+        AppConfigData::load(&global, &games)
+            .unwrap()
+            .exclusive_install_exempt_groups
+    };
+    assert_eq!(saved(), ["组000", "组001"]);
+    click("set-exempt-group::组000", cx);
+    assert_eq!(saved(), ["组001"]);
+    assert!(cx.debug_bounds("set-exempt-group::组000-dot").is_none());
+    assert!(cx.debug_bounds("set-exempt-group::组001-dot").is_some());
+    click("set-exempt-groups-clear", cx);
+    window.settle(cx);
+    assert!(saved().is_empty());
+    assert!(cx.debug_bounds("set-exempt-groups-options").is_none());
+    fs::remove_dir_all(root).unwrap();
+}

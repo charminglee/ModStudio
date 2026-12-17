@@ -242,7 +242,7 @@ impl ModStudioApp {
                 picker.into_any_element(),
             ));
         }
-        if let Some(menu) = self.render_game_menu(cx) {
+        if let Some(menu) = self.render_game_menu(window, cx) {
             layers.push((
                 Overlay::GamePicker,
                 !self.game_picker.is_open(),

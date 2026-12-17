@@ -1,18 +1,16 @@
 use std::collections::HashSet;
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Anchor, Context, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored,
-    div, point, px,
+    Render, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use modstudio_community::youdao::clear_credentials;
 use modstudio_core::config::AppConfigPatch;
 use modstudio_core::logger::AppLogger;
 use modstudio_ui_kit::button::Button;
+use modstudio_ui_kit::dropdown::{Dropdown, DropdownMenu};
 use modstudio_ui_kit::editor::{CodeEditor, Syntax};
 use modstudio_ui_kit::form::{FormField, TextInput, Toggle, ToggleKind};
-use modstudio_ui_kit::motion::mix_color;
 use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
 use modstudio_ui_kit::theme::ThemeManager;
 
@@ -21,9 +19,7 @@ use super::{
 };
 use crate::app::Session;
 use crate::app::sidebar::{render_sidebar, sidebar_layout};
-use crate::assets::{dropdown_trigger, svg_icon};
-use crate::graphics::{popup_menu_separator, popup_menu_surface};
-use modstudio_ui_kit::motion::{InteractionMotionBank, content_in_offset_y, fade};
+use modstudio_ui_kit::motion::{content_in_offset_y, fade};
 
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -343,18 +339,16 @@ fn render_preferences_section(
     let groups_available = app.groups.is_some();
     let anchor = app.group_anchor.clone();
     let label = format!("已选 {selected_count} 个分组");
-    let group_picker = dropdown_trigger(
-        "set-exempt-groups-trigger",
+    let group_picker = Dropdown::new(
+        Button::new("set-exempt-groups-trigger")
+            .label(label.clone())
+            .disabled(!groups_available),
         format!("独占安装豁免分组，{label}"),
-        app.group_picker.is_open(),
     )
-    .label(label)
-    .disabled(!groups_available)
+    .trigger(app.group_picker.is_open())
     .on_click(cx.listener(|this, _, _, cx| {
-        this.group_picker.open(
-            InteractionMotionBank::default(),
-            cx.background_executor().now(),
-        );
+        this.group_picker
+            .open(Default::default(), cx.background_executor().now());
         cx.notify();
     }));
     div()
@@ -433,123 +427,29 @@ pub(crate) fn render_group_picker(
     window: &Window,
     cx: &mut Context<SettingsPage>,
 ) -> Option<impl IntoElement + use<>> {
-    let theme = &ThemeManager::snapshot(cx);
-    let ty = theme.typography;
-    let d = theme.dimensions;
-    let colors = theme.colors;
-    let now = cx.background_executor().now();
-    let frame = app.group_picker.sample(now)?;
-    let anchor = app.group_anchor.get();
-    let gap = px(4.0);
-    let margin = px(8.0);
-    let space = anchor
-        .top()
-        .max(window.viewport_size().height - anchor.bottom());
-    let groups = app.groups.as_deref().unwrap_or_default();
-    let menu_item = |id: String, checked: Option<bool>, cx: &mut Context<SettingsPage>| {
-        let t = frame.value.sample(&id, now).hover_fast;
-        let fg = mix_color(colors.text, colors.on_highlight, t);
-        div()
-            .id(SharedString::from(id.clone()))
-            .debug_selector(|| id.clone())
-            .role(Role::MenuItem)
-            .relative()
-            .flex_shrink_0()
-            .mx(px(4.0))
-            .px(d.gap)
-            .py(d.small_gap)
-            .rounded(d.control_radius)
-            .text_size(ty.body)
-            .line_height(ty.line_height)
-            .text_color(fg)
-            .bg(colors.highlight.opacity(t))
-            .when(!frame.exiting, |el| {
-                el.tab_index(0)
-                    .on_hover(cx.listener(move |this, &hovered: &bool, _, cx| {
-                        if let Some(items) = this.group_picker.active_mut() {
-                            let motion = &ThemeManager::current(cx).motion;
-                            items.set_hover(
-                                &id,
-                                hovered,
-                                motion.hover,
-                                motion.slide,
-                                cx.background_executor().now(),
-                            );
-                            cx.notify();
-                        }
-                    }))
-            })
-            .when_some(checked, |el, checked| {
-                el.role(Role::MenuItemCheckBox)
-                    .aria_toggled(checked.into())
-                    .pl(px(32.0))
-                    .when(checked, |el| {
-                        el.child(
-                            div()
-                                .absolute()
-                                .left(px(7.0))
-                                .top_0()
-                                .bottom_0()
-                                .flex()
-                                .items_center()
-                                .child(svg_icon("icons/check.svg", 16.0, fg)),
-                        )
-                    })
-            })
-    };
-    let clear = menu_item("set-exempt-groups-clear".into(), None, cx)
-        .child("清除")
-        .on_click(cx.listener(|this, _, _, cx| {
-            cx.stop_propagation();
-            this.group_picker.close(cx.background_executor().now());
-            this.save_exempt_groups(Vec::new(), cx);
-            cx.notify();
-        }));
-    let options = div()
-        .id("set-exempt-groups-options")
-        .debug_selector(|| "set-exempt-groups-options".into())
-        .role(Role::Menu)
-        // 扣除菜单外壳的双侧描边及上下各 4px 的内边距。
-        .max_w(px(320.0 - 2.0))
-        .max_h((space - margin - gap - px(10.0)).max(px(0.0)))
-        .overflow_y_scroll()
-        .flex()
-        .flex_col()
-        .on_click(|_, _, cx| cx.stop_propagation())
-        .child(clear)
-        .child(div().flex_shrink_0().child(popup_menu_separator(&colors)))
-        .children(groups.iter().map(|group| {
-            let group = group.to_owned();
-            let checked = Session::config(cx)
-                .exclusive_install_exempt_groups
-                .contains(&group);
-            menu_item(format!("set-exempt-group::{group}"), Some(checked), cx)
-                .child(group.clone())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    let mut groups = Session::config(cx).exclusive_install_exempt_groups.clone();
-                    if checked {
-                        groups.retain(|saved| saved != &group);
-                    } else {
-                        groups.push(group.clone());
-                    }
-                    this.save_exempt_groups(groups, cx);
-                }))
-        }));
-    Some(
-        anchored()
-            .anchor(Anchor::TopLeft)
-            .attach(anchor, Anchor::BottomLeft)
-            .offset(point(px(0.), gap))
-            .snap_to_window_with_margin(margin)
-            .child(popup_menu_surface(
-                theme,
-                128.0,
-                frame.progress,
-                frame.exiting,
-                options,
-            )),
+    let frame = app.group_picker.sample(cx.background_executor().now())?;
+    let mut menu = DropdownMenu::multiple(
+        "set-exempt-groups",
+        Session::config(cx).exclusive_install_exempt_groups.clone(),
+        cx.listener(|this, groups: &[String], _, cx| this.save_exempt_groups(groups.to_vec(), cx)),
     )
+    .min_width(px(128.))
+    .clearable();
+    for group in app.groups.as_deref().unwrap_or_default() {
+        menu = menu.option(
+            format!("set-exempt-group::{group}"),
+            group.clone(),
+            group.clone(),
+        );
+    }
+    Some(menu.overlay(
+        app.group_anchor.get(),
+        Anchor::TopLeft,
+        frame,
+        |page| &mut page.group_picker,
+        window,
+        cx,
+    ))
 }
 
 fn render_translation_section(

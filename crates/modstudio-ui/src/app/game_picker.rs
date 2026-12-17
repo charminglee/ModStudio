@@ -1,39 +1,17 @@
 use super::{AppPage, ModStudioApp, PageCache, Session, session::GameChoice};
-use crate::assets::{dropdown_trigger, svg_icon};
-use crate::graphics::{popup_menu_separator, popup_menu_surface};
+use crate::assets::svg_icon;
 use crate::integrations::webview::WebViewSlot;
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Anchor, Context, InteractiveElement as _, IntoElement, MouseButton, ObjectFit,
-    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    Window, anchored, div, img, point, px, relative,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window,
+    div, img, px, relative,
 };
 use modstudio_community::DownloadTaskStatus;
 use modstudio_core::{config::AppConfigData, logger::AppLogger};
-use modstudio_ui_kit::motion::{InteractionHost as _, InteractionMotionBank, mix_color};
+use modstudio_ui_kit::button::Button;
+use modstudio_ui_kit::dropdown::{Dropdown, DropdownMenu, DropdownMenuState, MenuKey};
+use modstudio_ui_kit::motion::{InteractionHost as _, mix_color};
 use modstudio_ui_kit::theme::ThemeManager;
-
-pub(super) struct GameMenu {
-    index: usize,
-    pub(super) items: InteractionMotionBank,
-}
-
-impl GameMenu {
-    fn highlight(&mut self, index: usize, active: bool, cx: &gpui::App) {
-        let games = &cx.global::<Session>().games;
-        let motion = &ThemeManager::current(cx).motion;
-        let now = cx.background_executor().now();
-        let mut set_hover = |i: usize, hovered| {
-            self.items
-                .set_hover(&games[i].rules.id, hovered, motion.hover, motion.slide, now);
-        };
-        if active && index != self.index {
-            set_hover(self.index, false);
-            self.index = index;
-        }
-        set_hover(index, active);
-    }
-}
 
 impl GameChoice {
     fn logo(&self, scale: f32, cx: &gpui::App) -> gpui::Div {
@@ -67,11 +45,11 @@ impl ModStudioApp {
             .flex_1()
             .min_w_0()
             .h(px(32.));
-        dropdown_trigger(
-            "hdr-switch-game",
+        Dropdown::new(
+            Button::new("hdr-switch-game"),
             format!("切换游戏，当前为{}", game.rules.name),
-            open,
         )
+        .trigger(open)
         .with_content(logo, theme, colors.canvas)
         .track_focus(&self.game_focus)
         .focus_visible(|s| s.shadow(d.focus_ring(colors.canvas)))
@@ -96,15 +74,8 @@ impl ModStudioApp {
         .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
             window.focus(&this.game_focus, cx);
             let index = cx.global::<Session>().game;
-            let mut menu = GameMenu {
-                index,
-                items: InteractionMotionBank::default(),
-            };
-            if event.is_keyboard() {
-                menu.highlight(index, true, cx);
-            }
+            let menu = DropdownMenuState::new(index, event.is_keyboard(), cx);
             this.game_picker.open(menu, cx.background_executor().now());
-            this.game_scroll.scroll_to_item(index);
             this.sync_webview_airspace(cx);
             cx.notify();
         }))
@@ -112,108 +83,36 @@ impl ModStudioApp {
 
     pub(super) fn render_game_menu(
         &self,
-        cx: &mut Context<Self>,
+        window: &Window,
+        cx: &Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let frame = self.game_picker.sample(self.frame_now)?;
-        let theme = ThemeManager::current(cx);
-        let colors = theme.colors;
-        let d = theme.dimensions;
         let session = cx.global::<Session>();
-        let title = div()
-            .debug_selector(|| "game-menu-title".into())
-            .mx(d.compact_gap)
-            .px(d.gap)
-            .py(d.small_gap)
-            .text_size(theme.typography.body)
-            .line_height(theme.typography.line_height)
-            .child("切换游戏");
-        let options = div()
-            .id("game-options")
-            .debug_selector(|| "game-options".into())
-            .role(Role::Menu)
-            .aria_label("切换游戏")
-            .flex()
-            .flex_col()
-            .px(d.compact_gap)
-            .max_h(px(320.))
-            .overflow_y_scroll()
-            .track_scroll(&self.game_scroll)
-            .children(session.games.iter().enumerate().map(|(index, game)| {
-                let checked = index == session.game;
-                let hover = frame
-                    .value
-                    .items
-                    .sample(&game.rules.id, self.frame_now)
-                    .hover_fast;
-                div()
-                    .id(("game-option", index))
-                    .debug_selector(|| format!("game-{}", game.rules.id))
-                    .role(Role::MenuItemRadio)
-                    .aria_label(game.rules.name.clone())
-                    .aria_toggled(checked.into())
-                    .h(px(44.) + d.compact_gap * 2.)
-                    .w_full()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .rounded(d.control_radius)
-                    .bg(colors.highlight.opacity(hover))
-                    .pl(d.control_gap)
-                    .pr(d.compact_gap)
-                    .py(d.compact_gap)
-                    .gap(d.small_gap)
-                    .child(div().w(d.check_size).flex_shrink_0().when(checked, |slot| {
-                        slot.child(svg_icon(
-                            "icons/check.svg",
-                            d.check_size.into(),
-                            mix_color(colors.text, colors.on_highlight, hover),
-                        ))
-                    }))
-                    .child(
-                        game.logo(1., cx)
-                            .h_full()
-                            .w_0()
-                            .flex_1()
-                            .px(d.small_gap)
-                            .py(d.border * 2.)
-                            .rounded(d.control_radius)
-                            .bg(colors.inverse_panel),
-                    )
-                    .when(!frame.exiting, |row| {
-                        row.cursor_pointer()
-                            .on_hover(cx.listener(move |this, &hovered: &bool, _, cx| {
-                                if let Some(menu) = this.game_picker.active_mut() {
-                                    menu.highlight(index, hovered, cx);
-                                    cx.notify();
-                                }
-                            }))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.choose_game(index, window, cx);
-                            }))
-                    })
-            }));
-        Some(
-            anchored()
-                .anchor(Anchor::TopRight)
-                .attach(self.game_anchor.get(), Anchor::BottomRight)
-                .offset(point(px(0.), d.small_gap))
-                .snap_to_window_with_margin(d.gap)
-                .child(popup_menu_surface(
-                    theme,
-                    144.,
-                    frame.progress,
-                    frame.exiting,
-                    div()
-                        .id("game-menu")
-                        .flex()
-                        .flex_col()
-                        .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(title)
-                        .child(popup_menu_separator(&colors))
-                        .child(options),
-                )),
+        let mut menu = DropdownMenu::single(
+            "game",
+            session.game,
+            cx.listener(|this, &index, window, cx| {
+                this.choose_game(index, window, cx);
+            }),
         )
+        .title("切换游戏")
+        .min_width(px(144.))
+        .max_height(px(320.));
+        for (index, game) in session.games.iter().enumerate() {
+            menu = menu.option(
+                format!("game-{}", game.rules.id),
+                game.rules.name.clone(),
+                index,
+            );
+        }
+        Some(menu.overlay(
+            self.game_anchor.get(),
+            Anchor::TopRight,
+            frame,
+            |this| &mut this.game_picker,
+            window,
+            cx,
+        ))
     }
 
     pub(super) fn handle_game_key(
@@ -222,30 +121,23 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(menu) = self.game_picker.active_mut() else {
-            return false;
-        };
         let count = cx.global::<Session>().games.len();
-        let index = match key {
-            "down" => (menu.index + 1) % count,
-            "up" => (menu.index + count - 1) % count,
-            "home" => 0,
-            "end" => count - 1,
-            "enter" | "space" => {
-                let selected = menu.index;
-                self.choose_game(selected, window, cx);
-                return true;
+        let action = self
+            .game_picker
+            .active_mut()
+            .and_then(|menu| menu.handle_key(key, count, cx));
+        match action {
+            Some(MenuKey::Move) => cx.notify(),
+            Some(MenuKey::Select(index)) => {
+                self.game_picker.close(cx.background_executor().now());
+                self.choose_game(index, window, cx);
             }
-            _ => return false,
-        };
-        menu.highlight(index, true, cx);
-        self.game_scroll.scroll_to_item(index);
-        cx.notify();
+            None => return false,
+        }
         true
     }
 
     fn choose_game(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.game_picker.close(cx.background_executor().now());
         cx.notify();
         let session = cx.global::<Session>();
         if index == session.game {

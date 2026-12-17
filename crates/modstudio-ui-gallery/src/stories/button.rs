@@ -1,6 +1,6 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{Context, IntoElement, ParentElement as _, Styled as _, div, px};
-use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant, DropdownTrigger};
+use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
 use modstudio_ui_kit::theme::ResolvedTheme;
 
 #[cfg(test)]
@@ -134,25 +134,22 @@ impl ButtonStory {
                         .child(sizes)
                         .child(states)
                         .child(
-                            DropdownTrigger::new(
-                                "toggle-matrix",
-                                "按钮状态矩阵",
-                                !self.matrix_collapsed,
-                                if self.matrix_collapsed {
+                            Button::new("toggle-matrix")
+                                .disclosure("按钮状态矩阵", !self.matrix_collapsed)
+                                .icon(if self.matrix_collapsed {
                                     "icons/chevron-down.svg"
                                 } else {
                                     "icons/chevron-up.svg"
-                                },
-                            )
-                            .label(if self.matrix_collapsed {
-                                "展开矩阵"
-                            } else {
-                                "收起矩阵"
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.button.matrix_collapsed = !this.button.matrix_collapsed;
-                                cx.notify();
-                            })),
+                                })
+                                .label(if self.matrix_collapsed {
+                                    "展开矩阵"
+                                } else {
+                                    "收起矩阵"
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.button.matrix_collapsed = !this.button.matrix_collapsed;
+                                    cx.notify();
+                                })),
                         ),
                 ),
             )

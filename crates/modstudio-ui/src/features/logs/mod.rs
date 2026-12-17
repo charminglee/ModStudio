@@ -4,17 +4,13 @@ mod history;
 mod tests;
 pub(crate) use history::LogHistory;
 
-use crate::assets::svg_icon;
-use crate::graphics::popup_menu_surface;
-use gpui::base::Popover;
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ListAlignment,
-    ListState, ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, list, px,
+    ListState, ParentElement as _, Render, Styled as _, Subscription, Window, div, list, px,
 };
 use modstudio_core::logger::{LogEntry, LogLevel};
 use modstudio_ui_kit::button::{Button, ButtonVariant};
+use modstudio_ui_kit::dropdown::{Dropdown, DropdownMenu};
 use modstudio_ui_kit::form::{InputEvent, InputState, TextInput};
 use modstudio_ui_kit::motion::{OneShotTransition, content_in_offset_y, fade};
 use modstudio_ui_kit::theme::ThemeManager;
@@ -230,59 +226,22 @@ impl Render for LogsPage {
             .flex()
             .min_w_0()
             .child(TextInput::new(&self.search_input).leading_icon("icons/search.svg"));
-        let page = cx.entity();
-        let level_select = Popover::new("log-level-picker")
-            .offset(d.compact_gap)
-            .trigger_with(move |open, _, _| {
-                crate::assets::dropdown_trigger(
-                    "log-level-trigger",
-                    format!("日志级别，{}", filter.label()),
-                    open,
-                )
-                .label(filter.label())
-                .into_any_element()
-            })
-            .content(move |_, _, cx| {
-                let options = div()
-                    .id("log-level-options")
-                    .role(Role::Menu)
-                    .flex()
-                    .flex_col()
-                    .children(LogFilter::OPTIONS.into_iter().map(|level| {
-                        let selected = level == filter;
-                        let page = page.clone();
-                        div()
-                            .id(level.label())
-                            .debug_selector(|| format!("log-level-{}", level.label()))
-                            .role(Role::MenuItemRadio)
-                            .aria_toggled(selected.into())
-                            .tab_index(0)
-                            .mx(d.compact_gap)
-                            .px(d.gap)
-                            .py(d.small_gap)
-                            .rounded(d.control_radius)
-                            .text_size(ty.body)
-                            .line_height(ty.line_height)
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .cursor_pointer()
-                            .hover(|style| style.bg(c.highlight).text_color(c.on_highlight))
-                            .focus_visible(|style| style.shadow(d.focus_ring(c.focus)))
-                            .child(level.label())
-                            .when(selected, |row| {
-                                row.child(svg_icon("icons/check.svg", 16., c.text))
-                            })
-                            .on_click(cx.listener(move |menu, _, window, cx| {
-                                page.update(cx, |page, cx| {
-                                    page.filter = level;
-                                    cx.notify();
-                                });
-                                menu.dismiss(window, cx);
-                            }))
-                    }));
-                popup_menu_surface(ThemeManager::current(cx), 120., 1., false, options)
-            });
+        let mut levels = DropdownMenu::single(
+            "log-level",
+            filter,
+            cx.listener(|page, &level, _, cx| {
+                page.filter = level;
+                cx.notify();
+            }),
+        );
+        for level in LogFilter::OPTIONS {
+            levels = levels.option(format!("log-level-{}", level.label()), level.label(), level);
+        }
+        let level_select = Dropdown::new(
+            Button::new("log-level-trigger").label(filter.label()),
+            format!("日志级别，{}", filter.label()),
+        )
+        .menu(levels, theme);
         let follow_btn = Button::new("log-follow-toggle")
             .label("跟随滚动")
             .variant(if follow {

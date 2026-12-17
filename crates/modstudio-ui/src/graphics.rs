@@ -11,15 +11,15 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Bounds, InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, Pixels,
-    Styled as _, TimedTransformation, Transformation, canvas, div, fill, point, px, size, svg,
+    Bounds, IntoElement, ParentElement as _, PathBuilder, Pixels, Styled as _, TimedTransformation,
+    Transformation, canvas, div, fill, point, px, size, svg,
 };
 
 use crate::assets::spinning_loader_icon;
+pub use modstudio_ui_kit::dropdown::{popup_menu_separator, popup_menu_surface};
 use modstudio_ui_kit::motion::{content_in_offset_y, fade, slide};
 use modstudio_ui_kit::progress::ProgressBar;
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
-use modstudio_ui_kit::tokens::Colors;
 
 /// 品牌条朱红斜杠：`6×21px`，严格等价于原版 `transform: skew(-28deg)`。
 pub fn brand_slash(color: gpui::Hsla) -> impl IntoElement + use<> {
@@ -354,59 +354,6 @@ pub fn titlebar_tooltip_bubble(
         .text_size(ty.caption)
         .whitespace_nowrap()
         .child(text)
-}
-
-/// 原版 `.menu-surface` 暖白黑框硬投影弹出菜单外壳（`200ms --motion-out` 缩放淡入 / `120ms ease-in` 退场）。
-pub fn popup_menu_surface<T: IntoElement>(
-    theme: &ResolvedTheme,
-    min_width_px: f32,
-    progress: f32,
-    exiting: bool,
-    content: T,
-) -> impl IntoElement + use<T> {
-    let colors = &theme.colors;
-    let d = theme.dimensions;
-    let alpha = fade(progress);
-    let inset_scale = slide(if exiting { 2.5 } else { 4.5 }, alpha);
-    let shift_y = slide(if exiting { -2.0 } else { -4.0 }, alpha);
-    let shadow_color = theme.elevation.menu_shadow.opacity(alpha);
-
-    div()
-        .occlude()
-        .relative()
-        .top(px(shift_y))
-        .opacity(alpha)
-        .min_w(px((min_width_px - inset_scale * 2.0).max(120.0)))
-        .child(
-            // 硬投影 `4px 5px 0 #20201e22`
-            div()
-                .absolute()
-                .left(px(4.0))
-                .top(px(5.0))
-                .right(px(-4.0))
-                .bottom(px(-5.0))
-                .rounded(d.dialog_radius)
-                .bg(shadow_color),
-        )
-        .child(
-            div()
-                .relative()
-                .w_full()
-                .py(d.compact_gap)
-                .rounded(d.dialog_radius)
-                .bg(colors.surface)
-                .text_color(colors.text)
-                .border(d.border)
-                .border_color(colors.text)
-                .flex()
-                .flex_col()
-                .child(content),
-        )
-}
-
-/// 弹出菜单水平分割线（对齐 `.menu-separator`）。
-pub fn popup_menu_separator(colors: &Colors) -> impl IntoElement + use<> {
-    div().my(px(4.0)).h(px(1.0)).w_full().bg(colors.border)
 }
 
 struct GroupBounds {

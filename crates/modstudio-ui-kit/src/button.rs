@@ -28,67 +28,6 @@ pub enum ButtonSize {
     Medium,
 }
 
-pub struct DropdownTrigger {
-    id: ElementId,
-    name: SharedString,
-    expanded: bool,
-    arrow: SharedString,
-}
-
-impl DropdownTrigger {
-    pub fn new(
-        id: impl Into<ElementId>,
-        name: impl Into<SharedString>,
-        expanded: bool,
-        arrow: impl Into<SharedString>,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            name: name.into(),
-            expanded,
-            arrow: arrow.into(),
-        }
-    }
-
-    pub fn with_content(
-        self,
-        content: impl IntoElement,
-        theme: &ResolvedTheme,
-        foreground: gpui::Hsla,
-    ) -> gpui::Stateful<gpui::Div> {
-        let d = theme.dimensions;
-        let arrow = gpui::svg()
-            .debug_selector(|| format!("{}-arrow", self.id))
-            .path(self.arrow)
-            .text_color(foreground)
-            .size(d.icon)
-            .flex_shrink_0();
-        div()
-            .debug_selector(|| self.id.to_string())
-            .id(self.id)
-            .role(Role::Button)
-            .aria_label(self.name)
-            .aria_expanded(self.expanded)
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .justify_end()
-            .px(d.padding)
-            .gap(d.gap)
-            .h(d.control_height)
-            .rounded(d.control_radius)
-            .border(d.border)
-            .child(content)
-            .child(arrow)
-    }
-
-    pub fn label(self, label: impl Into<SharedString>) -> Button {
-        let mut button = Button::new(self.id.clone()).label(label);
-        button.dropdown = Some(self);
-        button
-    }
-}
-
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
@@ -98,7 +37,6 @@ pub struct Button {
     icon: Option<SharedString>,
     icon_only: bool,
     spin_icon: bool,
-    dropdown: Option<DropdownTrigger>,
     disclosure: Option<(SharedString, bool)>,
     variant: ButtonVariant,
     size: ButtonSize,
@@ -116,7 +54,6 @@ impl Button {
             icon: None,
             icon_only: false,
             spin_icon: false,
-            dropdown: None,
             disclosure: None,
             variant: ButtonVariant::default(),
             size: ButtonSize::default(),
@@ -190,11 +127,79 @@ impl Button {
         self.on_click = Some(Box::new(callback));
         self
     }
+
+    pub(crate) fn is_blocked(&self) -> bool {
+        self.disabled || self.loading
+    }
+
+    pub fn with_content(
+        self,
+        content: impl IntoElement,
+        theme: &ResolvedTheme,
+        foreground: gpui::Hsla,
+    ) -> gpui::Stateful<gpui::Div> {
+        let blocked = self.is_blocked();
+        let disclosure = self.disclosure.is_some();
+        let d = theme.dimensions;
+        let inverse = self.variant == ButtonVariant::Inverse;
+        let (height, padding) = match self.size {
+            ButtonSize::Small => (d.control_height - d.gap, d.gap),
+            ButtonSize::Medium if inverse => (d.control_height, d.gap * 2.),
+            ButtonSize::Medium => (d.control_height, d.padding),
+        };
+        div()
+            .debug_selector(|| self.id.to_string())
+            .id(self.id.clone())
+            .role(Role::Button)
+            .aria_label(if self.loading {
+                "处理中…".into()
+            } else {
+                self.label
+            })
+            .when_some(self.disclosure, |el, (name, expanded)| {
+                el.aria_label(name)
+                    .aria_expanded(expanded)
+                    .flex_row_reverse()
+            })
+            .h(height)
+            .when(self.icon_only, |el| el.w(height))
+            .when(!self.icon_only, |el| el.px(padding))
+            .gap(d.gap)
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(d.control_radius)
+            .border(d.border)
+            .when_some(self.icon.filter(|_| !self.loading), |el, path| {
+                el.child(
+                    gpui::svg()
+                        .debug_selector(|| {
+                            format!("{}-{}", self.id, if disclosure { "arrow" } else { "icon" })
+                        })
+                        .path(path)
+                        .size(d.icon)
+                        .flex_shrink_0()
+                        .text_color(foreground)
+                        .when(self.spin_icon && !blocked, |icon| {
+                            icon.with_timed_transformation(gpui::TimedTransformation::rotation(
+                                theme.motion.spin,
+                                gpui::Transformation::default(),
+                            ))
+                        }),
+                )
+            })
+            .when(!self.icon_only, |el| el.child(content))
+            .when(self.icon_only && self.loading, |el| el.child("…"))
+            .when_some(self.on_click.filter(|_| !blocked), |el, click| {
+                el.on_click(click)
+            })
+    }
 }
 
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let blocked = self.disabled || self.loading;
+        let blocked = self.is_blocked();
         let now = cx.background_executor().now();
         let hover = (!blocked)
             .then(|| window.use_keyed_state(self.id.clone(), cx, |_, _| Interaction::new(false)));
@@ -250,10 +255,9 @@ impl RenderOnce for Button {
         } else {
             theme.elevation.disabled_opacity
         };
-        let (height, padding, font) = match self.size {
-            ButtonSize::Small => (d.control_height - d.gap, d.gap, ty.caption),
-            ButtonSize::Medium if inverse => (d.control_height, d.gap * 2., ty.body),
-            ButtonSize::Medium => (d.control_height, d.padding, ty.body),
+        let font = match self.size {
+            ButtonSize::Small => ty.caption,
+            ButtonSize::Medium => ty.body,
         };
         let progress = hover
             .as_ref()
@@ -261,50 +265,9 @@ impl RenderOnce for Button {
         let label = if self.loading {
             "处理中…".into()
         } else {
-            self.label
+            self.label.clone()
         };
-        let button = if let Some(trigger) = self.dropdown {
-            trigger.with_content(label, theme, base.foreground)
-        } else {
-            div()
-                .debug_selector(|| self.id.to_string())
-                .id(self.id)
-                .role(Role::Button)
-                .aria_label(label.clone())
-                .when_some(self.disclosure, |el, (name, expanded)| {
-                    el.aria_label(name)
-                        .aria_expanded(expanded)
-                        .flex_row_reverse()
-                })
-                .h(height)
-                .when(self.icon_only, |el| el.w(height))
-                .when(!self.icon_only, |el| el.px(padding))
-                .gap(d.gap)
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(d.control_radius)
-                .border(d.border)
-                .when_some(self.icon.filter(|_| !self.loading), |el, path| {
-                    el.child(
-                        gpui::svg()
-                            .path(path)
-                            .size(d.icon)
-                            .flex_shrink_0()
-                            .text_color(base.foreground)
-                            .when(self.spin_icon && !blocked, |icon| {
-                                icon.with_timed_transformation(gpui::TimedTransformation::rotation(
-                                    theme.motion.spin,
-                                    gpui::Transformation::default(),
-                                ))
-                            }),
-                    )
-                })
-                .when(!self.icon_only, |el| el.child(label))
-                .when(self.icon_only && self.loading, |el| el.child("…"))
-        };
-        button
+        self.with_content(label, theme, base.foreground)
             .border_color(border)
             .bg(mix_color(base.background, over, progress))
             .text_color(base.foreground)
@@ -323,7 +286,6 @@ impl RenderOnce for Button {
                             cx.notify();
                         })
                     })
-                    .when_some(self.on_click, |el, click| el.on_click(click))
             })
     }
 }
