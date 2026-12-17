@@ -667,8 +667,16 @@ fn render_advanced_section(
                 }),
             ),
         ))
-        .children(
-            (0..app.ini_editors.len()).filter_map(|index| render_ini_panel(app, index, window, cx)),
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(d.section_gap)
+                .pb(px(24.0))
+                .children(
+                    (0..app.ini_editors.len())
+                        .filter_map(|index| render_ini_panel(app, index, window, cx)),
+                ),
         )
 }
 
@@ -716,7 +724,6 @@ fn render_ini_panel(
             .flex()
             .flex_col()
             .gap(d.block_gap)
-            .pb(px(24.0))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                 let key = &event.keystroke;
                 if key.key.eq_ignore_ascii_case("s")

@@ -31,7 +31,7 @@ fn advanced_editors_save_independently_and_preserve_conflicting_game_edits(
     window.settle(cx);
     let first = cx.debug_bounds("set-ini-panel").unwrap();
     let second = cx.debug_bounds("set-game-ini-panel").unwrap();
-    assert!(first.bottom() < second.top());
+    assert_eq!(second.top() - first.bottom(), px(18.));
     assert_eq!(first.size, second.size);
     assert!(first.size.height > px(384.));
     click("set-ini-panel", cx);
