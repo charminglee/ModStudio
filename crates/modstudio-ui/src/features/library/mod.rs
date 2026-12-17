@@ -24,7 +24,7 @@ use index::LibraryIndex;
 use modstudio_core::config::AppConfigData;
 use modstudio_core::logger::AppLogger;
 use modstudio_mods::logic::{
-    ALL_CATEGORY, OTHER_CATEGORY, normalize_categories, ordered_categories, secondary_name_for_mod,
+    ALL_CATEGORY, OTHER_CATEGORY, normalize_categories, secondary_name_for_mod,
 };
 use modstudio_mods::scanner::{LibraryScan, scan_for_display};
 use modstudio_mods::{BatchModAction, ModInfo};
@@ -104,11 +104,9 @@ struct CachedModRow {
 struct ModLibraryDerivedCache {
     valid: bool,
     data_epoch: u64,
-    category_order_raw: Vec<String>,
     selected_category: String,
     status_filter: Option<StatusFilter>,
     search_lower: String,
-    ordered_categories: Vec<String>,
     display_prefix: Option<String>,
     count_all: usize,
     count_installed: usize,
@@ -652,13 +650,6 @@ impl LibraryPage {
             && self.cache.status_filter == Some(self.status_filter)
             && self.cache.search_lower == search_lower
         {
-            if self.cache.category_order_raw != config.category_order {
-                self.cache.ordered_categories =
-                    ordered_categories(&self.index.normalized, &config.category_order);
-                self.cache
-                    .category_order_raw
-                    .clone_from(&config.category_order);
-            }
             return;
         }
 
@@ -769,11 +760,9 @@ impl LibraryPage {
         self.cache = ModLibraryDerivedCache {
             valid: true,
             data_epoch: self.data_epoch,
-            category_order_raw: config.category_order.clone(),
             selected_category: self.selected_category.clone(),
             status_filter: Some(status_filter),
             search_lower: search_lower.to_string(),
-            ordered_categories: ordered_categories(&self.index.normalized, &config.category_order),
             display_prefix: (category != ALL_CATEGORY).then(|| format!("{category}-")),
             count_all,
             count_installed,

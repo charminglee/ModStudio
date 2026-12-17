@@ -44,7 +44,6 @@ fn sidebar_width_is_shared_and_saved_only_on_release(cx: &mut gpui::TestAppConte
         config.config_path = path.clone();
         *config = config.reload().unwrap();
         config.categories = (0..24).map(|n| format!("分类{n:02}")).collect();
-        config.category_order.clone_from(&config.categories);
     });
     window.settle(cx);
     let sidebar = |cx: &mut VisualTestContext| cx.debug_bounds("sidebar").unwrap();

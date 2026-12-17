@@ -82,10 +82,10 @@ fn render_category_sidebar(
     let now = app.frame_now;
     let enter_progress = app.sidebar_enter.sample(now);
     let selected = app.selected_category.as_str();
-    let cache = &app.cache;
+    let categories = &app.index.normalized;
     if app.visible {
         app.avatars
-            .preload(cache.ordered_categories.iter().map(String::as_str), cx);
+            .preload(categories.iter().map(String::as_str), cx);
     }
     let ripple = app.ripple.as_ref();
     let theme = ThemeManager::current(cx);
@@ -119,8 +119,8 @@ fn render_category_sidebar(
             })
             .on_select(on_select)
     };
-    let mut items = Vec::with_capacity(cache.ordered_categories.len());
-    for name in &cache.ordered_categories {
+    let mut items = Vec::with_capacity(categories.len());
+    for name in categories {
         let icon = match app.avatars.get(name) {
             Some(img) => NavigationIcon::Avatar(img),
             None => NavigationIcon::Svg("icons/blocks.svg"),

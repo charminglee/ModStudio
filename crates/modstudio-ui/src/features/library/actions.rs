@@ -4,7 +4,7 @@ use super::{LibraryEvent, LibraryPage};
 use crate::app::Session;
 use gpui::{App, Entity};
 use modstudio_core::config::AppConfigPatch;
-use modstudio_mods::logic::{normalize_categories, ordered_categories};
+use modstudio_mods::logic::normalize_categories;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -108,15 +108,14 @@ impl ModStudioApp {
         cx: &mut Context<ModStudioApp>,
     ) {
         let config = &Session::config(cx);
-        let normalized = normalize_categories(&config.categories);
-        let mut ordered = ordered_categories(&normalized, &config.category_order);
-        if from_idx >= ordered.len() || to_idx >= ordered.len() || from_idx == to_idx {
+        let mut categories = normalize_categories(&config.categories);
+        if from_idx >= categories.len() || to_idx >= categories.len() || from_idx == to_idx {
             return;
         }
-        ordered.swap(from_idx, to_idx);
+        categories.swap(from_idx, to_idx);
         self.apply_config_patch(
             AppConfigPatch {
-                category_order: Some(ordered),
+                categories: Some(categories),
                 ..Default::default()
             },
             window,

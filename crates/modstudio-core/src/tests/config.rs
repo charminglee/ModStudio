@@ -214,7 +214,6 @@ fn global_config_shares_preferences_and_isolates_game_paths() {
     assert!(!sp.library_ready() && !sp.workbench_ready() && !sp.game.supports_packages());
     let defaults = AppConfigData::defaults(games[1].clone());
     assert_eq!(sp.categories, defaults.categories);
-    assert_eq!(sp.category_order, defaults.category_order);
     assert!(sp.paks_directory.is_empty() && sp.workbench_mapping.is_empty());
     assert!(sp.exclusive_install_exempt_groups.is_empty());
     let rules = root.join("games/demo/game.ini");
@@ -230,11 +229,13 @@ fn global_config_shares_preferences_and_isolates_game_paths() {
         AppConfigPatch {
             game_directory: Some("D:\\Example\\".into()),
             backups_directory: Some("D:/Backups".into()),
+            categories: Some(vec!["乙".into(), "甲".into()]),
             last_category: Some("乙".into()),
             ..Default::default()
         },
     )
     .unwrap();
+    assert_eq!(next.categories, ["乙", "甲"]);
     assert!(next.library_ready());
     assert_eq!(next.game_launcher, "D:/Example/Bin/Start.exe");
     assert_eq!(next.mods_directory, "D:/Example/Paks/~mods");
@@ -252,7 +253,7 @@ fn global_config_shares_preferences_and_isolates_game_paths() {
             && !global.contains("aes_key=")
     );
     assert!(global.contains("exe_path=D:/Background.exe"));
-    fs::write(&rules, raw.replace("甲,乙", "甲,乙,丙")).unwrap();
+    fs::write(&rules, raw.replace("乙,甲", "甲,乙,丙")).unwrap();
     let games = GameRules::discover(&root).unwrap();
     let updated = AppConfigData::load(&prefs, &games).unwrap();
     assert_eq!(updated.categories, ["甲", "乙", "丙"]);

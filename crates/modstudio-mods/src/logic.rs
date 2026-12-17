@@ -1,4 +1,4 @@
-//! 分类归属、二级名称分组、分类排序与整合包识别纯逻辑（100% 对齐旧版 shared 算法）。
+//! 分类归属、二级名称分组、整合包识别纯逻辑。
 
 use std::collections::HashMap;
 
@@ -21,22 +21,6 @@ pub fn normalize_categories(categories: &[String]) -> Vec<String> {
         }
     }
     normalized
-}
-
-/// 按持久化排序结果重排分类，并把新增未排序分类按原顺序补齐在后。
-pub fn ordered_categories(categories: &[String], requested_order: &[String]) -> Vec<String> {
-    let mut ordered = Vec::new();
-    for category in requested_order {
-        if categories.iter().any(|c| c == category) && !ordered.iter().any(|c| c == category) {
-            ordered.push(category.clone());
-        }
-    }
-    for category in categories {
-        if !ordered.iter().any(|c| c == category) {
-            ordered.push(category.clone());
-        }
-    }
-    ordered
 }
 
 fn parse_mod_name<'a>(mod_name: &'a str, categories: &[String]) -> Option<(&'a str, &'a str)> {

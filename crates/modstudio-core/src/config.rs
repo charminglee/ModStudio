@@ -43,7 +43,6 @@ pub struct AppConfigData {
     pub auto_use_last_packaging_path: bool,
     pub exclusive_install_exempt_groups: Vec<String>,
     pub categories: Vec<String>,
-    pub category_order: Vec<String>,
     pub last_category: String,
     pub restore_last_category: bool,
     pub fps_counter_enabled: bool,
@@ -56,7 +55,7 @@ pub struct AppConfigData {
 #[derive(Debug, Clone, Default)]
 pub struct AppConfigPatch {
     pub last_category: Option<String>,
-    pub category_order: Option<Vec<String>>,
+    pub categories: Option<Vec<String>>,
     pub game_directory: Option<String>,
     pub game_launcher: Option<String>,
     pub mods_directory: Option<String>,
@@ -412,15 +411,6 @@ fn build_config_from_ini(
         backups_directory = DEFAULT_BACKUPS_DIRECTORY.to_string();
     }
     let categories = split_list(local.get("Categories", "names").map(unquote).as_deref());
-    let mut category_order = split_list(
-        local
-            .get("Categories", "mod_category_order")
-            .map(unquote)
-            .as_deref(),
-    );
-    if category_order.is_empty() {
-        category_order.clone_from(&categories);
-    }
     let exclusive_install_exempt_groups = split_list(
         local
             .get("Categories", "exclusive_install_exempt_groups")
@@ -455,7 +445,6 @@ fn build_config_from_ini(
         ),
         exclusive_install_exempt_groups,
         categories,
-        category_order,
         game,
         last_category: local
             .get("Categories", "last_category")
@@ -549,8 +538,8 @@ pub fn update_config(current: &AppConfigData, patch: AppConfigPatch) -> Result<A
     if let Some(category) = patch.last_category {
         local.set("Categories", "last_category", category);
     }
-    if let Some(order) = patch.category_order {
-        local.set("Categories", "mod_category_order", order.join(","));
+    if let Some(categories) = patch.categories {
+        local.set("Categories", "names", categories.join(","));
     }
     let mut changes = Vec::new();
     if local != before {
