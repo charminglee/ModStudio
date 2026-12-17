@@ -447,7 +447,7 @@ pub fn render_active_modal(
                     this.start_remove_mod(target.clone(), cx);
                 }));
             Dialog::new("modal-delete", "删除模组")
-                .description(desc)
+                .body(div().text_size(ty.body).child(desc))
                 .when_some(busy_notice, Dialog::notice)
                 .action(cancel_btn)
                 .action(confirm_btn)
@@ -572,7 +572,7 @@ pub fn render_active_modal(
                     this.start_batch_action(BatchModAction::Remove, targets.clone(), cx);
                 }));
             Dialog::new("modal-batch-delete", "删除模组")
-                .description(desc)
+                .body(div().text_size(ty.body).child(desc))
                 .when_some(busy_notice, Dialog::notice)
                 .action(cancel_btn)
                 .action(confirm_btn)
