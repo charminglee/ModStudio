@@ -77,9 +77,9 @@ pub(crate) fn render_mod_context_menu_overlay(
 
     let n_detail = item.name.clone();
     let n_select = item.name.clone();
+    let n_rename = item.name.clone();
     let n_toggle = item.name.clone();
     let n_reins = item.name.clone();
-    let n_rename = item.name.clone();
     let n_repack = item.name.clone();
     let n_add = item.name.clone();
     let n_rep = item.name.clone();
@@ -129,6 +129,24 @@ pub(crate) fn render_mod_context_menu_overlay(
             }),
             cx,
         ))
+        .child(render_menu_item(
+            "ctx-rename",
+            "icons/pencil.svg",
+            "重命名",
+            false,
+            interactive,
+            app.interaction_sample("ctx-rename"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_context_menu(cx.background_executor().now());
+                cx.emit(LibraryEvent::Modal(
+                    Box::new(ActiveModal::RenameMod {
+                        mod_name: n_rename.clone(),
+                    }),
+                    Some(n_rename.clone()),
+                ));
+            }),
+            cx,
+        ))
         .child(popup_menu_separator(&colors))
         .child(render_menu_item(
             "ctx-install",
@@ -172,24 +190,6 @@ pub(crate) fn render_mod_context_menu_overlay(
 
     menu_items = menu_items
         .child(popup_menu_separator(&colors))
-        .child(render_menu_item(
-            "ctx-rename",
-            "icons/pencil.svg",
-            "重命名",
-            false,
-            interactive,
-            app.interaction_sample("ctx-rename"),
-            cx.listener(move |this, _, _, cx| {
-                this.close_context_menu(cx.background_executor().now());
-                cx.emit(LibraryEvent::Modal(
-                    Box::new(ActiveModal::RenameMod {
-                        mod_name: n_rename.clone(),
-                    }),
-                    Some(n_rename.clone()),
-                ));
-            }),
-            cx,
-        ))
         .child(render_menu_item(
             "ctx-repack",
             "icons/package.svg",
