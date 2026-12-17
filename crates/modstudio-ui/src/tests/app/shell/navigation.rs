@@ -244,10 +244,27 @@ fn logs_are_cached_and_observed_only_while_visible(cx: &mut gpui::TestAppContext
     };
     navigate(AppPage::Logs, cx);
     let logs = cx.update(|_, cx| window.app.read(cx).pages.logs.clone().unwrap());
-    for id in ["log-follow-toggle", "log-level-cycle"] {
+    let click = |id: &'static str, cx: &mut VisualTestContext| {
         let item = cx.debug_bounds(id).unwrap();
         cx.simulate_click(item.center(), Modifiers::default());
         cx.run_until_parked();
+    };
+    click("log-follow-toggle", cx);
+    click("log-level-trigger", cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("log-level-ERROR").is_none());
+    for (id, expected) in [
+        ("log-level-ERROR", LogFilter::Error),
+        ("log-level-WARN", LogFilter::Warning),
+        ("log-level-INFO", LogFilter::Info),
+        ("log-level-全部级别", LogFilter::All),
+        ("log-level-DEBUG", LogFilter::Debug),
+    ] {
+        click("log-level-trigger", cx);
+        click(id, cx);
+        assert!(cx.debug_bounds(id).is_none());
+        cx.update(|_, cx| assert_eq!(logs.read(cx).filter, expected));
     }
     let input = cx.update(|_, cx| logs.read(cx).search_input.clone());
     cx.update(|window, cx| input.update(cx, |input, cx| input.set_value("缓存", window, cx)));
