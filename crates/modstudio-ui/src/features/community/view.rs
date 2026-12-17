@@ -420,7 +420,7 @@ fn render_gamebanana_list(
                     range
                         .map(|row| {
                             let mut row_el =
-                                div().w_full().h(px(272.)).pb(px(14.)).flex().gap(d.padding);
+                                div().w_full().h(px(250.)).pb(px(14.)).flex().gap(d.padding);
                             let count = app.matches.len().saturating_sub(row * COLS).min(COLS);
                             for col in 0..count {
                                 let idx = app.matches[row * COLS + col];
@@ -506,15 +506,13 @@ fn render_card(
             )),
     };
 
-    let metrics = |left: &'static str, a, right: &'static str, b| {
-        div()
-            .flex()
-            .justify_between()
-            .text_size(ty.hint)
-            .text_color(colors.text_muted)
-            .child(format!("{left} {}", super::detail::format_number_zh(a)))
-            .child(format!("{right} {}", super::detail::format_number_zh(b)))
-    };
+    let metrics = format!(
+        "下载 {}  -  喜欢 {}  -  浏览 {}  -  评论 {}",
+        super::detail::format_number_zh(item.downloads),
+        super::detail::format_number_zh(item.likes),
+        super::detail::format_number_zh(item.views),
+        super::detail::format_number_zh(item.comments),
+    );
     div()
         .id(("gb-card", id))
         .role(gpui::Role::Button)
@@ -524,7 +522,7 @@ fn render_card(
         .debug_selector(move || format!("gb-card-{id}"))
         .flex_1()
         .min_w_0()
-        .h(px(258.0))
+        .h(px(236.0))
         .rounded(d.panel_radius)
         .overflow_hidden()
         .cursor_pointer()
@@ -570,7 +568,12 @@ fn render_card(
                         .truncate()
                         .child(item.authors.clone()),
                 )
-                .child(metrics("下载", item.downloads, "喜欢", item.likes))
-                .child(metrics("浏览", item.views, "评论", item.comments)),
+                .child(
+                    div()
+                        .text_size(ty.hint)
+                        .text_color(colors.text_muted)
+                        .truncate()
+                        .child(metrics),
+                ),
         )
 }
