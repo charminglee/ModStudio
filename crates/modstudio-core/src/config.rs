@@ -266,6 +266,43 @@ pub fn save_config_file(
     config.reload()
 }
 
+pub fn save_game_config_file(
+    config: &AppConfigData,
+    original: &str,
+    content: &str,
+    supports_theme: impl FnOnce(&str) -> bool,
+) -> Result<AppConfigData> {
+    let path = config
+        .game
+        .config_path()
+        .context("找不到当前游戏的配置文件")?;
+    let text = content.trim_start_matches('\u{feff}');
+    let mut local = parse_ini(text, true)?;
+    migrate_game_paths(&mut local)?;
+    let rules = GameRules::from_ini(&config.game.id, &local)?;
+    ensure!(
+        supports_theme(&rules.theme),
+        "未知游戏主题：{}",
+        rules.theme
+    );
+    let global = parse_ini(
+        config.read_config_file()?.trim_start_matches('\u{feff}'),
+        false,
+    )?;
+    let mut next = update_ini_text(text, &local);
+    if text.len() != content.len() {
+        next.insert(0, '\u{feff}');
+    }
+    write_text_atomically(path, &next, Some(original))?;
+    // 适配规则由启动时的游戏列表统一加载，运行中只更新当前游戏的设置。
+    Ok(build_config_from_ini(
+        &global,
+        &local,
+        config.config_path.clone(),
+        config.game.clone(),
+    ))
+}
+
 fn get_bool(ini: &IniFile, section: &str, key: &str, fallback: bool) -> bool {
     match ini.get(section, key).map(str::trim) {
         Some("1") => true,

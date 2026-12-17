@@ -38,7 +38,17 @@ impl Default for GameRules {
 }
 
 impl GameRules {
+    pub fn config_path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
     pub fn parse(id: &str, raw: &str) -> Result<Self> {
+        let mut ini = parse_ini(raw.trim_start_matches('\u{feff}'), true)?;
+        migrate_game_paths(&mut ini)?;
+        Self::from_ini(id, &ini)
+    }
+
+    pub(super) fn from_ini(id: &str, ini: &IniFile) -> Result<Self> {
         ensure!(
             !id.is_empty()
                 && id.bytes().all(|b| b.is_ascii_lowercase()
@@ -46,8 +56,6 @@ impl GameRules {
                     || matches!(b, b'_' | b'-')),
             "游戏目录名无效"
         );
-        let mut ini = parse_ini(raw.trim_start_matches('\u{feff}'), true)?;
-        migrate_game_paths(&mut ini)?;
         let get = |section, key| {
             unquote(ini.get(section, key).unwrap_or(""))
                 .trim()

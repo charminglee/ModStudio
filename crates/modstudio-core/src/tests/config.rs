@@ -467,6 +467,44 @@ fn legacy_export_paths_migrate_to_nte_once_and_remain_game_specific() {
 }
 
 #[test]
+fn raw_game_edits_validate_rules_and_only_write_the_selected_game() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp")
+        .join(format!("game-editor-{}", std::process::id()));
+    let games = GameRules::discover(&root).unwrap();
+    let config = AppConfigData::load(&root.join("config.ini"), &games[1..]).unwrap();
+    let global = config.read_config_file().unwrap();
+    let other = games[0].config_path().unwrap();
+    let unchanged = fs::read(other).unwrap();
+    let path = config.game.config_path().unwrap();
+    assert_eq!(path, root.join("games/sp/game.ini"));
+    let original = fs::read_to_string(path).unwrap();
+    let save = |text: &str| save_game_config_file(&config, &original, text, |theme| theme == "SP");
+    let edited = "\u{feff}[Game]\nversion=1\nname=白银之城\ntheme=SP\n; 注释\n[Paths]\nmods=D:/Mods\n[Categories]\nnames=甲,乙\n[Custom]\nkeep=1\n";
+    for invalid in [
+        edited.replace("version=1", "version=2"),
+        edited.replace("theme=SP", "theme=unknown"),
+        edited.replace("D:/Mods", "../Mods"),
+        edited.replace("keep=1", "无效行"),
+    ] {
+        assert!(save(&invalid).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+    }
+    let saved = save(edited).unwrap();
+    assert_eq!(saved.mods_directory, "D:/Mods");
+    assert_eq!(saved.categories, ["甲", "乙"]);
+    assert_eq!(saved.reload().unwrap(), saved);
+    assert!(save(&original).unwrap_err().is::<ConfigFileConflict>());
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        edited.replace('\n', "\r\n")
+    );
+    assert_eq!(config.read_config_file().unwrap(), global);
+    assert_eq!(fs::read(other).unwrap(), unchanged);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn global_conflict_rolls_back_game_file_without_overwriting_external_edit() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../.tmp")
