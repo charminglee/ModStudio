@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use crate::motion::{Interaction, mix_color};
-use crate::theme::ThemeManager;
+use crate::theme::{ResolvedTheme, ThemeManager};
 use crate::tokens::{ButtonOverride, ButtonTokens};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -28,6 +28,67 @@ pub enum ButtonSize {
     Medium,
 }
 
+pub struct DropdownTrigger {
+    id: ElementId,
+    name: SharedString,
+    expanded: bool,
+    arrow: SharedString,
+}
+
+impl DropdownTrigger {
+    pub fn new(
+        id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
+        expanded: bool,
+        arrow: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            expanded,
+            arrow: arrow.into(),
+        }
+    }
+
+    pub fn with_content(
+        self,
+        content: impl IntoElement,
+        theme: &ResolvedTheme,
+        foreground: gpui::Hsla,
+    ) -> gpui::Stateful<gpui::Div> {
+        let d = theme.dimensions;
+        let arrow = gpui::svg()
+            .debug_selector(|| format!("{}-arrow", self.id))
+            .path(self.arrow)
+            .text_color(foreground)
+            .size(d.icon)
+            .flex_shrink_0();
+        div()
+            .debug_selector(|| self.id.to_string())
+            .id(self.id)
+            .role(Role::Button)
+            .aria_label(self.name)
+            .aria_expanded(self.expanded)
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_end()
+            .px(d.padding)
+            .gap(d.gap)
+            .h(d.control_height)
+            .rounded(d.control_radius)
+            .border(d.border)
+            .child(content)
+            .child(arrow)
+    }
+
+    pub fn label(self, label: impl Into<SharedString>) -> Button {
+        let mut button = Button::new(self.id.clone()).label(label);
+        button.dropdown = Some(self);
+        button
+    }
+}
+
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
@@ -37,6 +98,7 @@ pub struct Button {
     icon: Option<SharedString>,
     icon_only: bool,
     spin_icon: bool,
+    dropdown: Option<DropdownTrigger>,
     disclosure: Option<(SharedString, bool)>,
     variant: ButtonVariant,
     size: ButtonSize,
@@ -54,6 +116,7 @@ impl Button {
             icon: None,
             icon_only: false,
             spin_icon: false,
+            dropdown: None,
             disclosure: None,
             variant: ButtonVariant::default(),
             size: ButtonSize::default(),
@@ -200,26 +263,48 @@ impl RenderOnce for Button {
         } else {
             self.label
         };
-        div()
-            .debug_selector(|| self.id.to_string())
-            .id(self.id)
-            .role(Role::Button)
-            .aria_label(label.clone())
-            .when_some(self.disclosure, |el, (name, expanded)| {
-                el.aria_label(name)
-                    .aria_expanded(expanded)
-                    .flex_row_reverse()
-            })
-            .h(height)
-            .when(self.icon_only, |el| el.w(height))
-            .when(!self.icon_only, |el| el.px(padding))
-            .gap(d.gap)
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(d.control_radius)
-            .border(d.border)
+        let button = if let Some(trigger) = self.dropdown {
+            trigger.with_content(label, theme, base.foreground)
+        } else {
+            div()
+                .debug_selector(|| self.id.to_string())
+                .id(self.id)
+                .role(Role::Button)
+                .aria_label(label.clone())
+                .when_some(self.disclosure, |el, (name, expanded)| {
+                    el.aria_label(name)
+                        .aria_expanded(expanded)
+                        .flex_row_reverse()
+                })
+                .h(height)
+                .when(self.icon_only, |el| el.w(height))
+                .when(!self.icon_only, |el| el.px(padding))
+                .gap(d.gap)
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(d.control_radius)
+                .border(d.border)
+                .when_some(self.icon.filter(|_| !self.loading), |el, path| {
+                    el.child(
+                        gpui::svg()
+                            .path(path)
+                            .size(d.icon)
+                            .flex_shrink_0()
+                            .text_color(base.foreground)
+                            .when(self.spin_icon && !blocked, |icon| {
+                                icon.with_timed_transformation(gpui::TimedTransformation::rotation(
+                                    theme.motion.spin,
+                                    gpui::Transformation::default(),
+                                ))
+                            }),
+                    )
+                })
+                .when(!self.icon_only, |el| el.child(label))
+                .when(self.icon_only && self.loading, |el| el.child("…"))
+        };
+        button
             .border_color(border)
             .bg(mix_color(base.background, over, progress))
             .text_color(base.foreground)
@@ -240,22 +325,5 @@ impl RenderOnce for Button {
                     })
                     .when_some(self.on_click, |el, click| el.on_click(click))
             })
-            .when_some(self.icon.filter(|_| !self.loading), |el, path| {
-                el.child(
-                    gpui::svg()
-                        .path(path)
-                        .size(d.icon)
-                        .flex_shrink_0()
-                        .text_color(base.foreground)
-                        .when(self.spin_icon && !blocked, |icon| {
-                            icon.with_timed_transformation(gpui::TimedTransformation::rotation(
-                                theme.motion.spin,
-                                gpui::Transformation::default(),
-                            ))
-                        }),
-                )
-            })
-            .when(!self.icon_only, |el| el.child(label))
-            .when(self.icon_only && self.loading, |el| el.child("…"))
     }
 }

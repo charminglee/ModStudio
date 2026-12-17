@@ -18,7 +18,13 @@ Button::new("apply")
     .on_click(|_, _, cx| cx.stop_propagation())
 ```
 
-`disclosure("按钮状态矩阵", expanded)` 用于展开按钮。由宿主维护展开状态，控件报告读屏名称和展开状态，附带的图标放在文字后方。Gallery 的“收起矩阵”可验证来回切换。
+`disclosure("按钮状态矩阵", expanded)` 用于展开按钮。由宿主维护展开状态，控件报告读屏名称和展开状态，附带的图标放在文字后方。
+
+## DropdownTrigger
+
+带箭头的下拉入口使用 `DropdownTrigger`。宿主传入稳定标识、读屏名称、展开状态和箭头资源路径。正式界面通过 `assets::dropdown_trigger` 按展开状态选择箭头。
+
+文字入口用 `label` 复用按钮的禁用、焦点和点击行为。图片等自定义内容用 `with_content`，由宿主设置配色、焦点和交互。两者共用主题的 `padding`、`gap` 和 `icon`，内容宽度随文字或图片变化。Gallery 的“收起矩阵”可验证展开和收起时的箭头位置。
 
 ## 图标按钮
 
