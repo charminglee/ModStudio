@@ -5092,11 +5092,9 @@ dependencies = [
  "anyhow",
  "modstudio-core",
  "modstudio-ui",
- "syn 2.0.119",
  "tokio",
  "tracing",
  "tracing-subscriber",
- "walkdir",
  "windows 0.62.2",
  "winresource",
 ]

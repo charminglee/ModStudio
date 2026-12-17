@@ -30,7 +30,7 @@ cargo test --locked --workspace
 cargo run
 ```
 
-单元测试统一放在各包的 `src/tests/` 下，目录与业务模块对应。例如 `src/app/shell.rs` 通过 `#[cfg(test)]` 和 `#[path = "../tests/app/shell/mod.rs"]` 声明 `mod tests;`，保留对所在模块私有成员的访问。只使用公开接口的集成测试放在各包的 `tests/` 下。工作区测试会自动检查目录规范，也可以单独运行 `cargo test --locked --test test_layout`。
+单元测试统一放在各包的 `src/tests/` 下，目录与业务模块对应。例如 `src/app/shell.rs` 通过 `#[cfg(test)]` 和 `#[path = "../tests/app/shell/mod.rs"]` 声明 `mod tests;`，保留对所在模块私有成员的访问。只使用公开接口的集成测试放在各包的 `tests/` 下。
 
 首次打包前，先在项目根目录准备 `libs/`。外部工具保存在本机，不随 Git 仓库分发。
 
