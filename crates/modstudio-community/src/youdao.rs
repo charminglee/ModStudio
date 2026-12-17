@@ -199,29 +199,25 @@ pub fn clear_credentials() -> Result<YoudaoCredentialsStatus> {
     })
 }
 
-/// 计算有道 v3 SHA-256 签名（注意 input 按字符长度截断规则）。
-pub fn compute_v3_sign(
-    app_id: &str,
-    text: &str,
-    salt: &str,
-    curtime: &str,
-    app_secret: &str,
-) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let input = if chars.len() <= 20 {
-        text.to_string()
+/// 计算有道 v3 签名，长度与首尾截取均按 UTF-16 码元计算。
+pub fn compute_v3_sign(app_id: &str, text: &str, salt: &str, curtime: &str, app_secret: &str) -> String {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let len = units.len();
+    let input = if len <= 20 {
+        text.to_owned()
     } else {
-        let head: String = chars[..10].iter().collect();
-        let tail: String = chars[chars.len() - 10..].iter().collect();
-        format!("{head}{}{tail}", chars.len())
+        // 截断落在代理对中间时，服务端将孤立的代理码元编码为 ASCII 问号。
+        let decode = |part: &[u16]| {
+            char::decode_utf16(part.iter().copied())
+                .map(|c| c.unwrap_or('?'))
+                .collect::<String>()
+        };
+        let head = decode(&units[..10]);
+        let tail = decode(&units[len - 10..]);
+        format!("{head}{len}{tail}")
     };
     let raw = format!("{app_id}{input}{salt}{curtime}{app_secret}");
-    let digest = Sha256::digest(raw.as_bytes());
-    let mut hex = String::with_capacity(64);
-    for b in digest {
-        hex.push_str(&format!("{b:02x}"));
-    }
-    hex
+    format!("{:x}", Sha256::digest(raw))
 }
 
 /// 调用有道大模型 SSE 接口翻译 HTML 片段。
