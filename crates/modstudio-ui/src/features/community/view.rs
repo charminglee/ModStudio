@@ -414,8 +414,7 @@ fn render_gamebanana_list(
                     }
                     range
                         .map(|row| {
-                            let mut row_el =
-                                div().w_full().h(px(250.)).pb(px(14.)).flex().gap(d.padding);
+                            let mut row_el = div().w_full().pb(px(14.)).flex().gap(d.padding);
                             let count = app.matches.len().saturating_sub(row * COLS).min(COLS);
                             for col in 0..count {
                                 let idx = app.matches[row * COLS + col];
@@ -540,7 +539,6 @@ fn render_card(
         .debug_selector(move || format!("gb-card-{id}"))
         .flex_1()
         .min_w_0()
-        .h(px(236.0))
         .rounded(d.panel_radius)
         .overflow_hidden()
         .cursor_pointer()
@@ -567,12 +565,15 @@ fn render_card(
         .child(
             div()
                 .px(d.block_gap)
-                .py(d.gap)
+                .pt(d.gap)
+                .pb(d.block_gap)
                 .flex()
                 .flex_col()
                 .gap(d.small_gap * 0.5)
                 .child(
                     div()
+                        .h(ty.subheading_line)
+                        .line_height(ty.subheading_line)
                         .text_size(ty.emphasis)
                         .font_weight(ty.bold)
                         .text_color(colors.text)
@@ -581,6 +582,8 @@ fn render_card(
                 )
                 .child(
                     div()
+                        .h(ty.caption_line)
+                        .line_height(ty.caption_line)
                         .text_size(ty.caption)
                         .text_color(colors.text_muted)
                         .truncate()
@@ -588,6 +591,8 @@ fn render_card(
                 )
                 .child(
                     div()
+                        .h(ty.hint_line)
+                        .line_height(ty.hint_line)
                         .text_size(ty.hint)
                         .text_color(colors.text_muted)
                         .truncate()
