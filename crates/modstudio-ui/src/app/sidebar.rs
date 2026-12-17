@@ -110,7 +110,8 @@ pub(crate) fn sidebar_layout<T: EventEmitter<SidebarResize> + 'static>(
             px(MIN_WINDOW_WIDTH - default),
         )
         .first_max(px(f32::from(SplitLayout::SIDEBAR_MAX)))
-        .edge_divider(px(default))
+        .edge_divider()
+        .reset_size(px(default))
         .on_resize(cx.listener(move |_, &size, _, cx| {
             let next = f32::from(size).round() as u16;
             if next != width {

@@ -17,6 +17,7 @@ impl Render for Fixture {
         let pane = |id: &'static str| div().debug_selector(move || id.into()).size_full();
         let right = SplitPane::vertical("vertical", pane("top"), pane("bottom"))
             .first_size(self.height)
+            .reset_size(px(160.))
             .minimums(px(90.0), px(70.0))
             .on_resize(cx.listener(|this, &height, _, cx| {
                 this.height = height;
@@ -25,9 +26,8 @@ impl Render for Fixture {
             }));
         SplitPane::horizontal("horizontal", pane("left"), right)
             .first_size(self.width)
-            .when(self.edge, |split| {
-                split.first_max(px(400.)).edge_divider(px(205.))
-            })
+            .reset_size(if self.edge { px(205.) } else { px(240.) })
+            .when(self.edge, |split| split.first_max(px(400.)).edge_divider())
             .minimums(px(120.0), px(180.0))
             .on_resize(cx.listener(|this, &width, _, cx| {
                 this.width = width;
@@ -97,12 +97,28 @@ fn nested_drags_commit_once_and_window_changes_keep_preferences(cx: &mut TestApp
     assert_eq!(cx.debug_bounds("top").unwrap().size.height, px(210.0));
     cx.update(|_, cx| {
         assert_eq!(view.read(cx).changes, [1, 1]);
-        view.update(cx, |this, cx| {
-            this.width = px(240.0);
-            this.height = px(160.0);
-            cx.notify();
-        });
     });
+    for (position, expected) in [
+        (point(px(308.), px(60.)), [2, 1]),
+        (point(px(600.), px(218.)), [2, 2]),
+    ] {
+        cx.simulate_click(position, mods);
+        cx.simulate_event(MouseDownEvent {
+            position,
+            button: left,
+            modifiers: mods,
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            position,
+            button: left,
+            modifiers: mods,
+            click_count: 2,
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(view.read(cx).changes, expected));
+    }
     cx.run_until_parked();
     assert_eq!(cx.debug_bounds("left").unwrap().size.width, px(240.0));
     assert_eq!(cx.debug_bounds("top").unwrap().size.height, px(160.0));
