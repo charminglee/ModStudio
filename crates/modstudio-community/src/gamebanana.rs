@@ -264,6 +264,9 @@ pub async fn list_mods(game_id: u64, page: u32) -> Result<Vec<GameBananaMod>> {
         })
         .collect();
 
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut handles = Vec::with_capacity(ids.len());
     for id in ids {
         handles.push(tokio::spawn(async move { get_mod_summary(id).await }));
@@ -274,6 +277,9 @@ pub async fn list_mods(game_id: u64, page: u32) -> Result<Vec<GameBananaMod>> {
         if let Ok(Ok(item)) = handle.await {
             mods.push(item);
         }
+    }
+    if mods.is_empty() {
+        bail!("未能获取本页模组摘要，请重试");
     }
     Ok(mods)
 }
