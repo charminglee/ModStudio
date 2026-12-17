@@ -403,6 +403,7 @@ impl ModStudioApp {
         let brand_icon = |image| {
             div()
                 .size(px(19.0))
+                .when(target == AppPage::GameBanana, |icon| icon.relative().bottom(px(1.5)))
                 .flex()
                 .items_center()
                 .justify_center()
