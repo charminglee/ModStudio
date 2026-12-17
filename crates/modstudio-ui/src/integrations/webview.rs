@@ -2,8 +2,8 @@
 
 mod download;
 mod model;
-pub(crate) use download::InterceptedDownload;
-use model::{ModelProtocol, ModelStore};
+mod surface;
+
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,6 +23,10 @@ use wry::WebViewExtWindows as _;
 use wry::raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
+
+pub(crate) use download::InterceptedDownload;
+use model::{ModelProtocol, ModelStore};
+pub(crate) use surface::{WebViewSurface, WebViewVisibility};
 
 /// 独立持有的 Win32 父窗口句柄，用于在释放 GPUI `AppCell` 借用后再创建 WebView2 子窗口。
 #[derive(Clone, Copy)]
@@ -188,7 +192,8 @@ impl BuiltWebView {
     /// 将已创建完成的原生 WebView2 挂载为 GPUI 实体（纯内存操作，不触发嵌套消息循环）。
     pub fn attach(self, window: &mut Window, cx: &mut App) -> HostedWebView {
         let webview = WebView::new(self.raw, window, cx);
-        let entity = cx.new(|_| webview);
+        let webview = cx.new(|_| webview);
+        let entity = cx.new(|cx| WebViewSurface::new(webview, cx));
         HostedWebView {
             entity,
             _web_context: self.web_context,
@@ -222,7 +227,7 @@ impl WebViewSlot {
 
 /// 托管 WebView2 实体及其防空域遮挡控制器与内存 GLB 缓冲区。
 pub struct HostedWebView {
-    entity: Entity<WebView>,
+    entity: Entity<WebViewSurface>,
     _web_context: wry::WebContext,
     model: ModelStore,
 }
@@ -265,19 +270,26 @@ impl HostedWebView {
     /// 将 CUE4Parse 导出的 GLB 字节写入内存缓冲，并驱动离线 `model-viewer` 即时渲染。
     pub fn load_glb_bytes(&self, name: &str, bytes: Vec<u8>, cx: &App) {
         let script = self.model.publish(name, bytes);
-        if let Err(error) = self.entity.read(cx).raw().evaluate_script(&script) {
+        if let Err(error) = self.entity.read(cx).webview.read(cx).raw().evaluate_script(&script) {
             AppLogger::global().warning(format!("通知模型预览页面失败，正在重新载入：{error}"));
             self.reload(cx);
         }
     }
 
-    pub fn entity(&self) -> &Entity<WebView> {
+    pub(crate) fn entity(&self) -> &Entity<WebViewSurface> {
         &self.entity
     }
 
-    /// 先归还焦点并隐藏子窗口，再挂起网页。下载与安装由 Rust 任务继续处理。
-    pub fn sync_visibility(&self, visible: bool, cx: &App) {
-        let webview = self.entity.read(cx);
+    pub fn reload(&self, cx: &App) {
+        if let Err(error) = self.entity.read(cx).webview.read(cx).raw().reload() {
+            AppLogger::global().error(format!("重新载入网页失败：{error}"));
+        }
+    }
+}
+
+impl WebViewSurface {
+    fn set_visible(&self, visible: bool, cx: &App) {
+        let webview = self.webview.read(cx);
         if webview.visible() == visible {
             return;
         }
@@ -318,12 +330,6 @@ impl HostedWebView {
         }));
         if let Err(error) = unsafe { page.TrySuspend(&done) } {
             warn!("请求挂起 WebView2 失败：{error}");
-        }
-    }
-
-    pub fn reload(&self, cx: &App) {
-        if let Err(error) = self.entity.read(cx).raw().reload() {
-            AppLogger::global().error(format!("重新载入网页失败：{error}"));
         }
     }
 }

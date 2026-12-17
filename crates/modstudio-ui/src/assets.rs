@@ -66,9 +66,9 @@ pub struct BrandImages {
 impl BrandImages {
     pub fn load() -> Self {
         Self {
-            gamebanana_icon: decode_png_to_render_image(GAMEBANANA_ICON_PNG),
-            ayakamods_icon: decode_png_to_render_image(AYAKAMODS_ICON_PNG),
-            gamebanana_wordmark: decode_png_to_render_image(GAMEBANANA_WORDMARK_PNG),
+            gamebanana_icon: decode_render_image(GAMEBANANA_ICON_PNG),
+            ayakamods_icon: decode_render_image(AYAKAMODS_ICON_PNG),
+            gamebanana_wordmark: decode_render_image(GAMEBANANA_WORDMARK_PNG),
         }
     }
 }
@@ -95,7 +95,7 @@ fn decode_game_logo(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     render_image(image.thumbnail(width, height).to_rgba8())
 }
 
-fn decode_png_to_render_image(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+pub(crate) fn decode_render_image(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     render_image(image::load_from_memory(bytes).ok()?.to_rgba8())
 }
 

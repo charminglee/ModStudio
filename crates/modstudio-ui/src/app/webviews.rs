@@ -1,8 +1,9 @@
-use super::{AppPage, ModStudioApp};
-use crate::integrations::webview::{HostedWebView, WebViewSlot};
 use gpui::{App, Context, Window};
 use modstudio_core::logger::AppLogger;
 use tracing::warn;
+
+use super::{AppPage, ModStudioApp};
+use crate::integrations::webview::{HostedWebView, WebViewSlot, WebViewSurface, WebViewVisibility};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WebViewTarget {
@@ -11,48 +12,51 @@ enum WebViewTarget {
 }
 
 impl ModStudioApp {
-    fn webview_target(&self, cx: &App) -> Option<WebViewTarget> {
-        if self.game_picker.is_mounted()
-            || self.modal.is_mounted()
-            || self.drag_overlay.is_mounted()
-        {
-            return None;
-        }
-        match self.visible_page()? {
-            AppPage::AyakaMods
-                if !self
-                    .pages
-                    .community
-                    .as_ref()
-                    .is_some_and(|p| p.read(cx).is_drawer_mounted()) =>
-            {
-                Some(WebViewTarget::Ayaka)
-            }
-            AppPage::Workbench
+    fn webview_visibility(&self, target: WebViewTarget, cx: &App) -> WebViewVisibility {
+        let drawer = match (target, self.active_page) {
+            (WebViewTarget::Ayaka, AppPage::AyakaMods) => self
+                .pages
+                .community
+                .as_ref()
+                .is_some_and(|page| page.read(cx).is_drawer_mounted()),
+            (WebViewTarget::Model, AppPage::Workbench)
                 if self
                     .pages
                     .workbench
                     .as_ref()
-                    .is_some_and(|p| p.read(cx).should_show_model_webview()) =>
+                    .is_some_and(|page| page.read(cx).should_show_model_webview()) =>
             {
-                Some(WebViewTarget::Model)
-            }
-            _ => None,
+                false
+            },
+            _ => return WebViewVisibility::Hidden,
+        };
+        if drawer || self.game_picker.is_mounted() || self.modal.is_mounted() || self.drag_overlay.is_mounted() {
+            WebViewVisibility::Covered
+        } else if self.visible_page().is_none() {
+            WebViewVisibility::Hidden
+        } else {
+            WebViewVisibility::Visible
         }
     }
 
-    pub(crate) fn sync_webview_airspace(&self, cx: &App) {
-        let target = self.webview_target(cx);
+    fn webview_target(&self, cx: &App) -> Option<WebViewTarget> {
+        [WebViewTarget::Ayaka, WebViewTarget::Model]
+            .into_iter()
+            .find(|&target| self.webview_visibility(target, cx) == WebViewVisibility::Visible)
+    }
+
+    pub(crate) fn sync_webview_airspace(&self, cx: &mut App) {
         if let Some(host) = self.ayakamods_webview.ready() {
-            host.sync_visibility(target == Some(WebViewTarget::Ayaka), cx);
+            WebViewSurface::sync(host.entity(), self.webview_visibility(WebViewTarget::Ayaka, cx), cx);
         }
-        if let Some(host) = self
+        if let Some(surface) = self
             .pages
             .workbench
             .as_ref()
-            .and_then(|p| p.read(cx).model_webview.ready())
+            .and_then(|page| page.read(cx).model_webview.ready())
+            .map(|host| host.entity().clone())
         {
-            host.sync_visibility(target == Some(WebViewTarget::Model), cx);
+            WebViewSurface::sync(&surface, self.webview_visibility(WebViewTarget::Model, cx), cx);
         }
     }
 
