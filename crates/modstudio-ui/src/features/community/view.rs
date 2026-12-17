@@ -14,6 +14,8 @@ use modstudio_ui_kit::form::TextInput;
 use modstudio_ui_kit::motion::{content_in_offset_y, fade};
 use modstudio_ui_kit::theme::ThemeManager;
 
+const COMMUNITY_TITLE_HEIGHT: f32 = 32.0;
+
 impl Render for CommunityPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         render_gamebanana_page(self, cx)
@@ -56,9 +58,13 @@ pub fn render_gamebanana_page(
         .flex_col()
         .gap(d.gap)
         .child(match wordmark {
-            Some(wm) => img(wm).w(px(318.0)).h(px(32.0)).into_any_element(),
+            Some(wm) => img(wm)
+                .w(px(318.0))
+                .h(px(COMMUNITY_TITLE_HEIGHT))
+                .into_any_element(),
             None => div()
                 .text_size(ty.wordmark)
+                .line_height(px(COMMUNITY_TITLE_HEIGHT))
                 .font_weight(ty.black)
                 .text_color(colors.text)
                 .child("GameBanana")
@@ -267,6 +273,7 @@ pub fn render_ayakamods_page(
                         .child(
                             div()
                                 .text_size(ty.heading)
+                                .line_height(px(COMMUNITY_TITLE_HEIGHT))
                                 .font_weight(ty.black)
                                 .text_color(colors.text)
                                 .child("AyakaMods"),
