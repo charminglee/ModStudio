@@ -3,7 +3,7 @@ setlocal EnableExtensions
 chcp 65001 >nul
 
 pushd "%~dp0" || exit /b 1
-cargo run --locked -p modstudio-ui-gallery
+pwsh -NoProfile -File "%~dp0build.ps1" Gallery
 set "EXIT_CODE=%ERRORLEVEL%"
 popd
 
