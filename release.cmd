@@ -182,7 +182,17 @@ for %%F in (model-viewer.min.js workbench-model-light.hdr workbench-model-sky.jp
     echo 缺少 assets\model-viewer\%%F，影响离线三维预览。
     set "MISSING=1"
 )
-if not exist "%RELEASE_DIR%\assets\category-bg\*.png" (
+for /d %%G in ("%~dp0assets\games\*") do if exist "%%G\game.ini" (
+    for %%F in (game.ini logo.png) do if exist "%%G\%%F" if not exist "%RELEASE_DIR%\assets\games\%%~nxG\%%F" (
+        echo 缺少内置游戏资源：assets\games\%%~nxG\%%F。
+        set "MISSING=1"
+    )
+    if exist "%~dp0assets\category-bg\%%~nxG\*.png" if not exist "%RELEASE_DIR%\assets\category-bg\%%~nxG\*.png" (
+        echo 缺少 assets\category-bg\%%~nxG 下的头像，影响模组分类显示。
+        set "MISSING=1"
+    )
+)
+if exist "%~dp0assets\category-bg\*.png" if not exist "%RELEASE_DIR%\assets\category-bg\*.png" (
     echo 缺少 assets\category-bg 下的头像，影响模组分类显示。
     set "MISSING=1"
 )

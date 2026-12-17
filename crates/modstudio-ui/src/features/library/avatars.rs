@@ -1,14 +1,33 @@
-//! 角色分类头像加载与内存缓存（自动定位本地 assets 或旧仓库 img/bg 目录）。
+//! 按游戏加载并缓存角色分类头像。
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::LibraryPage;
+use crate::app::Session;
 use gpui::{Context, RenderImage, Task};
 use image::{Frame, RgbaImage, imageops::FilterType};
 use modstudio_core::logger::AppLogger;
 use smallvec::smallvec;
+
+#[cfg(test)]
+#[path = "../../tests/features/library/avatars.rs"]
+mod tests;
+
+fn avatar_dirs(game_id: &str, roots: impl Iterator<Item = PathBuf>) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut legacy = Vec::new();
+    for root in roots {
+        let categories = root.join("category-bg");
+        dirs.push(categories.join(game_id));
+        if game_id == "nte" {
+            legacy.extend([categories, root.join("img/bg")]);
+        }
+    }
+    dirs.extend(legacy);
+    dirs
+}
 
 #[derive(Default)]
 pub(super) struct AvatarCache {
@@ -32,12 +51,13 @@ impl AvatarCache {
         if missing.is_empty() {
             return;
         }
+        let game_id = Session::config(cx).game.id.clone();
         self.pending = Some(cx.spawn(async move |page, cx| {
-            let dirs: Arc<[std::path::PathBuf]> = cx
+            let dirs: Arc<[PathBuf]> = cx
                 .background_executor()
-                .spawn(async {
-                    modstudio_core::paths::asset_dirs()
-                        .flat_map(|dir| [dir.join("category-bg"), dir.join("img/bg")])
+                .spawn(async move {
+                    avatar_dirs(&game_id, modstudio_core::paths::asset_dirs())
+                        .into_iter()
                         .filter(|dir| dir.is_dir())
                         .collect()
                 })
