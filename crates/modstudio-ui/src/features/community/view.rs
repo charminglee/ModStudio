@@ -30,7 +30,6 @@ pub fn render_gamebanana_page(
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
-    let cur_page = app.page;
     let wordmark = app.brand_images.gamebanana_wordmark.clone();
 
     let search_box = div()
@@ -50,7 +49,7 @@ pub fn render_gamebanana_page(
         .icon_only("icons/refresh-cw.svg", "刷新模组列表")
         .disabled(app.loading_list)
         .on_click(cx.listener(move |this, _, _, cx| {
-            this.load_gamebanana_page(cur_page, cx);
+            this.load_gamebanana_page(1, cx);
         }));
 
     let heading_left = div()
@@ -324,28 +323,16 @@ fn render_gamebanana_list(
     let d = theme.dimensions;
     let colors = theme.colors;
     app.filter_list(cx);
-    let page = app.page;
+    let searching = app
+        .query
+        .as_ref()
+        .is_some_and(|value| !value.trim().is_empty());
     let loading = app.loading_list;
-    let error = app.list_error.clone();
-    let prev_btn = Button::new("gb-prev-page")
-        .size(ButtonSize::Small)
-        .label("上一页")
-        .disabled(loading || page <= 1)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            if page > 1 {
-                this.load_gamebanana_page(page - 1, cx);
-            }
-        }));
-    let next_btn = Button::new("gb-next-page")
-        .size(ButtonSize::Small)
-        .label("下一页")
-        .disabled(loading || page == u32::MAX || app.mods.is_empty() || error.is_some())
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.load_gamebanana_page(page.saturating_add(1), cx);
-        }));
-
+    let failed = app.list_error.is_some();
+    let empty = app.mods.is_empty();
+    let complete = app.next_page.is_none() && !loading && !failed;
     let mut scroll = div().flex_1().min_h_0().flex().flex_col().justify_center();
-    if loading {
+    if empty && loading {
         scroll = scroll.child(
             div()
                 .min_h(px(260.0))
@@ -359,7 +346,7 @@ fn render_gamebanana_list(
                 .child(spinning_loader_icon(34.0, colors.text_muted, cx))
                 .child("正在读取 GameBanana 模组……"),
         );
-    } else if let Some(err) = error {
+    } else if let Some(err) = app.list_error.clone().filter(|_| empty) {
         scroll = scroll.child(
             div()
                 .min_h(px(260.0))
@@ -398,13 +385,13 @@ fn render_gamebanana_list(
                         .font_weight(ty.bold)
                         .text_color(colors.text)
                         .child(if app.mods.is_empty() {
-                            "本页暂无模组"
+                            "暂无模组"
                         } else {
-                            "本页没有匹配的模组"
+                            "已加载的模组中没有匹配项"
                         }),
                 )
                 .child(if app.mods.is_empty() {
-                    "可以返回上一页或刷新列表。"
+                    "可以刷新列表重试。"
                 } else {
                     "换一个关键词试试。"
                 }),
@@ -412,11 +399,19 @@ fn render_gamebanana_list(
     } else {
         const COLS: usize = 4;
         let rows = app.matches.len().div_ceil(COLS);
+        let end_height = px(32.0);
         scroll = scroll.child(
             uniform_list(
                 "gb-mod-list-scroll",
                 rows,
                 cx.processor(move |app, range: std::ops::Range<usize>, _, cx| {
+                    if !searching
+                        && !failed
+                        && range.end == rows
+                        && let Some(next) = app.next_page
+                    {
+                        app.load_gamebanana_page(next, cx);
+                    }
                     range
                         .map(|row| {
                             let mut row_el =
@@ -430,11 +425,27 @@ fn render_gamebanana_list(
                                 row_el = row_el.child(div().flex_1().min_w_0());
                             }
 
-                            row_el
+                            row_el.when(complete && row + 1 == rows, |row| {
+                                row.relative().child(
+                                    div()
+                                        .id("gb-list-end")
+                                        .debug_selector(|| "gb-list-end".to_string())
+                                        .absolute()
+                                        .bottom(-end_height)
+                                        .w_full()
+                                        .h(end_height)
+                                        .flex()
+                                        .justify_center()
+                                        .text_size(ty.caption)
+                                        .text_color(colors.text_muted)
+                                        .child("已加载全部模组"),
+                                )
+                            })
                         })
                         .collect()
                 }),
             )
+            .when(complete, |list| list.pb(end_height))
             .track_scroll(&app.list_scroll)
             .size_full(),
         );
@@ -447,24 +458,31 @@ fn render_gamebanana_list(
         .flex()
         .flex_col()
         .child(scroll)
-        .child(
-            div()
+        .when(!empty && !complete && (loading || failed || searching), |list| {
+            let footer = div()
                 .flex_shrink_0()
                 .w_full()
                 .pt(px(8.0))
                 .flex()
                 .items_center()
                 .justify_center()
-                .gap(d.block_gap)
-                .child(prev_btn)
-                .child(
-                    div()
-                        .text_size(ty.caption)
-                        .text_color(colors.text_muted)
-                        .child(format!("第 {page} 页")),
-                )
-                .child(next_btn),
-        )
+                .text_size(ty.caption)
+                .text_color(colors.text_muted);
+            if loading {
+                list.child(footer.child("正在加载模组……"))
+            } else if let Some(next) = app.next_page {
+                list.child(footer.child(
+                    Button::new("gb-load-more")
+                        .size(ButtonSize::Small)
+                        .label(if failed { "加载失败，点击重试" } else { "加载更多模组" })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.load_gamebanana_page(next, cx);
+                        })),
+                ))
+            } else {
+                list
+            }
+        })
 }
 
 fn render_card(

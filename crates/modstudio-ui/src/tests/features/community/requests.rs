@@ -105,3 +105,83 @@ fn comment_pages_skip_repeats_and_stop_when_paging_does_not_advance(cx: &mut Tes
         })
     });
 }
+
+#[gpui::test]
+fn scrolling_appends_unique_mods_without_resetting_the_grid(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    cx.update(|cx| {
+        gpui::init(cx);
+        Session::start(runtime.handle().clone(), cx);
+    });
+    let (entity, cx) = cx.add_window_view(|w, cx| CommunityPage::new(BrandImages::load(), w, cx));
+    cx.simulate_resize(gpui::size(px(940.), px(660.)));
+    let item = |id| GameBananaMod {
+        id,
+        ..Default::default()
+    };
+    cx.update(|_, cx| {
+        entity.update(cx, |page, cx| {
+            page.show(AppPage::GameBanana, cx);
+            page.finish_list(1, Ok((1..=40).map(item).collect()));
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("gb-list-end").is_none());
+    let first = cx.debug_bounds("gb-card-1").unwrap();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: first.center(),
+        delta: gpui::ScrollDelta::Lines(point(0., -500.)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let last = cx.debug_bounds("gb-card-40").unwrap();
+    cx.update(|_, cx| {
+        entity.update(cx, |page, cx| {
+            assert!(page.loading_list);
+            assert_eq!(page.next_page, Some(2));
+            page.pending.remove(&ReadKey::List);
+            page.finish_list(2, Ok(vec![item(40), item(41), item(41)]));
+            assert_eq!(page.matches.len(), 41);
+            assert_eq!(page.next_page, Some(3));
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("gb-card-40").unwrap().top(), last.top());
+    cx.update(|_, cx| {
+        entity.update(cx, |page, cx| {
+            page.finish_list(3, Ok(vec![item(41)]));
+            assert_eq!(page.next_page, None);
+            assert_eq!(page.mods.len(), 41);
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: first.center(),
+        delta: gpui::ScrollDelta::Lines(point(0., -500.)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let end = cx.debug_bounds("gb-list-end").unwrap();
+    assert!(end.top() >= cx.debug_bounds("gb-card-41").unwrap().bottom());
+    assert!(end.bottom() <= px(660.));
+    cx.simulate_event(gpui::ScrollEvent {
+        position: first.center(),
+        delta: gpui::ScrollDelta::Lines(point(0., 500.)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("gb-list-end").is_none());
+    cx.update(|_, cx| {
+        entity.update(cx, |page, _| {
+            page.finish_list(1, Ok(vec![item(42)]));
+            assert_eq!(page.mods.len(), 1);
+            page.finish_list(2, Ok(vec![]));
+            assert_eq!(page.next_page, None);
+        });
+    });
+}

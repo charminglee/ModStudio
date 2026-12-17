@@ -16,7 +16,6 @@ fn community_grid_virtualizes_and_filters_names_and_authors(cx: &mut gpui::TestA
                     ..Default::default()
                 })
                 .collect();
-            page.page = 2;
             page.search_input
                 .update(c, |input, c| input.set_value("nte", w, c));
         });
@@ -49,7 +48,7 @@ fn community_grid_virtualizes_and_filters_names_and_authors(cx: &mut gpui::TestA
             assert_eq!(hit.top(), card.top());
         }
         assert!(cx.debug_bounds("gb-card-1").is_none());
-        assert!(cx.debug_bounds("gb-prev-page").unwrap().bottom() <= px(660.));
+        assert!(cx.debug_bounds("gb-prev-page").is_none());
     }
 }
 

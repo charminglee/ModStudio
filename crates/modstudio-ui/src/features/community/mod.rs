@@ -80,7 +80,7 @@ pub(crate) struct CommunityPage {
     entry_progress: f32,
     _search_events: Subscription,
     pub search_input: Entity<InputState>,
-    pub page: u32,
+    next_page: Option<u32>,
     pub mods: Vec<GameBananaMod>,
     pub loaded_once: bool,
     pub loading_list: bool,
@@ -146,7 +146,7 @@ impl CommunityPage {
             entry_progress: 1.,
             _search_events: search_events,
             search_input,
-            page: 1,
+            next_page: None,
             mods: Vec::new(),
             loaded_once: false,
             loading_list: false,
@@ -185,22 +185,25 @@ impl CommunityPage {
         if self.query.as_ref() == Some(&value) {
             return;
         }
-        let query = value.trim().to_lowercase();
         self.query = Some(value);
         self.matches.clear();
-        self.matches.extend(
-            self.mods
-                .iter()
-                .enumerate()
-                .filter(|(_, item)| {
-                    query.is_empty()
-                        || item.name.to_lowercase().contains(&query)
-                        || item.authors.to_lowercase().contains(&query)
-                })
-                .map(|(index, _)| index),
-        );
+        self.filter_from(0);
         self.list_scroll
             .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+    }
+
+    fn filter_from(&mut self, start: usize) {
+        let Some(value) = &self.query else {
+            return;
+        };
+        let query = value.trim().to_lowercase();
+        self.matches
+            .extend((start..self.mods.len()).filter(|&index| {
+                let item = &self.mods[index];
+                query.is_empty()
+                    || item.name.to_lowercase().contains(&query)
+                    || item.authors.to_lowercase().contains(&query)
+            }));
     }
 
     pub(crate) fn show(&mut self, route: AppPage, cx: &mut Context<Self>) {

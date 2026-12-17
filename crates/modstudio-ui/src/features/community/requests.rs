@@ -145,31 +145,44 @@ impl CommunityPage {
         self.loading_list = true;
         self.loaded_once = true;
         self.list_error = None;
-        self.page = target_page;
+        self.next_page = Some(target_page);
         cx.notify();
         self.request(
             ReadKey::List,
             list_mods(game_id, target_page),
             cx,
-            |page, result| {
-                page.loading_list = false;
-                match result {
-                    Ok(mods) => {
-                        page.mods = mods;
-                        page.list_error = None;
-                        page.query = None;
-                        if !page.is_detail_mounted() {
-                            page.release_detail(false);
-                        }
-                    }
-                    Err(error) => {
-                        let msg = format!("{error:#}");
-                        AppLogger::global().warning(format!("加载 GameBanana 列表失败：{msg}"));
-                        page.list_error = Some(msg);
-                    }
-                }
-            },
+            move |page, result| page.finish_list(target_page, result),
         );
+    }
+
+    fn finish_list(&mut self, target: u32, result: anyhow::Result<Vec<GameBananaMod>>) {
+        self.loading_list = false;
+        let mods = match result {
+            Ok(mods) => mods,
+            Err(error) => {
+                let msg = format!("{error:#}");
+                AppLogger::global().warning(format!("加载 GameBanana 列表失败：{msg}"));
+                self.list_error = Some(msg);
+                return;
+            }
+        };
+        if target == 1 {
+            self.mods.clear();
+            self.query = None;
+        }
+        let start = self.mods.len();
+        let mut seen: HashSet<_> = self.mods.iter().map(|item| item.id).collect();
+        self.mods
+            .extend(mods.into_iter().filter(|item| seen.insert(item.id)));
+        self.next_page = if self.mods.len() > start {
+            target.checked_add(1)
+        } else {
+            None
+        };
+        self.filter_from(start);
+        if target == 1 && !self.is_detail_mounted() {
+            self.release_detail(false);
+        }
     }
 
     /// 打开单个 GameBanana 模组详情居中模态弹窗（立刻展示初始标题，同时并发拉取资料、更新日志与第 1 页评论）。
