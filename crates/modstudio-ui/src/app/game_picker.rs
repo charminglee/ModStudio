@@ -42,9 +42,10 @@ impl ModStudioApp {
         let active = if open { 1. } else { sample.hover_fast };
         let logo = game
             .logo(sample.press_scale(), cx)
+            .debug_selector(|| "hdr-game-logo".into())
             .flex_1()
             .min_w_0()
-            .h(px(32.));
+            .h_full();
         Dropdown::new(
             Button::new("hdr-switch-game"),
             format!("切换游戏，当前为{}", game.rules.name),
@@ -55,6 +56,8 @@ impl ModStudioApp {
         .focus_visible(|s| s.shadow(d.focus_ring(colors.canvas)))
         .w(px(104.))
         .h(px(38.))
+        .px(d.compact_gap)
+        .gap(d.compact_gap / 2.)
         .border_color(mix_color(colors.inverse_border, colors.canvas, active))
         .bg(mix_color(
             colors.inverse_panel,
