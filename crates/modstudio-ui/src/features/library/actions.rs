@@ -146,15 +146,22 @@ impl ModStudioApp {
         true
     }
 
-    fn guard_game_not_running(&mut self, cx: &mut Context<Self>) -> bool {
-        if let Some(proc_name) = detect_running_game_process(&Session::config(cx).game) {
-            let msg =
-                format!("检测到游戏进程「{proc_name}」正在运行，请先退出游戏再修改模组文件。");
+    fn editable_mod(&mut self, name: &str, cx: &mut Context<Self>) -> Option<ModInfo> {
+        if !self.guard_not_busy(cx) {
+            return None;
+        }
+        let item = self.find_mod_clone(name, cx)?;
+        if item.installed
+            && let Some(process) = detect_running_game_process(&Session::config(cx).game)
+        {
+            let msg = format!(
+                "游戏进程「{process}」正在运行，请退出游戏后再修改已安装的模组「{name}」。"
+            );
             AppLogger::global().warning(msg.clone());
             self.show_toast(false, msg, cx);
-            return false;
+            return None;
         }
-        true
+        Some(item)
     }
 
     fn run_mod_task<F>(
@@ -419,16 +426,14 @@ impl ModStudioApp {
     }
 
     pub(crate) fn start_install_mod(&mut self, mod_name: String, cx: &mut Context<Self>) {
-        if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
+        if !self.guard_not_busy(cx) {
             return;
         }
-        let paths = RepoPaths::from_config(Session::config(cx));
-        let cats = Session::config(cx).categories.clone();
-        let exempt = Session::config(cx).exclusive_install_exempt_groups.clone();
+        let config = Session::config(cx).clone();
         self.run_mod_task(
             format!("正在安装 {mod_name}……"),
             move |report| {
-                let res = install_mod_exclusively(&paths, &mod_name, &cats, &exempt, |msg, pct| {
+                let res = install_mod_exclusively(&config, &mod_name, |msg, pct| {
                     report(msg, Some(pct));
                 });
                 (res, None)
@@ -438,10 +443,7 @@ impl ModStudioApp {
     }
 
     pub(crate) fn start_uninstall_mod(&mut self, mod_name: String, cx: &mut Context<Self>) {
-        if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
-            return;
-        }
-        let Some(item) = self.find_mod_clone(&mod_name, cx) else {
+        let Some(item) = self.editable_mod(&mod_name, cx) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -453,10 +455,7 @@ impl ModStudioApp {
     }
 
     pub(crate) fn start_reinstall_mod(&mut self, mod_name: String, cx: &mut Context<Self>) {
-        if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
-            return;
-        }
-        let Some(item) = self.find_mod_clone(&mod_name, cx) else {
+        let Some(item) = self.editable_mod(&mod_name, cx) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -478,15 +477,9 @@ impl ModStudioApp {
         invalid: bool,
         cx: &mut Context<Self>,
     ) {
-        if !self.guard_not_busy(cx) {
-            return;
-        }
-        let Some(item) = self.find_mod_clone(&mod_name, cx) else {
+        let Some(item) = self.editable_mod(&mod_name, cx) else {
             return;
         };
-        if invalid && item.installed && !self.guard_game_not_running(cx) {
-            return;
-        }
         let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
             if invalid {
@@ -508,10 +501,7 @@ impl ModStudioApp {
     }
 
     pub(crate) fn start_remove_mod(&mut self, mod_name: String, cx: &mut Context<Self>) {
-        if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
-            return;
-        }
-        let Some(item) = self.find_mod_clone(&mod_name, cx) else {
+        let Some(item) = self.editable_mod(&mod_name, cx) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -528,10 +518,7 @@ impl ModStudioApp {
         new_name: String,
         cx: &mut Context<Self>,
     ) {
-        if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
-            return;
-        }
-        let Some(item) = self.find_mod_clone(&old_name, cx) else {
+        let Some(item) = self.editable_mod(&old_name, cx) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -553,15 +540,9 @@ impl ModStudioApp {
         enabled: bool,
         cx: &mut Context<Self>,
     ) {
-        if !self.guard_not_busy(cx) {
-            return;
-        }
-        let Some(item) = self.find_mod_clone(&mod_name, cx) else {
+        let Some(item) = self.editable_mod(&mod_name, cx) else {
             return;
         };
-        if item.installed && !self.guard_game_not_running(cx) {
-            return;
-        }
         let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
             format!(
@@ -585,10 +566,7 @@ impl ModStudioApp {
         new_name: String,
         cx: &mut Context<Self>,
     ) {
-        if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
-            return;
-        }
-        let Some(item) = self.find_mod_clone(&mod_name, cx) else {
+        let Some(item) = self.editable_mod(&mod_name, cx) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -606,10 +584,7 @@ impl ModStudioApp {
         new_file_name: String,
         cx: &mut Context<Self>,
     ) {
-        if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
-            return;
-        }
-        let Some(item) = self.find_mod_clone(&mod_name, cx) else {
+        let Some(item) = self.editable_mod(&mod_name, cx) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -638,10 +613,7 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
-            return;
-        }
-        let Some(item) = self.find_mod_clone(&mod_name, cx) else {
+        let Some(item) = self.editable_mod(&mod_name, cx) else {
             return;
         };
         if let Some(source_dir) = resolve_reusable_packaging_source(Session::config(cx), &mod_name)
@@ -673,10 +645,7 @@ impl ModStudioApp {
             cx,
             || dialog.pick_folder(),
             move |this, handle, _, cx| {
-                if !this.guard_not_busy(cx) || !this.guard_game_not_running(cx) {
-                    return;
-                }
-                let Some(item) = this.find_mod_clone(&mod_name, cx) else {
+                let Some(item) = this.editable_mod(&mod_name, cx) else {
                     return;
                 };
                 let source_dir = PathBuf::from(handle);
@@ -701,10 +670,7 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
-            return;
-        }
-        if self.find_mod_clone(&mod_name, cx).is_none() {
+        if self.editable_mod(&mod_name, cx).is_none() {
             return;
         }
         let dialog = rfd::AsyncFileDialog::new()
@@ -716,17 +682,14 @@ impl ModStudioApp {
             cx,
             || dialog.pick_file(),
             move |this, handle, _, cx| {
-                if !this.guard_not_busy(cx) || !this.guard_game_not_running(cx) {
-                    return;
-                }
-                let Some(item) = this.find_mod_clone(&mod_name, cx) else {
+                let Some(item) = this.editable_mod(&mod_name, cx) else {
                     return;
                 };
                 let archive = PathBuf::from(handle);
-                let paths = RepoPaths::from_config(Session::config(cx));
+                let config = Session::config(cx).clone();
                 this.run_mod_task(
                     format!("正在向 {mod_name} 合并文件……"),
-                    move |_| (add_from_archive(&paths, &item, &archive, false), None),
+                    move |_| (add_from_archive(&config, &item, &archive, false), None),
                     cx,
                 );
             },
@@ -739,10 +702,7 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
-            return;
-        }
-        if self.find_mod_clone(&mod_name, cx).is_none() {
+        if self.editable_mod(&mod_name, cx).is_none() {
             return;
         }
         let dialog = rfd::AsyncFileDialog::new()
@@ -754,10 +714,7 @@ impl ModStudioApp {
             cx,
             || dialog.pick_file(),
             move |this, handle, _, cx| {
-                if !this.guard_not_busy(cx) || !this.guard_game_not_running(cx) {
-                    return;
-                }
-                let Some(item) = this.find_mod_clone(&mod_name, cx) else {
+                let Some(item) = this.editable_mod(&mod_name, cx) else {
                     return;
                 };
                 let archive = PathBuf::from(handle);
@@ -819,7 +776,7 @@ impl ModStudioApp {
         install_mode: bool,
         cx: &mut Context<Self>,
     ) {
-        if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
+        if !self.guard_not_busy(cx) {
             return;
         }
         let category = self.pages.library.read(cx).selected_category.clone();
@@ -862,7 +819,7 @@ impl ModStudioApp {
             );
             return;
         }
-        if !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
+        if !self.guard_not_busy(cx) {
             return;
         }
         let config = Session::config(cx).clone();
@@ -924,7 +881,7 @@ impl ModStudioApp {
             );
             return;
         }
-        if names.is_empty() || !self.guard_not_busy(cx) || !self.guard_game_not_running(cx) {
+        if names.is_empty() || !self.guard_not_busy(cx) {
             return;
         }
         let cfg = Session::config(cx).clone();

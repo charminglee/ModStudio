@@ -62,21 +62,21 @@ pub fn detect_running_game_process(game: &modstudio_core::config::GameRules) -> 
 
 /// 同一角色下同一二级名称分组仅允许安装一个模组；安装前自动卸载同组已装模组（豁免分组除外）。
 pub fn install_mod_exclusively<F>(
-    paths: &RepoPaths,
+    config: &AppConfigData,
     mod_name: &str,
-    categories: &[String],
-    exempt_groups: &[String],
     mut report: F,
 ) -> OperationResult
 where
     F: FnMut(&str, u8),
 {
     let _write = crate::LIBRARY_WRITE.lock();
+    let paths = RepoPaths::from_config(config);
     let all = try_operation!(scan_mod_library(&paths.backups_dir, &paths.mods_dir));
     let Some(item) = all.iter().find(|item| item.name == mod_name) else {
         return OperationResult::err("模组已变化，请刷新后重试。");
     };
-    let normalized = normalize_categories(categories);
+    let normalized = normalize_categories(&config.categories);
+    let exempt_groups = &config.exclusive_install_exempt_groups;
     let group = exclusive_group(item, &normalized, exempt_groups);
     let conflicts: Vec<_> = all
         .iter()
@@ -87,9 +87,16 @@ where
                 && exclusive_group(old, &normalized, exempt_groups) == group
         })
         .collect();
+    if (item.installed || !conflicts.is_empty())
+        && let Some(process) = detect_running_game_process(&config.game)
+    {
+        let msg = format!("游戏进程「{process}」正在运行，无法覆盖或替换已安装的模组。");
+        AppLogger::global().warning(msg.clone());
+        return OperationResult::err(msg);
+    }
     let msg = format!("正在安装 {}……", item.name);
     report(&msg, 0);
-    repository::install_group(paths, item, &conflicts, |pct| report(&msg, pct))
+    repository::install_group(&paths, item, &conflicts, |pct| report(&msg, pct))
 }
 
 fn exclusive_group<'a>(
@@ -220,6 +227,7 @@ pub fn execute_install(
     let mut replaced = 0;
     let mut unchanged = 0;
     let mut failures = Vec::new();
+    let running = detect_running_game_process(&config.game);
     let skipped: usize = request
         .conflicts
         .iter()
@@ -235,6 +243,15 @@ pub fn execute_install(
             .collect::<Vec<_>>();
         if item.installed && conflicts.is_empty() {
             unchanged += 1;
+            continue;
+        }
+        if !conflicts.is_empty()
+            && let Some(process) = &running
+        {
+            failures.push(format!(
+                "{}：游戏进程「{process}」正在运行，已跳过同组替换。",
+                item.name
+            ));
             continue;
         }
         let msg = format!("正在安装 {}（{}／{total}）……", item.name, idx + 1);
@@ -256,7 +273,9 @@ pub fn execute_install(
     Ok(if failures.is_empty() {
         OperationResult::ok(summary)
     } else {
-        OperationResult::err(format!("{summary}\n{}", failures.join("\n")))
+        let message = format!("{summary}\n{}", failures.join("\n"));
+        AppLogger::global().warning(message.clone());
+        OperationResult::err(message)
     })
 }
 
@@ -293,12 +312,21 @@ where
     let total = names.len().max(1);
     let mut changed = 0usize;
     let mut failures = Vec::new();
+    let running = detect_running_game_process(&config.game);
 
     for (idx, name) in names.iter().enumerate() {
         let Some(item) = by_name.get(name) else {
             failures.push(format!("{name}：找不到模组"));
             continue;
         };
+        if item.installed
+            && let Some(process) = &running
+        {
+            failures.push(format!(
+                "{name}：游戏进程「{process}」正在运行，已跳过已安装的模组。"
+            ));
+            continue;
+        }
         let header = format!("正在{label} {name}（{}／{total}）……", idx + 1);
         report(&header, ((idx * 100) / total) as u8);
 
@@ -342,7 +370,9 @@ where
     if failures.is_empty() {
         OperationResult::ok(summary)
     } else {
-        OperationResult::err(format!("{summary}\n{}", failures.join("\n")))
+        let message = format!("{summary}\n{}", failures.join("\n"));
+        AppLogger::global().warning(message.clone());
+        OperationResult::err(message)
     }
 }
 

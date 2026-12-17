@@ -17,12 +17,20 @@ fn exclusive_install_uninstalls_same_group_and_respects_exempt() {
             fs::write(dir.join(format!("m_P.{ext}")), "data").unwrap();
         }
     }
-    let cats = vec!["黑羽".to_string()];
-    let exempt = vec!["UI".to_string()];
+    let mut config = AppConfigData {
+        backups_directory: paths.backups_dir.display().to_string(),
+        mods_directory: paths.mods_dir.display().to_string(),
+        categories: vec!["黑羽".into()],
+        exclusive_install_exempt_groups: vec!["UI".into()],
+        ..Default::default()
+    };
+    let game = std::sync::Arc::make_mut(&mut config.game);
+    game.processes.clear();
+    game.process_fragments.clear();
 
     let list = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
     let white = list.iter().find(|m| m.name == "黑羽-泳装-白").unwrap();
-    assert!(install_mod_exclusively(&paths, &white.name, &cats, &exempt, |_, _| {}).success);
+    assert!(install_mod_exclusively(&config, &white.name, |_, _| {}).success);
     assert!(paths.mods_dir.join("黑羽-泳装-白").is_dir());
 
     // 安装同组「黑羽-泳装-黑」时应自动卸载「黑羽-泳装-白」
@@ -30,7 +38,7 @@ fn exclusive_install_uninstalls_same_group_and_respects_exempt() {
     let black = list.iter().find(|m| m.name == "黑羽-泳装-黑").unwrap();
     let occupied = paths.mods_dir.join(&black.name);
     fs::write(&occupied, "occupied").unwrap();
-    assert!(!install_mod_exclusively(&paths, &black.name, &cats, &exempt, |_, _| {}).success);
+    assert!(!install_mod_exclusively(&config, &black.name, |_, _| {}).success);
     assert!(paths.mods_dir.join("黑羽-泳装-白").is_dir());
     fs::remove_file(&occupied).unwrap();
     use std::os::windows::fs::OpenOptionsExt;
@@ -39,11 +47,11 @@ fn exclusive_install_uninstalls_same_group_and_respects_exempt() {
         .share_mode(1)
         .open(paths.backups_dir.join(crate::logic::MANIFEST_FILE_NAME))
         .unwrap();
-    assert!(!install_mod_exclusively(&paths, &black.name, &cats, &exempt, |_, _| {}).success);
+    assert!(!install_mod_exclusively(&config, &black.name, |_, _| {}).success);
     assert!(paths.mods_dir.join("黑羽-泳装-白").is_dir());
     assert!(!occupied.exists());
     drop(lock);
-    assert!(install_mod_exclusively(&paths, &black.name, &cats, &exempt, |_, _| {}).success);
+    assert!(install_mod_exclusively(&config, &black.name, |_, _| {}).success);
     assert!(!paths.mods_dir.join("黑羽-泳装-白").exists());
     assert!(paths.mods_dir.join("黑羽-泳装-黑").is_dir());
 
@@ -51,8 +59,8 @@ fn exclusive_install_uninstalls_same_group_and_respects_exempt() {
     let list = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
     let ui1 = list.iter().find(|m| m.name == "黑羽-UI-一").unwrap();
     let ui2 = list.iter().find(|m| m.name == "黑羽-UI-二").unwrap();
-    assert!(install_mod_exclusively(&paths, &ui1.name, &cats, &exempt, |_, _| {}).success);
-    assert!(install_mod_exclusively(&paths, &ui2.name, &cats, &exempt, |_, _| {}).success);
+    assert!(install_mod_exclusively(&config, &ui1.name, |_, _| {}).success);
+    assert!(install_mod_exclusively(&config, &ui2.name, |_, _| {}).success);
     assert!(paths.mods_dir.join("黑羽-UI-一").is_dir());
     assert!(paths.mods_dir.join("黑羽-UI-二").is_dir());
 }
@@ -72,6 +80,9 @@ fn batch_requires_all_choices_before_any_write() {
         ..Default::default()
     };
     fs::create_dir_all(&paths.mods_dir).unwrap();
+    let game = std::sync::Arc::make_mut(&mut config.game);
+    game.processes.clear();
+    game.process_fragments.clear();
     let names = ["黑羽-A-白", "黑羽-A-黑", "黑羽-B-白", "黑羽-B-黑", "独立"];
     for name in names {
         let dir = paths.backups_dir.join(name);
@@ -146,4 +157,101 @@ fn migrate_backups_moves_directory_and_rejects_nested() {
     migrate_backups(&old_dir, &new_dir, &cfg).unwrap();
     assert!(!old_dir.exists());
     assert!(new_dir.join("mod_a").join("a_P.pak").is_file());
+}
+
+#[test]
+fn running_game_protects_installed_mods_and_allows_library_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let backup = tmp.path().join("backup");
+    let mods = tmp.path().join("Paks/mods");
+    let mut config = AppConfigData {
+        backups_directory: backup.display().to_string(),
+        mods_directory: mods.display().to_string(),
+        categories: vec!["黑羽".into()],
+        exclusive_install_exempt_groups: vec![],
+        ..Default::default()
+    };
+    let game = std::sync::Arc::make_mut(&mut config.game);
+    game.processes = vec![
+        std::env::current_exe()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned(),
+    ];
+    game.process_fragments.clear();
+    fs::create_dir_all(&mods).unwrap();
+    let first = "黑羽-A-白";
+    let other = "黑羽-A-黑";
+    for name in [first, other, "独立"] {
+        let dir = backup.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        for ext in ["pak", "ucas", "utoc"] {
+            fs::write(dir.join(format!("m_P.{ext}")), name).unwrap();
+        }
+    }
+    assert!(install_mod_exclusively(&config, first, |_, _| {}).success);
+    assert!(!install_mod_exclusively(&config, first, |_, _| {}).success);
+    assert!(!install_mod_exclusively(&config, other, |_, _| {}).success);
+    let result = run_batch_mod_action(
+        &config,
+        BatchModAction::Install,
+        &[other.into(), "独立".into()],
+        |_, _| {},
+    );
+    assert!(!result.success);
+    assert!(mods.join("独立").is_dir());
+    assert!(!mods.join(other).exists());
+    let items = scan_mod_library(&backup, &mods).unwrap();
+    let installed = items.iter().find(|m| m.name == first).unwrap();
+    if crate::archive::find_7zip_executable().is_some() {
+        let archive = tmp.path().join("add.zip");
+        let source = items.iter().find(|m| m.name == other).unwrap();
+        let export = repository::export_archive(source, &archive, |_| {});
+        assert!(export.success, "{}", export.message);
+        let added = repository::add_from_archive(&config, installed, &archive, false);
+        assert!(
+            !added.success && added.message.contains("游戏进程"),
+            "{}",
+            added.message
+        );
+        assert!(archive.is_file());
+        assert_eq!(
+            fs::read_to_string(backup.join(first).join("m_P.pak")).unwrap(),
+            first
+        );
+        assert_eq!(
+            fs::read_to_string(mods.join(first).join("m_P.pak")).unwrap(),
+            first
+        );
+        let exported = tmp.path().join("export.zip");
+        assert!(repository::export_archive(installed, &exported, |_| {}).success);
+        let added = repository::add_from_archive(&config, source, &exported, false);
+        assert!(added.success, "{}", added.message);
+        assert_eq!(
+            fs::read_to_string(backup.join(other).join("m_P.pak")).unwrap(),
+            first
+        );
+        let mut stopped = config.clone();
+        std::sync::Arc::make_mut(&mut stopped.game)
+            .processes
+            .clear();
+        let added = repository::add_from_archive(&stopped, installed, &archive, false);
+        assert!(added.success, "{}", added.message);
+        assert_eq!(
+            fs::read_to_string(mods.join(first).join("m_P.pak")).unwrap(),
+            other
+        );
+    }
+    let result = run_batch_mod_action(
+        &config,
+        BatchModAction::Remove,
+        &[first.into(), other.into()],
+        |_, _| {},
+    );
+    assert!(!result.success);
+    assert!(mods.join(first).exists());
+    assert!(backup.join(first).exists());
+    assert!(!backup.join(other).exists());
 }

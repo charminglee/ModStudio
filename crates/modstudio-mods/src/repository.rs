@@ -597,6 +597,9 @@ pub fn remove_mod(paths: &RepoPaths, mod_info: &ModInfo) -> OperationResult {
     let res = (|| {
         let install_path = paths.mods_dir.join(&mod_info.name);
         if install_path.exists() {
+            if !mod_info.installed {
+                return OperationResult::err("模组安装状态已变化，请刷新后重试。");
+            }
             let deleted_inst = remove_dir_with_retry(&install_path);
             if !deleted_inst.success {
                 return deleted_inst;
@@ -1227,17 +1230,8 @@ pub fn import_download(
         cleanup_archive(&mut imported, archive);
         let config = latest?;
         let install = auto_install.then(|| {
-            if let Some(name) = crate::operations::detect_running_game_process(&config.game) {
-                return OperationResult::err(format!("游戏进程「{name}」仍在运行。"));
-            }
             on_install();
-            crate::operations::install_mod_exclusively(
-                &RepoPaths::from_config(&config),
-                &imported.name,
-                &config.categories,
-                &config.exclusive_install_exempt_groups,
-                |_, _| {},
-            )
+            crate::operations::install_mod_exclusively(&config, &imported.name, |_, _| {})
         });
         return Ok((imported, install));
     }
@@ -1289,7 +1283,6 @@ pub fn import_folder(
     finalize("导入文件夹", res)
 }
 
-/// 从压缩包向现有模组增量合并文件（若已安装则同步重铺）。
 fn switch_source(paths: &RepoPaths, mod_info: &ModInfo, next: &Path) -> OperationResult {
     let source = Path::new(&mod_info.source_path);
     let manifest = try_operation!(load_manifest(&paths.backups_dir));
@@ -1366,12 +1359,13 @@ fn update_source(
 }
 
 pub fn add_from_archive(
-    paths: &RepoPaths,
+    config: &AppConfigData,
     mod_info: &ModInfo,
     archive_path: &Path,
     keep_archive: bool,
 ) -> OperationResult {
     let res = (|| {
+        let paths = &RepoPaths::from_config(config);
         let source = Path::new(&mod_info.source_path);
         if !source.is_dir() {
             return OperationResult::err(format!("模组源文件夹不存在：{}", mod_info.source_path));
@@ -1385,9 +1379,17 @@ pub fn add_from_archive(
             Err(err) => return err,
         };
         let _write = crate::LIBRARY_WRITE.lock();
-        let merged = update_source(paths, mod_info, |next| {
-            merge_directory(&staging.extracted_root, next)
-        });
+        let merged = if (mod_info.installed || paths.mods_dir.join(&mod_info.name).is_dir())
+            && let Some(process) = crate::operations::detect_running_game_process(&config.game)
+        {
+            OperationResult::err(format!(
+                "游戏进程「{process}」正在运行，请退出游戏后再向已安装的模组添加文件。"
+            ))
+        } else {
+            update_source(paths, mod_info, |next| {
+                merge_directory(&staging.extracted_root, next)
+            })
+        };
         let _ = fs::remove_dir_all(&staging.staging_path);
         if !merged.success {
             return merged;
