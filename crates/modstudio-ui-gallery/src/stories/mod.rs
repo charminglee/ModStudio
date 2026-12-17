@@ -1,5 +1,6 @@
 mod button;
 mod category;
+mod dropdown;
 mod feedback;
 mod form;
 mod motion;
@@ -7,6 +8,7 @@ mod split;
 
 pub use button::ButtonStory;
 pub use category::CategoryStory;
+pub use dropdown::DropdownStory;
 pub use feedback::FeedbackStory;
 pub use form::FormStory;
 pub use motion::MotionStory;

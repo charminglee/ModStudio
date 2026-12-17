@@ -20,11 +20,30 @@ Button::new("apply")
 
 `disclosure("按钮状态矩阵", expanded)` 用于展开按钮。由宿主维护展开状态，控件报告读屏名称和展开状态，附带的图标放在文字后方。
 
-## DropdownTrigger
+## 下拉框
 
-带箭头的下拉入口使用 `DropdownTrigger`。宿主传入稳定标识、读屏名称、展开状态和箭头资源路径。正式界面通过 `assets::dropdown_trigger` 按展开状态选择箭头。
+`dropdown.rs` 的 `Dropdown` 在 `Button` 上增加展开状态和方向箭头。传入按钮、读屏名称和菜单，按钮的尺寸、外观、禁用和加载状态仍然生效。宿主持有选中值，在回调里更新数据并通知界面重绘。每个菜单和选项都需要稳定标识。
 
-文字入口用 `label` 复用按钮的禁用、焦点和点击行为。图片等自定义内容用 `with_content`，由宿主设置配色、焦点和交互。两者共用主题的 `padding`、`gap` 和 `icon`，内容宽度随文字或图片变化。Gallery 的“收起矩阵”可验证展开和收起时的箭头位置。
+- `DropdownMenu::single` 以右侧的勾标记当前项。选中后回调收到该项的值，菜单收起。
+- `DropdownMenu::multiple` 以右侧的实心圆点标记已选项。点击可连续增选或取消，回调收到完整的下一组选中值。加上 `clearable()` 后，点击“清除”会清空并收起。
+- 两种菜单的文字都靠左，右侧保留等宽的标记区。长文字省略，读屏保留全名。Gallery 的“下拉框”可试用排序方式和附加列。
+
+```rust
+use modstudio_ui_kit::button::Button;
+use modstudio_ui_kit::dropdown::{Dropdown, DropdownMenu};
+
+let menu = DropdownMenu::single("sort", self.sort, cx.listener(|this, &next, _, cx| {
+    this.sort = next;
+    cx.notify();
+}))
+.option("sort-name", "名称", 0)
+.option("sort-time", "修改时间", 1);
+
+Dropdown::new(Button::new("sort-trigger").label(["名称", "修改时间"][self.sort]), "排序方式")
+    .menu(menu, theme)
+```
+
+常规下拉框通过 `menu` 自动管理开关和焦点。已有统一浮层管理的页面可拆开渲染，用 `trigger(expanded)` 构建按钮，在浮层中调用 `DropdownMenu::overlay`。宿主保存触发器位置和 `PresenceTransition<DropdownMenuState>`，负责外部点击、退出键和焦点恢复。游戏切换按钮通过 `with_content` 放入徽标，菜单仍显示游戏名称。
 
 ## 图标按钮
 

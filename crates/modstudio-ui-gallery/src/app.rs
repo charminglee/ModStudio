@@ -1,5 +1,5 @@
 use crate::stories::{
-    ButtonStory, CategoryStory, FeedbackStory, FormStory, MotionStory, SplitStory,
+    ButtonStory, CategoryStory, DropdownStory, FeedbackStory, FormStory, MotionStory, SplitStory,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -19,10 +19,11 @@ pub enum Story {
     Feedback,
     Split,
     Motion,
+    Dropdown,
 }
 
 impl Story {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Foundation,
         Self::Button,
         Self::Category,
@@ -30,12 +31,14 @@ impl Story {
         Self::Feedback,
         Self::Split,
         Self::Motion,
+        Self::Dropdown,
     ];
 
     fn title(self) -> &'static str {
         match self {
             Self::Foundation => "主题概览",
             Self::Button => "操作按钮",
+            Self::Dropdown => "下拉框",
             Self::Category => "分类特效",
             Self::Form => "表单控件",
             Self::Feedback => "对话框与通知",
@@ -52,6 +55,7 @@ impl Story {
             Self::Feedback => "切换任务状态，检查操作按钮和长文本滚动。点击通知可关闭。",
             Self::Form => "检查输入、开关、复选框和图标按钮的交互。",
             Self::Button => "调整外观、尺寸与状态，查看对应的 Rust 代码。",
+            Self::Dropdown => "单选后收起菜单，多选可连续勾选或取消。",
             Self::Category => "选择分类查看边框、发光和点击波纹。页面强调色保持不变。",
         }
     }
@@ -61,6 +65,7 @@ impl Story {
 pub struct Gallery {
     pub story: Story,
     pub button: ButtonStory,
+    pub dropdown: DropdownStory,
     pub category: CategoryStory,
     pub form: FormStory,
     pub feedback: FeedbackStory,
@@ -177,6 +182,7 @@ impl Render for Gallery {
         let body = match self.story {
             Story::Foundation => crate::stories::foundation(theme).into_any_element(),
             Story::Button => self.button.render(theme, cx).into_any_element(),
+            Story::Dropdown => self.dropdown.render(theme, cx).into_any_element(),
             Story::Category => self.category.render(theme, cx).into_any_element(),
             Story::Form => self.form.render(theme, cx).into_any_element(),
             Story::Feedback => self.feedback.render(theme, cx).into_any_element(),
