@@ -5,6 +5,7 @@ pub mod gamebanana;
 pub mod image_cache;
 pub mod rich_html;
 pub mod translation_cache;
+pub mod view_marks;
 pub mod youdao;
 
 use serde::{Deserialize, Serialize};
