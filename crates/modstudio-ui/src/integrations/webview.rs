@@ -112,9 +112,7 @@ impl PendingWebView {
                             let allowed = is_ayakamods_url(&url);
                             if !allowed {
                                 warn!("已拦截 AyakaMods 站外导航。");
-                                if url.starts_with("https://") || url.starts_with("http://") {
-                                    crate::spawn_explorer_detached(url.clone());
-                                }
+                                crate::open_external_url(&url);
                             }
                             allowed
                         }))

@@ -16,7 +16,6 @@ use gpui::{AppContext as _, TaskExt as _, WindowBounds, WindowOptions, px, size}
 use modstudio_core::logger::AppLogger;
 use modstudio_core::window_state::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, load_window_state};
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 /// 供 Win32 单实例锁唤醒定位使用的主窗口标题。
@@ -110,14 +109,48 @@ fn normalize_windows_shell_path(path: &Path) -> String {
     collapsed
 }
 
-/// 在独立后台线程通过 Win32 `ShellExecuteW` 以系统默认关联程序打开本地文件或目录，
-/// 避免在 GPUI `AppCell` 借用期阻塞或重入消息循环，同时避免 `explorer.exe` 因正斜杠／空格回退到「文档」目录。
 pub(crate) fn open_path_detached(path: impl Into<std::path::PathBuf>) {
     let path = path.into();
-    if path.as_os_str().is_empty() {
-        return;
+    if !path.as_os_str().is_empty() {
+        open_shell_detached(ShellTarget::Path(path));
     }
-    let _ = std::thread::Builder::new()
+}
+
+pub(crate) fn open_external_url(url: &str) {
+    if let Some(target) = ShellTarget::external_url(url) {
+        open_shell_detached(target);
+    }
+}
+
+enum ShellTarget {
+    Path(std::path::PathBuf),
+    Url(url::Url),
+}
+
+impl ShellTarget {
+    fn external_url(raw: &str) -> Option<Self> {
+        let address = url::Url::parse(raw).ok()?;
+        (matches!(address.scheme(), "https" | "http")
+            && address.has_host()
+            && address.username().is_empty()
+            && address.password().is_none())
+        .then_some(Self::Url(address))
+    }
+
+    fn into_argument(self) -> String {
+        match self {
+            Self::Path(path) => {
+                let abs = std::path::absolute(&path).unwrap_or(path);
+                normalize_windows_shell_path(&abs)
+            }
+            Self::Url(address) => address.into(),
+        }
+    }
+}
+
+/// 在独立线程调用系统默认程序，避免重入 GPUI 或 WebView 回调。
+fn open_shell_detached(target: ShellTarget) {
+    if let Err(error) = std::thread::Builder::new()
         .name("modstudio-shell-open".to_string())
         .spawn(move || {
             use windows::Win32::System::Com::{
@@ -127,12 +160,9 @@ pub(crate) fn open_path_detached(path: impl Into<std::path::PathBuf>) {
             use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
             use windows::core::{PCWSTR, w};
 
-            let abs = std::path::absolute(&path).unwrap_or(path);
-            let normalized = normalize_windows_shell_path(&abs);
-            let wide: Vec<u16> = normalized
-                .encode_utf16()
-                .chain(std::iter::once(0))
-                .collect();
+            let is_url = matches!(target, ShellTarget::Url(_));
+            let target = target.into_argument();
+            let wide: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
 
             unsafe {
                 let com_ok =
@@ -148,26 +178,24 @@ pub(crate) fn open_path_detached(path: impl Into<std::path::PathBuf>) {
                 );
                 let code = result.0 as isize;
                 if code <= 32 {
-                    AppLogger::global().error(format!(
-                        "调用系统默认程序打开路径失败（ShellExecuteW 返回码 {code}）：{normalized}"
-                    ));
+                    let message = if is_url {
+                        format!("调用系统默认浏览器失败（ShellExecuteW 返回码 {code}）")
+                    } else {
+                        format!(
+                            "调用系统默认程序打开路径失败（ShellExecuteW 返回码 {code}）：{target}"
+                        )
+                    };
+                    AppLogger::global().error(message);
                 }
 
                 if com_ok {
                     CoUninitialize();
                 }
             }
-        });
-}
-
-/// 在独立后台线程启动 `explorer.exe`，避免 `CreateProcessW` 在 GPUI `AppCell` 借用期或 WebView 回调内阻塞／重入消息循环。
-pub(crate) fn spawn_explorer_detached(arg: impl Into<std::ffi::OsString>) {
-    let arg = arg.into();
-    let _ = std::thread::Builder::new()
-        .name("modstudio-explorer".to_string())
-        .spawn(move || {
-            let _ = Command::new("explorer.exe").arg(arg).spawn();
-        });
+        })
+    {
+        AppLogger::global().error(format!("创建系统打开任务失败：{error}"));
+    }
 }
 
 #[cfg(test)]

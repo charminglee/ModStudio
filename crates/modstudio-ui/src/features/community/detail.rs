@@ -24,9 +24,10 @@ use modstudio_mods::repository::sanitize_directory_name;
 
 use super::CommunityPage;
 use super::DownloadFile;
-use super::rich_text::{open_external_url, render_rich_blocks};
+use super::rich_text::render_rich_blocks;
 use super::{CommunityEvent, DetailRequest};
 use crate::assets::{spinning_loader_icon, svg_icon, svg_icon_transformed};
+use crate::open_external_url;
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
 use modstudio_ui_kit::motion::fade;
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};

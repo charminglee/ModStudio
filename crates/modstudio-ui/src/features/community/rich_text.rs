@@ -12,6 +12,7 @@ use modstudio_community::rich_html::{RichBlock, RichInline};
 
 use super::CommunityPage;
 use crate::assets::svg_icon;
+use crate::open_external_url;
 use modstudio_ui_kit::{theme::ThemeManager, tokens::Colors};
 
 /// 将安全 HTML AST 块列表渲染为对齐原版 `gamebanana-html.tsx` 的暗色纵向文档流。
@@ -534,11 +535,5 @@ fn render_inlines(colors: &Colors, inlines: &[RichInline], key: &str) -> AnyElem
                 }
             })
             .into_any_element()
-    }
-}
-
-pub fn open_external_url(url: &str) {
-    if url.starts_with("https://") || url.starts_with("http://") {
-        crate::spawn_explorer_detached(url);
     }
 }
