@@ -99,6 +99,9 @@ fn install_panic_hook() {
 }
 
 fn main() -> Result<()> {
+    if let Some(code) = modstudio_ui::run_nte_click_helper() {
+        std::process::exit(code);
+    }
     let Some(_instance_guard) = acquire_single_instance() else {
         return Ok(());
     };

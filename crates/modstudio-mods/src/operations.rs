@@ -18,6 +18,17 @@ use crate::{BatchModAction, ModInfo, OperationResult};
 
 /// 检测游戏主体进程是否正在运行（若运行中返回命中的进程名，提醒用户避免 `.pak` 占用冲突）。
 pub fn detect_running_game_process(game: &modstudio_core::config::GameRules) -> Option<String> {
+    find_running_process(|name| {
+        let lower = name.to_ascii_lowercase();
+        game.processes.iter().any(|p| lower.eq_ignore_ascii_case(p))
+            || game
+                .process_fragments
+                .iter()
+                .any(|p| lower.contains(&p.to_ascii_lowercase()))
+    })
+}
+
+pub fn find_running_process(matches: impl Fn(&str) -> bool) -> Option<String> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -39,13 +50,7 @@ pub fn detect_running_game_process(game: &modstudio_core::config::GameRules) -> 
                 .position(|&c| c == 0)
                 .unwrap_or(entry.szExeFile.len());
             let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
-            let lower = name.to_ascii_lowercase();
-            if game.processes.iter().any(|p| lower.eq_ignore_ascii_case(p))
-                || game
-                    .process_fragments
-                    .iter()
-                    .any(|p| lower.contains(&p.to_ascii_lowercase()))
-            {
+            if matches(&name) {
                 matched = Some(name);
                 break;
             }

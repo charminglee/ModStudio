@@ -28,6 +28,30 @@ fn activate_game_button(cx: &mut VisualTestContext, key: &str) {
 }
 
 #[gpui::test]
+fn pending_launch_blocks_repeated_clicks(cx: &mut gpui::TestAppContext) {
+    use crate::features::library::BusyActivity;
+
+    let (window, cx) = TestWindow::open(cx);
+    window.edit(cx, |app, _, c| {
+        app.set_busy_activity(
+            Some(BusyActivity {
+                message: "正在启动异环".into(),
+                percent: None,
+            }),
+            c,
+        );
+    });
+    window.settle(cx);
+    let button = cx.debug_bounds("hdr-launch-game").unwrap();
+    cx.simulate_click(button.center(), Modifiers::default());
+    window.edit(cx, |app, w, c| {
+        app.launch_game(w, c);
+        assert!(!app.toast_presence.is_mounted());
+        assert_eq!(c.global::<Session>().busy_activity.as_ref().unwrap().message, "正在启动异环");
+    });
+}
+
+#[gpui::test]
 fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::TestAppContext) {
     use modstudio_ui_kit::theme::{ThemeId, ThemeManager};
     let (window, cx) = TestWindow::open(cx);

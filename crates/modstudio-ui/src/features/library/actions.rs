@@ -29,6 +29,7 @@ use tokio::sync::mpsc;
 
 use crate::ModStudioApp;
 use crate::app::modals::ActiveModal;
+use crate::integrations::nte;
 
 /// 正在执行的后台写操作进度状态。
 #[derive(Debug, Clone)]
@@ -901,7 +902,12 @@ impl ModStudioApp {
 
     /// 启动游戏启动器，成功后自动最小化主窗口并向 SmartBackground 发送休眠指令。
     pub(crate) fn launch_game(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let launcher = PathBuf::from(&Session::config(cx).game_launcher);
+        if cx.global::<Session>().busy_activity.is_some() {
+            return;
+        }
+        let config = Session::config(cx);
+        let launcher = PathBuf::from(&config.game_launcher);
+        let is_nte = nte::supports(&config.game.id, &launcher);
         if !launcher.is_file() {
             let msg = format!("找不到游戏启动器：{}", launcher.display());
             AppLogger::global().warning(msg.clone());
@@ -911,19 +917,40 @@ impl ModStudioApp {
         }
         let runtime = Session::runtime(cx);
         let weak_app = cx.weak_entity();
-        let display_path = launcher.display().to_string();
+        let success = if is_nte {
+            self.set_busy_activity(
+                Some(BusyActivity {
+                    message: "正在通过官方启动器启动异环…".into(),
+                    percent: None,
+                }),
+                cx,
+            );
+            "已检测到异环游戏进程，主窗口已自动最小化。"
+        } else {
+            "已启动游戏启动器，主窗口已自动最小化。"
+        };
+        AppLogger::global().info(format!("正在启动游戏：{}", launcher.display()));
         window
             .spawn(cx, async move |cx| {
                 let result = runtime
-                    .spawn_blocking(move || Command::new(&launcher).spawn())
+                    .spawn_blocking(move || {
+                        if is_nte {
+                            nte::launch(&launcher)
+                        } else {
+                            Command::new(launcher).spawn()?;
+                            Ok(())
+                        }
+                    })
                     .await;
                 let _ = cx.update(|window, cx| {
                     let _ = weak_app.update(cx, |this, cx| {
+                        if is_nte {
+                            this.set_busy_activity(None, cx);
+                        }
                         match result {
                             Ok(Ok(_)) => {
-                                AppLogger::global()
-                                    .info(format!("已启动游戏启动器：{display_path}"));
-                                this.show_toast(true, "已启动游戏启动器，主窗口已自动最小化。", cx);
+                                AppLogger::global().info(success);
+                                this.show_toast(true, success, cx);
                                 this.bg_suspended = true;
                                 if let Some(handle) = &this.bg_handle {
                                     handle.set_suspended(true);
@@ -931,7 +958,7 @@ impl ModStudioApp {
                                 window.minimize_window();
                             }
                             Ok(Err(error)) => {
-                                let msg = format!("无法启动游戏启动器：{error}");
+                                let msg = format!("启动游戏失败：{error:#}");
                                 AppLogger::global().error(msg.clone());
                                 this.show_toast(false, msg, cx);
                             }
