@@ -1,6 +1,7 @@
 use super::{CommunityEvent, CommunityPage};
 use crate::ModStudioApp;
 use crate::app::{Session, modals::ActiveModal};
+use crate::integrations::webview::InterceptedDownload;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -41,11 +42,10 @@ impl ModStudioApp {
             self.open_modal_with_text(
                 ActiveModal::CommunityDownload {
                     file: DownloadFile {
-                        source: DownloadSource::AyakaMods,
                         gamebanana_mark: None,
-                        name: dl.suggested_file_name,
-                        url: dl.url,
-                        size: None,
+                        name: dl.suggested_file_name.clone(),
+                        size: dl.size,
+                        request: DownloadRequest::AyakaMods(dl),
                     },
                     auto_install,
                 },
@@ -56,16 +56,29 @@ impl ModStudioApp {
         }
     }
 }
+
+#[derive(Debug, Clone)]
+pub(super) enum DownloadRequest {
+    GameBanana(String),
+    AyakaMods(InterceptedDownload),
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct DownloadFile {
-    pub(crate) source: DownloadSource,
+    pub(super) request: DownloadRequest,
     pub(crate) gamebanana_mark: Option<(u64, String)>,
     pub(crate) name: String,
-    pub(crate) url: String,
     pub(crate) size: Option<u64>,
 }
 
 impl DownloadFile {
+    pub(crate) fn source(&self) -> DownloadSource {
+        match self.request {
+            DownloadRequest::GameBanana(_) => DownloadSource::GameBanana,
+            DownloadRequest::AyakaMods(_) => DownloadSource::AyakaMods,
+        }
+    }
+
     async fn download_and_import(
         self,
         config: modstudio_core::config::AppConfigData,
@@ -84,7 +97,7 @@ impl DownloadFile {
         let logger = AppLogger::global();
         logger.info(format!(
             "开始从 {} 下载模组「{mod_name}」。",
-            self.source.label()
+            self.source().label()
         ));
         progress.send_modify(|task| {
             task.status = DownloadTaskStatus::Downloading;
@@ -93,7 +106,7 @@ impl DownloadFile {
         let mut last = Instant::now();
         let mut received = 0;
         let mut total = self.size.filter(|&n| n > 0);
-        download_file_streaming(&self.url, &path, |bytes, size| {
+        let report = |bytes, size: Option<u64>| {
             received = bytes;
             total = size.or(total);
             if last.elapsed() >= Duration::from_millis(50) || bytes == 0 || total == Some(bytes) {
@@ -103,8 +116,11 @@ impl DownloadFile {
                 });
                 last = Instant::now();
             }
-        })
-        .await
+        };
+        match self.request {
+            DownloadRequest::GameBanana(url) => download_file_streaming(&url, &path, report).await,
+            DownloadRequest::AyakaMods(download) => download.save(&path, report).await,
+        }
         .map_err(|err| anyhow::anyhow!("下载失败：{err:#}"))?;
         progress.send_modify(|task| {
             task.status = DownloadTaskStatus::Importing;
@@ -175,7 +191,7 @@ impl CommunityPage {
         let mod_name = sanitize_directory_name(&mod_name);
         let task = CommunityDownloadTask {
             id: id.clone(),
-            source: file.source,
+            source: file.source(),
             mod_name: mod_name.clone(),
             file_name: file.name.clone(),
             downloaded_bytes: 0,

@@ -16,14 +16,14 @@ use modstudio_community::rich_html::{
     RichBlock, build_update_translation_html, extract_translatable_text, parse_safe_html,
 };
 use modstudio_community::{
-    DownloadSource, GameBananaAuthor, GameBananaComment, GameBananaFile, GameBananaMod,
-    GameBananaUpdate,
+    GameBananaAuthor, GameBananaComment, GameBananaFile, GameBananaMod, GameBananaUpdate,
 };
 use modstudio_core::cache::format_bytes;
 use modstudio_mods::repository::sanitize_directory_name;
 
 use super::CommunityPage;
 use super::DownloadFile;
+use super::downloads::DownloadRequest;
 use super::rich_text::render_rich_blocks;
 use super::{CommunityEvent, DetailRequest};
 use crate::assets::{spinning_loader_icon, svg_icon, svg_icon_transformed};
@@ -1014,10 +1014,9 @@ fn render_file_list(
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(CommunityEvent::ConfirmDownload(
                     DownloadFile {
-                        source: DownloadSource::GameBanana,
+                        request: DownloadRequest::GameBanana(f_url.clone()),
                         gamebanana_mark: Some((mod_id, f_id.clone())),
                         name: f_name.clone(),
-                        url: f_url.clone(),
                         size: Some(f_size),
                     },
                     mod_name_for_modal.clone(),

@@ -1,6 +1,8 @@
 //! 统一 WebView2 宿主封装：复用于 AyakaMods 社区与工作台离线 model-viewer 3D 预览，并管理空域防遮挡。
 
+mod download;
 mod model;
+pub(crate) use download::InterceptedDownload;
 use model::{ModelProtocol, ModelStore};
 use std::fs;
 use std::path::PathBuf;
@@ -12,22 +14,15 @@ use gpui_webview::WebView;
 use modstudio_core::logger::AppLogger;
 use modstudio_core::paths::config_root;
 use tokio::sync::mpsc;
-use tracing::{info, warn};
+use tracing::warn;
 use webview2_com::{Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostQuitMessage};
-use windows::core::{BOOL, Interface as _};
+use windows::core::{BOOL, HSTRING, Interface as _};
 use wry::WebViewExtWindows as _;
 use wry::raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
-
-/// AyakaMods 下载拦截记录（供社区统一下载队列接管）。
-#[derive(Debug, Clone)]
-pub struct InterceptedDownload {
-    pub url: String,
-    pub suggested_file_name: String,
-}
 
 /// 独立持有的 Win32 父窗口句柄，用于在释放 GPUI `AppCell` 借用后再创建 WebView2 子窗口。
 #[derive(Clone, Copy)]
@@ -58,6 +53,7 @@ impl HasWindowHandle for ParentHwnd {
 
 enum PendingKind {
     AyakaMods {
+        executor: gpui::ForegroundExecutor,
         url: String,
         download_tx: mpsc::UnboundedSender<InterceptedDownload>,
     },
@@ -102,8 +98,12 @@ impl PendingWebView {
         let mut web_context = wry::WebContext::new(Some(data_dir));
 
         let build_result = match self.kind {
-            PendingKind::AyakaMods { url, download_tx } => {
-                wry::WebViewBuilder::new_with_web_context(&mut web_context)
+            PendingKind::AyakaMods {
+                url,
+                download_tx,
+                executor,
+            } => {
+                let view = wry::WebViewBuilder::new_with_web_context(&mut web_context)
                     .with_visible(false)
                     .with_focused(false)
                     .with_url(&url)
@@ -122,41 +122,24 @@ impl PendingWebView {
                             false
                         })
                     })
-                    .with_download_started_handler(move |url: String, target: &mut PathBuf| {
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            let name = target
-                                .file_name()
-                                .map(|n| n.to_string_lossy().to_string())
-                                .unwrap_or_else(|| "mod.zip".to_string());
-                            let lower = name.to_ascii_lowercase();
-                            if lower.ends_with(".zip")
-                                || lower.ends_with(".rar")
-                                || lower.ends_with(".7z")
+                    .with_new_window_req_handler(|url, features| {
+                        if let Some(script) = ayakamods_download_script(&url) {
+                            // 在原页面发起请求，保留登录状态和来源页，由下载回调接管文件。
+                            let page = features.opener.webview;
+                            if let Err(error) =
+                                unsafe { page.ExecuteScript(&HSTRING::from(script), None) }
                             {
-                                info!("已拦截 AyakaMods 压缩包下载：{name}");
                                 AppLogger::global()
-                                    .info(format!("已拦截 AyakaMods 模组下载：{name}"));
-                                let record = InterceptedDownload {
-                                    url,
-                                    suggested_file_name: name,
-                                };
-                                if download_tx.send(record).is_err() {
-                                    AppLogger::global().warning("下载队列已关闭，本次请求已取消。");
-                                }
-                            } else {
-                                AppLogger::global().warning(format!(
-                                    "AyakaMods 下载已取消，文件格式不受支持：{name}"
-                                ));
+                                    .error(format!("发起 AyakaMods 下载失败：{error}"));
                             }
-                            false
-                        }))
-                        .unwrap_or_else(|_| {
-                            AppLogger::global()
-                                .error("AyakaMods 下载回调发生 panic，已取消本次下载");
-                            false
-                        })
+                        }
+                        wry::NewWindowResponse::Deny
                     })
-                    .build_as_child(&self.parent)
+                    .build_as_child(&self.parent);
+                if let Ok(raw) = &view {
+                    download::intercept(raw, download_tx, executor)?;
+                }
+                view
             }
             PendingKind::OfflineModelViewer { protocol, executor } => {
                 wry::WebViewBuilder::new_with_web_context(&mut web_context)
@@ -248,13 +231,18 @@ impl HostedWebView {
     /// 准备 AyakaMods 社区内嵌 WebView2 的构建配置（提取句柄但不触发嵌套消息循环）。
     pub fn prepare_ayakamods(
         window: &Window,
+        cx: &App,
         url: String,
         download_tx: mpsc::UnboundedSender<InterceptedDownload>,
     ) -> Result<PendingWebView> {
         let parent = ParentHwnd::from_window(window)?;
         Ok(PendingWebView {
             parent,
-            kind: PendingKind::AyakaMods { url, download_tx },
+            kind: PendingKind::AyakaMods {
+                url,
+                download_tx,
+                executor: cx.foreground_executor().clone(),
+            },
             model: ModelStore::default(),
         })
     }
@@ -348,11 +336,8 @@ fn is_task_canceled_error(err: &wry::Error) -> bool {
     matches!(err, wry::Error::WebView2Error(inner) if inner.to_string() == "TaskCanceled")
 }
 
-fn is_ayakamods_url(url: &str) -> bool {
-    if url.eq_ignore_ascii_case("about:blank") {
-        return true;
-    }
-    url::Url::parse(url).is_ok_and(|address| {
+fn ayakamods_address(url: &str) -> Option<url::Url> {
+    url::Url::parse(url).ok().filter(|address| {
         address.scheme() == "https"
             && address.username().is_empty()
             && address.password().is_none()
@@ -361,6 +346,24 @@ fn is_ayakamods_url(url: &str) -> bool {
                 Some("ayakamods.com" | "www.ayakamods.com")
             )
     })
+}
+
+fn is_ayakamods_url(url: &str) -> bool {
+    url.eq_ignore_ascii_case("about:blank") || ayakamods_address(url).is_some()
+}
+
+fn ayakamods_download_script(url: &str) -> Option<String> {
+    let address = ayakamods_address(url)?;
+    let slug = address
+        .path()
+        .trim_end_matches('/')
+        .strip_prefix("/mods/")?
+        .strip_suffix("/download")?;
+    if slug.is_empty() || slug.contains('/') {
+        return None;
+    }
+    let target = serde_json::json!(address.as_str());
+    Some(format!("location.assign({target})"))
 }
 
 #[cfg(test)]

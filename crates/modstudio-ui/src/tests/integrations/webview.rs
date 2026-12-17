@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn only_ayakamods_download_popups_reuse_the_current_page() {
+    for url in [
+        "https://ayakamods.com/mods/example.123/download?version=45&file=1",
+        "https://www.ayakamods.com/mods/%E6%A8%A1%E7%BB%84.1/download/",
+    ] {
+        assert_eq!(
+            ayakamods_download_script(url).unwrap(),
+            format!(r#"location.assign("{url}")"#)
+        );
+    }
+    for url in [
+        "about:blank",
+        "https://ayakamods.com/login/",
+        "https://ayakamods.com/mods/example.123/",
+        "https://ayakamods.com/mods//download",
+        "https://ayakamods.com/mods/example.123/other/download",
+        "https://ayakamods.com.evil.example/mods/example.123/download",
+        "https://ayakamods.com@elsewhere.example/mods/example.123/download",
+        "http://ayakamods.com/mods/example.123/download",
+    ] {
+        assert!(ayakamods_download_script(url).is_none(), "{url}");
+    }
+}
+
+#[test]
 fn ayakamods_url_filter_allows_site_and_blank_only() {
     assert!(is_ayakamods_url(
         "https://ayakamods.com/games/neverness-to-everness.417/"

@@ -146,30 +146,50 @@ fn clearing_download_history_preserves_active_tasks(cx: &mut gpui::TestAppContex
 #[gpui::test]
 fn queued_downloads_prompt_in_order_with_focus(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
+    let mut requests = Vec::new();
     window.edit(cx, |a, w, c| {
+        a.active_page = AppPage::AyakaMods;
+        a.webview_building = true;
         for name in ["A.zip", "B.7z"] {
+            let (start, request) = tokio::sync::mpsc::unbounded_channel();
+            requests.push(request);
             a.community_page(w, c)
                 .read(c)
                 .ayaka_download_tx
                 .send(crate::integrations::webview::InterceptedDownload {
-                    url: format!("https://example.invalid/{name}"),
+                    start,
+                    size: Some(1024),
                     suggested_file_name: name.into(),
                 })
                 .unwrap();
         }
     });
-    for expected in ["A.zip", "B.7z"] {
+    for (expected, mut request) in ["A.zip", "B.7z"].into_iter().zip(requests) {
+        assert!(cx.debug_bounds("modal-community-dl-confirm").is_some());
         cx.update(|w, c| {
             window.app.update(c, |a, c| {
                 let Some(ActiveModal::CommunityDownload { file, .. }) = a.modal.active_mut() else {
                     panic!()
                 };
                 assert_eq!(file.name, expected);
+                assert_eq!(file.size, Some(1024));
+                assert_eq!(
+                    file.source(),
+                    modstudio_community::DownloadSource::AyakaMods
+                );
+                assert_eq!(
+                    a.modal.text_input.read(c).value(),
+                    expected.split_once('.').unwrap().0
+                );
                 assert!(a.modal.text_input.focus_handle(c).is_focused(w));
             })
         });
         cx.simulate_keystrokes("escape");
         window.settle(cx);
+        assert!(matches!(
+            request.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
+        ));
     }
     cx.update(|_, c| assert!(!window.app.read(c).modal.is_open()));
 }

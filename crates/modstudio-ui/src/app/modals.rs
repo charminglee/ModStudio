@@ -578,7 +578,7 @@ pub fn render_active_modal(
                 .action(confirm_btn)
         }
         ActiveModal::CommunityDownload { file, auto_install } => {
-            let source = file.source;
+            let source = file.source();
             let file_name = &file.name;
             let size_hint = file
                 .size

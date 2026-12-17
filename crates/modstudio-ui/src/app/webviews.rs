@@ -76,7 +76,7 @@ impl ModStudioApp {
                 let Some(url) = super::Session::config(cx).game.ayakamods_url.clone() else {
                     return;
                 };
-                HostedWebView::prepare_ayakamods(window, url, tx)
+                HostedWebView::prepare_ayakamods(window, cx, url, tx)
             }
             WebViewTarget::Model => {
                 let Some(page) = &self.pages.workbench else {
