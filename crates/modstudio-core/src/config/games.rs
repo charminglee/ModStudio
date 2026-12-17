@@ -7,10 +7,26 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const BUILTINS: [(&str, &str); 2] = [
-    ("nte", include_str!("../../../../assets/games/nte/game.ini")),
-    ("sp", include_str!("../../../../assets/games/sp/game.ini")),
-];
+pub(super) const DEFAULT_GAME_ID: &str = "nte";
+
+struct BuiltinGame {
+    id: &'static str,
+    ini: &'static str,
+    logo: Option<&'static [u8]>,
+}
+
+include!(concat!(env!("OUT_DIR"), "/games.rs"));
+
+impl BuiltinGame {
+    fn find(id: &str) -> Option<&'static Self> {
+        BUILTINS.iter().find(|game| game.id == id)
+    }
+
+    fn rules(&self) -> GameRules {
+        GameRules::parse(self.id, self.ini)
+            .unwrap_or_else(|error| panic!("内置游戏「{}」的规则无效：{error:#}", self.id))
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameRules {
@@ -33,7 +49,9 @@ pub struct GameRules {
 
 impl Default for GameRules {
     fn default() -> Self {
-        Self::parse("nte", BUILTINS[0].1).expect("内置异环适配规则无效")
+        BuiltinGame::find(DEFAULT_GAME_ID)
+            .expect("缺少默认游戏的适配规则")
+            .rules()
     }
 }
 
@@ -113,10 +131,11 @@ impl GameRules {
     }
 
     pub(super) fn template(&self) -> &'static str {
-        BUILTINS
-            .iter()
-            .find(|(id, _)| *id == self.id)
-            .map_or("", |(_, raw)| raw)
+        BuiltinGame::find(&self.id).map_or("", |game| game.ini)
+    }
+
+    pub fn builtin_logo(&self) -> Option<&'static [u8]> {
+        BuiltinGame::find(&self.id)?.logo
     }
 
     pub(super) fn read_ini(&self) -> Result<(String, IniFile)> {
@@ -160,19 +179,22 @@ impl GameRules {
         )
     }
 
+    fn sort_key(&self) -> (bool, &str) {
+        (self.id != DEFAULT_GAME_ID, &self.id)
+    }
+
     pub fn builtins() -> Vec<Arc<Self>> {
-        BUILTINS
-            .iter()
-            .map(|(id, raw)| Arc::new(Self::parse(id, raw).expect("内置游戏规则无效")))
-            .collect()
+        let mut rules: Vec<_> = BUILTINS.iter().map(|game| Arc::new(game.rules())).collect();
+        rules.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+        rules
     }
 
     pub fn discover(root: &Path) -> Result<Vec<Arc<Self>>> {
         let games = root.join("games");
-        for (id, text) in BUILTINS {
-            let path = games.join(id).join("game.ini");
+        for game in BUILTINS {
+            let path = games.join(game.id).join("game.ini");
             if !path.try_exists()? {
-                let content = text.replace("\r\n", "\n").replace('\n', "\r\n");
+                let content = game.ini.replace("\r\n", "\n").replace('\n', "\r\n");
                 write_text_atomically(&path, &content, None)?;
                 AppLogger::global().info(format!("已创建游戏适配规则：{}", path.display()));
             }
@@ -202,7 +224,7 @@ impl GameRules {
                 )),
             }
         }
-        rules.sort_by(|a, b| (a.id != "nte", &a.id).cmp(&(b.id != "nte", &b.id)));
+        rules.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
         Ok(rules)
     }
 }

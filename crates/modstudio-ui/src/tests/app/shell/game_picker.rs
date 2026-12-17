@@ -1,5 +1,25 @@
 use super::*;
 
+#[test]
+fn builtin_games_use_registered_themes_and_decodable_logos() {
+    let themes = crate::themes::registry();
+    for game in modstudio_core::config::GameRules::builtins() {
+        assert!(
+            themes.ids().any(|id| id.0 == game.theme),
+            "游戏「{}」的主题未注册：{}",
+            game.id,
+            game.theme
+        );
+        if game.builtin_logo().is_some() {
+            assert!(
+                crate::assets::game_logo(&game).is_some(),
+                "游戏「{}」的标志无效",
+                game.id
+            );
+        }
+    }
+}
+
 fn activate_game_button(cx: &mut VisualTestContext, key: &str) {
     let keystroke =
         cx.update(|_, c| gpui::Keystroke::parse_with_os(key, c.platform_info().os).unwrap());

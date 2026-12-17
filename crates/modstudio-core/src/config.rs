@@ -163,7 +163,7 @@ fn migrate_export_paths(game: &GameRules, global: &mut IniFile, local: &mut IniF
 
 fn default_ini() -> IniFile {
     let mut ini = IniFile::default();
-    ini.set("Preferences", "last_game", "nte");
+    ini.set("Preferences", "last_game", games::DEFAULT_GAME_ID);
     ini.set("BgService", "exe_path", "");
     ini.set("Preferences", "auto_use_last_packaging_path", "1");
     ini.set("Preferences", "gamebanana_install_after_download", "0");

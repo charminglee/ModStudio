@@ -60,6 +60,9 @@ impl TestWindow {
             gpui::init(cx);
             Session::start(rt.handle().clone(), cx);
             let session = cx.global_mut::<Session>();
+            session
+                .games
+                .retain(|game| matches!(game.rules.id.as_str(), "nte" | "sp"));
             let config = &mut session.config;
             config.game_directory = "D:/Test/NTE".into();
             config.mods_directory = "D:/Test/NTE/Mods".into();

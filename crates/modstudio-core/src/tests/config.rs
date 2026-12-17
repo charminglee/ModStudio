@@ -151,6 +151,58 @@ fn game_rules_reject_unsafe_paths_and_unknown_versions() {
     assert!(game.ayakamods_url.is_none() && game.gamebanana_id.is_none());
 }
 
+fn game_by_id<'a>(games: &'a [Arc<GameRules>], id: &str) -> &'a Arc<GameRules> {
+    games
+        .iter()
+        .find(|game| game.id == id)
+        .unwrap_or_else(|| panic!("未注册游戏「{id}」"))
+}
+
+#[test]
+fn builtin_games_match_asset_directories_and_preserve_local_rules() {
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/games");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp")
+        .join(format!("builtin-games-{}", std::process::id()));
+    let builtins = GameRules::builtins();
+    assert_eq!(*builtins[0], GameRules::default());
+    let mut count = 0;
+    for entry in fs::read_dir(assets).unwrap() {
+        let dir = entry.unwrap().path();
+        if !dir.join("game.ini").is_file() {
+            continue;
+        }
+        let id = dir.file_name().unwrap().to_str().unwrap();
+        let game = game_by_id(&builtins, id);
+        assert_eq!(
+            game.template(),
+            fs::read_to_string(dir.join("game.ini")).unwrap()
+        );
+        let logo = dir.join("logo.png");
+        assert!(
+            game.builtin_logo() == logo.is_file().then(|| fs::read(logo).unwrap()).as_deref(),
+            "游戏「{id}」的标志与源文件不一致"
+        );
+        count += 1;
+    }
+    assert_eq!(builtins.len(), count);
+    let discovered = GameRules::discover(&root).unwrap();
+    assert!(
+        discovered
+            .iter()
+            .map(|g| &g.id)
+            .eq(builtins.iter().map(|g| &g.id))
+    );
+    let path = discovered[0].config_path().unwrap();
+    let local = "[Game]\r\nversion=1\r\nname=自定义名称\r\ntheme=SP\r\n";
+    fs::write(path, local).unwrap();
+    let updated = GameRules::discover(&root).unwrap();
+    assert_eq!(updated[0].name, "自定义名称");
+    assert_eq!(updated[0].builtin_logo(), builtins[0].builtin_logo());
+    assert_eq!(fs::read_to_string(path).unwrap(), local);
+    fs::remove_dir_all(root).unwrap();
+}
+
 fn games_without_local_settings(root: &Path) -> Vec<Arc<GameRules>> {
     let games = GameRules::discover(root).unwrap();
     for game in &games {
@@ -201,7 +253,8 @@ fn global_config_shares_preferences_and_isolates_game_paths() {
     .unwrap();
     assert!(nte.game_launcher.ends_with("/NTELauncher.exe"));
     assert!(nte.library_ready() && nte.workbench_ready() && nte.game.supports_packages());
-    let sp = AppConfigData::load(&prefs, &games[1..]).unwrap();
+    let sp_rules = game_by_id(&games, "sp");
+    let sp = AppConfigData::load(&prefs, std::slice::from_ref(sp_rules)).unwrap();
     assert_eq!(sp.config_path, nte.config_path);
     assert_eq!(sp.bg_service_exe, nte.bg_service_exe);
     assert!(sp.restore_last_category);
@@ -212,7 +265,7 @@ fn global_config_shares_preferences_and_isolates_game_paths() {
     assert!(sp.game_directory.is_empty() && sp.backups_directory.is_empty());
     assert!(sp.mods_directory.is_empty() && sp.game_launcher.is_empty());
     assert!(!sp.library_ready() && !sp.workbench_ready() && !sp.game.supports_packages());
-    let defaults = AppConfigData::defaults(games[1].clone());
+    let defaults = AppConfigData::defaults(sp_rules.clone());
     assert_eq!(sp.categories, defaults.categories);
     assert!(sp.paks_directory.is_empty() && sp.workbench_mapping.is_empty());
     assert!(sp.exclusive_install_exempt_groups.is_empty());
@@ -277,7 +330,7 @@ fn only_current_game_settings_are_read_and_missing_config_uses_defaults() {
     let global = root.join("config.ini");
     let local = root.join("games/nte/game.ini");
     assert_eq!(games[0].data_dir(), local.parent().unwrap());
-    assert_eq!(games[1].data_dir(), root.join("games/sp"));
+    assert_eq!(game_by_id(&games, "sp").data_dir(), root.join("games/sp"));
     let stale = "[Preferences]\r\nlast_game=nte\r\n[Game.nte]\r\ngame_directory=D:/Other\r\n[Paths]\r\nbackups_directory=D:/Other/Backups\r\n[Workbench]\r\naes_key=ignored\r\n";
     fs::write(&global, stale).unwrap();
     let raw = fs::read_to_string(&local).unwrap().replace(
@@ -432,7 +485,11 @@ fn legacy_export_paths_migrate_to_nte_once_and_remain_game_specific() {
     .unwrap();
     assert_eq!(next.last_asset_export_directory, "G:/New/Export");
     assert_eq!(fs::read_to_string(&global).unwrap(), migrated);
-    assert_eq!(AppConfigData::load(&global, &games[1..]).unwrap(), sp);
+    let sp_rules = game_by_id(&games, "sp");
+    assert_eq!(
+        AppConfigData::load(&global, std::slice::from_ref(sp_rules)).unwrap(),
+        sp
+    );
     assert_eq!(AppConfigData::load(&global, &games[..1]).unwrap(), next);
     fs::write(&global, original).unwrap();
     assert_eq!(AppConfigData::load(&global, &games[..1]).unwrap(), next);
@@ -473,7 +530,8 @@ fn raw_game_edits_validate_rules_and_only_write_the_selected_game() {
         .join("../../.tmp")
         .join(format!("game-editor-{}", std::process::id()));
     let games = GameRules::discover(&root).unwrap();
-    let config = AppConfigData::load(&root.join("config.ini"), &games[1..]).unwrap();
+    let sp = game_by_id(&games, "sp");
+    let config = AppConfigData::load(&root.join("config.ini"), std::slice::from_ref(sp)).unwrap();
     let global = config.read_config_file().unwrap();
     let other = games[0].config_path().unwrap();
     let unchanged = fs::read(other).unwrap();
@@ -525,6 +583,6 @@ fn global_conflict_rolls_back_game_file_without_overwriting_external_edit() {
     assert!(result.unwrap_err().is::<ConfigFileConflict>());
     assert_eq!(fs::read_to_string(&game_path).unwrap(), original);
     assert_eq!(fs::read_to_string(&path).unwrap(), changed);
-    assert_eq!(games.len(), 2);
+    assert_eq!(games.len(), GameRules::builtins().len());
     fs::remove_dir_all(root).unwrap();
 }

@@ -79,7 +79,7 @@ impl Session {
         let games: Vec<_> = rules
             .into_iter()
             .map(|rules| GameChoice {
-                logo: crate::assets::game_logo(&rules.id),
+                logo: crate::assets::game_logo(&rules),
                 theme: registry.ids().find(|id| id.0 == rules.theme).unwrap(),
                 rules,
             })

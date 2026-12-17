@@ -73,11 +73,8 @@ impl BrandImages {
     }
 }
 
-pub(crate) fn game_logo(id: &str) -> Option<Arc<RenderImage>> {
-    let path = modstudio_core::paths::config_root()
-        .join("games")
-        .join(id)
-        .join("logo.png");
+pub(crate) fn game_logo(game: &modstudio_core::config::GameRules) -> Option<Arc<RenderImage>> {
+    let path = game.data_dir().join("logo.png");
     if !cfg!(test) && path.is_file() {
         if let Some(image) = std::fs::read(&path)
             .ok()
@@ -88,11 +85,7 @@ pub(crate) fn game_logo(id: &str) -> Option<Arc<RenderImage>> {
         modstudio_core::logger::AppLogger::global()
             .warning(format!("游戏标志读取失败：{}", path.display()));
     }
-    decode_game_logo(match id {
-        "nte" => include_bytes!("../../../assets/games/nte/logo.png"),
-        "sp" => include_bytes!("../../../assets/games/sp/logo.png"),
-        _ => return None,
-    })
+    game.builtin_logo().and_then(decode_game_logo)
 }
 
 fn decode_game_logo(bytes: &[u8]) -> Option<Arc<RenderImage>> {
