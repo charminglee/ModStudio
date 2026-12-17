@@ -1247,11 +1247,11 @@ fn render_comment_thread(
         let body_el = render_translated_html_body(app, &section_key, &comment.content, None, cx);
 
         let mut dates_row = div()
-            .ml(if narrow { px(45.0) } else { px(0.0) })
-            .when(!narrow, |el| el.ml_auto())
+            .min_w_0()
             .flex()
             .flex_wrap()
             .items_center()
+            .justify_end()
             .gap_x(d.padding)
             .gap_y(d.small_gap)
             .text_size(ty.badge)
@@ -1289,17 +1289,22 @@ fn render_comment_thread(
                     .gap_x(d.control_gap * 2.)
                     .gap_y(d.control_gap)
                     .child(author_el)
-                    .child(dates_row)
-                    .when_some(trans_btn, |hdr, btn| {
-                        hdr.child(div().when(narrow, |d| d.ml_auto()).child(btn))
-                    }),
+                    .child(
+                        div()
+                            .ml_auto()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap_x(d.control_gap * 2.)
+                            .child(dates_row)
+                            .when_some(trans_btn, |row, btn| row.child(div().flex_shrink_0().child(btn))),
+                    ),
             )
             .child(body_el);
 
         if !comment.replies.is_empty() {
             article = article.child(
                 div()
-                    .w_full()
                     .min_w_0()
                     .mt(px(18.0))
                     .ml(if narrow { px(0.0) } else { px(15.0) })
