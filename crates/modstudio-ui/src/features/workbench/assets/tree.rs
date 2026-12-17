@@ -356,6 +356,7 @@ pub(crate) fn render_assets_view(
         .first_size(px(f32::from(
             Session::config(cx).split_layout.assets_tree_width,
         )))
+        .reset_size(px(f32::from(SplitLayout::default().assets_tree_width)))
         .minimums(px(f32::from(SplitLayout::TREE_MIN)), px(300.0))
         .on_resize(cx.listener(|_, &width, _, cx| {
             cx.emit(WorkbenchEvent::Layout(LayoutChange::AssetsTree(

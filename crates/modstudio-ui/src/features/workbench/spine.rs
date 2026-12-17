@@ -756,6 +756,7 @@ pub(super) fn render_spine_editor_view(
         .first_size(px(f32::from(
             Session::config(cx).split_layout.spine_bones_width,
         )))
+        .reset_size(px(f32::from(SplitLayout::default().spine_bones_width)))
         .minimums(px(f32::from(SplitLayout::BONES_MIN)), px(300.0))
         .on_resize(cx.listener(|_, &width, _, cx| {
             cx.emit(super::WorkbenchEvent::Layout(LayoutChange::SpineBones(
