@@ -95,7 +95,6 @@ impl ModStudioApp {
                 this.choose_game(index, window, cx);
             }),
         )
-        .title("切换游戏")
         .min_width(px(144.))
         .max_height(px(320.));
         for (index, game) in session.games.iter().enumerate() {

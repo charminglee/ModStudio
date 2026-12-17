@@ -44,12 +44,9 @@ fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::Test
     );
     assert!(name.right() < check.left());
     assert!(cx.debug_bounds("game-demo-check").is_none());
-    let title = cx.debug_bounds("game-menu-title").unwrap();
-    assert!(title.top() >= trigger.bottom() && title.bottom() <= popup.top());
+    assert!(cx.debug_bounds("game-menu-title").is_none());
+    assert_eq!(popup.top(), trigger.bottom() + px(9.));
     assert!(popup.right() <= trigger.right() + px(1.));
-    click("game-menu-title", cx);
-    window.settle(cx);
-    assert!(cx.debug_bounds("game-options").is_some());
     click("game-demo", cx);
     window.settle(cx);
     cx.update(|_, c| {
