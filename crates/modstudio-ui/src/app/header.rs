@@ -522,7 +522,7 @@ pub(super) fn window_control_btn(
     } else {
         colors.inverse_control_hover
     };
-    let bg = mix_color(gpui::transparent_black(), target_bg, sample.hover_fast);
+    let bg = target_bg.opacity(sample.hover_fast);
     let icon_scale = sample.press_scale();
 
     div()

@@ -8,7 +8,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, anchored, div, point, px,
 };
 use modstudio_mods::BatchModAction;
-use modstudio_ui_kit::motion::{InteractionHost as _, InteractionSample};
+use modstudio_ui_kit::motion::{InteractionHost as _, InteractionSample, mix_color};
 use modstudio_ui_kit::theme::ThemeManager;
 
 /// 渲染原版 `.menu-item`（140ms 平滑悬停淡入浅桃红高亮或危险红高亮）。
@@ -32,18 +32,11 @@ where
     let colors = theme.colors;
     let t = if interactive { sample.hover_fast } else { 0.0 };
     let (bg, fg) = if destructive {
-        (
-            modstudio_ui_kit::motion::mix_color(
-                gpui::transparent_black(),
-                colors.danger.opacity(0.15),
-                t,
-            ),
-            colors.danger,
-        )
+        (colors.danger.opacity(0.15), colors.danger)
     } else {
         (
-            modstudio_ui_kit::motion::mix_color(gpui::transparent_black(), colors.highlight, t),
-            modstudio_ui_kit::motion::mix_color(colors.text, colors.on_highlight, t),
+            colors.highlight,
+            mix_color(colors.text, colors.on_highlight, t),
         )
     };
     div()
@@ -52,7 +45,7 @@ where
         .px(d.gap)
         .py(d.small_gap)
         .rounded(d.control_radius)
-        .bg(bg)
+        .bg(bg.opacity(t))
         .when(interactive, |b| {
             b.cursor_pointer()
                 .on_hover(LibraryPage::bind_hover(cx, id))
