@@ -19,15 +19,34 @@ ModStudio 是基于 Rust 和 GPUI（`gpui-kit`）的 Windows 桌面模组管理�
 
 在 Windows 上安装支持 Rust 2024 的 MSVC 工具链，并将 `SmartBackground` 仓库放在本仓库旁边。编译时需要 `../SmartBackground/crates/smart-background-protocol`，管道测试使用内存流，无需启动服务。WebView 页面需要 WebView2 运行时。
 
-编译产物统一输出至 `build/`，绿色便携发布包输出至 `release/`。
+构建脚本需要 PowerShell 7.2 及以上版本和带有 `rust-lld.exe` 的 Windows MSVC 工具链。项目的构建产物统一输出到 `build/`，便携发布目录为 `release/`。
 
 ```powershell
-# 静态检查与工作区测试
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace
+.\build.ps1                    # 编译主程序
+.\build.ps1 Run                # 调试运行
+.\build.ps1 Gallery            # 运行组件画廊，也可以使用 gallery.cmd
+.\build.ps1 Test               # 工作区测试
+.\build.ps1 Release            # 只编译 Release，不打包、不启动
+.\build.ps1 Status             # 显示目录大小
+.\build.ps1 CleanTemp -DryRun  # 预览过期临时项
+.\build.ps1 CleanTemp          # 只清理过期临时项
+.\build.ps1 Clean -DryRun      # 预览常规清理
+.\build.ps1 Clean              # 清理工作区开发产物及过期临时项
+.\build.ps1 CleanAll -DryRun   # 预览完整清理，去掉 -DryRun 后执行
+```
 
-# 日常调试运行
-cargo run
+开发和测试共享增量缓存，工作区默认保留堆栈行号，第三方依赖关闭调试信息。需要查看项目变量时可临时设置 `$env:CARGO_PROFILE_DEV_DEBUG = "full"`，调试结束后使用 `Remove-Item Env:CARGO_PROFILE_DEV_DEBUG` 恢复。切换配置会生成另一组缓存。
+
+构建入口每六小时检查一次缓存，工具链版本变化时提前检查。按文件长度求和，硬链接可能重复计入。达到 25 GiB 时提示，达到 35 GiB 或工具链变化时清理工作区开发产物，达到 45 GiB 时清理整个 Debug 缓存。Release 缓存单独超过 8 GiB 时优先清理。检查发生在构建前，属于软上限。检测到 Cargo、rustc 或构建目录中的应用仍在运行时，自动清理延后。
+
+`.tmp/` 按顶层文件或目录清理，常规清理要求整项连续 48 小时没有修改。完整清理会移除全部 Cargo 产物和不受保护的临时项，包括未满 48 小时的文件。放入 `.keep` 可保护所在顶层目录。含 Git 仓库、补丁、索引、链接或被占用文件的临时项会跳过。清理范围不含 `release/`、`libs/` 和 Cargo 全局缓存。
+
+直接运行 Cargo 命令不会触发脚本维护。提交前运行以下检查。
+
+```powershell
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --workspace --locked
+pwsh -NoProfile -File tests/build.ps1
 ```
 
 单元测试统一放在各包的 `src/tests/` 下，目录与业务模块对应。例如 `src/app/shell.rs` 通过 `#[cfg(test)]` 和 `#[path = "../tests/app/shell/mod.rs"]` 声明 `mod tests;`，保留对所在模块私有成员的访问。只使用公开接口的集成测试放在各包的 `tests/` 下。
@@ -41,9 +60,10 @@ cargo run
 
 ```cmd
 release.cmd
+release.cmd --no-run --no-pause
 ```
 
-`release.cmd` 优先使用显式指定的 `MODSTUDIO_LIBS_SRC`。未指定时，依次检查 `libs/` 和 `../ModManager/libs/`，优先选取完整目录。发布时列出缺项及影响。可用 `release.cmd --check [发布目录]` 单独检查现有包，默认检查 `release/`，缺项时返回非零退出码。该命令只核对文件，不编译或启动程序。
+`release.cmd` 优先使用显式指定的 `MODSTUDIO_LIBS_SRC`。未指定时，依次检查 `libs/` 和 `../ModManager/libs/`，优先选取完整目录。默认发布成功后启动主程序，传入 `--no-run` 可关闭启动，`--no-pause` 可关闭失败暂停。打包时复用未变化的文件，在临时目录检查完成后替换旧目录。复制失败或新包检查不通过时保留已有的完整版本。可用 `release.cmd --check [发布目录]` 单独检查现有包，默认检查 `release/`，缺项时返回非零退出码。该命令只核对文件，不编译或启动程序。
 
 运行时按 `MODSTUDIO_LIBS_SRC`、程序同级 `libs/`、`resources/libs/` 查找工具。调试版还会检查当前工作目录与相邻的 `ModManager`。资源解析依赖 `cue4parse/win-x64/` 运行时、映射和 `retoc/oo2core_9_win64.dll`。封包依赖 `packager/NteMorphTargetPatch.exe`、`repak/repak.exe`、`retoc/retoc.exe`。导入和导出压缩包需要 7-Zip，可以设置 `NTE_7ZIP_PATH` 指向可执行文件，或使用程序同级、`libs/7zip/`、系统搜索路径及常见安装目录中的 7-Zip。
 
