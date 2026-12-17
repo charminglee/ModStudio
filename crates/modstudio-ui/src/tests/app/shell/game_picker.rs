@@ -33,6 +33,9 @@ fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::Test
     window.settle(cx);
     let popup = cx.debug_bounds("game-options").unwrap();
     let trigger = cx.debug_bounds("hdr-switch-game").unwrap();
+    let arrow = cx.debug_bounds("hdr-switch-game-arrow").unwrap();
+    assert_eq!(trigger.size.width, px(104.));
+    assert_eq!(trigger.right() - arrow.right(), px(15.));
     let title = cx.debug_bounds("game-menu-title").unwrap();
     assert!(title.top() >= trigger.bottom() && title.bottom() <= popup.top());
     assert!(popup.right() <= trigger.right() + px(1.));

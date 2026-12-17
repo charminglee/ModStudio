@@ -279,6 +279,8 @@ fn settings_picker_aligns_and_scrolls(cx: &mut gpui::TestAppContext) {
     });
     window.settle(cx);
     let button = cx.debug_bounds("set-exempt-groups-trigger").unwrap();
+    let arrow = cx.debug_bounds("set-exempt-groups-trigger-arrow").unwrap();
+    assert_eq!(button.right() - arrow.right(), px(15.));
     cx.simulate_click(button.center(), Modifiers::default());
     let entering = cx.debug_bounds("set-exempt-groups-options").unwrap();
     window.settle(cx);

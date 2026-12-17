@@ -116,6 +116,23 @@ fn render_image(decoded: RgbaImage) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(smallvec![Frame::new(buf)])))
 }
 
+pub fn dropdown_trigger(
+    id: &'static str,
+    name: impl Into<SharedString>,
+    expanded: bool,
+) -> modstudio_ui_kit::button::DropdownTrigger {
+    modstudio_ui_kit::button::DropdownTrigger::new(
+        id,
+        name,
+        expanded,
+        if expanded {
+            "icons/chevron-up.svg"
+        } else {
+            "icons/chevron-down.svg"
+        },
+    )
+}
+
 /// 渲染指定路径、尺寸与颜色的 SVG 矢量图标。
 pub fn svg_icon(path: &'static str, size_px: f32, color: Hsla) -> impl IntoElement + use<> {
     svg()

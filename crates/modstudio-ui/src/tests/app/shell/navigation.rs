@@ -249,6 +249,9 @@ fn logs_are_cached_and_observed_only_while_visible(cx: &mut gpui::TestAppContext
         cx.simulate_click(item.center(), Modifiers::default());
         cx.run_until_parked();
     };
+    let trigger = cx.debug_bounds("log-level-trigger").unwrap();
+    let arrow = cx.debug_bounds("log-level-trigger-arrow").unwrap();
+    assert_eq!(trigger.right() - arrow.right(), px(15.));
     click("log-follow-toggle", cx);
     click("log-level-trigger", cx);
     cx.simulate_keystrokes("escape");

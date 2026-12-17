@@ -1,5 +1,5 @@
 use super::{AppPage, ModStudioApp, PageCache, Session, session::GameChoice};
-use crate::assets::svg_icon;
+use crate::assets::{dropdown_trigger, svg_icon};
 use crate::graphics::{popup_menu_separator, popup_menu_surface};
 use crate::integrations::webview::WebViewSlot;
 use gpui::prelude::FluentBuilder as _;
@@ -62,69 +62,52 @@ impl ModStudioApp {
         let open = self.game_picker.is_open();
         let sample = self.interaction_sample("hdr-switch-game");
         let active = if open { 1. } else { sample.hover_fast };
-        div()
-            .id("hdr-switch-game")
-            .debug_selector(|| "hdr-switch-game".into())
-            .role(Role::Button)
-            .aria_label(format!("切换游戏，当前为{}", game.rules.name))
-            .aria_expanded(open)
-            .track_focus(&self.game_focus)
-            .focus_visible(|s| s.shadow(d.focus_ring(colors.canvas)))
-            .w(px(104.))
-            .h(px(38.))
-            .flex_shrink_0()
-            .rounded(d.control_radius)
-            .border(d.border)
-            .border_color(mix_color(colors.inverse_border, colors.canvas, active))
-            .bg(mix_color(
-                colors.inverse_panel,
-                colors.inverse_hover,
-                active,
-            ))
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(d.compact_gap)
-            .child(
-                game.logo(sample.press_scale(), cx)
-                    .w(px(72.))
-                    .h(px(32.))
-                    .flex_shrink_0(),
-            )
-            .child(svg_icon(
-                if open {
-                    "icons/chevron-up.svg"
-                } else {
-                    "icons/chevron-down.svg"
-                },
-                15.,
-                colors.canvas,
-            ))
-            .cursor_pointer()
-            .on_hover(Self::bind_hover(cx, "hdr-switch-game"))
-            .on_mouse_down(
-                MouseButton::Left,
-                Self::bind_press_down(cx, "hdr-switch-game"),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                Self::bind_press_up(cx, "hdr-switch-game"),
-            )
-            .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-                window.focus(&this.game_focus, cx);
-                let index = cx.global::<Session>().game;
-                let mut menu = GameMenu {
-                    index,
-                    items: InteractionMotionBank::default(),
-                };
-                if event.is_keyboard() {
-                    menu.highlight(index, true, cx);
-                }
-                this.game_picker.open(menu, cx.background_executor().now());
-                this.game_scroll.scroll_to_item(index);
-                this.sync_webview_airspace(cx);
-                cx.notify();
-            }))
+        let logo = game
+            .logo(sample.press_scale(), cx)
+            .flex_1()
+            .min_w_0()
+            .h(px(32.));
+        dropdown_trigger(
+            "hdr-switch-game",
+            format!("切换游戏，当前为{}", game.rules.name),
+            open,
+        )
+        .with_content(logo, theme, colors.canvas)
+        .track_focus(&self.game_focus)
+        .focus_visible(|s| s.shadow(d.focus_ring(colors.canvas)))
+        .w(px(104.))
+        .h(px(38.))
+        .border_color(mix_color(colors.inverse_border, colors.canvas, active))
+        .bg(mix_color(
+            colors.inverse_panel,
+            colors.inverse_hover,
+            active,
+        ))
+        .cursor_pointer()
+        .on_hover(Self::bind_hover(cx, "hdr-switch-game"))
+        .on_mouse_down(
+            MouseButton::Left,
+            Self::bind_press_down(cx, "hdr-switch-game"),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            Self::bind_press_up(cx, "hdr-switch-game"),
+        )
+        .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+            window.focus(&this.game_focus, cx);
+            let index = cx.global::<Session>().game;
+            let mut menu = GameMenu {
+                index,
+                items: InteractionMotionBank::default(),
+            };
+            if event.is_keyboard() {
+                menu.highlight(index, true, cx);
+            }
+            this.game_picker.open(menu, cx.background_executor().now());
+            this.game_scroll.scroll_to_item(index);
+            this.sync_webview_airspace(cx);
+            cx.notify();
+        }))
     }
 
     pub(super) fn render_game_menu(

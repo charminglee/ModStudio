@@ -234,15 +234,13 @@ impl Render for LogsPage {
         let level_select = Popover::new("log-level-picker")
             .offset(d.compact_gap)
             .trigger_with(move |open, _, _| {
-                Button::new("log-level-trigger")
-                    .disclosure(format!("日志级别，{}", filter.label()), open)
-                    .label(filter.label())
-                    .icon(if open {
-                        "icons/chevron-up.svg"
-                    } else {
-                        "icons/chevron-down.svg"
-                    })
-                    .into_any_element()
+                crate::assets::dropdown_trigger(
+                    "log-level-trigger",
+                    format!("日志级别，{}", filter.label()),
+                    open,
+                )
+                .label(filter.label())
+                .into_any_element()
             })
             .content(move |_, _, cx| {
                 let options = div()

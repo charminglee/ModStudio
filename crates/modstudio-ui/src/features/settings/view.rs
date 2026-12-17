@@ -21,7 +21,7 @@ use super::{
 };
 use crate::app::Session;
 use crate::app::sidebar::{render_sidebar, sidebar_layout};
-use crate::assets::svg_icon;
+use crate::assets::{dropdown_trigger, svg_icon};
 use crate::graphics::{popup_menu_separator, popup_menu_surface};
 use modstudio_ui_kit::motion::{InteractionMotionBank, content_in_offset_y, fade};
 
@@ -343,21 +343,20 @@ fn render_preferences_section(
     let groups_available = app.groups.is_some();
     let anchor = app.group_anchor.clone();
     let label = format!("已选 {selected_count} 个分组");
-    let group_picker = Button::new("set-exempt-groups-trigger")
-        .disclosure(
-            format!("独占安装豁免分组，{label}"),
-            app.group_picker.is_open(),
-        )
-        .label(label)
-        .icon("icons/chevron-down.svg")
-        .disabled(!groups_available)
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.group_picker.open(
-                InteractionMotionBank::default(),
-                cx.background_executor().now(),
-            );
-            cx.notify();
-        }));
+    let group_picker = dropdown_trigger(
+        "set-exempt-groups-trigger",
+        format!("独占安装豁免分组，{label}"),
+        app.group_picker.is_open(),
+    )
+    .label(label)
+    .disabled(!groups_available)
+    .on_click(cx.listener(|this, _, _, cx| {
+        this.group_picker.open(
+            InteractionMotionBank::default(),
+            cx.background_executor().now(),
+        );
+        cx.notify();
+    }));
     div()
         .flex()
         .flex_col()
