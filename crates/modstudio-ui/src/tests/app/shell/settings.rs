@@ -174,7 +174,7 @@ fn settings_are_created_on_demand_and_restore_the_same_section(cx: &mut gpui::Te
     let mapping = cx.debug_bounds("set-browse-mapping").unwrap();
     let exports = cx.debug_bounds("set-browse-exports").unwrap();
     assert!(mapping.bottom() <= exports.top());
-    assert!(exports.bottom() <= cx.debug_bounds("reset-workbench-layout").unwrap().top());
+    assert!(cx.debug_bounds("reset-workbench-layout").is_none());
     assert!(cx.debug_bounds("set-browse-last-asset-export").is_none());
     assert!(cx.debug_bounds("set-browse-game").is_none());
     let count = cx.update(|_, c| window.app.read(c)._subscriptions.len());

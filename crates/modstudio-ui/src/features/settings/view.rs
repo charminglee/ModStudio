@@ -7,7 +7,7 @@ use gpui::{
     div, point, px,
 };
 use modstudio_community::youdao::clear_credentials;
-use modstudio_core::config::{AppConfigPatch, SplitLayout};
+use modstudio_core::config::AppConfigPatch;
 use modstudio_core::logger::AppLogger;
 use modstudio_ui_kit::button::Button;
 use modstudio_ui_kit::editor::{CodeEditor, Syntax};
@@ -305,8 +305,6 @@ fn render_workbench_section(
 ) -> impl IntoElement + use<> {
     let theme = ThemeManager::current(cx);
     let d = theme.dimensions;
-    let paths = render_path_rows(app, 1, cx);
-    let layout_index = 1 + paths.len();
     div()
         .flex()
         .flex_col()
@@ -320,24 +318,7 @@ fn render_workbench_section(
                 TextInput::new(&app.aes_key_input),
             ),
         ))
-        .children(paths)
-        .child(stagger_settings_item(
-            app,
-            layout_index,
-            FormField::new(
-                "工作台分栏",
-                Button::new("reset-workbench-layout")
-                    .label("恢复默认布局")
-                    .disabled({
-                        let layout = Session::config(cx).split_layout;
-                        let defaults = SplitLayout::default();
-                        layout.assets_tree_width == defaults.assets_tree_width
-                            && layout.spine_bones_width == defaults.spine_bones_width
-                    })
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ResetLayout))),
-            )
-            .help("还原原生资源目录和 Spine 骨骼列表的默认宽度。"),
-        ))
+        .children(render_path_rows(app, 1, cx))
 }
 
 fn render_preferences_section(

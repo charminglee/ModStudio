@@ -281,9 +281,6 @@ impl ModStudioApp {
                         }
                         SettingsEvent::Browse(field) => this.browse_setting(*field, window, cx),
                         SettingsEvent::ClearCache => this.open_clear_cache_modal(cx),
-                        SettingsEvent::ResetLayout => {
-                            this.save_split_layout(LayoutChange::ResetWorkbench, window, cx)
-                        }
                     },
                 ));
                 page
@@ -339,7 +336,7 @@ impl ModStudioApp {
             PathField::Mods => dialog.set_title("选择模组安装目录"),
             PathField::Paks => dialog.set_title("选择游戏资源目录（Paks）"),
             PathField::Backups => dialog.set_title("选择模组备份目录"),
-            PathField::Exports => dialog.set_title("选择工作台导出目录"),
+            PathField::Exports => dialog.set_title("选择导出目录"),
             PathField::Background => dialog
                 .set_title("选择 SmartBackground 背景服务程序（.exe）")
                 .add_filter("可执行文件", &["exe"]),

@@ -59,7 +59,7 @@ impl PathField {
             Self::Paks => "游戏资源目录（Paks）",
             Self::Backups => "模组备份目录",
             Self::Mapping => "属性映射文件",
-            Self::Exports => "工作台导出目录",
+            Self::Exports => "导出目录",
             Self::Background => "SmartBackground 背景服务程序",
         }
     }
@@ -102,7 +102,6 @@ pub(crate) enum SettingsEvent {
     IniSaved(Box<AppConfigData>),
     Browse(PathField),
     ClearCache,
-    ResetLayout,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsPage {}

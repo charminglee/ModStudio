@@ -100,11 +100,9 @@ fn sidebar_width_is_shared_and_saved_only_on_release(cx: &mut gpui::TestAppConte
     });
     window.settle(cx);
     assert_eq!(sidebar(cx).size.width, px(350.));
-    let reset = cx.debug_bounds("reset-workbench-layout").unwrap();
-    cx.simulate_click(reset.center(), mods);
-    cx.run_until_parked();
+    assert!(cx.debug_bounds("reset-workbench-layout").is_none());
     let saved = std::fs::read_to_string(&path).unwrap();
-    assert!(saved.contains("assets_tree_width=320"));
+    assert!(saved.contains("assets_tree_width=365"));
     assert!(saved.contains("sidebar_width=350"));
     cx.simulate_resize(size(px(940.), px(660.)));
     cx.run_until_parked();
@@ -165,7 +163,7 @@ fn workbench_split_restores_preferred_width_after_resize_and_navigation(
         a.settings_page(w, c)
             .update(c, |page, _| page.section = SettingsSection::Workbench);
     });
-    assert!(cx.debug_bounds("reset-workbench-layout").is_some());
+    assert!(cx.debug_bounds("set-browse-exports").is_some());
     cx.simulate_resize(size(px(1440.), px(800.)));
     window.edit(cx, |a, _, _| a.active_page = AppPage::Workbench);
     assert_eq!(tree(cx).size.width, px(540.));
