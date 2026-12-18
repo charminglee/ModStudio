@@ -71,7 +71,9 @@ impl BackgroundLayerState {
             image: Arc::new(RenderImage::new(smallvec![Frame::new(buffer)])),
             debug_overlay,
         };
-        if self
+        if self.current.is_none() {
+            self.fade = Some((now, Motion::new(3_000, motion.easing)));
+        } else if self
             .current
             .as_ref()
             .is_some_and(|slot| slot.generation != next.generation || slot.path != next.path)

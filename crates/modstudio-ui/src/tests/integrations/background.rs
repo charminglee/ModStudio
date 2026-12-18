@@ -27,13 +27,21 @@ fn crops_reuse_pixels_and_fades_release_only_the_outgoing_image() {
     assert!(!layer.apply_frame(frame(1, 0, None), None, now, motion));
     assert!(layer.apply_frame(frame(1, 0, Some(vec![0; 16])), None, now, motion));
     let original = layer.current.as_ref().unwrap().image.clone();
-    assert!(!layer.tick_fade(now));
+    assert!(layer.tick_fade(now));
+    assert_eq!(layer.incoming_opacity(now), 0.);
     assert!(!layer.apply_frame(frame(1, 0, None), None, now, motion));
-    assert!(layer.apply_frame(frame(1, 1, None), None, now, motion));
+    assert!(layer.apply_frame(frame(1, 1, None), None, at(500), motion));
     assert!(Arc::ptr_eq(
         &original,
         &layer.current.as_ref().unwrap().image
     ));
+    assert_eq!(layer.incoming_opacity(at(1500)), 0.5);
+    assert!(layer.tick_fade(at(2999)));
+    assert!(!layer.tick_fade(at(3000)));
+    assert_eq!(layer.incoming_opacity(at(3000)), 1.);
+
+    let now = at(3000);
+    let at = |ms| now + Duration::from_millis(ms);
     assert!(layer.apply_frame(frame(2, 0, Some(vec![1; 16])), None, now, motion));
     assert!(layer.apply_frame(frame(2, 1, None), None, at(200), motion));
     assert!(!layer.apply_frame(frame(1, 0, None), None, at(300), motion));
