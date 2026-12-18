@@ -1,6 +1,21 @@
 use super::*;
 
 #[test]
+fn terminate_only_the_captured_process() {
+    let mut child = std::process::Command::new("pwsh")
+        .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 10"])
+        .spawn()
+        .unwrap();
+    assert!(RunningGame::open(child.id(), "another.exe").is_err());
+    let process = RunningGame {
+        name: "pwsh.exe".into(),
+        handle: RunningGame::open(child.id(), "pwsh.exe"),
+    };
+    process.terminate().unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
 fn exclusive_install_uninstalls_same_group_and_respects_exempt() {
     let tmp = tempfile::tempdir().unwrap();
     let paths = RepoPaths {

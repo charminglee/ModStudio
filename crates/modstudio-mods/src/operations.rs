@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
@@ -18,7 +19,11 @@ use crate::{BatchModAction, ModInfo, OperationResult};
 
 /// 检测游戏主体进程是否正在运行（若运行中返回命中的进程名，提醒用户避免 `.pak` 占用冲突）。
 pub fn detect_running_game_process(game: &modstudio_core::config::GameRules) -> Option<String> {
-    find_running_process(|name| {
+    running_game(game).map(|(_, name)| name)
+}
+
+fn running_game(game: &modstudio_core::config::GameRules) -> Option<(u32, String)> {
+    find_process(|name| {
         let lower = name.to_ascii_lowercase();
         game.processes.iter().any(|p| lower.eq_ignore_ascii_case(p))
             || game
@@ -29,6 +34,10 @@ pub fn detect_running_game_process(game: &modstudio_core::config::GameRules) -> 
 }
 
 pub fn find_running_process(matches: impl Fn(&str) -> bool) -> Option<String> {
+    find_process(matches).map(|(_, name)| name)
+}
+
+fn find_process(matches: impl Fn(&str) -> bool) -> Option<(u32, String)> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -51,7 +60,7 @@ pub fn find_running_process(matches: impl Fn(&str) -> bool) -> Option<String> {
                 .unwrap_or(entry.szExeFile.len());
             let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
             if matches(&name) {
-                matched = Some(name);
+                matched = Some((entry.th32ProcessID, name));
                 break;
             }
             if unsafe { Process32NextW(snapshot, &mut entry) }.is_err() {
@@ -63,6 +72,65 @@ pub fn find_running_process(matches: impl Fn(&str) -> bool) -> Option<String> {
         let _ = CloseHandle(snapshot);
     }
     matched
+}
+
+pub struct RunningGame {
+    pub name: String,
+    handle: Result<OwnedHandle>,
+}
+
+impl RunningGame {
+    pub fn detect(game: &modstudio_core::config::GameRules) -> Option<Self> {
+        let (pid, name) = running_game(game)?;
+        Some(Self {
+            handle: Self::open(pid, &name),
+            name,
+        })
+    }
+
+    // 提示显示期间持有原进程句柄，避免重试时误关新启动的同名进程。
+    fn open(pid: u32, name: &str) -> Result<OwnedHandle> {
+        use windows::Win32::System::Threading::{
+            OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+            QueryFullProcessImageNameW,
+        };
+        use windows::core::PWSTR;
+
+        if pid == std::process::id() {
+            bail!("不能结束当前应用。");
+        }
+        let access = PROCESS_TERMINATE | PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
+        let raw = unsafe { OpenProcess(access, false, pid) }?;
+        let handle = unsafe { OwnedHandle::from_raw_handle(raw.0) };
+        let mut path = vec![0u16; 32768];
+        let mut len = path.len() as u32;
+        unsafe { QueryFullProcessImageNameW(raw, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut len) }?;
+        let image = String::from_utf16_lossy(&path[..len as usize]);
+        if Path::new(&image).file_name().and_then(|s| s.to_str()) != Some(name) {
+            bail!("游戏进程已变更，请重试。");
+        }
+        Ok(handle)
+    }
+
+    pub fn terminate(self) -> Result<()> {
+        use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
+
+        let handle = self.handle?;
+        let raw = HANDLE(handle.as_raw_handle());
+        if unsafe { WaitForSingleObject(raw, 0) } == WAIT_OBJECT_0 {
+            return Ok(());
+        }
+        let result = unsafe { TerminateProcess(raw, 1) };
+        match unsafe { WaitForSingleObject(raw, if result.is_ok() { 5000 } else { 0 }) } {
+            WAIT_OBJECT_0 => Ok(()),
+            WAIT_TIMEOUT => {
+                result?;
+                bail!("等待游戏进程退出超时。")
+            },
+            _ => Err(std::io::Error::last_os_error().into()),
+        }
+    }
 }
 
 /// 同一角色下同一二级名称分组仅允许安装一个模组；安装前自动卸载同组已装模组（豁免分组除外）。
