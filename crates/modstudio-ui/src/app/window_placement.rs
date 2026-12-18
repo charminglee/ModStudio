@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui::{App, Bounds, Context, DisplayId, Pixels, Window, WindowBounds, point, px, size};
+use gpui::{App, Bounds, Context, DisplayId, Pixels, Size, Window, WindowBounds, point, px, size};
 use modstudio_core::window_state::{
     MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, SavedWindowState, WindowPosition, save_window_state,
 };
@@ -44,6 +44,28 @@ fn fit_window(state: SavedWindowState, display: Option<[u8; 16]>, area: Bounds<P
     Bounds::new(area.origin + point(px(x), px(y)), size(px(width), px(height)))
 }
 
+pub(crate) fn apply_size(window: &mut Window, bounds: WindowBounds) {
+    let target = bounds.get_bounds().size;
+    let actual = window.bounds().size;
+    let scale = window.scale_factor();
+    if actual.to_device_pixels(scale) != target.to_device_pixels(scale) {
+        // 跨屏创建时，Windows 可能再次缩放窗口。GPUI 的 resize 和还原尺寸共用创建时的边框偏移。
+        let reported = window.window_bounds().get_bounds().size;
+        window.resize(resize_request(target, actual, reported));
+    }
+    if matches!(bounds, WindowBounds::Maximized(_)) {
+        // 等普通窗口的异步调整生效，再让 Windows 记录最大化前的还原尺寸。
+        window.on_next_frame(|window, _| window.zoom_window());
+    }
+}
+
+fn resize_request(target: Size<Pixels>, actual: Size<Pixels>, reported: Size<Pixels>) -> Size<Pixels> {
+    size(
+        target.width + (reported.width - actual.width),
+        target.height + (reported.height - actual.height),
+    )
+}
+
 impl ModStudioApp {
     pub(super) fn sync_window_metrics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.resize_debounce_task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -75,17 +97,18 @@ impl ModStudioApp {
                 WindowBounds::Maximized(bounds) => (bounds, true),
                 WindowBounds::Fullscreen(_) => return,
             };
+            if !maximized {
+                let client = window.bounds().size;
+                self.last_window_state.width = f32::from(client.width);
+                self.last_window_state.height = f32::from(client.height);
+            }
             let offset = bounds.origin - display.bounds().origin;
-            self.last_window_state = SavedWindowState {
-                position: display.uuid().ok().map(|id| WindowPosition {
-                    display: id.into_bytes(),
-                    x: f32::from(offset.x),
-                    y: f32::from(offset.y),
-                }),
-                width: f32::from(bounds.size.width),
-                height: f32::from(bounds.size.height),
-                maximized,
-            };
+            self.last_window_state.position = display.uuid().ok().map(|id| WindowPosition {
+                display: id.into_bytes(),
+                x: f32::from(offset.x),
+                y: f32::from(offset.y),
+            });
+            self.last_window_state.maximized = maximized;
         }
         save_window_state(self.last_window_state);
     }

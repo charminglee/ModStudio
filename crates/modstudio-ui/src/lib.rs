@@ -13,7 +13,7 @@ pub use app::{AppPage, ModStudioApp};
 pub use integrations::launcher::run_launcher_click_helper;
 use assets::ModStudioAssets;
 use gpui::component::TitleBar;
-use gpui::{AppContext as _, TaskExt as _, WindowOptions, px, size};
+use gpui::{AppContext as _, TaskExt as _, WindowBounds, WindowOptions, px, size};
 use modstudio_core::logger::AppLogger;
 use modstudio_core::window_state::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, load_window_state};
 use std::path::Path;
@@ -40,13 +40,17 @@ pub fn run_app(runtime: tokio::runtime::Handle) {
             app::Session::start(runtime, cx);
 
             let (display_id, bounds) = app::window_placement::restore(saved_state, cx);
+            let normal = bounds.get_bounds();
+            saved_state.width = f32::from(normal.size.width);
+            saved_state.height = f32::from(normal.size.height);
             let options = WindowOptions {
                 display_id,
-                window_bounds: Some(bounds),
+                window_bounds: Some(WindowBounds::Windowed(normal)),
                 window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))),
                 ..TitleBar::window_options()
             };
             gpui::open_window(options, cx, move |window, cx| {
+                app::window_placement::apply_size(window, bounds);
                 cx.new(|cx| ModStudioApp::new(window, cx, saved_state))
             })
             .detach_and_log_err(cx);

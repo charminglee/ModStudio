@@ -82,3 +82,14 @@ fn maximized_window_targets_saved_display_until_disconnected(cx: &mut gpui::Test
         assert_eq!(bounds.get_bounds().center(), primary.visible_bounds().center());
     });
 }
+
+#[test]
+fn mixed_dpi_reopen_compensates_for_cached_frame_without_size_drift() {
+    let target = size(px(1000.), px(800.));
+    let actual = size(px(1252.), px(1000.8));
+    let reported = size(px(1253.6), px(1001.6));
+    let request = resize_request(target, actual, reported).to_device_pixels(1.25);
+    assert_eq!(request.width.0 - 2, 1250);
+    assert_eq!(request.height.0 - 1, 1000);
+    assert_eq!(resize_request(target, actual, actual), target);
+}
