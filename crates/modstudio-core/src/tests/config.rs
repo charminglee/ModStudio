@@ -183,6 +183,11 @@ fn builtin_games_match_asset_directories_and_preserve_local_rules() {
             game.builtin_logo() == logo.is_file().then(|| fs::read(logo).unwrap()).as_deref(),
             "游戏「{id}」的标志与源文件不一致"
         );
+        let icon = dir.join("icon.png");
+        assert!(
+            game.builtin_icon() == icon.is_file().then(|| fs::read(icon).unwrap()).as_deref(),
+            "游戏「{id}」的启动器图标与源文件不一致"
+        );
         count += 1;
     }
     assert_eq!(builtins.len(), count);

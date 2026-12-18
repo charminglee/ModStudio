@@ -86,7 +86,7 @@ release.cmd --no-run --no-pause
 
 ### 注册内置游戏
 
-在 [assets/games](assets/games) 下新建 `<id>/game.ini`，重新编译即可注册。目录名是游戏标识，只能使用小写英文字母、数字、连字符和下划线。构建脚本自动收集各直属目录的规则和可选的 `logo.png`。异环排在首位，其余游戏按标识排序。
+在 [assets/games](assets/games) 下新建 `<id>/game.ini`，重新编译即可注册。目录名是游戏标识，只能使用小写英文字母、数字、连字符和下划线。构建脚本自动收集各直属目录的规则和可选的顶栏标志 `logo.png`、游戏切换菜单图标 `icon.png`。异环排在首位，其余游戏按标识排序。
 
 例如，创建 `assets/games/demo/game.ini`，填写以下内容即可在切换菜单中看到「示例游戏」。可复用已有主题，新增配色见[主题自动注册](docs/ui/themes.md#自动注册)。
 

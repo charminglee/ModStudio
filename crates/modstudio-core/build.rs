@@ -39,18 +39,19 @@ fn main() -> io::Result<()> {
 
         let ini = dir.join("game.ini");
 
-        let logo = dir.join("logo.png");
-
-        let logo = if logo.try_exists()? {
-
-            format!("Some(include_bytes!({logo:?}))")
-        } else {
-
-            "None".to_owned()
+        let image = |name: &str| -> io::Result<String> {
+            let path = dir.join(name);
+            Ok(if path.try_exists()? {
+                format!("Some(include_bytes!({path:?}))")
+            } else {
+                "None".to_owned()
+            })
         };
+        let logo = image("logo.png")?;
+        let icon = image("icon.png")?;
 
         source.push_str(&format!(
-            "    BuiltinGame {{ id: {id:?}, ini: include_str!({ini:?}), logo: {logo} }},\r\n"
+            "    BuiltinGame {{ id: {id:?}, ini: include_str!({ini:?}), logo: {logo}, icon: {icon} }},\r\n"
         ));
     }
 

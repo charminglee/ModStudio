@@ -13,6 +13,7 @@ struct BuiltinGame {
     id: &'static str,
     ini: &'static str,
     logo: Option<&'static [u8]>,
+    icon: Option<&'static [u8]>,
 }
 
 include!(concat!(env!("OUT_DIR"), "/games.rs"));
@@ -136,6 +137,10 @@ impl GameRules {
 
     pub fn builtin_logo(&self) -> Option<&'static [u8]> {
         BuiltinGame::find(&self.id)?.logo
+    }
+
+    pub fn builtin_icon(&self) -> Option<&'static [u8]> {
+        BuiltinGame::find(&self.id)?.icon
     }
 
     pub(super) fn read_ini(&self) -> Result<(String, IniFile)> {
