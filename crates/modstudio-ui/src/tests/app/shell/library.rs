@@ -202,6 +202,9 @@ fn context_menu_blocks_input_and_escape_closes_one_layer(cx: &mut gpui::TestAppC
                 .is_context_menu_open()
         )
     });
+    window.settle(cx);
+    assert!(cx.debug_bounds("ctx-detail").is_some());
+    assert!(cx.debug_bounds("ctx-source").is_none());
     window.take_hits(cx);
     let outside = point(px(32.), px(540.));
     cx.simulate_event(ScrollEvent {
@@ -225,6 +228,7 @@ fn context_menu_blocks_input_and_escape_closes_one_layer(cx: &mut gpui::TestAppC
     assert_eq!(window.take_hits(cx), 0);
     window.edit(cx, |a, _, c| {
         a.pages.library.update(c, |page, c| {
+            page.mods[0].source_url = Some("https://gamebanana.com/mods/123".into());
             page.open_context_menu(
                 "角色-组000-A".into(),
                 200.,
@@ -233,7 +237,12 @@ fn context_menu_blocks_input_and_escape_closes_one_layer(cx: &mut gpui::TestAppC
             )
         })
     });
-    cx.simulate_click(point(px(240.), px(178.)), Modifiers::default());
+    window.settle(cx);
+    let detail = cx.debug_bounds("ctx-detail").unwrap();
+    let original = cx.debug_bounds("ctx-source").unwrap();
+    assert!(detail.bottom() <= original.top());
+    assert!(original.bottom() <= cx.debug_bounds("ctx-select").unwrap().top());
+    cx.simulate_click(detail.center(), Modifiers::default());
     cx.update(|_, c| {
         assert_eq!(
             window
@@ -256,6 +265,9 @@ fn context_menu_blocks_input_and_escape_closes_one_layer(cx: &mut gpui::TestAppC
     assert_eq!(source.left(), primary.left());
     assert_eq!(more.right(), primary.right());
     cx.simulate_click(more.center(), Modifiers::default());
+    window.settle(cx);
+    let original = cx.debug_bounds("d-more-source").unwrap();
+    assert!(original.bottom() < cx.debug_bounds("d-more-replace").unwrap().top());
     cx.update(|_, c| {
         assert!(
             window

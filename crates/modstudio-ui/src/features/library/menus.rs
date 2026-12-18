@@ -40,6 +40,7 @@ where
         )
     };
     div()
+        .debug_selector(|| id.to_string())
         .id(id)
         .mx(px(4.0))
         .px(d.gap)
@@ -107,6 +108,22 @@ pub(crate) fn render_mod_context_menu_overlay(
             }),
             cx,
         ))
+        .when_some(item.source_url.clone(), |menu, url| {
+            menu.child(render_menu_item(
+                "ctx-source",
+                "icons/external-link.svg",
+                "查看原页面",
+                false,
+                interactive,
+                app.interaction_sample("ctx-source"),
+                cx.listener(move |this, _, _, cx| {
+                    this.close_context_menu(cx.background_executor().now());
+                    crate::open_external_url(&url);
+                    cx.notify();
+                }),
+                cx,
+            ))
+        })
         .child(render_menu_item(
             "ctx-select",
             "icons/list-checks.svg",
@@ -401,6 +418,23 @@ pub(crate) fn render_more_menu_overlay(
     let menu_list = div()
         .flex()
         .flex_col()
+        .when_some(item.source_url.clone(), |menu, url| {
+            menu.child(render_menu_item(
+                "d-more-source",
+                "icons/external-link.svg",
+                "查看原页面",
+                false,
+                interactive,
+                app.interaction_sample("d-more-source"),
+                cx.listener(move |this, _, _, cx| {
+                    this.close_detail_more(cx.background_executor().now());
+                    crate::open_external_url(&url);
+                    cx.notify();
+                }),
+                cx,
+            ))
+            .child(popup_menu_separator(&colors))
+        })
         .child(render_menu_item(
             "d-more-replace",
             "icons/circle-arrow-up.svg",
