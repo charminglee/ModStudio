@@ -74,24 +74,22 @@ impl BrandImages {
 }
 
 pub(crate) fn game_logo(game: &modstudio_core::config::GameRules) -> Option<Arc<RenderImage>> {
+    let decode_logo = |bytes: &[u8]| decode_game_png(bytes, 208, 96);
     let path = game.data_dir().join("logo.png");
     if !cfg!(test) && path.is_file() {
-        if let Some(image) = std::fs::read(&path)
-            .ok()
-            .and_then(|raw| decode_game_logo(&raw))
-        {
+        if let Some(image) = std::fs::read(&path).ok().as_deref().and_then(decode_logo) {
             return Some(image);
         }
         modstudio_core::logger::AppLogger::global()
             .warning(format!("游戏标志读取失败：{}", path.display()));
     }
-    game.builtin_logo().and_then(decode_game_logo)
+    game.builtin_logo().and_then(decode_logo)
 }
 
-fn decode_game_logo(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+pub(crate) fn decode_game_png(bytes: &[u8], max_width: u32, max_height: u32) -> Option<Arc<RenderImage>> {
     let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?;
-    let width = image.width().min(208);
-    let height = image.height().min(96);
+    let width = image.width().min(max_width);
+    let height = image.height().min(max_height);
     render_image(image.thumbnail(width, height).to_rgba8())
 }
 

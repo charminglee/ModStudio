@@ -10,6 +10,7 @@ use tokio::runtime::Handle;
 pub(super) struct GameChoice {
     pub rules: Arc<GameRules>,
     pub logo: Option<Arc<gpui::RenderImage>>,
+    pub icon: Option<Arc<gpui::RenderImage>>,
     pub theme: ThemeId,
 }
 
@@ -76,10 +77,14 @@ impl Session {
             .iter()
             .position(|rule| rule.id == config.game.id)
             .unwrap_or_default();
+        let icon_size = (modstudio_ui_kit::dropdown::MENU_ICON_SIZE * 2.) as u32;
         let games: Vec<_> = rules
             .into_iter()
             .map(|rules| GameChoice {
                 logo: crate::assets::game_logo(&rules),
+                icon: rules
+                    .builtin_icon()
+                    .and_then(|bytes| crate::assets::decode_game_png(bytes, icon_size, icon_size)),
                 theme: registry.ids().find(|id| id.0 == rules.theme).unwrap(),
                 rules,
             })

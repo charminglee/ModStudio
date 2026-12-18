@@ -69,7 +69,7 @@ fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::Test
             cx.global::<Session>()
                 .games
                 .iter()
-                .all(|game| game.logo.is_some())
+                .all(|game| game.logo.is_some() && game.icon.is_some())
         );
         window.app.read(cx).pages.library.entity_id()
     });
@@ -97,7 +97,7 @@ fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::Test
     assert!(cx.debug_bounds("game-menu-title").is_none());
     assert_eq!(popup.top(), trigger.bottom() + px(9.));
     assert!(popup.right() <= trigger.right() + px(1.));
-    click("game-demo", cx);
+    click("game-demo-icon", cx);
     window.settle(cx);
     cx.update(|_, c| {
         let app = window.app.read(c);
