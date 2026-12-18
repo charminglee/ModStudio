@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use modstudio_core::config::normalize_path_input;
 use serde::{Deserialize, Serialize};
 
 use crate::OperationResult;
@@ -208,10 +209,8 @@ pub fn last_packaging_path(backups_dir: &Path, mod_name: &str) -> String {
     load_manifest(backups_dir)
         .ok()
         .and_then(|m| m.mods.get(mod_name)?.last_packaging_path.clone())
+        .map(|path| normalize_path_input(&path))
         .unwrap_or_default()
-        .replace('\\', "/")
-        .trim()
-        .to_string()
 }
 
 pub fn set_last_packaging_path(backups_dir: &Path, mod_name: &str, path: &str) -> OperationResult {
@@ -221,7 +220,7 @@ pub fn set_last_packaging_path(backups_dir: &Path, mod_name: &str, path: &str) -
     }
     let mut manifest = try_operation!(load_manifest(backups_dir));
     let entry = manifest.mods.entry(mod_name.to_string()).or_default();
-    let cleaned = path.replace('\\', "/").trim().to_string();
+    let cleaned = normalize_path_input(path);
     entry.last_packaging_path = if cleaned.is_empty() {
         None
     } else {

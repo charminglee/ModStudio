@@ -29,7 +29,7 @@ fn settings_flush_only_active_section_and_reset_only_failed_edits(cx: &mut TestA
                 (PathField::Game, r" D:\ "),
                 (PathField::Launcher, r" C:\Games\Start.exe "),
                 (PathField::Mods, r"E:\Mods\"),
-                (PathField::Paks, r"F:\Game Data\Paks"),
+                (PathField::Paks, r"F:/Game Data\Paks"),
                 (PathField::Backups, r"G:\Backups"),
                 (PathField::Mapping, r" C:\Data\local.usmap "),
                 (PathField::Exports, r" F:\Exports\ "),
@@ -37,11 +37,11 @@ fn settings_flush_only_active_section_and_reset_only_failed_edits(cx: &mut TestA
                 set_input_if_changed(&input(field), path, window, cx);
             }
             let patch = page.flush(window, cx).unwrap();
-            assert_eq!(patch.game_directory.as_deref(), Some("D:/"));
-            assert_eq!(patch.game_launcher.as_deref(), Some("C:/Games/Start.exe"));
-            assert_eq!(patch.mods_directory.as_deref(), Some("E:/Mods"));
-            assert_eq!(patch.paks_directory.as_deref(), Some("F:/Game Data/Paks"));
-            assert_eq!(patch.backups_directory.as_deref(), Some("G:/Backups"));
+            assert_eq!(patch.game_directory.as_deref(), Some(r"D:\"));
+            assert_eq!(patch.game_launcher.as_deref(), Some(r"C:\Games\Start.exe"));
+            assert_eq!(patch.mods_directory.as_deref(), Some(r"E:\Mods"));
+            assert_eq!(patch.paks_directory.as_deref(), Some(r"F:\Game Data\Paks"));
+            assert_eq!(patch.backups_directory.as_deref(), Some(r"G:\Backups"));
             assert!(patch.workbench_mapping.is_none());
             assert!(patch.workbench_exports.is_none());
             assert!(patch.last_asset_export_directory.is_none());
@@ -52,14 +52,11 @@ fn settings_flush_only_active_section_and_reset_only_failed_edits(cx: &mut TestA
             assert_eq!(page.aes_key_input.read(cx).value().as_ref(), "  pending  ");
             page.section = SettingsSection::Workbench;
             let patch = page.flush(window, cx).unwrap();
-            assert_eq!(
-                patch.workbench_mapping.as_deref(),
-                Some("C:/Data/local.usmap")
-            );
-            assert_eq!(patch.workbench_exports.as_deref(), Some("F:/Exports"));
+            assert_eq!(patch.workbench_mapping.as_deref(), Some(r"C:\Data\local.usmap"));
+            assert_eq!(patch.workbench_exports.as_deref(), Some(r"F:\Exports"));
             assert!(patch.last_asset_export_directory.is_none());
             assert!(patch.mods_directory.is_none());
-            let failed = PathField::Mapping.patch("C:/Data/local.usmap".into());
+            let failed = PathField::Mapping.patch(r"C:\Data\local.usmap".into());
             page.sync_from_config(&next, Some(&failed), window, cx);
             assert_eq!(mapping.read(cx).value().as_ref(), next.workbench_mapping);
             assert_eq!(page.aes_key_input.read(cx).value().as_ref(), "  pending  ");

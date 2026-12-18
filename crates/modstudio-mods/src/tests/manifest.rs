@@ -19,6 +19,23 @@ fn only_a_missing_manifest_is_initialized() {
 }
 
 #[test]
+fn packaging_paths_accept_old_separators_and_save_backslashes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(
+        dir.join(MANIFEST_FILE_NAME),
+        r#"{"mods":{"M":{"lastPackagingPath":"D:/Source/Old"}}}"#,
+    )
+    .unwrap();
+    assert_eq!(last_packaging_path(dir, "M"), r"D:\Source\Old");
+    assert!(set_last_packaging_path(dir, "M", r"D:/Source\New").success);
+    assert_eq!(
+        load_manifest(dir).unwrap().mods["M"].last_packaging_path.as_deref(),
+        Some(r"D:\Source\New")
+    );
+}
+
+#[test]
 fn stale_snapshot_cannot_erase_another_change() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();

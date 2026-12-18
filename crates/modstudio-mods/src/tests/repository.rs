@@ -184,8 +184,13 @@ fn install_ignores_docs_and_respects_disabled_submods() {
             .exists()
     );
 
-    // 运行中启用款式 B
     let mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
+    let renamed = rename_mod_file("_P", &paths, &mods[0], r"款式A\A_P.pak", "New_P");
+    assert!(renamed.success, "{}", renamed.message);
+    assert!(mod_dir.join(r"款式A\New_P.pak").is_file());
+    assert!(paths.mods_dir.join(r"黑羽-整合包\款式A\New_P.pak").is_file());
+
+    // 运行中启用款式 B
     assert!(set_sub_mod_enabled(&paths, &mods[0], "款式B", true).success);
     assert!(
         paths

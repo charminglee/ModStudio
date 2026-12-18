@@ -6,7 +6,7 @@ use crate::features::logs::{LogHistory, LogsPage};
 use crate::features::settings::{CacheSizesState, PathField, SettingsEvent, SettingsPage};
 use crate::features::workbench::{WorkbenchEvent, WorkbenchPage, WorkbenchSubTab};
 use gpui::{App, AppContext as _, Context, Entity, Window};
-use modstudio_core::config::{AppConfigData, AppConfigPatch, LayoutChange};
+use modstudio_core::config::{AppConfigData, AppConfigPatch, LayoutChange, normalize_path_input};
 use modstudio_core::logger::AppLogger;
 
 impl gpui::EventEmitter<SidebarResize> for LibraryPage {}
@@ -142,9 +142,7 @@ impl ModStudioApp {
                             this.save_split_layout(*change, window, cx)
                         }
                         WorkbenchEvent::AssetsExported(directory) => {
-                            let path = modstudio_core::config::normalize_path_input(
-                                &directory.to_string_lossy(),
-                            );
+                            let path = normalize_path_input(&directory.to_string_lossy());
                             if path != super::Session::config(cx).last_asset_export_directory {
                                 this.apply_config_patch(
                                     AppConfigPatch {
@@ -358,7 +356,7 @@ impl ModStudioApp {
                 }
             },
             move |this, handle, window, cx| {
-                let path = handle.path().to_string_lossy().replace('\\', "/");
+                let path = normalize_path_input(&handle.path().to_string_lossy());
                 this.apply_config_patch(field.patch(path), window, cx);
             },
         );

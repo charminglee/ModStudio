@@ -22,7 +22,7 @@ use storage::ConfigWrite;
 #[path = "tests/config.rs"]
 mod tests;
 
-pub const DEFAULT_BACKUPS_DIRECTORY: &str = "E:/NteMod/Backups";
+pub const DEFAULT_BACKUPS_DIRECTORY: &str = r"E:\NteMod\Backups";
 
 /// 合并全局设置和当前游戏设置后的快照。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,10 +75,10 @@ pub struct AppConfigPatch {
 }
 
 pub fn normalize_path_input(path: &str) -> String {
-    let path = path.trim().replace('\\', "/");
-    let trimmed = path.trim_end_matches('/');
-    if trimmed.ends_with(':') && path.ends_with('/') {
-        format!("{trimmed}/")
+    let path = path.trim().replace('/', "\\");
+    let trimmed = path.trim_end_matches('\\');
+    if trimmed.ends_with(':') && path.ends_with('\\') {
+        format!(r"{trimmed}\")
     } else {
         trimmed.to_string()
     }
@@ -128,11 +128,7 @@ fn migrate_game_paths(ini: &mut IniFile) -> Result<bool> {
         let value = path_value(ini, key);
         validate_game_path(key, &value, true)?;
         if !root.is_empty() && !value.is_empty() && Path::new(&value).is_relative() {
-            ini.set(
-                "Paths",
-                key,
-                format!("{}/{}", root.trim_end_matches('/'), value),
-            );
+            ini.set("Paths", key, Path::new(&root).join(value).to_string_lossy());
             changed = true;
         }
     }
@@ -428,7 +424,7 @@ fn build_config_from_ini(
         backups_directory,
         bg_service_exe: ini
             .get("BgService", "exe_path")
-            .map(|v| unquote(v).trim().replace('\\', "/"))
+            .map(|v| normalize_path_input(&unquote(v)))
             .unwrap_or_default(),
         workbench_aes_key: local
             .get("Workbench", "aes_key")

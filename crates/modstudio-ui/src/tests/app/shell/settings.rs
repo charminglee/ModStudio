@@ -117,10 +117,7 @@ fn asset_export_updates_only_the_current_game_and_refreshes_settings(
         });
     });
     window.edit(cx, |app, w, c| {
-        assert_eq!(
-            Session::config(c).last_asset_export_directory,
-            "F:/Exports/新目录"
-        );
+        assert_eq!(Session::config(c).last_asset_export_directory, r"F:\Exports\新目录");
         assert!(
             app.settings_page(w, c)
                 .update(c, |page, cx| page.flush(w, cx))
@@ -128,8 +125,8 @@ fn asset_export_updates_only_the_current_game_and_refreshes_settings(
         );
     });
     let loaded = AppConfigData::load(&global, &games).unwrap();
-    assert_eq!(loaded.last_asset_export_directory, "F:/Exports/新目录");
-    assert_eq!(loaded.workbench_exports, "E:/NteMod/Exports");
+    assert_eq!(loaded.last_asset_export_directory, r"F:\Exports\新目录");
+    assert_eq!(loaded.workbench_exports, r"E:\NteMod\Exports");
     assert_eq!(fs::read_to_string(global).unwrap(), original);
     assert_eq!(fs::read_to_string(other).unwrap(), unchanged);
     fs::remove_dir_all(root).unwrap();

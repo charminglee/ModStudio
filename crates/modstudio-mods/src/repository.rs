@@ -891,11 +891,11 @@ pub fn rename_mod_file(
     let _write = crate::LIBRARY_WRITE.lock();
     try_operation!(load_manifest(&paths.backups_dir));
     let res = (|| {
-        let clean_rel = relative_file_path.replace('\\', "/");
+        let clean_rel = relative_file_path.replace('/', "\\");
         if clean_rel.trim().is_empty()
             || clean_rel.as_bytes().get(1) == Some(&b':')
-            || clean_rel.starts_with('/')
-            || clean_rel.split('/').any(|seg| seg == "..")
+            || clean_rel.starts_with('\\')
+            || clean_rel.split('\\').any(|seg| seg == "..")
         {
             return OperationResult::err("无法重命名无效的模组文件路径。");
         }
@@ -943,12 +943,12 @@ pub fn rename_mod_file(
             return OperationResult::ok("文件名未变更。");
         }
 
-        let rel_dir = clean_rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        let rel_dir = clean_rel.rsplit_once('\\').map(|(d, _)| d).unwrap_or("");
         let join_rel = |file_name: String| -> String {
             if rel_dir.is_empty() {
                 file_name
             } else {
-                format!("{rel_dir}/{file_name}")
+                format!(r"{rel_dir}\{file_name}")
             }
         };
 
@@ -995,7 +995,7 @@ pub fn rename_mod_file(
             return src_check;
         }
         if mod_info.installed {
-            let top_seg = clean_rel.split('/').next().unwrap_or("");
+            let top_seg = clean_rel.split('\\').next().unwrap_or("");
             let is_disabled_child = mod_info
                 .sub_mods
                 .as_ref()

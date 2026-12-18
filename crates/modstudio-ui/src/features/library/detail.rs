@@ -580,7 +580,7 @@ fn build_file_tree_elements(
         let rel = if base_rel.is_empty() {
             entry.name.clone()
         } else {
-            format!("{base_rel}/{}", entry.name)
+            format!(r"{base_rel}\{}", entry.name)
         };
         let key = format!("{mod_name}::{rel}");
         let idx = *counter;

@@ -251,7 +251,7 @@ fn global_config_shares_preferences_and_isolates_game_paths() {
         },
     )
     .unwrap();
-    assert!(nte.game_launcher.ends_with("/NTELauncher.exe"));
+    assert!(nte.game_launcher.ends_with(r"\NTELauncher.exe"));
     assert!(nte.library_ready() && nte.workbench_ready() && nte.game.supports_packages());
     let sp_rules = game_by_id(&games, "sp");
     let sp = AppConfigData::load(&prefs, std::slice::from_ref(sp_rules)).unwrap();
@@ -290,12 +290,12 @@ fn global_config_shares_preferences_and_isolates_game_paths() {
     .unwrap();
     assert_eq!(next.categories, ["乙", "甲"]);
     assert!(next.library_ready());
-    assert_eq!(next.game_launcher, "D:/Example/Bin/Start.exe");
-    assert_eq!(next.mods_directory, "D:/Example/Paks/~mods");
+    assert_eq!(next.game_launcher, r"D:\Example\Bin\Start.exe");
+    assert_eq!(next.mods_directory, r"D:\Example\Paks\~mods");
     assert_eq!(next, config.reload().unwrap());
     assert_eq!(sp, sp.reload().unwrap());
     let raw = fs::read_to_string(&rules).unwrap();
-    assert!(raw.contains("game_directory=D:/Example"));
+    assert!(raw.contains(r"game_directory=D:\Example"));
     assert!(raw.contains("last_category=乙"));
     let global = fs::read_to_string(&prefs).unwrap();
     assert!(
@@ -305,7 +305,7 @@ fn global_config_shares_preferences_and_isolates_game_paths() {
                 .any(|line| line.starts_with("last_category="))
             && !global.contains("aes_key=")
     );
-    assert!(global.contains("exe_path=D:/Background.exe"));
+    assert!(global.contains(r"exe_path=D:\Background.exe"));
     fs::write(&rules, raw.replace("乙,甲", "甲,乙,丙")).unwrap();
     let games = GameRules::discover(&root).unwrap();
     let updated = AppConfigData::load(&prefs, &games).unwrap();
@@ -341,7 +341,7 @@ fn only_current_game_settings_are_read_and_missing_config_uses_defaults() {
     let loaded = AppConfigData::load(&global, &games).unwrap();
     assert!(loaded.game_directory.is_empty() && loaded.mods_directory.is_empty());
     assert!(loaded.game_launcher.is_empty() && loaded.workbench_aes_key.is_empty());
-    assert_ne!(loaded.backups_directory, "D:/Other/Backups");
+    assert_ne!(loaded.backups_directory, r"D:\Other\Backups");
     assert_eq!(fs::read_to_string(&global).unwrap(), stale);
     assert_eq!(fs::read_to_string(&local).unwrap(), raw);
     let moved = update_config(
@@ -363,6 +363,17 @@ fn only_current_game_settings_are_read_and_missing_config_uses_defaults() {
 }
 
 #[test]
+fn windows_paths_keep_drive_and_network_roots() {
+    assert_eq!(normalize_path_input(" D:/ "), r"D:\");
+    assert_eq!(normalize_path_input(r"//server/share\目录/"), r"\\server\share\目录");
+    let backups = normalize_path_input(r"E:/SpMod\Backups/");
+    assert_eq!(
+        Path::new(&backups).join("主角-原皮之链").to_string_lossy(),
+        r"E:\SpMod\Backups\主角-原皮之链"
+    );
+}
+
+#[test]
 fn legacy_paths_migrate_once_and_new_paths_are_independent() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../.tmp")
@@ -373,16 +384,19 @@ fn legacy_paths_migrate_once_and_new_paths_are_independent() {
     fs::write(&path, original).unwrap();
     let games = GameRules::discover(&root).unwrap();
     let config = AppConfigData::load(&root.join("config.ini"), &games).unwrap();
-    assert_eq!(config.game_launcher, "D:/Game Dir/Bin/Start.exe");
-    assert_eq!(config.mods_directory, "D:/Game Dir/Custom/Mods");
-    assert_eq!(config.paks_directory, "F:/Assets");
+    assert_eq!(config.game_launcher, r"D:\Game Dir\Bin\Start.exe");
+    assert_eq!(config.mods_directory, r"D:\Game Dir\Custom\Mods");
+    assert_eq!(config.paks_directory, r"F:\Assets");
     let migrated = fs::read_to_string(&path).unwrap();
     assert_eq!(
         migrated,
         original
             .replace("Bin\\Start.exe", &config.game_launcher)
             .replace("Custom/Mods", &config.mods_directory)
-            .replace("workbench_mapping=\r\n", "workbench_mapping=\r\nworkbench_exports=E:/NteMod/Exports\r\nlast_asset_export_directory=\r\n")
+            .replace(
+                "workbench_mapping=\r\n",
+                "workbench_mapping=\r\nworkbench_exports=E:\\NteMod\\Exports\r\nlast_asset_export_directory=\r\n"
+            )
             .replace(
                 "; 以下路径都相对于用户选择的游戏安装目录。",
                 "; 各项独立填写绝对路径，属性映射文件留空时使用默认映射。"
@@ -396,7 +410,7 @@ fn legacy_paths_migrate_once_and_new_paths_are_independent() {
         },
     )
     .unwrap();
-    assert_eq!(moved.game_directory, "Z:/");
+    assert_eq!(moved.game_directory, r"Z:\");
     assert_eq!(moved.game_launcher, config.game_launcher);
     assert_eq!(moved.mods_directory, config.mods_directory);
     assert_eq!(moved.paks_directory, config.paks_directory);
@@ -418,10 +432,10 @@ fn legacy_paths_migrate_once_and_new_paths_are_independent() {
     );
     let saved = fs::read_to_string(&path).unwrap();
     for line in [
-        "launcher=C:/Start.exe",
-        "mods=E:/Other",
-        "paks=G:/Other/Paks",
-        "workbench_mapping=D:/My.usmap",
+        r"launcher=C:\Start.exe",
+        r"mods=E:\Other",
+        r"paks=G:\Other\Paks",
+        r"workbench_mapping=D:\My.usmap",
     ] {
         assert!(saved.contains(line));
     }
@@ -455,7 +469,7 @@ fn legacy_export_paths_migrate_to_nte_once_and_remain_game_specific() {
     let original = "[Preferences]\r\nlast_game=sp\r\n[Paths]\r\n; 保留\r\nother=X:/Other\r\nworkbench_exports=D:\\Exports\r\nlast_asset_export_directory=D:/Exports/真红猎龙者\r\n";
     fs::write(&global, original).unwrap();
     let sp = AppConfigData::load(&global, &games).unwrap();
-    assert_eq!(sp.workbench_exports, "E:/SpMod/Exports");
+    assert_eq!(sp.workbench_exports, r"E:\SpMod\Exports");
     assert!(sp.last_asset_export_directory.is_empty());
     assert_eq!(fs::read_to_string(&global).unwrap(), original);
     let sp = update_config(
@@ -468,8 +482,8 @@ fn legacy_export_paths_migrate_to_nte_once_and_remain_game_specific() {
     )
     .unwrap();
     let nte = AppConfigData::load(&global, &games[..1]).unwrap();
-    assert_eq!(nte.workbench_exports, "D:/Exports");
-    assert_eq!(nte.last_asset_export_directory, "D:/Exports/真红猎龙者");
+    assert_eq!(nte.workbench_exports, r"D:\Exports");
+    assert_eq!(nte.last_asset_export_directory, r"D:\Exports\真红猎龙者");
     let migrated = fs::read_to_string(&global).unwrap();
     assert_eq!(
         migrated,
@@ -483,7 +497,7 @@ fn legacy_export_paths_migrate_to_nte_once_and_remain_game_specific() {
         },
     )
     .unwrap();
-    assert_eq!(next.last_asset_export_directory, "G:/New/Export");
+    assert_eq!(next.last_asset_export_directory, r"G:\New\Export");
     assert_eq!(fs::read_to_string(&global).unwrap(), migrated);
     let sp_rules = game_by_id(&games, "sp");
     assert_eq!(
@@ -550,7 +564,7 @@ fn raw_game_edits_validate_rules_and_only_write_the_selected_game() {
         assert_eq!(fs::read_to_string(path).unwrap(), original);
     }
     let saved = save(edited).unwrap();
-    assert_eq!(saved.mods_directory, "D:/Mods");
+    assert_eq!(saved.mods_directory, r"D:\Mods");
     assert_eq!(saved.categories, ["甲", "乙"]);
     assert_eq!(saved.reload().unwrap(), saved);
     assert!(save(&original).unwrap_err().is::<ConfigFileConflict>());
