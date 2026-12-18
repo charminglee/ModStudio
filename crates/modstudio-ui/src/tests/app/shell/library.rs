@@ -19,7 +19,7 @@ fn running_game_retry_cancels_after_library_change(cx: &mut gpui::TestAppContext
         game.process_fragments.clear();
         app.pages.library.update(cx, |page, _| page.mods[0].installed = true);
         app.start_uninstall_mod("角色-组000-A".into(), cx);
-        assert!(app.toast_presence.value().unwrap().retry.is_some());
+        assert!(app.toast.as_ref().unwrap().retry.is_some());
         cx.global_mut::<Session>().config.backups_directory = "D:/Test/Other".into();
     });
     window.settle(cx);
@@ -36,7 +36,7 @@ fn running_game_retry_cancels_after_library_change(cx: &mut gpui::TestAppContext
     window.edit(cx, |app, _, cx| {
         assert!(cx.global::<Session>().busy_activity.is_none());
         assert_eq!(
-            app.toast_presence.value().unwrap().message,
+            app.toast.as_ref().unwrap().message,
             "游戏或模组已变更，请重新操作。"
         );
     });

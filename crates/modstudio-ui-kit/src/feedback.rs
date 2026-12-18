@@ -1,9 +1,11 @@
 use std::time::Duration;
 
+use crate::button::Button;
+use crate::motion::{OneShotTransition, PresenceTransition};
 use crate::theme::ThemeManager;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, Task, Transformation, Window, div, size, svg,
 };
@@ -217,29 +219,37 @@ const TOAST_AUTO_DISMISS: Duration = Duration::from_millis(4200);
 
 type OnDismiss = Box<dyn Fn(&(), &mut Window, &mut App)>;
 
-#[derive(Default)]
-struct ToastTimer {
-    notification: Option<(ToastKind, SharedString, u64)>,
+type ToastAction = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+struct ToastState {
+    notification: Option<(ToastKind, SharedString, u64, bool)>,
+    presence: PresenceTransition<()>,
+    icon_enter: OneShotTransition,
     hovered: bool,
     dismiss: Option<OnDismiss>,
     task: Option<Task<()>>,
 }
 
-impl ToastTimer {
-    fn restart(&mut self, window: &Window, cx: &Context<Self>) {
+impl ToastState {
+    fn restart_timer(&mut self, cx: &Context<Self>) {
         self.task = None;
-        if self.hovered || self.dismiss.is_none() {
+        if self.hovered || self.dismiss.is_none() || !self.presence.is_open() {
             return;
         }
-        let window = window.window_handle();
-        self.task = Some(cx.spawn(async move |timer, cx| {
+        self.task = Some(cx.spawn(async move |toast, cx| {
             cx.background_executor().timer(TOAST_AUTO_DISMISS).await;
-            let _ = window.update(cx, |_, window, cx| {
-                if let Ok(Some(dismiss)) = timer.update(cx, |state, _| state.dismiss.take()) {
-                    dismiss(&(), window, cx);
-                }
-            });
+            let _ = toast.update(cx, |state, cx| state.close(cx));
         }));
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.presence.is_open() {
+            return false;
+        }
+        self.task = None;
+        self.presence.close(cx.background_executor().now());
+        cx.notify();
+        true
     }
 }
 
@@ -249,11 +259,9 @@ pub struct Toast {
     kind: ToastKind,
     message: SharedString,
     icon: Option<SharedString>,
-    presence: f32,
-    icon_progress: f32,
     on_dismiss: Option<OnDismiss>,
     revision: u64,
-    action: Option<AnyElement>,
+    action: Option<(Button, ToastAction)>,
 }
 
 impl Toast {
@@ -267,27 +275,19 @@ impl Toast {
             kind,
             message: message.into(),
             icon: None,
-            presence: 1.0,
-            icon_progress: 1.0,
             on_dismiss: None,
             revision: 0,
             action: None,
         }
     }
 
-    pub fn action(mut self, action: impl IntoElement) -> Self {
-        self.action = Some(action.into_any_element());
+    pub fn action(mut self, button: Button, callback: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.action = Some((button, Box::new(callback)));
         self
     }
 
     pub fn icon(mut self, path: impl Into<SharedString>) -> Self {
         self.icon = Some(path.into());
-        self
-    }
-
-    pub fn transition(mut self, presence: f32, icon_progress: f32) -> Self {
-        self.presence = presence;
-        self.icon_progress = icon_progress;
         self
     }
 
@@ -308,15 +308,56 @@ impl Toast {
 
 impl RenderOnce for Toast {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let interactive = self.on_dismiss.is_some();
-        let timer = window.use_keyed_state(self.id.clone(), cx, |_, _| ToastTimer::default());
-        timer.update(cx, |state, cx| {
-            let notification = interactive.then(|| (self.kind, self.message.clone(), self.revision));
-            state.dismiss = self.on_dismiss;
-            if state.notification != notification {
-                state.notification = notification;
-                state.restart(window, cx);
+        let now = cx.background_executor().now();
+        let motion = ThemeManager::current(cx).motion;
+        let toast = window.use_keyed_state(self.id.clone(), cx, |_, _| ToastState {
+            notification: None,
+            presence: PresenceTransition::new(motion.toast),
+            icon_enter: OneShotTransition::settled(),
+            hovered: false,
+            dismiss: None,
+            task: None,
+        });
+        let dismissible = self.on_dismiss.is_some();
+        let frame = toast.update(cx, |state, cx| {
+            let notification = (self.kind, self.message.clone(), self.revision, dismissible);
+            if state.notification.as_ref() != Some(&notification) {
+                state.notification = Some(notification);
+                state.presence = PresenceTransition::new(motion.toast);
+                state.presence.open((), now);
+                state.icon_enter = OneShotTransition::start(now, motion.accent_pop);
+                state.dismiss = self.on_dismiss;
+                state.restart_timer(cx);
+            } else if state.presence.is_open() {
+                state.dismiss = self.on_dismiss;
             }
+
+            let moving = state.presence.advance(now);
+            let Some(frame) = state.presence.sample(now) else {
+                if let Some(dismiss) = state.dismiss.take() {
+                    window.defer(cx, move |window, cx| dismiss(&(), window, cx));
+                }
+                return None;
+            };
+            if (state.icon_enter.advance(now) || moving) && window.is_visible() {
+                window.request_animation_frame();
+            }
+            Some((frame.progress, state.icon_enter.sample(now), frame.exiting))
+        });
+        let Some((presence, icon_progress, exiting)) = frame else {
+            return gpui::Empty.into_any_element();
+        };
+        let interactive = dismissible && !exiting;
+        let action = self.action.map(|(button, callback)| {
+            let toast = toast.clone();
+            button
+                .when(exiting, |b| b.disabled(true))
+                .on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    if toast.update(cx, ToastState::close) {
+                        callback(event, window, cx);
+                    }
+                })
         });
         let theme = ThemeManager::current(cx);
         let c = theme.colors;
@@ -326,7 +367,7 @@ impl RenderOnce for Toast {
             ToastKind::Success => c.text,
             ToastKind::Error => c.accent,
         };
-        let scale = (0.85 + 0.15 * self.icon_progress).clamp(0.82, 1.06);
+        let scale = (0.85 + 0.15 * icon_progress).clamp(0.82, 1.06);
         div()
             .debug_selector(|| self.id.to_string())
             .id(self.id)
@@ -337,8 +378,8 @@ impl RenderOnce for Toast {
             })
             .aria_label(self.message.clone())
             .relative()
-            .top(d.gap * (3.0 * (1.0 - self.presence)))
-            .opacity(self.presence.clamp(0.0, 1.0))
+            .top(d.gap * (3.0 * (1.0 - presence)))
+            .opacity(presence.clamp(0.0, 1.0))
             .w(d.toast_width)
             .max_w_full()
             .p(d.gap * 2.0)
@@ -353,11 +394,11 @@ impl RenderOnce for Toast {
             .occlude()
             .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
             .on_hover({
-                let timer = timer.clone();
-                move |&hovered, window, cx| {
-                    timer.update(cx, |state, cx| {
+                let toast = toast.clone();
+                move |&hovered, _, cx| {
+                    toast.update(cx, |state, cx| {
                         state.hovered = hovered;
-                        state.restart(window, cx);
+                        state.restart_timer(cx);
                     });
                 }
             })
@@ -366,15 +407,9 @@ impl RenderOnce for Toast {
                     .focusable()
                     .tab_stop(true)
                     .focus_visible(|s| s.shadow(d.focus_ring(c.focus)))
-                    .on_click(move |_, window, cx| {
+                    .on_click(move |_, _, cx| {
                         cx.stop_propagation();
-                        let dismiss = timer.update(cx, |state, _| {
-                            state.task = None;
-                            state.dismiss.take()
-                        });
-                        if let Some(dismiss) = dismiss {
-                            dismiss(&(), window, cx);
-                        }
+                        toast.update(cx, ToastState::close);
                     })
             })
             .when_some(self.icon, |el, path| {
@@ -386,7 +421,7 @@ impl RenderOnce for Toast {
                         .text_color(c.accent)
                         .with_transformation(
                             Transformation::scale(size(scale, scale))
-                                .with_alpha(self.icon_progress.clamp(0.0, 1.0)),
+                                .with_alpha(icon_progress.clamp(0.0, 1.0)),
                         ),
                 )
             })
@@ -397,7 +432,7 @@ impl RenderOnce for Toast {
                     .text_size(ty.label)
                     .font_weight(ty.medium)
                     .child(self.message)
-                    .when_some(self.action, |content, action| {
+                    .when_some(action, |content, action| {
                         content
                             .flex()
                             .flex_col()
@@ -405,5 +440,6 @@ impl RenderOnce for Toast {
                             .child(div().flex().w_full().justify_end().child(action))
                     }),
             )
+            .into_any_element()
     }
 }

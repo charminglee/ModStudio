@@ -46,7 +46,7 @@ fn pending_launch_blocks_repeated_clicks(cx: &mut gpui::TestAppContext) {
     cx.simulate_click(button.center(), Modifiers::default());
     window.edit(cx, |app, w, c| {
         app.launch_game(w, c);
-        assert!(!app.toast_presence.is_mounted());
+        assert!(app.toast.is_none());
         assert_eq!(c.global::<Session>().busy_activity.as_ref().unwrap().message, "正在启动异环");
     });
 }

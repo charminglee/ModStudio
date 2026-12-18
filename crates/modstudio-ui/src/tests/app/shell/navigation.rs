@@ -12,18 +12,19 @@ fn toast_restarts_full_timeout_after_hover(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
     clock.advance_clock(Duration::from_secs(8));
     window.edit(cx, |app, _, cx| {
-        assert!(app.toast_presence.is_open());
+        assert!(app.toast.is_some());
         app.show_toast(false, "操作失败。", cx);
     });
     clock.advance_clock(Duration::from_secs(8));
-    window.edit(cx, |app, _, _| assert!(app.toast_presence.is_open()));
+    window.edit(cx, |app, _, _| assert!(app.toast.is_some()));
     cx.simulate_mouse_move(point(px(10.), px(10.)), None, Modifiers::default());
     cx.run_until_parked();
     clock.advance_clock(Duration::from_millis(4100));
-    window.edit(cx, |app, _, _| assert!(app.toast_presence.is_open()));
+    window.edit(cx, |app, _, _| assert!(app.toast.is_some()));
     clock.advance_clock(Duration::from_millis(200));
     cx.run_until_parked();
-    window.edit(cx, |app, _, _| assert!(!app.toast_presence.is_open()));
+    window.settle(cx);
+    window.edit(cx, |app, _, _| assert!(app.toast.is_none()));
 }
 
 #[gpui::test]

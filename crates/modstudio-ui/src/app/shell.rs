@@ -16,7 +16,7 @@ use modstudio_core::window_state::save_window_state;
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
 use modstudio_ui_kit::feedback::{Toast, ToastKind};
 use modstudio_ui_kit::motion::InteractionHost as _;
-use modstudio_ui_kit::motion::{OneShotTransition, fade};
+use modstudio_ui_kit::motion::fade;
 use modstudio_ui_kit::theme::ThemeManager;
 use std::time::{Duration, Instant};
 
@@ -48,17 +48,8 @@ impl ModStudioApp {
     }
 
     pub(crate) fn show_banner(&mut self, banner: ActionBanner, cx: &mut Context<Self>) {
-        let now = cx.background_executor().now();
         self.toast_revision = self.toast_revision.wrapping_add(1);
-        self.toast_presence.reopen(banner, now);
-        self.toast_icon_enter =
-            OneShotTransition::start(now, ThemeManager::current(cx).motion.accent_pop);
-        cx.notify();
-    }
-
-    /// 柔和关闭当前 Toast 通知。
-    pub(crate) fn dismiss_toast(&mut self, cx: &mut Context<Self>) {
-        self.toast_presence.close(cx.background_executor().now());
+        self.toast = Some(banner);
         cx.notify();
     }
 
@@ -231,8 +222,6 @@ impl ModStudioApp {
         active |= self.header_mod_actions_width.advance(now);
         active |= self.titlebar_tooltip.advance(now);
         active |= self.progress_presence.advance(now);
-        active |= self.toast_presence.advance(now);
-        active |= self.toast_icon_enter.advance(now);
         active |= self.drag_overlay.advance(now);
         active |= self.modal.advance_motion(now);
         active |= match self.visible_page() {
@@ -419,9 +408,7 @@ impl Render for ModStudioApp {
         });
 
         let revision = self.toast_revision;
-        let toast_icon_progress = self.toast_icon_enter.sample(now);
-        let toast_overlay = self.toast_presence.sample(now).map(|frame| {
-            let banner = frame.value;
+        let toast_overlay = self.toast.as_ref().map(|banner| {
             let (kind, icon) = if banner.success {
                 (ToastKind::Success, "icons/circle-check.svg")
             } else {
@@ -430,30 +417,27 @@ impl Render for ModStudioApp {
             let toast = Toast::new("toast-dismiss", kind, banner.message.clone())
                 .icon(icon)
                 .revision(revision)
-                .transition(frame.progress, toast_icon_progress)
                 .when(banner.retry.is_some(), |toast| {
                     toast.action(
                         Button::new("toast-stop-game-retry")
                             .label("结束进程并重试")
                             .size(ButtonSize::Small)
-                            .variant(ButtonVariant::Secondary)
-                            .disabled(frame.exiting)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                cx.stop_propagation();
-                                if let Some(retry) = this.toast_presence.active_mut().and_then(|b| b.retry.take()) {
-                                    this.dismiss_toast(cx);
-                                    this.retry_blocked_edit(retry, window, cx);
-                                }
-                            })),
+                            .variant(ButtonVariant::Secondary),
+                        cx.listener(move |this, _, window, cx| {
+                            if this.toast_revision == revision
+                                && let Some(retry) = this.toast.as_mut().and_then(|b| b.retry.take())
+                            {
+                                this.retry_blocked_edit(retry, window, cx);
+                            }
+                        }),
                     )
                 })
-                .when(!frame.exiting, |toast| {
-                    toast.on_dismiss(cx.listener(move |this, _, _, cx| {
-                        if this.toast_revision == revision {
-                            this.dismiss_toast(cx);
-                        }
-                    }))
-                });
+                .on_dismiss(cx.listener(move |this, _, _, cx| {
+                    if this.toast_revision == revision {
+                        this.toast = None;
+                        cx.notify();
+                    }
+                }));
             div()
                 .absolute()
                 .right(px(20.0))

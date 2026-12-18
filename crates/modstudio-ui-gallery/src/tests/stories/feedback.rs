@@ -13,6 +13,7 @@ fn actions_remain_visible_and_obey_busy_state_at_minimum_size(cx: &mut TestAppCo
         story: Story::Feedback,
         ..Default::default()
     });
+    cx.update(|window, _| window.activate_window());
     cx.simulate_resize(size(px(840.0), px(540.0)));
     cx.run_until_parked();
     for id in [
@@ -31,6 +32,12 @@ fn actions_remain_visible_and_obey_busy_state_at_minimum_size(cx: &mut TestAppCo
         assert!(bounds.bottom() <= px(540.0), "控件超出窗口：{id}");
         cx.simulate_click(bounds.center(), Default::default());
         cx.run_until_parked();
+        if id == "feedback-toast" {
+            cx.update(|_, cx| cx.background_executor().clone())
+                .advance_clock(std::time::Duration::from_millis(300));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+        }
         cx.update(|_, cx| {
             let state = &view.read(cx).feedback;
             if state.status == Status::Busy {
