@@ -19,9 +19,11 @@ fn dropdown_story_updates_both_previews(cx: &mut TestAppContext) {
     };
     click("nav-7", cx);
     click("sort-trigger", cx);
-    click("sort-1", cx);
+    assert!(cx.debug_bounds("sort-0-icon").is_some());
+    click("sort-1-icon", cx);
     assert!(cx.debug_bounds("sort-options").is_none());
     click("columns-trigger", cx);
+    assert!(cx.debug_bounds("column-0-icon").is_none());
     click("column-0", cx);
     click("column-2", cx);
     assert!(cx.debug_bounds("column-0-dot").is_some());

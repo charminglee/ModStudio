@@ -17,7 +17,11 @@ pub struct DropdownStory {
 
 impl DropdownStory {
     pub fn render(&self, theme: &ResolvedTheme, cx: &Context<Gallery>) -> impl IntoElement + use<> {
-        let sorts = ["名称", "修改时间", "文件大小"];
+        let sorts = [
+            ("名称", "icons/arrow-down-a-z.svg"),
+            ("修改时间", "icons/clock.svg"),
+            ("文件大小", "icons/file.svg"),
+        ];
         let fields = ["作者", "版本", "更新日期"];
         let mut sort = DropdownMenu::single(
             "sort",
@@ -36,13 +40,13 @@ impl DropdownStory {
             }),
         )
         .clearable();
-        for (i, label) in sorts.into_iter().enumerate() {
-            sort = sort.option(format!("sort-{i}"), label, i);
+        for (i, (label, icon)) in sorts.into_iter().enumerate() {
+            sort = sort.option_with_icon(format!("sort-{i}"), label, i, icon);
         }
         for (i, label) in fields.into_iter().enumerate() {
             columns = columns.option(format!("column-{i}"), label, i);
         }
-        let current = sorts[self.sort];
+        let current = sorts[self.sort].0;
         let count = format!("已选 {} 项", self.fields.len());
         let summary = self
             .fields

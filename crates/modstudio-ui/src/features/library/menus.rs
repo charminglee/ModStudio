@@ -8,6 +8,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, anchored, div, point, px,
 };
 use modstudio_mods::BatchModAction;
+use modstudio_ui_kit::dropdown::MENU_ICON_SIZE;
 use modstudio_ui_kit::motion::{InteractionHost as _, InteractionSample, mix_color};
 use modstudio_ui_kit::theme::ThemeManager;
 
@@ -57,7 +58,7 @@ where
         .gap(d.gap)
         .text_size(ty.label)
         .text_color(fg)
-        .child(svg_icon(icon_path, 15.0, fg))
+        .child(svg_icon(icon_path, MENU_ICON_SIZE, fg))
         .child(label)
 }
 

@@ -20,6 +20,8 @@ use crate::motion::{
 use crate::theme::{ResolvedTheme, ThemeManager};
 use crate::tokens::Colors;
 
+pub const MENU_ICON_SIZE: f32 = 15.0;
+
 pub struct Dropdown {
     button: Button,
     name: SharedString,
@@ -168,6 +170,7 @@ impl<T: Clone + PartialEq> Selection<T> {
 struct OptionRow<T> {
     id: SharedString,
     label: SharedString,
+    icon: Option<SharedString>,
     value: Option<T>,
 }
 
@@ -241,15 +244,25 @@ impl<T: Clone + PartialEq + 'static> DropdownMenu<T> {
         self
     }
 
-    pub fn option(
-        mut self,
+    pub fn option(self, id: impl Into<SharedString>, label: impl Into<SharedString>, value: T) -> Self {
+        self.push_option(id.into(), label.into(), value, None)
+    }
+
+    pub fn option_with_icon(
+        self,
         id: impl Into<SharedString>,
         label: impl Into<SharedString>,
         value: T,
+        icon: impl Into<SharedString>,
     ) -> Self {
+        self.push_option(id.into(), label.into(), value, Some(icon.into()))
+    }
+
+    fn push_option(mut self, id: SharedString, label: SharedString, value: T, icon: Option<SharedString>) -> Self {
         self.options.push(OptionRow {
-            id: id.into(),
-            label: label.into(),
+            id,
+            label,
+            icon,
             value: Some(value),
         });
         self
@@ -340,11 +353,10 @@ impl<T: Clone + PartialEq + 'static> DropdownMenu<T> {
         let clear = (self.clear && multiple).then(|| OptionRow {
             id: format!("{}-clear", self.id).into(),
             label: "清除".into(),
+            icon: None,
             value: None,
         });
-        for (index, OptionRow { id, label, value }) in
-            clear.into_iter().chain(self.options).enumerate()
-        {
+        for (index, OptionRow { id, label, icon, value }) in clear.into_iter().chain(self.options).enumerate() {
             let checked = value.as_ref().is_some_and(|v| selection.checked(v));
             let clear = value.is_none();
             let t = overlay.as_ref().map_or(0., |o| {
@@ -357,6 +369,7 @@ impl<T: Clone + PartialEq + 'static> DropdownMenu<T> {
             let fg = mix_color(c.text, c.on_highlight, t);
             let selection = selection.clone();
             let dismiss = dismiss.clone();
+            let has_icon = icon.is_some();
             let row = div()
                 .id(id.clone())
                 .debug_selector(|| id.to_string())
@@ -382,8 +395,19 @@ impl<T: Clone + PartialEq + 'static> DropdownMenu<T> {
                 .flex_shrink_0()
                 .items_center()
                 .justify_between()
+                .when_some(icon, |row, path| {
+                    row.child(
+                        svg()
+                            .debug_selector(|| format!("{id}-icon"))
+                            .path(path)
+                            .size(px(MENU_ICON_SIZE))
+                            .flex_shrink_0()
+                            .text_color(fg),
+                    )
+                })
                 .child(
                     div()
+                        .when(has_icon, |label| label.flex_grow(1.))
                         .min_w_0()
                         .truncate()
                         .debug_selector(|| format!("{id}-label"))

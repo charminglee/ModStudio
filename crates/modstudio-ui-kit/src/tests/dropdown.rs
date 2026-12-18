@@ -31,7 +31,7 @@ impl Render for Fixture {
         )
         .clearable()
         .option("alpha", "第一项", 0)
-        .option("beta", "第二项", 1);
+        .option_with_icon("beta", "第二项", 1, IconName::Check.path());
         div()
             .flex()
             .items_start()
@@ -109,7 +109,16 @@ fn single_and_multiple_share_layout_and_report_controlled_values(cx: &mut TestAp
     );
     assert_eq!(dot.center().y, multi.center().y);
     assert!(cx.debug_bounds("alpha-check").is_none());
-    click(cx, "beta");
+    let icon = cx.debug_bounds("beta-icon").unwrap();
+    let beta = cx.debug_bounds("beta").unwrap();
+    let gap = cx.update(|_, cx| ThemeManager::current(cx).dimensions.gap);
+    assert_eq!(icon.size, gpui::size(px(15.), px(15.)));
+    assert_eq!(icon.left() - beta.left(), gap);
+    assert_eq!(cx.debug_bounds("beta-label").unwrap().left() - icon.right(), gap);
+    assert_eq!(beta.size.height, multi.size.height);
+    assert!(cx.debug_bounds("alpha-icon").is_none());
+    assert!(cx.debug_bounds("multiple-clear-icon").is_none());
+    click(cx, "beta-icon");
     cx.update(|_, cx| assert_eq!(view.read(cx).multiple, [0, 1]));
     assert!(cx.debug_bounds("alpha-dot").is_some());
     assert!(cx.debug_bounds("beta-dot").is_some());
