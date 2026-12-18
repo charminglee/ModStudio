@@ -1,9 +1,13 @@
-use super::ModStudioApp;
-use crate::open_path_detached;
-use gpui::{Context, KeyDownEvent, Window};
+use gpui::{App, Context, KeyDownEvent, NavigationDirection, Window};
 use modstudio_core::logger::AppLogger;
+use modstudio_mods::logic::{ALL_CATEGORY, OTHER_CATEGORY};
 use modstudio_ui_kit::motion::OneShotTransition;
 use modstudio_ui_kit::theme::ThemeManager;
+
+use super::ModStudioApp;
+use crate::features::settings::SettingsSection;
+use crate::features::workbench::WorkbenchSubTab;
+use crate::open_path_detached;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppPage {
@@ -13,6 +17,14 @@ pub enum AppPage {
     AyakaMods,
     Logs,
     Settings,
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) enum HistoryEntry {
+    Page(AppPage),
+    Category(String),
+    Settings(SettingsSection),
+    Workbench(WorkbenchSubTab),
 }
 
 impl AppPage {
@@ -137,9 +149,103 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.active_page == page || !page.available(super::Session::config(cx)) {
+        let config = super::Session::config(cx);
+        if self.active_page == page || !page.available(config) {
             return;
         }
+        self.record_navigation(cx);
+        self.activate_page(page, window, cx);
+    }
+
+    fn current_location(&self, cx: &App) -> HistoryEntry {
+        match self.active_page {
+            AppPage::Mods => HistoryEntry::Category(self.pages.library.read(cx).selected_category.clone()),
+            AppPage::Settings => HistoryEntry::Settings(
+                self.pages
+                    .settings
+                    .as_ref()
+                    .map_or(SettingsSection::General, |page| page.read(cx).section),
+            ),
+            AppPage::Workbench => HistoryEntry::Workbench(
+                self.pages
+                    .workbench
+                    .as_ref()
+                    .map_or(self.pages.initial_tab, |page| page.read(cx).tab),
+            ),
+            page => HistoryEntry::Page(page),
+        }
+    }
+
+    pub(crate) fn record_navigation(&mut self, cx: &App) {
+        if self.active_page.available(super::Session::config(cx)) {
+            self.pages.back_stack.push(self.current_location(cx));
+        }
+        self.pages.forward_stack.clear();
+    }
+
+    pub(super) fn navigate_history(
+        &mut self,
+        direction: NavigationDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.top_overlay.is_some() {
+            if direction == NavigationDirection::Back {
+                self.dismiss_overlay(cx);
+            }
+            return;
+        }
+        if self.visible_page().is_none() {
+            return;
+        }
+        let current = self.current_location(cx);
+        let config = super::Session::config(cx);
+        let pages = &mut self.pages;
+        let (from, to) = match direction {
+            NavigationDirection::Back => (&mut pages.back_stack, &mut pages.forward_stack),
+            NavigationDirection::Forward => (&mut pages.forward_stack, &mut pages.back_stack),
+        };
+        while let Some(target) = from.pop() {
+            if target == current {
+                continue;
+            }
+            let page = match &target {
+                HistoryEntry::Page(page) if page.available(config) => *page,
+                HistoryEntry::Settings(_) => AppPage::Settings,
+                HistoryEntry::Workbench(_) if AppPage::Workbench.available(config) => AppPage::Workbench,
+                HistoryEntry::Category(name)
+                    if matches!(name.as_str(), ALL_CATEGORY | OTHER_CATEGORY)
+                        || config.categories.iter().any(|item| item.trim() == name) =>
+                {
+                    AppPage::Mods
+                }
+                _ => continue,
+            };
+            to.push(current);
+            if page != self.active_page {
+                self.activate_page(page, window, cx);
+            }
+            match target {
+                HistoryEntry::Category(name) if self.pages.library.read(cx).selected_category != name => {
+                    self.apply_library_category(&name, window, cx);
+                }
+                HistoryEntry::Settings(section) => {
+                    let settings = self.settings_page(window, cx);
+                    if settings.read(cx).section != section {
+                        settings.update(cx, |page, cx| page.select_section(section, window, cx));
+                    }
+                }
+                HistoryEntry::Workbench(tab) => {
+                    self.workbench_page(window, cx)
+                        .update(cx, |page, cx| page.select_tab(tab, cx));
+                }
+                _ => {}
+            }
+            break;
+        }
+    }
+
+    fn activate_page(&mut self, page: AppPage, window: &mut Window, cx: &mut Context<Self>) {
         if self.active_page == AppPage::Settings {
             self.flush_current_settings_section(window, cx);
         }

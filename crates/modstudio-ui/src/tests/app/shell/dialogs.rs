@@ -140,6 +140,69 @@ fn cache_check_and_label_each_toggle_once_until_locked(cx: &mut gpui::TestAppCon
     }
 }
 
+fn press_back(cx: &mut VisualTestContext) {
+    let button = MouseButton::Navigate(gpui::NavigationDirection::Back);
+    let position = point(px(640.), px(400.));
+    cx.simulate_mouse_down(position, button, Modifiers::default());
+    cx.simulate_mouse_up(position, button, Modifiers::default());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn back_dismisses_dialog_then_drawer_before_navigating(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    populate_library(&window, cx);
+    window.edit(cx, |app, w, c| {
+        app.switch_page(AppPage::Logs, w, c);
+        app.switch_page(AppPage::Mods, w, c);
+        app.pages.library.update(c, |page, c| {
+            page.open_detail("角色-组000-A".into(), c.background_executor().now(), c);
+        });
+    });
+    window.settle(cx);
+    let rename = cx.debug_bounds("drawer-rename-mod").unwrap();
+    cx.simulate_click(rename.center(), Modifiers::default());
+    window.settle(cx);
+    cx.update(|_, c| assert!(window.app.read(c).modal.is_open()));
+    press_back(cx);
+    press_back(cx);
+    window.settle(cx);
+    cx.update(|_, c| {
+        let app = window.app.read(c);
+        assert!(!app.modal.is_mounted());
+        assert!(app.pages.library.read(c).is_detail_open());
+    });
+    press_back(cx);
+    press_back(cx);
+    window.settle(cx);
+    cx.update(|_, c| {
+        let app = window.app.read(c);
+        assert!(app.top_overlay.is_none());
+        assert_eq!(app.active_page, AppPage::Mods);
+    });
+    press_back(cx);
+    cx.update(|_, c| assert_eq!(window.app.read(c).active_page, AppPage::Logs));
+}
+
+#[gpui::test]
+fn back_closes_download_drawer_without_leaving_community(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    window.edit(cx, |app, w, c| {
+        app.webview_building = true;
+        app.switch_page(AppPage::AyakaMods, w, c);
+        app.community_page(w, c).update(c, |page, c| page.open_drawer(c.background_executor().now()));
+    });
+    window.settle(cx);
+    cx.update(|_, c| assert!(window.app.read(c).top_overlay == Some(Overlay::Downloads)));
+    press_back(cx);
+    window.settle(cx);
+    cx.update(|_, c| {
+        let app = window.app.read(c);
+        assert!(app.top_overlay.is_none());
+        assert_eq!(app.active_page, AppPage::AyakaMods);
+    });
+}
+
 #[gpui::test]
 fn locked_and_exiting_dialogs_block_input(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
@@ -152,6 +215,7 @@ fn locked_and_exiting_dialogs_block_input(cx: &mut gpui::TestAppContext) {
             c.background_executor().now(),
         )
     });
+    press_back(cx);
     cx.simulate_keystrokes("escape");
     simulate_pointer_input(cx);
     assert_eq!(window.take_hits(cx), 0);

@@ -176,6 +176,8 @@ fn switch_waits_for_writes_then_leaves_unavailable_page(cx: &mut gpui::TestAppCo
                 assert_eq!(app.active_page, AppPage::Mods);
                 assert_eq!(Session::config(c).game.id, "demo");
                 assert!(app.pages.community.is_none());
+                assert!(app.pages.back_stack.is_empty());
+                assert!(app.pages.forward_stack.is_empty());
             }
         });
     }

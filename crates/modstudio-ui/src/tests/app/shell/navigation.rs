@@ -1,4 +1,179 @@
 use super::*;
+use gpui::NavigationDirection::{Back, Forward};
+
+#[gpui::test]
+fn side_buttons_follow_settings_and_workbench_sidebars(cx: &mut gpui::TestAppContext) {
+    use crate::features::workbench::WorkbenchSubTab;
+
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    window.edit(cx, |app, w, c| app.switch_page(AppPage::Settings, w, c));
+    window.settle(cx);
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let position = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_click(position, Modifiers::default());
+        window.settle(cx);
+    };
+    let navigate = |cx: &mut VisualTestContext, direction| {
+        let button = MouseButton::Navigate(direction);
+        let position = cx.debug_bounds("sidebar").unwrap().center();
+        cx.simulate_mouse_down(position, button, Modifiers::default());
+        cx.simulate_mouse_up(position, button, Modifiers::default());
+        window.settle(cx);
+    };
+    let settings = |cx: &mut VisualTestContext, expected| {
+        cx.update(|_, c| {
+            let app = window.app.read(c);
+            assert_eq!(app.active_page, AppPage::Settings);
+            assert_eq!(app.pages.settings.as_ref().unwrap().read(c).section, expected);
+        });
+    };
+    let workbench = |cx: &mut VisualTestContext, expected| {
+        cx.update(|_, c| {
+            let app = window.app.read(c);
+            assert_eq!(app.active_page, AppPage::Workbench);
+            assert_eq!(app.pages.workbench.as_ref().unwrap().read(c).tab, expected);
+        });
+    };
+    for id in ["set-nav-workbench", "set-nav-preferences", "set-nav-translation", "set-nav-advanced"] {
+        click(cx, id);
+    }
+    settings(cx, SettingsSection::Advanced);
+    click(cx, "nav-wb");
+    click(cx, "wb-nav-spine");
+    click(cx, "wb-nav-projects");
+    click(cx, "wb-nav-projects");
+    workbench(cx, WorkbenchSubTab::Projects);
+    for tab in [WorkbenchSubTab::Spine, WorkbenchSubTab::Assets] {
+        navigate(cx, Back);
+        workbench(cx, tab);
+    }
+    navigate(cx, Back);
+    settings(cx, SettingsSection::Advanced);
+    for tab in [WorkbenchSubTab::Assets, WorkbenchSubTab::Spine, WorkbenchSubTab::Projects] {
+        navigate(cx, Forward);
+        workbench(cx, tab);
+    }
+    navigate(cx, Back);
+    navigate(cx, Back);
+    for section in [
+        SettingsSection::Advanced,
+        SettingsSection::Translation,
+        SettingsSection::Preferences,
+        SettingsSection::Workbench,
+        SettingsSection::General,
+    ] {
+        navigate(cx, Back);
+        settings(cx, section);
+    }
+    navigate(cx, Forward);
+    settings(cx, SettingsSection::Workbench);
+    click(cx, "set-nav-workbench");
+    navigate(cx, Forward);
+    settings(cx, SettingsSection::Preferences);
+    click(cx, "set-nav-general");
+    navigate(cx, Forward);
+    settings(cx, SettingsSection::General);
+    navigate(cx, Back);
+    settings(cx, SettingsSection::Preferences);
+}
+
+#[gpui::test]
+fn side_buttons_restore_character_selection_across_pages(cx: &mut gpui::TestAppContext) {
+    use modstudio_core::config::{AppConfigData, AppConfigPatch, GameRules, update_config};
+    use modstudio_mods::logic::{ALL_CATEGORY, OTHER_CATEGORY};
+
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp")
+        .join(format!("category-navigation-{}", std::process::id()));
+    let games = GameRules::discover(&root).unwrap();
+    let config = AppConfigData::load(&root.join("config.ini"), &games).unwrap();
+    let config = update_config(
+        &config,
+        AppConfigPatch {
+            categories: Some(vec!["角色甲".into(), "角色乙".into()]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    window.edit(cx, |app, _, c| {
+        c.global_mut::<Session>().config = config;
+        app.pages.library.update(c, |page, _| page.selected_category = ALL_CATEGORY.into());
+    });
+    window.settle(cx);
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let center = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_click(center, Modifiers::default());
+        window.settle(cx);
+    };
+    let navigate = |cx: &mut VisualTestContext, direction, expected| {
+        let button = MouseButton::Navigate(direction);
+        let position = point(px(80.), px(220.));
+        cx.simulate_mouse_down(position, button, Modifiers::default());
+        cx.simulate_mouse_up(position, button, Modifiers::default());
+        window.settle(cx);
+        cx.update(|_, c| {
+            let app = window.app.read(c);
+            assert_eq!(app.active_page, AppPage::Mods);
+            assert_eq!(app.pages.library.read(c).selected_category, expected);
+            assert_eq!(Session::config(c).last_category, expected);
+        });
+    };
+    click(cx, "cat-item-角色甲");
+    click(cx, "cat-item-角色乙");
+    click(cx, "cat-item-角色乙");
+    window.edit(cx, |app, w, c| app.switch_page(AppPage::Logs, w, c));
+    navigate(cx, Back, "角色乙");
+    navigate(cx, Back, "角色甲");
+    navigate(cx, Back, ALL_CATEGORY);
+    navigate(cx, Forward, "角色甲");
+    click(cx, "cat-footer-other");
+    navigate(cx, Forward, OTHER_CATEGORY);
+    navigate(cx, Back, "角色甲");
+    navigate(cx, Forward, OTHER_CATEGORY);
+}
+
+#[gpui::test]
+fn side_buttons_follow_page_history_and_discard_forward_branch(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    window.settle(cx);
+    let navigate = |cx: &mut VisualTestContext, direction, position, expected| {
+        let button = MouseButton::Navigate(direction);
+        cx.simulate_mouse_down(position, button, Modifiers::default());
+        cx.simulate_mouse_up(position, button, Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|_, c| assert_eq!(window.app.read(c).active_page, expected));
+    };
+    let body = point(px(700.), px(420.));
+    let header = cx.debug_bounds("hdr-switch-game").unwrap().center();
+    navigate(cx, Back, body, AppPage::Mods);
+    window.edit(cx, |app, w, c| {
+        app.switch_page(AppPage::Logs, w, c);
+        app.switch_page(AppPage::Settings, w, c);
+    });
+    cx.simulate_click(header, Modifiers::default());
+    window.settle(cx);
+    assert!(cx.debug_bounds("game-options").is_some());
+    navigate(cx, Forward, body, AppPage::Settings);
+    window.settle(cx);
+    assert!(cx.debug_bounds("game-options").is_some());
+    navigate(cx, Back, body, AppPage::Settings);
+    window.settle(cx);
+    assert!(cx.debug_bounds("game-options").is_none());
+    window.take_hits(cx);
+    navigate(cx, Back, header, AppPage::Logs);
+    navigate(cx, Back, body, AppPage::Mods);
+    navigate(cx, Forward, body, AppPage::Logs);
+    window.edit(cx, |app, w, c| app.switch_page(AppPage::Logs, w, c));
+    navigate(cx, Forward, header, AppPage::Settings);
+    navigate(cx, Back, body, AppPage::Logs);
+    window.edit(cx, |app, w, c| app.switch_page(AppPage::Mods, w, c));
+    navigate(cx, Forward, body, AppPage::Mods);
+    assert_eq!(window.take_hits(cx), 0);
+}
 
 #[gpui::test]
 fn toast_restarts_full_timeout_after_hover(cx: &mut gpui::TestAppContext) {

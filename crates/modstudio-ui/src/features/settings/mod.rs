@@ -99,6 +99,7 @@ impl PathField {
 }
 
 pub(crate) enum SettingsEvent {
+    SelectSection(SettingsSection),
     Update(Box<AppConfigPatch>),
     IniSaved(Box<AppConfigData>),
     Browse(PathField),
@@ -380,6 +381,21 @@ impl SettingsPage {
     pub(crate) fn hide(&mut self) {
         self.visible = false;
         self.cache_query = None;
+    }
+
+    pub(crate) fn select_section(&mut self, section: SettingsSection, window: &mut Window, cx: &mut Context<Self>) {
+        if self.section != section {
+            if self.visible {
+                self.commit_section(window, cx);
+            }
+            self.cache_query = None;
+            self.section = section;
+            self.trigger_entry_motion(cx);
+        }
+        if self.visible {
+            self.refresh_section(window, cx);
+        }
+        cx.notify();
     }
 
     fn refresh_section(&mut self, window: &mut Window, cx: &mut Context<Self>) {

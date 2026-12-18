@@ -504,10 +504,30 @@ impl Render for ModStudioApp {
             window.request_animation_frame();
         }
 
+        let app = cx.weak_entity();
         div()
             .relative()
             .size_full()
             .bg(colors.canvas)
+            // 原生 WebView2 子窗口自行处理侧键。主窗口在捕获阶段接收其余区域的事件，包括遮挡命中测试的控件。
+            .child(
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |_, _, window, _| {
+                        window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
+                            if phase.capture()
+                                && let MouseButton::Navigate(direction) = event.button
+                            {
+                                cx.stop_propagation();
+                                if !exiting {
+                                    let _ = app.update(cx, |app, cx| app.navigate_history(direction, window, cx));
+                                }
+                            }
+                        });
+                    },
+                )
+                .absolute(),
+            )
             .text_color(colors.text)
             .track_focus(&self.focus_handle)
             .when(exiting, |root| {

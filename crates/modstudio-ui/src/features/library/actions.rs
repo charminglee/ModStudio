@@ -1,6 +1,6 @@
 //! 模组命令与窗口协调。写入任务在运行时继续执行，页面负责维护最新的扫描视图。
 
-use super::{LibraryEvent, LibraryPage};
+use super::{LibraryEvent, LibraryPage, StatusFilter};
 use crate::app::Session;
 use gpui::{App, Entity};
 use modstudio_core::config::AppConfigPatch;
@@ -54,6 +54,29 @@ pub struct ActionBanner {
 }
 
 impl ModStudioApp {
+    pub(crate) fn apply_library_category(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.pages.library.update(cx, |page, cx| {
+            let now = cx.background_executor().now();
+            if page.selected_category != name {
+                name.clone_into(&mut page.selected_category);
+                page.trigger_entry_motion(cx);
+            }
+            page.status_filter = StatusFilter::All;
+            page.close_detail(now);
+            page.clear_batch_selection(now);
+            page.mark_filter_changed();
+            cx.notify();
+        });
+        self.apply_config_patch(
+            AppConfigPatch {
+                last_category: Some(name.to_owned()),
+                ..Default::default()
+            },
+            window,
+            cx,
+        );
+    }
+
     pub(crate) fn on_library_event(
         &mut self,
         _: &Entity<LibraryPage>,
@@ -64,14 +87,10 @@ impl ModStudioApp {
         match event {
             LibraryEvent::Scanned => self.sync_settings_groups(cx),
             LibraryEvent::SelectCategory(name) => {
-                self.apply_config_patch(
-                    AppConfigPatch {
-                        last_category: Some(name.clone()),
-                        ..Default::default()
-                    },
-                    window,
-                    cx,
-                );
+                if self.pages.library.read(cx).selected_category != *name {
+                    self.record_navigation(cx);
+                }
+                self.apply_library_category(name, window, cx);
             }
             LibraryEvent::PickArchives => self.pick_and_enqueue_archives(window, cx),
             LibraryEvent::Install(name) => self.start_install_mod(name.clone(), cx),

@@ -24,6 +24,7 @@ use spine::{SpineEditorState, render_spine_editor_view, render_spine_toolbar};
 use std::time::Instant;
 
 pub(crate) enum WorkbenchEvent {
+    SelectTab(WorkbenchSubTab),
     Layout(LayoutChange),
     AssetsExported(std::path::PathBuf),
     ModelChanged,
@@ -114,7 +115,7 @@ impl WorkbenchPage {
         self.assets.pause_reads();
     }
 
-    fn select_tab(&mut self, tab: WorkbenchSubTab, cx: &mut Context<Self>) {
+    pub(crate) fn select_tab(&mut self, tab: WorkbenchSubTab, cx: &mut Context<Self>) {
         if self.tab == tab {
             return;
         }
@@ -246,7 +247,7 @@ fn render_workbench_page(
     let sidebar_items: Vec<NavigationItem> = defs
         .into_iter()
         .map(|(id, label, icon_path, target)| {
-            let on_select = cx.listener(move |this, _, _, cx| this.select_tab(target, cx));
+            let on_select = cx.listener(move |_, _, _, cx| cx.emit(WorkbenchEvent::SelectTab(target)));
             NavigationItem::new(id, label)
                 .icon(NavigationIcon::Svg(icon_path))
                 .selected(active == target)

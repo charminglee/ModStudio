@@ -86,16 +86,7 @@ fn render_settings_view(
     let sidebar_items: Vec<NavigationItem> = defs
         .into_iter()
         .map(|(id, label, icon_path, target)| {
-            let on_select = cx.listener(move |this, _, window, cx| {
-                if this.section != target {
-                    this.commit_section(window, cx);
-                    this.cache_query = None;
-                    this.section = target;
-                    this.trigger_entry_motion(cx);
-                }
-                this.refresh_section(window, cx);
-                cx.notify();
-            });
+            let on_select = cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::SelectSection(target)));
             NavigationItem::new(id, label)
                 .icon(NavigationIcon::Svg(icon_path))
                 .selected(active_section == target)

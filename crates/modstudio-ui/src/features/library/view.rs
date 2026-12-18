@@ -94,15 +94,6 @@ fn render_category_sidebar(
         let target = name.to_owned();
         let on_select = cx.listener(move |this, &origin: &gpui::Point<Pixels>, _, cx| {
             let now = cx.background_executor().now();
-            let changed = this.selected_category != target;
-            this.selected_category.clone_from(&target);
-            this.status_filter = StatusFilter::All;
-            this.close_detail(now);
-            this.clear_batch_selection(now);
-            this.mark_filter_changed();
-            if changed {
-                this.trigger_entry_motion(cx);
-            }
             this.ripple = paint.map(|_| (target.clone(), Ripple { origin, start: now }));
             cx.emit(LibraryEvent::SelectCategory(target.clone()));
             cx.notify();

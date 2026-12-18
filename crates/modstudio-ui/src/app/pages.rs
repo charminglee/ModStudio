@@ -1,3 +1,4 @@
+use super::navigation::HistoryEntry;
 use super::sidebar::SidebarResize;
 use super::{AppPage, ModStudioApp};
 use crate::features::community::{CommunityEvent, CommunityPage};
@@ -19,6 +20,8 @@ pub(crate) struct PageCache {
     pub(super) workbench: Option<Entity<WorkbenchPage>>,
     pub(super) initial_tab: WorkbenchSubTab,
     visible: Option<AppPage>,
+    pub(super) back_stack: Vec<HistoryEntry>,
+    pub(super) forward_stack: Vec<HistoryEntry>,
     subscriptions: Vec<gpui::Subscription>,
     pub(super) logs: Option<Entity<LogsPage>>,
     pub(super) history: Entity<LogHistory>,
@@ -46,6 +49,8 @@ impl PageCache {
             library,
             subscriptions,
             visible: None,
+            back_stack: Vec::new(),
+            forward_stack: Vec::new(),
             workbench: None,
             initial_tab: WorkbenchSubTab::Assets,
             community: None,
@@ -137,7 +142,13 @@ impl ModStudioApp {
                 self.pages.subscriptions.push(cx.subscribe_in(
                     &page,
                     window,
-                    |this, _, event, window, cx| match event {
+                    |this, page, event, window, cx| match event {
+                        WorkbenchEvent::SelectTab(tab) => {
+                            if page.read(cx).tab != *tab {
+                                this.record_navigation(cx);
+                                page.update(cx, |page, cx| page.select_tab(*tab, cx));
+                            }
+                        }
                         WorkbenchEvent::Layout(change) => {
                             this.save_split_layout(*change, window, cx)
                         }
@@ -270,7 +281,13 @@ impl ModStudioApp {
                 self.pages.subscriptions.push(cx.subscribe_in(
                     &page,
                     window,
-                    |this, _, event, window, cx| match event {
+                    |this, page, event, window, cx| match event {
+                        SettingsEvent::SelectSection(section) => {
+                            if page.read(cx).section != *section {
+                                this.record_navigation(cx);
+                            }
+                            page.update(cx, |page, cx| page.select_section(*section, window, cx));
+                        }
                         SettingsEvent::Update(patch) => {
                             this.apply_config_patch((**patch).clone(), window, cx);
                         }

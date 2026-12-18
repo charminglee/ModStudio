@@ -62,7 +62,7 @@ impl ModStudioApp {
         self.top_overlay = top;
     }
 
-    fn dismiss_overlay(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn dismiss_overlay(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         match self.top_overlay {
             Some(Overlay::Modal) => self.close_modal(cx),
