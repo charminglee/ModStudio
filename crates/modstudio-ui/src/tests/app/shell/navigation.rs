@@ -254,6 +254,7 @@ fn logs_are_cached_and_observed_only_while_visible(cx: &mut gpui::TestAppContext
     assert_eq!(trigger.right() - arrow.right(), px(15.));
     click("log-follow-toggle", cx);
     click("log-level-trigger", cx);
+    assert!(cx.debug_bounds("log-level-全部级别-dot").is_some());
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(cx.debug_bounds("log-level-ERROR").is_none());

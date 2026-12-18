@@ -420,7 +420,7 @@ impl<T: Clone + PartialEq + 'static> DropdownMenu<T> {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .when(checked && multiple, |slot| {
+                        .when(checked && !multiple, |slot| {
                             slot.child(
                                 div()
                                     .debug_selector(|| format!("{id}-dot"))
@@ -429,7 +429,7 @@ impl<T: Clone + PartialEq + 'static> DropdownMenu<T> {
                                     .bg(fg),
                             )
                         })
-                        .when(checked && !multiple, |slot| {
+                        .when(checked && multiple, |slot| {
                             slot.child(
                                 svg()
                                     .debug_selector(|| format!("{id}-check"))

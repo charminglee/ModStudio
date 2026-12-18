@@ -87,13 +87,13 @@ fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::Test
     let icon = cx.debug_bounds("game-nte-icon").unwrap();
     assert_eq!(icon.size, size(px(15.), px(15.)));
     assert_eq!(name.left() - icon.right(), px(8.));
-    let check = cx.debug_bounds("game-nte-check").unwrap();
+    let dot = cx.debug_bounds("game-nte-dot").unwrap();
     assert_eq!(
         name.left(),
         cx.debug_bounds("game-demo-label").unwrap().left()
     );
-    assert!(name.right() < check.left());
-    assert!(cx.debug_bounds("game-demo-check").is_none());
+    assert!(name.right() < dot.left());
+    assert!(cx.debug_bounds("game-demo-dot").is_none());
     assert!(cx.debug_bounds("game-menu-title").is_none());
     assert_eq!(popup.top(), trigger.bottom() + px(9.));
     assert!(popup.right() <= trigger.right() + px(1.));

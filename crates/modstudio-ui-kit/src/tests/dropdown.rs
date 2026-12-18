@@ -77,38 +77,37 @@ fn single_and_multiple_share_layout_and_report_controlled_values(cx: &mut TestAp
     click(cx, "one");
     let row = cx.debug_bounds("first").unwrap();
     let label = cx.debug_bounds("first-label").unwrap();
-    let mark = cx.debug_bounds("first-check").unwrap();
-    assert!(mark.left() > label.right());
-    assert_eq!(label.left() - row.left(), row.right() - mark.right());
+    let dot = cx.debug_bounds("first-dot").unwrap();
+    assert!(cx.debug_bounds("first-check").is_none());
+    assert!(dot.left() > label.right());
+    assert_eq!(dot.center().y, row.center().y);
     assert_eq!(
         label.left(),
         cx.debug_bounds("second-label").unwrap().left()
     );
-    assert!(cx.debug_bounds("second-check").is_none());
+    assert!(cx.debug_bounds("second-dot").is_none());
     click(cx, "second");
     assert!(cx.debug_bounds("single-options").is_none());
     cx.update(|_, cx| assert_eq!(view.read(cx).single, 1));
     click(cx, "one");
-    assert!(cx.debug_bounds("first-check").is_none());
-    assert!(cx.debug_bounds("second-check").is_some());
+    assert!(cx.debug_bounds("first-dot").is_none());
+    assert!(cx.debug_bounds("second-dot").is_some());
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(cx.debug_bounds("single-options").is_none());
     click(cx, "many");
     click(cx, "alpha");
     let multi = cx.debug_bounds("alpha").unwrap();
-    let dot = cx.debug_bounds("alpha-dot").unwrap();
+    let check = cx.debug_bounds("alpha-check").unwrap();
     assert_eq!(multi.size, row.size);
     assert_eq!(
         cx.debug_bounds("alpha-label").unwrap().left() - multi.left(),
         label.left() - row.left()
     );
-    assert_eq!(
-        multi.right() - dot.center().x,
-        row.right() - mark.center().x
-    );
-    assert_eq!(dot.center().y, multi.center().y);
-    assert!(cx.debug_bounds("alpha-check").is_none());
+    assert_eq!(multi.right() - check.right(), label.left() - row.left());
+    assert_eq!(multi.right() - check.center().x, row.right() - dot.center().x);
+    assert_eq!(check.center().y, multi.center().y);
+    assert!(cx.debug_bounds("alpha-dot").is_none());
     let icon = cx.debug_bounds("beta-icon").unwrap();
     let beta = cx.debug_bounds("beta").unwrap();
     let gap = cx.update(|_, cx| ThemeManager::current(cx).dimensions.gap);
@@ -120,11 +119,11 @@ fn single_and_multiple_share_layout_and_report_controlled_values(cx: &mut TestAp
     assert!(cx.debug_bounds("multiple-clear-icon").is_none());
     click(cx, "beta-icon");
     cx.update(|_, cx| assert_eq!(view.read(cx).multiple, [0, 1]));
-    assert!(cx.debug_bounds("alpha-dot").is_some());
-    assert!(cx.debug_bounds("beta-dot").is_some());
+    assert!(cx.debug_bounds("alpha-check").is_some());
+    assert!(cx.debug_bounds("beta-check").is_some());
     click(cx, "alpha");
     cx.update(|_, cx| assert_eq!(view.read(cx).multiple, [1]));
-    assert!(cx.debug_bounds("alpha-dot").is_none());
+    assert!(cx.debug_bounds("alpha-check").is_none());
     click(cx, "multiple-clear");
     assert!(cx.debug_bounds("multiple-options").is_none());
     cx.update(|_, cx| assert!(view.read(cx).multiple.is_empty()));

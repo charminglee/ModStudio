@@ -24,8 +24,8 @@ Button::new("apply")
 
 `dropdown.rs` 的 `Dropdown` 在 `Button` 上增加展开状态和方向箭头。传入按钮、读屏名称和菜单，按钮的尺寸、外观、禁用和加载状态仍然生效。宿主持有选中值，在回调里更新数据并通知界面重绘。每个菜单和选项都需要稳定标识。
 
-- `DropdownMenu::single` 以右侧的勾标记当前项。选中后回调收到该项的值，菜单收起。
-- `DropdownMenu::multiple` 以右侧的实心圆点标记已选项。点击可连续增选或取消，回调收到完整的下一组选中值。加上 `clearable()` 后，点击“清除”会清空并收起。
+- `DropdownMenu::single` 以右侧的实心圆点标记当前项。选中后回调收到该项的值，菜单收起。
+- `DropdownMenu::multiple` 以右侧的勾标记已选项。点击可连续增选或取消，回调收到完整的下一组选中值。加上 `clearable()` 后，点击“清除”会清空并收起。
 - 单选和多选均可用 `option_with_icon(id, label, value, path)` 在文字左侧显示 SVG 图标。图标与右键菜单共用 15 像素的尺寸，图文间距为主题的 `gap`。同一菜单可混用 `option` 和 `option_with_icon`，无图标的选项不留空位。
 - 两种菜单的文字都靠左，右侧保留等宽的标记区。长文字省略，读屏保留全名。Gallery 的“下拉框”可试用排序方式和附加列。
 

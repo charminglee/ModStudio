@@ -345,8 +345,8 @@ fn settings_picker_persists_each_toggle_and_clears_all(cx: &mut gpui::TestAppCon
     window.settle(cx);
     click("set-exempt-group::组000", cx);
     let label = cx.debug_bounds("set-exempt-group::组000-label").unwrap();
-    let dot = cx.debug_bounds("set-exempt-group::组000-dot").unwrap();
-    assert!(dot.left() > label.right());
+    let check = cx.debug_bounds("set-exempt-group::组000-check").unwrap();
+    assert!(check.left() > label.right());
     click("set-exempt-group::组001", cx);
     let saved = || {
         AppConfigData::load(&global, &games)
@@ -356,8 +356,8 @@ fn settings_picker_persists_each_toggle_and_clears_all(cx: &mut gpui::TestAppCon
     assert_eq!(saved(), ["组000", "组001"]);
     click("set-exempt-group::组000", cx);
     assert_eq!(saved(), ["组001"]);
-    assert!(cx.debug_bounds("set-exempt-group::组000-dot").is_none());
-    assert!(cx.debug_bounds("set-exempt-group::组001-dot").is_some());
+    assert!(cx.debug_bounds("set-exempt-group::组000-check").is_none());
+    assert!(cx.debug_bounds("set-exempt-group::组001-check").is_some());
     click("set-exempt-groups-clear", cx);
     window.settle(cx);
     assert!(saved().is_empty());
