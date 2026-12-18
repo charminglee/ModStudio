@@ -348,7 +348,7 @@ impl<T: Clone + PartialEq + 'static> DropdownMenu<T> {
                 .mx(d.compact_gap)
                 .px(d.gap)
                 .py(d.small_gap)
-                .text_size(ty.body)
+                .text_size(ty.label)
                 .line_height(ty.line_height)
                 .child(title.clone())
         });
@@ -403,7 +403,7 @@ impl<T: Clone + PartialEq + 'static> DropdownMenu<T> {
                 .py(d.small_gap)
                 .gap(d.gap)
                 .rounded(d.control_radius)
-                .text_size(ty.body)
+                .text_size(ty.label)
                 .line_height(ty.line_height)
                 .text_color(fg)
                 .bg(c.highlight.opacity(t))
