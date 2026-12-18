@@ -2,15 +2,17 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{IntoElement, ParentElement as _, RenderImage, Styled as _, div, img, px};
 use image::{Frame, RgbaImage};
 use modstudio_core::background_client::DecodedBackgroundFrame;
 use modstudio_core::logger::AppLogger;
-use modstudio_ui_kit::motion::Motion;
+use modstudio_ui_kit::motion::{Motion, ScalarTransition};
 use smallvec::smallvec;
 use smart_background_protocol::BackgroundRect;
+
+const POINTER_EXIT_DELAY: Duration = Duration::from_millis(100);
 
 struct BackgroundSlot {
     generation: u64,
@@ -27,6 +29,8 @@ pub(crate) struct BackgroundLayerState {
     previous: Option<BackgroundSlot>,
     current: Option<BackgroundSlot>,
     fade: Option<(Instant, Motion)>,
+    pan: Option<[ScalarTransition; 2]>,
+    pointer_left_at: Option<Instant>,
 }
 
 impl BackgroundLayerState {
@@ -103,6 +107,53 @@ impl BackgroundLayerState {
         self.current.as_ref().map(|slot| &slot.path)
     }
 
+    pub(crate) fn track_pointer(
+        &mut self,
+        viewport: [f32; 2],
+        pointer: Option<[f32; 2]>,
+        motion: Motion,
+        now: Instant,
+    ) -> bool {
+        let Some(current) = &self.current else {
+            return false;
+        };
+        let [vw, vh] = viewport;
+        let mut movable = [false; 2];
+        for slot in std::iter::once(current).chain(&self.previous) {
+            let width = slot.width as f32 * vh;
+            let height = slot.height as f32 * vw;
+            movable[0] |= width > height;
+            movable[1] |= height > width;
+        }
+
+        let pan = self.pan.get_or_insert_with(|| [ScalarTransition::new(0.); 2]);
+        // 贴边时短暂丢失悬停，继续原来的移动，避免先回中再折返。
+        let pending_exit = if pointer.is_some() {
+            self.pointer_left_at = None;
+            false
+        } else {
+            now.saturating_duration_since(*self.pointer_left_at.get_or_insert(now)) < POINTER_EXIT_DELAY
+        };
+        let mut active = false;
+        for (axis, transition) in pan.iter_mut().enumerate() {
+            if !movable[axis] {
+                transition.snap(0.);
+                continue;
+            }
+            if pending_exit && transition.target() != 0. {
+                active = true;
+                continue;
+            }
+            let target = pointer.map_or(0., |pos| {
+                let half = viewport[axis] * 0.5;
+                ((pos[axis] - half) / (half - 1.).max(1.)).clamp(-1., 1.)
+            });
+            transition.set_target(target, motion, now);
+            active |= transition.advance(now);
+        }
+        active
+    }
+
     /// 按当前窗口逻辑尺寸渲染双槽背景层与调试线框（仅克隆 `Arc<RenderImage>`，避免克隆路径与字符串）。
     pub(crate) fn render(
         &self,
@@ -112,21 +163,30 @@ impl BackgroundLayerState {
     ) -> impl IntoElement + use<> {
         let vw = viewport_w.max(1.0);
         let vh = viewport_h.max(1.0);
+        let pan = self.pan.map_or([0.; 2], |axes| axes.map(|axis| axis.value(now)));
         let incoming_alpha = self.incoming_opacity(now);
 
         let mut container = div().absolute().inset_0().overflow_hidden();
         if let Some(slot) = &self.previous {
-            container = container.child(render_slot(slot, vw, vh, 1.0));
+            container = container.child(render_slot(slot, vw, vh, pan, 1.0));
         }
         if let Some(slot) = &self.current {
-            container = container.child(render_slot(slot, vw, vh, incoming_alpha));
+            container = container.child(render_slot(slot, vw, vh, pan, incoming_alpha));
         }
         container
     }
 }
 
+/// 鼠标居中时保留智能构图，两侧分别使用各自剩余的裁切空间。
+fn pan_offset(viewport: f32, drawn: f32, focus: f32, pan: f32) -> f32 {
+    let limit = (viewport - drawn).min(0.);
+    let origin = (viewport * 0.5 - focus * drawn).clamp(limit, 0.);
+    let edge = if pan < 0. { 0. } else { limit };
+    (origin + (edge - origin) * pan.abs()).clamp(limit, 0.)
+}
+
 /// 原图与调试线框使用同一裁切和等比缩放。
-fn render_slot(slot: &BackgroundSlot, vw: f32, vh: f32, opacity: f32) -> impl IntoElement + use<> {
+fn render_slot(slot: &BackgroundSlot, vw: f32, vh: f32, pan: [f32; 2], opacity: f32) -> impl IntoElement + use<> {
     let iw = slot.width.max(1) as f32;
     let ih = slot.height.max(1) as f32;
     let ratio = iw / ih;
@@ -142,8 +202,8 @@ fn render_slot(slot: &BackgroundSlot, vw: f32, vh: f32, opacity: f32) -> impl In
         (0.5, 0.5)
     };
 
-    let left = (vw * 0.5 - focus_x * draw_w).clamp(vw - draw_w, 0.0);
-    let top = (vh * 0.5 - focus_y * draw_h).clamp(vh - draw_h, 0.0);
+    let left = pan_offset(vw, draw_w, focus_x, pan[0]);
+    let top = pan_offset(vh, draw_h, focus_y, pan[1]);
 
     let mut wrapper = div()
         .absolute()

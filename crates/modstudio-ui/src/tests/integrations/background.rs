@@ -61,3 +61,66 @@ fn debug_overlay_keeps_alpha_and_swaps_red_and_blue() {
     assert_eq!(decoded.as_bytes(0).unwrap(), [22, 93, 215, 147].repeat(2));
     assert!(decode_debug_overlay(vec![1, 2]).is_none());
 }
+
+#[test]
+fn parallax_preserves_focus_and_reaches_both_edges_without_gaps() {
+    let offset = |pan| pan_offset(600., 1000., 0.4, pan);
+    assert_eq!(offset(-1.), 0.);
+    assert_eq!(offset(-0.5), -50.);
+    assert_eq!(offset(0.), -100.);
+    assert_eq!(offset(0.5), -250.);
+    assert_eq!(offset(1.), -400.);
+    for step in -120..=120 {
+        let pan = step as f32 / 100.;
+        assert_eq!(pan_offset(600., 600., 0.1, pan), 0.);
+        for focus in [0., 0.1, 0.5, 0.9, 1.] {
+            let offset = pan_offset(601.5, 1000., focus, pan);
+            assert!((-398.5..=0.).contains(&offset));
+        }
+    }
+}
+
+#[test]
+fn parallax_tracks_only_cropped_axes_and_returns_to_focus_on_exit() {
+    let mut layer = BackgroundLayerState::default();
+    let frame = |generation, width, height| DecodedBackgroundFrame {
+        path: PathBuf::from("背景.png"),
+        generation,
+        width,
+        height,
+        crop: BackgroundRect {
+            x: 0,
+            y: 0,
+            width: width as i32,
+            height: height as i32,
+        },
+        bgra_pixels: Some(vec![0; (width * height * 4) as usize]),
+        debug_overlay_png: None,
+        debug_status: String::new(),
+    };
+    let now = Instant::now();
+    let at = |ms| now + Duration::from_millis(ms);
+    let motion = Motion::new(100, Easing::Linear);
+    let corner = Some([199., 0.]);
+    let square = [200., 200.];
+    assert!(!layer.track_pointer(square, corner, motion, now));
+    layer.apply_frame(frame(1, 4, 2), None, now, motion);
+    assert!(!layer.track_pointer([400., 200.], corner, motion, now));
+    assert!(layer.track_pointer(square, corner, motion, now));
+    assert_eq!(layer.pan.unwrap().map(|axis| axis.value(at(50))), [0.5, 0.]);
+    assert!(!layer.track_pointer(square, corner, motion, at(100)));
+    assert!(layer.track_pointer(square, None, motion, at(110)));
+    assert!(layer.track_pointer(square, None, motion, at(150)));
+    assert!(!layer.track_pointer(square, corner, motion, at(180)));
+    assert_eq!(layer.pan.unwrap().map(|axis| axis.value(at(180))), [1., 0.]);
+
+    layer.apply_frame(frame(2, 2, 4), None, at(200), motion);
+    assert!(layer.track_pointer(square, corner, motion, at(200)));
+    assert_eq!(layer.pan.unwrap().map(|axis| axis.value(at(250))), [1., -0.5]);
+    assert!(!layer.tick_fade(at(300)));
+    assert!(layer.track_pointer(square, None, motion, at(300)));
+    assert!(layer.track_pointer(square, None, motion, at(400)));
+    assert_eq!(layer.pan.unwrap().map(|axis| axis.value(at(450))), [0., -0.5]);
+    assert!(!layer.track_pointer(square, None, motion, at(500)));
+    assert_eq!(layer.pan.unwrap().map(|axis| axis.value(at(500))), [0., 0.]);
+}

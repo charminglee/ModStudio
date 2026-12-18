@@ -273,6 +273,16 @@ impl Render for ModStudioApp {
         let vp = window.viewport_size();
         let vw = f32::from(vp.width);
         let vh = f32::from(vp.height);
+        let pointer = window.is_window_hovered().then(|| {
+            let pos = window.mouse_position();
+            [f32::from(pos.x), f32::from(pos.y)]
+        });
+        let pan_motion = if pointer.is_some() {
+            theme.motion.hover
+        } else {
+            theme.motion.mask
+        };
+        need_fast_frame |= self.bg_layer.track_pointer([vw, vh], pointer, pan_motion, now);
         let bg_element = self.bg_layer.render(vw, vh, now);
         let mask_opacity = self.mask_visibility.value(now);
         let shell_enter_alpha = self.shell_enter.sample(now);
@@ -549,6 +559,9 @@ impl Render for ModStudioApp {
             })
             .when(top.is_none(), |root| {
                 root.on_key_down(cx.listener(Self::handle_key_down))
+            })
+            .when(self.bg_layer.current_path().is_some(), |root| {
+                root.on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
             })
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release_presses))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release_presses))
