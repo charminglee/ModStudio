@@ -1,18 +1,49 @@
 use super::*;
 
 #[test]
-fn terminate_only_the_captured_process() {
-    let mut child = std::process::Command::new("pwsh")
-        .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 10"])
-        .spawn()
-        .unwrap();
-    assert!(RunningGame::open(child.id(), "another.exe").is_err());
-    let process = RunningGame {
-        name: "pwsh.exe".into(),
-        handle: RunningGame::open(child.id(), "pwsh.exe"),
+fn silver_palace_retry_targets_both_clients_and_excludes_launcher() {
+    let game = GameRules::parse("sp", include_str!("../../../../assets/games/sp/game.ini")).unwrap();
+    let snapshot = [
+        "SilverPalaceLauncherCN.exe",
+        "SilverPalaceClient.exe",
+        "SilverPalaceClient-Win64-Shipping.exe",
+        "SilverPalaceMonitorCN.exe",
+    ]
+    .into_iter()
+    .map(|name| (std::process::id(), name.to_owned()));
+    let captured = RunningGame::capture(&game, snapshot).unwrap();
+    assert_eq!(
+        captured.names(),
+        "SilverPalaceClient.exe、SilverPalaceClient-Win64-Shipping.exe"
+    );
+    assert!(captured.terminate().is_err());
+}
+
+#[test]
+fn terminate_all_captured_game_processes_in_one_retry() {
+    let spawn = || {
+        std::process::Command::new("pwsh")
+            .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 10"])
+            .spawn()
+            .unwrap()
     };
-    process.terminate().unwrap();
-    assert_eq!(child.wait().unwrap().code(), Some(1));
+    let mut first = spawn();
+    let mut second = spawn();
+    let mut game = (*AppConfigData::default().game).clone();
+    game.processes = vec!["pwsh.exe".into()];
+    game.process_fragments.clear();
+    let ids = [first.id(), second.id()];
+    let snapshot = running_processes().filter(|(pid, _)| ids.contains(pid));
+    let captured = RunningGame::capture(&game, snapshot).unwrap();
+    assert_eq!(captured.processes.len(), 2);
+    assert!(RunningGame::open(first.id(), "another.exe").is_err());
+    let mut later = spawn();
+    captured.terminate().unwrap();
+    assert_eq!(first.wait().unwrap().code(), Some(1));
+    assert_eq!(second.wait().unwrap().code(), Some(1));
+    assert!(later.try_wait().unwrap().is_none());
+    later.kill().unwrap();
+    later.wait().unwrap();
 }
 
 #[test]

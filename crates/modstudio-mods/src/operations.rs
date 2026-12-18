@@ -6,7 +6,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
-use modstudio_core::config::AppConfigData;
+use modstudio_core::config::{AppConfigData, GameRules};
 use modstudio_core::logger::AppLogger;
 use uuid::Uuid;
 
@@ -18,74 +18,82 @@ use crate::scanner::scan_mod_library;
 use crate::{BatchModAction, ModInfo, OperationResult};
 
 /// 检测游戏主体进程是否正在运行（若运行中返回命中的进程名，提醒用户避免 `.pak` 占用冲突）。
-pub fn detect_running_game_process(game: &modstudio_core::config::GameRules) -> Option<String> {
-    running_game(game).map(|(_, name)| name)
+pub fn detect_running_game_process(game: &GameRules) -> Option<String> {
+    find_running_process(|name| matches_game_process(game, name))
 }
 
-fn running_game(game: &modstudio_core::config::GameRules) -> Option<(u32, String)> {
-    find_process(|name| {
-        let lower = name.to_ascii_lowercase();
-        game.processes.iter().any(|p| lower.eq_ignore_ascii_case(p))
-            || game
-                .process_fragments
-                .iter()
-                .any(|p| lower.contains(&p.to_ascii_lowercase()))
-    })
+fn matches_game_process(game: &GameRules, name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    game.processes.iter().any(|p| lower.eq_ignore_ascii_case(p))
+        || game
+            .process_fragments
+            .iter()
+            .any(|p| !p.is_empty() && lower.contains(&p.to_ascii_lowercase()))
 }
 
 pub fn find_running_process(matches: impl Fn(&str) -> bool) -> Option<String> {
-    find_process(matches).map(|(_, name)| name)
+    running_processes()
+        .find(|(_, name)| matches(name))
+        .map(|(_, name)| name)
 }
 
-fn find_process(matches: impl Fn(&str) -> bool) -> Option<(u32, String)> {
-    use windows::Win32::Foundation::CloseHandle;
+fn running_processes() -> impl Iterator<Item = (u32, String)> {
+    use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-        TH32CS_SNAPPROCESS,
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
     };
 
-    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }.ok()?;
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }
+        .ok()
+        .map(|raw| unsafe { OwnedHandle::from_raw_handle(raw.0) });
     let mut entry = PROCESSENTRY32W {
         dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
         ..Default::default()
     };
-
-    let mut matched = None;
-    if unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok() {
-        loop {
-            let end = entry
-                .szExeFile
-                .iter()
-                .position(|&c| c == 0)
-                .unwrap_or(entry.szExeFile.len());
-            let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
-            if matches(&name) {
-                matched = Some((entry.th32ProcessID, name));
-                break;
-            }
-            if unsafe { Process32NextW(snapshot, &mut entry) }.is_err() {
-                break;
-            }
+    let mut first = true;
+    std::iter::from_fn(move || {
+        let raw = HANDLE(snapshot.as_ref()?.as_raw_handle());
+        if first {
+            first = false;
+            unsafe { Process32FirstW(raw, &mut entry) }.ok()?;
+        } else {
+            unsafe { Process32NextW(raw, &mut entry) }.ok()?;
         }
-    }
-    unsafe {
-        let _ = CloseHandle(snapshot);
-    }
-    matched
+        let end = entry
+            .szExeFile
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(entry.szExeFile.len());
+        Some((entry.th32ProcessID, String::from_utf16_lossy(&entry.szExeFile[..end])))
+    })
 }
 
 pub struct RunningGame {
-    pub name: String,
-    handle: Result<OwnedHandle>,
+    processes: Vec<(String, Result<OwnedHandle>)>,
 }
 
 impl RunningGame {
-    pub fn detect(game: &modstudio_core::config::GameRules) -> Option<Self> {
-        let (pid, name) = running_game(game)?;
-        Some(Self {
-            handle: Self::open(pid, &name),
-            name,
-        })
+    pub fn detect(game: &GameRules) -> Option<Self> {
+        Self::capture(game, running_processes())
+    }
+
+    fn capture(game: &GameRules, snapshot: impl Iterator<Item = (u32, String)>) -> Option<Self> {
+        let processes: Vec<_> = snapshot
+            .filter(|(_, name)| matches_game_process(game, name))
+            .map(|(pid, name)| {
+                let handle = Self::open(pid, &name);
+                (name, handle)
+            })
+            .collect();
+        (!processes.is_empty()).then_some(Self { processes })
+    }
+
+    pub fn names(&self) -> String {
+        self.processes
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>()
+            .join("、")
     }
 
     // 提示显示期间持有原进程句柄，避免重试时误关新启动的同名进程。
@@ -113,10 +121,18 @@ impl RunningGame {
     }
 
     pub fn terminate(self) -> Result<()> {
+        for (name, handle) in self.processes {
+            if let Err(error) = handle.and_then(Self::terminate_process) {
+                bail!("「{name}」：{error}");
+            }
+        }
+        Ok(())
+    }
+
+    fn terminate_process(handle: OwnedHandle) -> Result<()> {
         use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
         use windows::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
 
-        let handle = self.handle?;
         let raw = HANDLE(handle.as_raw_handle());
         if unsafe { WaitForSingleObject(raw, 0) } == WAIT_OBJECT_0 {
             return Ok(());

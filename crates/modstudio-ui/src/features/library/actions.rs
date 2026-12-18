@@ -170,7 +170,7 @@ impl ModStudioApp {
         {
             let message = format!(
                 "游戏进程「{}」正在运行，请退出游戏后再修改已安装的模组「{name}」。",
-                process.name
+                process.names()
             );
             AppLogger::global().warning(message.clone());
             let edit = BlockedEdit {
@@ -217,8 +217,7 @@ impl ModStudioApp {
             self.show_toast(false, changed, cx);
             return;
         }
-        let exe = process.name.clone();
-        let message = format!("正在结束游戏进程「{exe}」……");
+        let message = format!("正在结束游戏进程「{}」……", process.names());
         AppLogger::global().info(message.clone());
         self.set_busy_activity(Some(BusyActivity { message, percent: None }), cx);
         let job = Session::runtime(cx).spawn_blocking(move || process.terminate());
@@ -232,7 +231,7 @@ impl ModStudioApp {
                 let _ = entity.update(cx, |app, cx| {
                     app.set_busy_activity(None, cx);
                     if let Err(error) = result {
-                        let message = format!("结束游戏进程「{exe}」失败：{error}");
+                        let message = format!("结束游戏进程失败：{error}");
                         AppLogger::global().error(message.clone());
                         app.show_toast(false, message, cx);
                     } else if still_current(app, cx) {
