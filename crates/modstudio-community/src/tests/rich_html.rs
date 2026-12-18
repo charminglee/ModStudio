@@ -79,3 +79,29 @@ fn parses_update_changes_and_extracts_translatable_text() {
         Some("https://gamebanana.com/mods/123")
     );
 }
+
+#[test]
+fn preserves_gamebanana_description_breaks_styles_and_links() {
+    let blocks = parse_safe_html(concat!(
+        r#"<b><span class="RedColor">Pak.<br><span><br></span>Thanks.</span></b><br><br>"#,
+        r#"<b><i><span class="RedColor">Go to <u><a href="/linkfilter?url=test">Patreon</a></u> now.</span></i></b>"#,
+        r#"<img src="https://c10.patreonusercontent.com/4/patreon-media/p/post/123/1.png?a=b%3D&amp;c=d">"#,
+    ));
+    let [RichBlock::Paragraph(parts), RichBlock::Image { url, .. }] = blocks.as_slice() else {
+        panic!("{blocks:?}");
+    };
+    assert!(url.ends_with("?a=b%3D&c=d"));
+    let [RichInline::Text(first, style), RichInline::LineBreak, RichInline::LineBreak,
+        RichInline::Text(second, _), RichInline::LineBreak, RichInline::LineBreak,
+        RichInline::Text(before, _), RichInline::Text(label, link), RichInline::Text(after, tail)] = parts.as_slice()
+    else {
+        panic!("{parts:?}");
+    };
+    assert_eq!(first, "Pak.");
+    assert_eq!(second, "Thanks.");
+    assert!(style.bold && style.red && !style.italic);
+    assert_eq!(format!("{before}{label}{after}"), "Go to Patreon now.");
+    assert!(link.bold && link.italic && link.red && link.underline);
+    assert_eq!(link.link.as_deref(), Some("https://gamebanana.com/linkfilter?url=test"));
+    assert!(tail.link.is_none() && !tail.underline);
+}

@@ -446,33 +446,34 @@ fn render_inlines(colors: &Colors, inlines: &[RichInline], key: &str) -> AnyElem
 
     for inline in inlines {
         match inline {
-            RichInline::Text(s) => text.push_str(s),
-            RichInline::Bold(s) => {
+            RichInline::Text(s, style) => {
                 let start = text.len();
                 text.push_str(s);
-                let end = text.len();
-                if end > start {
+                let range = start..text.len();
+                let color = if style.red {
+                    Some(colors.inverse_danger)
+                } else {
+                    style.link.as_ref().map(|_| colors.inverse_link)
+                };
+                if style.bold || style.italic || style.underline || color.is_some() {
                     highlights.push((
-                        start..end,
+                        range.clone(),
                         HighlightStyle {
-                            font_weight: Some(FontWeight::BOLD),
+                            font_weight: style.bold.then_some(FontWeight::BOLD),
+                            font_style: style.italic.then_some(FontStyle::Italic),
+                            color,
+                            underline: (style.underline || style.link.is_some()).then_some(UnderlineStyle {
+                                thickness: px(1.0),
+                                color,
+                                wavy: false,
+                            }),
                             ..HighlightStyle::default()
                         },
                     ));
                 }
-            }
-            RichInline::Italic(s) => {
-                let start = text.len();
-                text.push_str(s);
-                let end = text.len();
-                if end > start {
-                    highlights.push((
-                        start..end,
-                        HighlightStyle {
-                            font_style: Some(FontStyle::Italic),
-                            ..HighlightStyle::default()
-                        },
-                    ));
+                if let Some(url) = &style.link {
+                    link_ranges.push(range);
+                    link_urls.push(url.clone());
                 }
             }
             RichInline::Code(s) => {
@@ -490,27 +491,6 @@ fn render_inlines(colors: &Colors, inlines: &[RichInline], key: &str) -> AnyElem
                             ..HighlightStyle::default()
                         },
                     ));
-                }
-            }
-            RichInline::Link { text: label, url } => {
-                let start = text.len();
-                text.push_str(label);
-                let end = text.len();
-                if end > start {
-                    highlights.push((
-                        start..end,
-                        HighlightStyle {
-                            color: Some(colors.inverse_link),
-                            underline: Some(UnderlineStyle {
-                                thickness: px(1.0),
-                                color: Some(colors.inverse_link),
-                                wavy: false,
-                            }),
-                            ..HighlightStyle::default()
-                        },
-                    ));
-                    link_ranges.push(start..end);
-                    link_urls.push(url.clone());
                 }
             }
             RichInline::LineBreak => text.push('\n'),

@@ -7,14 +7,20 @@ use url::Url;
 use crate::GameBananaChangeItem;
 use crate::image_cache::parse_gamebanana_image_url;
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InlineStyle {
+    pub bold:      bool,
+    pub italic:    bool,
+    pub underline: bool,
+    pub red:       bool,
+    pub link:      Option<String>,
+}
+
 /// 行内富文本片段。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RichInline {
-    Text(String),
-    Bold(String),
-    Italic(String),
+    Text(String, InlineStyle),
     Code(String),
-    Link { text: String, url: String },
     LineBreak,
 }
 
@@ -270,7 +276,7 @@ fn collect_single_node(
 ) {
     match child.value() {
         Node::Text(text) => {
-            push_normalized_text(pending, &text.text);
+            push_normalized_text(pending, &text.text, child);
         }
         Node::Element(el) => {
             let tag = el.name().to_ascii_lowercase();
@@ -408,20 +414,6 @@ fn collect_single_node(
                     }
                 }
                 "br" => pending.push(RichInline::LineBreak),
-                "b" | "strong" => {
-                    let text = collect_plain_text(child);
-                    let cleaned = collapse_ws(&text);
-                    if !cleaned.is_empty() {
-                        pending.push(RichInline::Bold(cleaned));
-                    }
-                }
-                "i" | "em" => {
-                    let text = collect_plain_text(child);
-                    let cleaned = collapse_ws(&text);
-                    if !cleaned.is_empty() {
-                        pending.push(RichInline::Italic(cleaned));
-                    }
-                }
                 "code" => {
                     let text = collect_plain_text(child).trim().to_string();
                     if !text.is_empty() {
@@ -436,10 +428,6 @@ fn collect_single_node(
                             url: format!("https://www.youtube.com/watch?v={video_id}"),
                             video_id,
                         });
-                    } else if let Some(url) = sanitize_external_url(href) {
-                        let label = collapse_ws(&collect_plain_text(child));
-                        let text = if label.is_empty() { url.clone() } else { label };
-                        pending.push(RichInline::Link { text, url });
                     } else {
                         collect_inlines(child, pending);
                     }
@@ -460,9 +448,10 @@ fn collect_single_node(
 }
 
 fn collect_inlines(parent: NodeRef<'_, Node>, out: &mut Vec<RichInline>) {
+    let start = out.len();
     for child in parent.children() {
         match child.value() {
-            Node::Text(t) => push_normalized_text(out, &t.text),
+            Node::Text(t) => push_normalized_text(out, &t.text, child),
             Node::Element(el) => {
                 let tag = el.name().to_ascii_lowercase();
                 if is_blocked_tag(&tag) {
@@ -470,31 +459,10 @@ fn collect_inlines(parent: NodeRef<'_, Node>, out: &mut Vec<RichInline>) {
                 }
                 match tag.as_str() {
                     "br" => out.push(RichInline::LineBreak),
-                    "b" | "strong" => {
-                        let cleaned = collapse_ws(&collect_plain_text(child));
-                        if !cleaned.is_empty() {
-                            out.push(RichInline::Bold(cleaned));
-                        }
-                    }
-                    "i" | "em" => {
-                        let cleaned = collapse_ws(&collect_plain_text(child));
-                        if !cleaned.is_empty() {
-                            out.push(RichInline::Italic(cleaned));
-                        }
-                    }
                     "code" => {
                         let cleaned = collect_plain_text(child).trim().to_string();
                         if !cleaned.is_empty() {
                             out.push(RichInline::Code(cleaned));
-                        }
-                    }
-                    "a" => {
-                        if let Some(url) = el.attr("href").and_then(sanitize_external_url) {
-                            let label = collapse_ws(&collect_plain_text(child));
-                            let text = if label.is_empty() { url.clone() } else { label };
-                            out.push(RichInline::Link { text, url });
-                        } else {
-                            collect_inlines(child, out);
                         }
                     }
                     _ => collect_inlines(child, out),
@@ -502,6 +470,19 @@ fn collect_inlines(parent: NodeRef<'_, Node>, out: &mut Vec<RichInline>) {
             }
             _ => {}
         }
+    }
+    if out.len() == start
+        && let Node::Element(el) = parent.value()
+        && el.name() == "a"
+        && let Some(url) = el.attr("href").and_then(sanitize_external_url)
+    {
+        out.push(RichInline::Text(
+            url.clone(),
+            InlineStyle {
+                link: Some(url),
+                ..Default::default()
+            },
+        ));
     }
 }
 
@@ -583,7 +564,7 @@ fn collapse_ws(text: &str) -> String {
     out.trim().to_string()
 }
 
-fn push_normalized_text(out: &mut Vec<RichInline>, raw: &str) {
+fn push_normalized_text(out: &mut Vec<RichInline>, raw: &str, node: NodeRef<'_, Node>) {
     let mut out_str = String::new();
     let mut prev_ws = false;
     for ch in raw.chars() {
@@ -603,14 +584,31 @@ fn push_normalized_text(out: &mut Vec<RichInline>, raw: &str) {
     if out_str == " " && out.is_empty() {
         return;
     }
-    if let Some(RichInline::Text(last)) = out.last_mut() {
-        if last.ends_with(' ') && out_str.starts_with(' ') {
-            last.push_str(&out_str[1..]);
-        } else {
-            last.push_str(&out_str);
+    let mut style = InlineStyle::default();
+    for ancestor in node.ancestors() {
+        let Node::Element(el) = ancestor.value() else {
+            continue;
+        };
+        match el.name() {
+            "b" | "strong" => style.bold = true,
+            "i" | "em" => style.italic = true,
+            "u" => style.underline = true,
+            "a" => style.link = el.attr("href").and_then(sanitize_external_url),
+            _ => {}
         }
-    } else {
-        out.push(RichInline::Text(out_str));
+        style.red |= el.classes().any(|class| class == "RedColor");
+    }
+    if let Some(RichInline::Text(last, previous)) = out.last_mut() {
+        if last.ends_with(' ') && out_str.starts_with(' ') {
+            out_str.remove(0);
+        }
+        if *previous == style {
+            last.push_str(&out_str);
+            return;
+        }
+    }
+    if !out_str.is_empty() {
+        out.push(RichInline::Text(out_str, style));
     }
 }
 
@@ -620,7 +618,7 @@ fn trim_inlines(mut list: Vec<RichInline>) -> Vec<RichInline> {
             RichInline::LineBreak => {
                 list.remove(0);
             }
-            RichInline::Text(s) => {
+            RichInline::Text(s, _) => {
                 let t = s.trim_start().to_string();
                 if t.is_empty() {
                     list.remove(0);
@@ -637,7 +635,7 @@ fn trim_inlines(mut list: Vec<RichInline>) -> Vec<RichInline> {
             RichInline::LineBreak => {
                 list.pop();
             }
-            RichInline::Text(s) => {
+            RichInline::Text(s, _) => {
                 let t = s.trim_end().to_string();
                 if t.is_empty() {
                     list.pop();
