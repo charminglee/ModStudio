@@ -10,12 +10,16 @@ ModStudio 是基于 Rust 和 GPUI（`gpui-kit`）的 Windows 桌面模组管理�
 - `crates/modstudio-community/`：GameBanana API v11、本地图片缓存、白名单 HTML AST 富文本解析、有道大模型 SSE 翻译与 Win32 DPAPI 凭据存储。
 - `crates/modstudio-workbench/`：CUE4Parse 资源索引与四合一预览、快照对比、蓝图／JSON 词法高亮、UE 5.6 模组项目构建校验、UE Spine 二进制读写与 `IceBone` 骨骼求解。
 - `crates/modstudio-render/`：`wgpu` 2D 离屏渲染管线。
-- `crates/modstudio-ui/`：GPUI 桌面主壳、900ms 策略 A 交叉淡化背景、WebView2 托管（AyakaMods 与离线 3D 预览）及全部业务页面视图。
+- `crates/modstudio-ui/`：GPUI 主窗口、游戏会话、产品主题、业务页面及背景与 WebView2 宿主。
+- `crates/modstudio-ui-kit/`：通用控件、主题令牌、布局和动效。
+- `crates/modstudio-ui-gallery/`：独立组件画廊，使用示例数据和正式应用的主题。
 - `assets/`：内置游戏规则和标志（`games/`）、角色分类头像（`category-bg/`）、离线 3D 预览引擎（`model-viewer/`）与应用图标（`icons/`）。
 - `LICENSES/`：第三方工具与开源组件许可声明。
 - `release.cmd`：一键构建并整理绿色便携发布包的根目录脚本。
 
 ## 开发与构建
+
+界面开发从 [UI 架构](docs/ui/architecture.md)进入，按改动查阅[状态管理](docs/ui/state-management.md)、[组件示例](docs/ui/components.md)和[主题与动效](docs/ui/themes.md)。
 
 在 Windows 上安装支持 Rust 2024 的 MSVC 工具链，并将 `SmartBackground` 仓库放在本仓库旁边。编译时需要 `../SmartBackground/crates/smart-background-protocol`，管道测试使用内存流，无需启动服务。WebView 页面需要 WebView2 运行时。
 
@@ -73,7 +77,7 @@ release.cmd --no-run --no-pause
 
 ## 游戏切换与适配
 
-点击「启动」左侧的 Logo 打开菜单，选中另一款游戏后，主题和可用功能随之更新。按钮显示游戏标志，菜单显示游戏名称，勾号表示当前游戏。也可以按方向键选择，按回车确认，按 Esc 关闭。切换不会启动游戏。
+点击「启动」左侧的 Logo 打开菜单，选中另一款游戏后，主题和可用功能随之更新。按钮显示游戏标志，菜单显示游戏图标和名称，右侧实心圆点表示当前游戏。也可以按方向键选择，按回车确认，按 Esc 关闭。切换不会启动游戏。
 
 内置异环和白银之城。切换到目标游戏后，在「设置 → 通用 → 游戏安装目录」选择安装根目录。异环选择包含 `NTELauncher.exe` 的目录。每款游戏分别保存自己的安装目录和模组备份目录。未填写的适配规则对应的操作不可用。
 

@@ -1,17 +1,17 @@
 # 主题、设计令牌与动效
 
-正式 UI 启动时通过 `Session::start` 将游戏规则中的 `theme` 与已注册的主题标识匹配。异环默认使用 `NTE`，白银之城默认使用 `SP`。切换游戏时由正式 UI 调用 `ThemeManager::switch_to`，Kit 只处理主题和过渡动画。是否恢复上次分类只影响游戏内选择。Gallery 直接枚举 `ThemeManager::registry(cx).ids()`。两个入口都先调用 `gpui::init`，再安装正式 UI 提供的主题。
+正式 UI 启动时通过 `Session::start` 将游戏规则中的 `theme` 与已注册的主题标识匹配。异环默认使用 `NTE`，白银之城默认使用 `SP`。切换游戏时由正式 UI 调用 `ThemeManager::switch_to`，Kit 只处理主题和过渡动画。启动时会跳过主题标识未注册的游戏并记录警告。是否恢复上次分类只影响游戏内选择。Gallery 直接枚举 `ThemeManager::registry(cx).ids()`。两个入口都先调用 `gpui::init`，再安装正式 UI 提供的主题。
 
 ## 自动注册
 
 正式 UI 和 Gallery 共用 `crates/modstudio-ui/build.rs`。构建脚本按文件名排序，扫描 `crates/modstudio-ui/src/themes/` 直属的所有 `.rs` 文件，在 Cargo 的 `OUT_DIR` 中生成模块声明和构造函数列表。两个入口都通过 `themes::registry()` 创建空注册表并逐项调用 Kit 的 `register`。
 
-新增主题时，参照 `themes/sp.rs` 创建一个文件，定义唯一的 `ID`，提供 `pub fn definition() -> ThemeDefinition`，并在游戏的 `game.ini` 中设置对应的 `theme`。构建脚本跟踪目录变化，重新编译即可生效。文件名不决定主题标识。默认主题为 `NTE`。
+新增主题时，参照 `themes/sp.rs` 创建一个文件，定义唯一的 `ID`，提供 `pub fn definition() -> ThemeDefinition`，并在游戏的 `game.ini` 中设置对应的 `theme`。构建脚本跟踪目录变化，重新编译即可生效。文件名不决定主题标识。Gallery 默认使用 `NTE`。游戏规则与主题分别注册，多款游戏可以复用一个主题，见[注册内置游戏](../../README.md#注册内置游戏)。
 
 ## 三层令牌
 
 1. Kit 的 `tokens/primitive.rs` 维护原始色板与基础数值。
-2. `themes/nte.rs` 把色板和数值映射到 `Colors`、`Typography`、`Dimensions`、`Elevation`、`MotionTokens`。NTE 沿用暖白纸面、墨黑正文与朱红强调，界面字体为 Microsoft YaHei UI，等宽字体为 Consolas。详情页的标题行高和统计字级按宽窄窗口分别选择。`Elevation` 区分普通禁用、深底禁用和处理中三种不透明度。多行编辑器从 `Typography` 读取 `mono` 字号和 `editor_line` 行高。
+2. `themes/nte.rs` 和 `themes/sp.rs` 把色板和数值映射到 `Colors`、`Typography`、`Dimensions`、`Elevation`、`MotionTokens`。SP 使用冷银纸面、靛蓝外壳和钴蓝强调色。NTE 沿用暖白纸面、墨黑正文与朱红强调，界面字体为 Microsoft YaHei UI，等宽字体为 Consolas。详情页的标题行高和统计字级按宽窄窗口分别选择。`Elevation` 区分普通禁用、深底禁用和处理中三种不透明度。多行编辑器从 `Typography` 读取 `mono` 字号和 `editor_line` 行高。
 3. 注册时解析 `ComponentTokens`。主按钮默认继承 `accent` 和 `on_accent`，主题的 `primary_button` 按字段覆盖。单个按钮的 `token_override` 优先级最高，不改写缓存。
 
 `ThemeDefinition` 的必填字段由 Rust 检查。空标识、空字体、异常尺寸、越界字重、负圆角、无效投影、无效禁用透明度和零循环周期会被拒绝。重复注册不覆盖现有主题。未注册的标识返回 `ThemeError::Unknown`，切换失败保留当前快照。
