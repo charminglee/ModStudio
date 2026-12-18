@@ -5,7 +5,7 @@ use modstudio_core::logger::AppLogger;
 use tokio::sync::mpsc;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED, COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,
-    COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED, ICoreWebView2_4, ICoreWebView2DownloadOperation,
+    COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED, ICoreWebView2, ICoreWebView2_4, ICoreWebView2DownloadOperation,
     ICoreWebView2DownloadStartingEventArgs,
 };
 use webview2_com::{
@@ -17,6 +17,7 @@ use wry::WebViewExtWindows as _;
 
 #[derive(Debug, Clone)]
 pub(crate) struct InterceptedDownload {
+    pub source_url: Option<String>,
     pub suggested_file_name: String,
     pub size: Option<u64>,
     pub start: mpsc::UnboundedSender<DownloadTarget>,
@@ -64,9 +65,9 @@ pub(super) fn intercept(
     executor: gpui::ForegroundExecutor,
 ) -> Result<()> {
     let page: ICoreWebView2_4 = raw.webview().cast()?;
-    let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
+    let handler = DownloadStartingEventHandler::create(Box::new(move |sender, args| {
         if let Some(args) = args
-            && let Err(error) = defer(&args, &queue, &executor)
+            && let Err(error) = defer(&args, &queue, &executor, sender.as_ref())
         {
             unsafe { args.SetCancel(true)? };
             AppLogger::global().warning(format!("已取消 AyakaMods 下载：{error:#}"));
@@ -81,6 +82,7 @@ fn defer(
     args: &ICoreWebView2DownloadStartingEventArgs,
     queue: &mpsc::UnboundedSender<InterceptedDownload>,
     executor: &gpui::ForegroundExecutor,
+    sender: Option<&ICoreWebView2>,
 ) -> Result<()> {
     let mut path = PWSTR::null();
     unsafe { args.ResultFilePath(&mut path)? };
@@ -96,6 +98,15 @@ fn defer(
     }
 
     let op = unsafe { args.DownloadOperation()? };
+    let mut uri = PWSTR::null();
+    let source_url = unsafe { op.Uri(&mut uri) }
+        .ok()
+        .and_then(|_| super::ayakamods_mod_url(&take_pwstr(uri)))
+        .or_else(|| {
+            let mut source = PWSTR::null();
+            unsafe { sender?.Source(&mut source) }.ok()?;
+            super::ayakamods_mod_url(&take_pwstr(source))
+        });
     let mut total = 0;
     unsafe {
         op.TotalBytesToReceive(&mut total)?;
@@ -104,6 +115,7 @@ fn defer(
     }
     let (start, mut pending) = mpsc::unbounded_channel();
     let download = InterceptedDownload {
+        source_url,
         suggested_file_name: name.clone(),
         size: (total > 0).then_some(total as u64),
         start,

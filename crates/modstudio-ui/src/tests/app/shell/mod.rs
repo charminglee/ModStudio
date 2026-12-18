@@ -128,6 +128,7 @@ fn populate_library(window: &TestWindow, cx: &mut VisualTestContext) {
                     source_path: String::new(),
                     files: vec![],
                     size_bytes: 0,
+                    source_url: None,
                     imported_at: String::new(),
                     installed: false,
                     installation: None,

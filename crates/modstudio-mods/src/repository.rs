@@ -1121,6 +1121,7 @@ fn publish_import(
     paths: &RepoPaths,
     staging: StagingExtract,
     preferred: &str,
+    source_url: Option<String>,
 ) -> AnyResult<ImportedMod> {
     let _write = crate::LIBRARY_WRITE.lock();
     let result = (|| {
@@ -1131,11 +1132,9 @@ fn publish_import(
         if !moved.success {
             bail!("{}", moved.message);
         }
-        manifest
-            .mods
-            .entry(name.clone())
-            .or_default()
-            .record("imported");
+        let entry = manifest.mods.entry(name.clone()).or_default();
+        entry.source_url = source_url;
+        entry.record("imported");
         let saved = save_manifest(&paths.backups_dir, &manifest);
         if !saved.success {
             let rolled_back = move_directory_with_retry(&path, &staging.extracted_root);
@@ -1177,7 +1176,7 @@ pub fn import_archive(
         .filter(|s| !s.trim().is_empty())
         .or_else(|| archive.file_stem()?.to_str())
         .unwrap_or("Imported Mod");
-    let mut imported = publish_import(paths, staging, name)?;
+    let mut imported = publish_import(paths, staging, name, None)?;
     if !keep {
         cleanup_archive(&mut imported, archive);
     }
@@ -1197,6 +1196,7 @@ pub fn import_download(
     source: &AppConfigData,
     archive: &Path,
     preferred: &str,
+    source_url: Option<String>,
     auto_install: bool,
     on_install: impl FnOnce(),
 ) -> AnyResult<(ImportedMod, Option<OperationResult>)> {
@@ -1226,7 +1226,7 @@ pub fn import_download(
             latest?;
             continue;
         }
-        let mut imported = publish_import(&paths, staging, preferred)?;
+        let mut imported = publish_import(&paths, staging, preferred, source_url)?;
         cleanup_archive(&mut imported, archive);
         let config = latest?;
         let install = auto_install.then(|| {

@@ -31,7 +31,7 @@ impl ModStudioApp {
             && !self.drag_overlay.is_mounted()
             && let Some(page) = &self.pages.community
             && !page.read(cx).pending_ayaka_downloads.is_empty()
-            && let Some(dl) = page.update(cx, |page, _| page.pending_ayaka_downloads.pop_front())
+            && let Some(mut dl) = page.update(cx, |page, _| page.pending_ayaka_downloads.pop_front())
         {
             let stem = Path::new(&dl.suggested_file_name)
                 .file_stem()
@@ -42,6 +42,7 @@ impl ModStudioApp {
             self.open_modal_with_text(
                 ActiveModal::CommunityDownload {
                     file: DownloadFile {
+                        source_url: dl.source_url.take(),
                         gamebanana_mark: None,
                         name: dl.suggested_file_name.clone(),
                         size: dl.size,
@@ -65,6 +66,7 @@ pub(super) enum DownloadRequest {
 
 #[derive(Debug, Clone)]
 pub(crate) struct DownloadFile {
+    pub(super) source_url: Option<String>,
     pub(super) request: DownloadRequest,
     pub(crate) gamebanana_mark: Option<(u64, String)>,
     pub(crate) name: String,
@@ -131,7 +133,7 @@ impl DownloadFile {
         let marks_dir = config.game.data_dir();
         let archive = path.clone();
         let (item, install) = tokio::task::spawn_blocking(move || {
-            import_download(&config, &archive, &mod_name, auto_install, || {
+            import_download(&config, &archive, &mod_name, self.source_url, auto_install, || {
                 progress.send_modify(|task| {
                     task.status = DownloadTaskStatus::Installing;
                     task.message = "正在自动安装……".into();

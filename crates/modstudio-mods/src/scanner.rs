@@ -173,6 +173,7 @@ pub fn scan_for_display(backups_dir: &Path, mods_dir: &Path) -> Result<LibrarySc
             size_bytes,
             files,
             imported_at,
+            source_url: meta.and_then(|m| m.source_url.clone()),
             installed,
             installation,
             invalid: meta.is_some_and(|m| m.invalid),

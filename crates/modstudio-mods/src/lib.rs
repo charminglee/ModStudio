@@ -51,6 +51,8 @@ pub struct ModInfo {
     pub size_bytes: u64,
     pub files: Vec<ModFileEntry>,
     pub imported_at: String,
+    #[serde(default)]
+    pub source_url: Option<String>,
     pub installed: bool,
     pub installation: Option<Installation>,
     pub invalid: bool,

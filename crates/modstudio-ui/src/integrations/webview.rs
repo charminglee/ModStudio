@@ -358,6 +358,15 @@ fn is_ayakamods_url(url: &str) -> bool {
     url.eq_ignore_ascii_case("about:blank") || ayakamods_address(url).is_some()
 }
 
+fn ayakamods_mod_url(url: &str) -> Option<String> {
+    let address = ayakamods_address(url)?;
+    let slug = address.path().strip_prefix("/mods/")?.split('/').next()?;
+    if slug.is_empty() {
+        return None;
+    }
+    Some(format!("{}/mods/{slug}/", address.origin().ascii_serialization()))
+}
+
 fn ayakamods_download_script(url: &str) -> Option<String> {
     let address = ayakamods_address(url)?;
     let slug = address

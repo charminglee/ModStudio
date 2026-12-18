@@ -159,6 +159,7 @@ fn queued_downloads_prompt_in_order_with_focus(cx: &mut gpui::TestAppContext) {
                 .send(crate::integrations::webview::InterceptedDownload {
                     start,
                     size: Some(1024),
+                    source_url: None,
                     suggested_file_name: name.into(),
                 })
                 .unwrap();

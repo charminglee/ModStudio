@@ -6,6 +6,7 @@ fn dummy_mod(name: &str) -> ModInfo {
         source_path: String::new(),
         size_bytes: 0,
         files: Vec::new(),
+        source_url: None,
         imported_at: String::new(),
         installed: false,
         installation: None,

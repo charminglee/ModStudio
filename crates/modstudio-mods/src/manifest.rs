@@ -25,6 +25,8 @@ pub struct ManifestMod {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imported_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_installed_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_uninstalled_at: Option<String>,

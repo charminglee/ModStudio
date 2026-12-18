@@ -108,6 +108,7 @@ fn concurrent_imports_return_actual_paths() {
                         staging_path: stage,
                     },
                     "M",
+                    (idx == 0).then(|| "https://gamebanana.com/mods/123".into()),
                 )
                 .unwrap()
             }));
@@ -117,7 +118,11 @@ fn concurrent_imports_return_actual_paths() {
         assert_ne!(a.name, b.name);
         assert_eq!(fs::read(a.path.join("data")).unwrap(), [0]);
         assert_eq!(fs::read(b.path.join("data")).unwrap(), [1]);
-        assert_eq!(load_manifest(&p.backups_dir).unwrap().mods.len(), 2);
+        let mods = scan_mod_library(&p.backups_dir, &p.mods_dir).unwrap();
+        assert_eq!(mods.len(), 2);
+        let source = |name: &str| mods.iter().find(|item| item.name == name).unwrap().source_url.as_deref();
+        assert_eq!(source(&a.name), Some("https://gamebanana.com/mods/123"));
+        assert_eq!(source(&b.name), None);
     });
 }
 

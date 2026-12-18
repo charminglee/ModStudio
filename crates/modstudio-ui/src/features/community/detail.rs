@@ -1003,6 +1003,7 @@ fn render_file_list(
 
         let f_id = file.id.clone();
         let f_name = file.name.clone();
+        let source_url = detail.profile_url.clone();
         let f_url = file.download_url.clone();
         let f_size = file.size_bytes;
         let mod_name_for_modal = default_mod_name.clone();
@@ -1015,6 +1016,7 @@ fn render_file_list(
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(CommunityEvent::ConfirmDownload(
                     DownloadFile {
+                        source_url: Some(source_url.clone()),
                         request: DownloadRequest::GameBanana(f_url.clone()),
                         gamebanana_mark: Some((mod_id, f_id.clone())),
                         name: f_name.clone(),
