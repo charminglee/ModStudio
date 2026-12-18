@@ -69,32 +69,37 @@ fn render_mod_detail_drawer(
     let file_count = count_files(&item.files);
     let mod_category = category_for_mod(item, categories);
 
+    let header_button = |id: &'static str, icon: &'static str| {
+        div()
+            .debug_selector(|| id.to_string())
+            .id(id)
+            .flex_none()
+            .w(px(28.0))
+            .h(px(28.0))
+            .rounded(d.control_radius)
+            .when(interactive, |b| {
+                b.cursor_pointer().hover(|s| s.bg(colors.inverse_control_hover))
+            })
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(svg_icon(icon, 17.0, colors.inverse_text_muted))
+    };
     let name_rename = item.name.clone();
-    let rename_btn = div()
-        .id("drawer-rename-mod")
-        .w(px(28.0))
-        .h(px(28.0))
-        .rounded(d.control_radius)
-        .when(interactive, |b| {
-            b.cursor_pointer()
-                .hover(|s| s.bg(colors.inverse_control_hover))
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.emit(LibraryEvent::Modal(
-                        Box::new(ActiveModal::RenameMod {
-                            mod_name: name_rename.clone(),
-                        }),
-                        Some(name_rename.clone()),
-                    ));
-                }))
-        })
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(svg_icon(
-            "icons/pencil.svg",
-            17.0,
-            colors.inverse_text_muted,
-        ));
+    let rename_btn = header_button("drawer-rename-mod", "icons/pencil.svg").when(interactive, |b| {
+        b.on_click(cx.listener(move |_, _, _, cx| {
+            cx.emit(LibraryEvent::Modal(
+                Box::new(ActiveModal::RenameMod {
+                    mod_name: name_rename.clone(),
+                }),
+                Some(name_rename.clone()),
+            ));
+        }))
+    });
+    let source_btn = item.source_url.clone().map(|url| {
+        header_button("drawer-mod-source", "icons/external-link.svg")
+            .when(interactive, |b| b.on_click(move |_, _, _| crate::open_external_url(&url)))
+    });
 
     // 整合包子模组区
     let bundle_section = item
@@ -410,13 +415,15 @@ fn render_mod_detail_drawer(
                                     .gap(d.gap)
                                     .child(
                                         div()
+                                            .min_w_0()
                                             .text_size(ty.heading)
                                             .font_weight(ty.extrabold)
                                             .line_height(ty.heading_line)
                                             .text_color(colors.canvas)
                                             .child(item.name.clone()),
                                     )
-                                    .child(rename_btn),
+                                    .child(rename_btn)
+                                    .children(source_btn),
                             )
                             .child(
                                 div()

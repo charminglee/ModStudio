@@ -257,6 +257,11 @@ fn context_menu_blocks_input_and_escape_closes_one_layer(cx: &mut gpui::TestAppC
         )
     });
     window.settle(cx);
+    let rename = cx.debug_bounds("drawer-rename-mod").unwrap();
+    let link = cx.debug_bounds("drawer-mod-source").unwrap();
+    assert_eq!(link.size, rename.size);
+    assert_eq!(link.top(), rename.top());
+    assert!(link.left() >= rename.right());
     let more = cx.debug_bounds("d-act-more").unwrap();
     let source = cx.debug_bounds("d-act-open-ins").unwrap();
     let primary = cx.debug_bounds("d-act-primary").unwrap();
