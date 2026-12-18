@@ -222,6 +222,7 @@ pub struct Toast {
     presence: f32,
     icon_progress: f32,
     on_dismiss: Option<OnDismiss>,
+    action: Option<AnyElement>,
 }
 
 impl Toast {
@@ -238,7 +239,13 @@ impl Toast {
             presence: 1.0,
             icon_progress: 1.0,
             on_dismiss: None,
+            action: None,
         }
+    }
+
+    pub fn action(mut self, action: impl IntoElement) -> Self {
+        self.action = Some(action.into_any_element());
+        self
     }
 
     pub fn icon(mut self, path: impl Into<SharedString>) -> Self {
@@ -325,7 +332,14 @@ impl RenderOnce for Toast {
                     .min_w_0()
                     .text_size(ty.label)
                     .font_weight(ty.medium)
-                    .child(self.message),
+                    .child(self.message)
+                    .when_some(self.action, |content, action| {
+                        content
+                            .flex()
+                            .flex_col()
+                            .gap(d.gap)
+                            .child(div().flex().w_full().justify_end().child(action))
+                    }),
             )
     }
 }
