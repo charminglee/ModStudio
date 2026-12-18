@@ -10,7 +10,7 @@ fn main() {
             res.set_icon("assets/icons/nte-mod-manager.ico");
         }
         res.set("ProductName", "ModStudio");
-        res.set("FileDescription", "ModStudio - NTE 模组管理器");
+        res.set("FileDescription", "ModStudio");
         res.set("OriginalFilename", "modstudio.exe");
         res.set("InternalName", "modstudio");
         res.set("LegalCopyright", "Copyright (c) ModStudio");
