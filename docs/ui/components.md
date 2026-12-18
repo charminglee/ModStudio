@@ -98,13 +98,13 @@ CodeEditor::new(&mut document, "编辑示例", cx)
 
 ## 对话框和通知
 
-`feedback.rs` 在画廊展示常规、处理中、失败和长文本。可点取消、保存、重试和重新预览。正式界面的遮罩、焦点约束、退场快照与业务任务由应用框架持有。
+`feedback.rs` 在画廊展示常规、处理中、失败和长文本。可点取消、保存、重试和重新预览。正式界面的对话框遮罩、焦点约束与业务任务由应用框架持有。
 
 - `Dialog` 按顺序加入 `body` 和 `action`，可选 `description` 与 `notice`。长内容可在对话框内滚动，操作区留在底部。业务层决定哪些操作禁用或加载。面板点击不冒泡到外层遮罩。
 - `InlineNotice` 在内容区内呈现单行状态。长文本按宽度省略，读屏名称保留原文。宿主可在可见且任务运行时传入 `activity_icon`，任务结束或页面隐藏时移除图标。Gallery 的“对话框与通知”示例覆盖等待、失败和长文本。
-- `Toast` 接受 `ToastKind::Success` 或 `ToastKind::Error`。通过 `icon` 传入已注册的图标，可选 `transition` 传入卡片和图标进度。绑定 `on_dismiss` 后，点击、键盘激活和自动关闭共用同一回调。退场时撤销回调，Kit 随之取消计时。
-- Kit 默认在 4.2 秒后请求关闭。鼠标移入通知或其操作按钮时清零并暂停计时，移出后重新计满 4.2 秒。重绘保留计时进度。同一位置再次显示相同文案时，传入新的 `revision`，悬停期间替换通知仍保持暂停。
-- 用 `Toast::action` 在正文下方加入操作控件。操作按钮需阻止点击冒泡，退场时禁用。参见[模组占用时的重试流程](state-management.md#通知与操作重试)。
+- `Toast` 接受 `ToastKind::Success` 或 `ToastKind::Error`。通过 `icon` 传入已注册的图标。Kit 用当前主题的 `toast` 和 `accent_pop` 播放卡片滑入、图标弹入及卡片淡出动画，动画完成后停止请求帧。
+- 绑定 `on_dismiss` 后，点击、键盘激活或计时满 4.2 秒都会开始退场。鼠标移入通知或其操作按钮时清零并暂停计时，移出后重新计满 4.2 秒。重绘保留计时进度。同一位置再次显示相同文案时，传入新的 `revision`，悬停期间替换通知仍保持暂停。
+- `Toast::action` 接受按钮和业务回调。点击后立即执行业务回调，Kit 阻止事件冒泡并在退场期间禁用按钮。退场完成后，Kit 调用一次 `on_dismiss`，宿主再移除对应通知。参见[模组占用时的重试流程](state-management.md#通知与操作重试)。
 
 ```rust
 use modstudio_ui_kit::feedback::{Dialog, InlineNotice, Toast, ToastKind};
@@ -119,7 +119,10 @@ InlineNotice::new("progress", "正在保存设置……")
 
 Toast::new("saved", ToastKind::Success, "已保存设置。")
     .icon("icons/circle-check.svg")
-    .on_dismiss(cx.listener(|this, _, _, cx| this.dismiss_toast(cx)));
+    .on_dismiss(cx.listener(|this, _, _, cx| {
+        this.toast = None;
+        cx.notify();
+    }));
 ```
 
 ## ProgressBar
