@@ -12,7 +12,6 @@ use gpui::{
     App, Context, DragMoveEvent, ExternalPaths, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Render, Styled as _, Window, div, px,
 };
-use modstudio_core::window_state::save_window_state;
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
 use modstudio_ui_kit::feedback::{Toast, ToastKind};
 use modstudio_ui_kit::motion::InteractionHost as _;
@@ -111,39 +110,6 @@ impl ModStudioApp {
             self.refresh_cache_sizes(cx);
         }
         cx.notify();
-    }
-
-    fn sync_window_metrics(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let vp = window.viewport_size();
-        let w = f32::from(vp.width).round().max(1.0) as u32;
-        let h = f32::from(vp.height).round().max(1.0) as u32;
-        let maximized = window.is_maximized();
-
-        let size_changed = (w, h) != self.last_viewport;
-        let max_changed = maximized != self.last_window_state.maximized;
-        if !size_changed && !max_changed {
-            return;
-        }
-
-        self.last_viewport = (w, h);
-        if !maximized {
-            self.last_window_state.width = w as f32;
-            self.last_window_state.height = h as f32;
-        }
-        self.last_window_state.maximized = maximized;
-
-        let state_to_save = self.last_window_state;
-        self.resize_debounce_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(120))
-                .await;
-            let _ = this.update(cx, |view, _| {
-                if let Some(handle) = &view.bg_handle {
-                    handle.update_viewport(w, h);
-                }
-                save_window_state(state_to_save);
-            });
-        }));
     }
 
     fn release_presses(&mut self, _: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -253,10 +219,6 @@ impl Render for ModStudioApp {
         let now = cx.background_executor().now();
         self.frame_now = now;
         self.sync_pages(window, cx);
-
-        if !cfg!(test) {
-            self.sync_window_metrics(window, cx);
-        }
 
         // 推进本帧全部短期／交互过渡动画，并在动画完成时释放退场快照。
         let mut need_fast_frame = self.advance_fast_motion(now, cx);
@@ -389,7 +351,7 @@ impl Render for ModStudioApp {
                         if this.active_page == AppPage::Settings {
                             this.flush_current_settings_section(window, cx);
                         }
-                        save_window_state(this.last_window_state);
+                        this.persist_window_state(window, cx);
                         window.remove_window();
                     }),
                     cx,

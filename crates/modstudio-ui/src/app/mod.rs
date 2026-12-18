@@ -11,6 +11,7 @@ mod session;
 mod shell;
 pub(crate) mod sidebar;
 mod webviews;
+pub(crate) mod window_placement;
 pub(crate) use session::Session;
 
 use crate::WINDOW_TITLE;
@@ -30,7 +31,7 @@ use modstudio_core::background_client::BackgroundClientHandle;
 use modstudio_core::cache::{CacheKind, clear_cache};
 use modstudio_core::config::{AppConfigData, AppConfigPatch, update_config};
 use modstudio_core::logger::AppLogger;
-use modstudio_core::window_state::{SavedWindowState, save_window_state};
+use modstudio_core::window_state::SavedWindowState;
 use overlays::Overlay;
 
 use crate::app::modals::{ActiveModal, ModalState};
@@ -250,13 +251,18 @@ impl ModStudioApp {
             }
         }));
 
+        if !cfg!(test) {
+            subscriptions.push(cx.observe_window_bounds(window, Self::sync_window_metrics));
+            cx.on_next_frame(window, Self::sync_window_metrics);
+        }
+
         let weak_app = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             let _ = weak_app.update(cx, |this, cx| {
                 if this.active_page == AppPage::Settings {
                     this.flush_current_settings_section(window, cx);
                 }
-                save_window_state(this.last_window_state);
+                this.persist_window_state(window, cx);
             });
             true
         });

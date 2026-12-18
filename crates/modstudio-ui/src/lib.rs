@@ -13,7 +13,7 @@ pub use app::{AppPage, ModStudioApp};
 pub use integrations::launcher::run_launcher_click_helper;
 use assets::ModStudioAssets;
 use gpui::component::TitleBar;
-use gpui::{AppContext as _, TaskExt as _, WindowBounds, WindowOptions, px, size};
+use gpui::{AppContext as _, TaskExt as _, WindowOptions, px, size};
 use modstudio_core::logger::AppLogger;
 use modstudio_core::window_state::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, load_window_state};
 use std::path::Path;
@@ -22,11 +22,12 @@ use std::time::Duration;
 /// 供 Win32 单实例锁唤醒定位使用的主窗口标题。
 pub const WINDOW_TITLE: &str = "Mod Studio";
 
-/// 启动 ModStudio 桌面主窗口（自动恢复持久化尺寸与最大化态，并应用上次游戏的主题）。
+/// 启动 ModStudio 桌面主窗口（自动恢复持久化位置、尺寸与最大化态，并应用上次游戏的主题）。
 pub fn run_app(runtime: tokio::runtime::Handle) {
     let mut saved_state = load_window_state();
     // 自动化视觉回归时允许锁定 1280×800 与原版截图等尺寸对照。
     if std::env::var("MODSTUDIO_SMOKE_SIZE_1280").is_ok() {
+        saved_state.position = None;
         saved_state.width = 1280.0;
         saved_state.height = 800.0;
         saved_state.maximized = false;
@@ -38,20 +39,9 @@ pub fn run_app(runtime: tokio::runtime::Handle) {
             gpui::init(cx);
             app::Session::start(runtime, cx);
 
-            let bounds = if saved_state.maximized {
-                WindowBounds::Maximized(gpui::Bounds::centered(
-                    None,
-                    size(px(saved_state.width), px(saved_state.height)),
-                    cx,
-                ))
-            } else {
-                WindowBounds::centered(
-                    None,
-                    size(px(saved_state.width), px(saved_state.height)),
-                    cx,
-                )
-            };
+            let (display_id, bounds) = app::window_placement::restore(saved_state, cx);
             let options = WindowOptions {
+                display_id,
                 window_bounds: Some(bounds),
                 window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))),
                 ..TitleBar::window_options()
