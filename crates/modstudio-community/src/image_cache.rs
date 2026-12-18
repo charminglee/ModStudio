@@ -11,7 +11,7 @@ use sha2::{Digest as _, Sha256};
 use url::Url;
 use uuid::Uuid;
 
-/// 严格校验 GameBanana 图片地址（仅允许 `images.gamebanana.com` 与 `gamebanana.com/img/`）。
+/// 严格校验 GameBanana 图片地址及受支持的外部帖子图片地址。
 pub fn parse_gamebanana_image_url(raw: &str) -> Option<Url> {
     let base = Url::parse("https://gamebanana.com/").ok()?;
     let url = base.join(raw.trim()).ok()?;
@@ -26,6 +26,12 @@ pub fn parse_gamebanana_image_url(raw: &str) -> Option<Url> {
         return Some(url);
     }
     if host.eq_ignore_ascii_case("gamebanana.com") && url.path().starts_with("/img/") {
+        return Some(url);
+    }
+    if host == "c10.patreonusercontent.com"
+        && url.port().is_none()
+        && url.path().starts_with("/4/patreon-media/p/post/")
+    {
         return Some(url);
     }
     None

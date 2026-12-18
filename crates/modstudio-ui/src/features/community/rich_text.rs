@@ -255,7 +255,9 @@ fn render_block(
                     .border_color(colors.inverse_rule)
                     .text_size(ty.caption)
                     .text_color(colors.inverse_text_muted)
-                    .child(if alt.is_empty() {
+                    .child(if alt.is_empty() && matches!(app.images.get(url), Some(None)) {
+                        "图片加载失败".to_string()
+                    } else if alt.is_empty() {
                         "正在加载图片……".to_string()
                     } else {
                         format!("图片：{alt}")
