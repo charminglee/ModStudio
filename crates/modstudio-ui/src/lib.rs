@@ -10,7 +10,7 @@ mod integrations;
 mod themes;
 
 pub use app::{AppPage, ModStudioApp};
-pub use integrations::nte::run_nte_click_helper;
+pub use integrations::launcher::run_launcher_click_helper;
 use assets::ModStudioAssets;
 use gpui::component::TitleBar;
 use gpui::{AppContext as _, TaskExt as _, WindowBounds, WindowOptions, px, size};

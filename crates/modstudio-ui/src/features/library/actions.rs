@@ -29,7 +29,7 @@ use tokio::sync::mpsc;
 
 use crate::ModStudioApp;
 use crate::app::modals::ActiveModal;
-use crate::integrations::nte;
+use crate::integrations::launcher::GameLauncher;
 
 /// 正在执行的后台写操作进度状态。
 #[derive(Debug, Clone)]
@@ -907,7 +907,6 @@ impl ModStudioApp {
         }
         let config = Session::config(cx);
         let launcher = PathBuf::from(&config.game_launcher);
-        let is_nte = nte::supports(&config.game.id, &launcher);
         if !launcher.is_file() {
             let msg = format!("找不到游戏启动器：{}", launcher.display());
             AppLogger::global().warning(msg.clone());
@@ -915,27 +914,29 @@ impl ModStudioApp {
             cx.notify();
             return;
         }
+        let official = GameLauncher::detect(&config.game.id, &launcher);
         let runtime = Session::runtime(cx);
         let weak_app = cx.weak_entity();
-        let success = if is_nte {
+        let success = if let Some(game) = official {
+            let name = game.name();
             self.set_busy_activity(
                 Some(BusyActivity {
-                    message: "正在通过官方启动器启动异环…".into(),
+                    message: format!("正在通过官方启动器启动{name}…"),
                     percent: None,
                 }),
                 cx,
             );
-            "已检测到异环游戏进程，主窗口已自动最小化。"
+            format!("已检测到{name}游戏进程，主窗口已自动最小化。")
         } else {
-            "已启动游戏启动器，主窗口已自动最小化。"
+            "已启动游戏启动器，主窗口已自动最小化。".to_owned()
         };
         AppLogger::global().info(format!("正在启动游戏：{}", launcher.display()));
         window
             .spawn(cx, async move |cx| {
                 let result = runtime
                     .spawn_blocking(move || {
-                        if is_nte {
-                            nte::launch(&launcher)
+                        if let Some(game) = official {
+                            game.launch(&launcher)
                         } else {
                             Command::new(launcher).spawn()?;
                             Ok(())
@@ -944,12 +945,12 @@ impl ModStudioApp {
                     .await;
                 let _ = cx.update(|window, cx| {
                     let _ = weak_app.update(cx, |this, cx| {
-                        if is_nte {
+                        if official.is_some() {
                             this.set_busy_activity(None, cx);
                         }
                         match result {
                             Ok(Ok(_)) => {
-                                AppLogger::global().info(success);
+                                AppLogger::global().info(&success);
                                 this.show_toast(true, success, cx);
                                 this.bg_suspended = true;
                                 if let Some(handle) = &this.bg_handle {

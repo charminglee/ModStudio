@@ -1,16 +1,6 @@
 use super::*;
 
 #[test]
-fn only_official_nte_launcher_uses_click() {
-    let path = Path::new(r"D:\Games\NTELauncher.exe");
-    assert!(supports("nte", path));
-    assert!(supports("nte", Path::new("ntelauncher.EXE")));
-    assert!(!supports("sp", path));
-    assert!(!supports("nte", Path::new("NTEGame.exe")));
-    assert!(!supports("nte", Path::new("CustomNTELauncher.exe")));
-}
-
-#[test]
 fn launcher_must_be_ready_on_its_current_window_thread() {
     let versions = "07:31:41.224 [42]: [DEBUG] [GameClientAgent::patcherVersionInfoGetted]  [fhd]1.6.7 --> 1.6.7  \r\n";
     let updated = format!("[42]: [DEBUG] [GameClientAgent::setStatus]  [fhd] status 20 --> 7\r\n{versions}");
