@@ -6,11 +6,12 @@ use gpui::assets::IconName;
 use gpui::base::Popover;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Anchor, App, Axis, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    anchored, div, point, px, svg,
+    Anchor, App, Axis, Bounds, Context, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Pixels,
+    RenderImage, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Window, anchored, div, img, point, px, svg,
 };
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use crate::button::Button;
@@ -167,10 +168,15 @@ impl<T: Clone + PartialEq> Selection<T> {
     }
 }
 
+enum OptionIcon {
+    Svg(SharedString),
+    Image(Arc<RenderImage>),
+}
+
 struct OptionRow<T> {
     id: SharedString,
     label: SharedString,
-    icon: Option<SharedString>,
+    icon: Option<OptionIcon>,
     value: Option<T>,
 }
 
@@ -255,10 +261,20 @@ impl<T: Clone + PartialEq + 'static> DropdownMenu<T> {
         value: T,
         icon: impl Into<SharedString>,
     ) -> Self {
-        self.push_option(id.into(), label.into(), value, Some(icon.into()))
+        self.push_option(id.into(), label.into(), value, Some(OptionIcon::Svg(icon.into())))
     }
 
-    fn push_option(mut self, id: SharedString, label: SharedString, value: T, icon: Option<SharedString>) -> Self {
+    pub fn option_with_image(
+        self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        value: T,
+        image: Arc<RenderImage>,
+    ) -> Self {
+        self.push_option(id.into(), label.into(), value, Some(OptionIcon::Image(image)))
+    }
+
+    fn push_option(mut self, id: SharedString, label: SharedString, value: T, icon: Option<OptionIcon>) -> Self {
         self.options.push(OptionRow {
             id,
             label,
@@ -395,15 +411,15 @@ impl<T: Clone + PartialEq + 'static> DropdownMenu<T> {
                 .flex_shrink_0()
                 .items_center()
                 .justify_between()
-                .when_some(icon, |row, path| {
-                    row.child(
-                        svg()
-                            .debug_selector(|| format!("{id}-icon"))
-                            .path(path)
-                            .size(px(MENU_ICON_SIZE))
-                            .flex_shrink_0()
-                            .text_color(fg),
-                    )
+                .when_some(icon, |row, icon| {
+                    let slot = div()
+                        .debug_selector(|| format!("{id}-icon"))
+                        .size(px(MENU_ICON_SIZE))
+                        .flex_shrink_0();
+                    row.child(match icon {
+                        OptionIcon::Svg(path) => slot.child(svg().path(path).size_full().text_color(fg)),
+                        OptionIcon::Image(image) => slot.child(img(image).size_full().object_fit(ObjectFit::Contain)),
+                    })
                 })
                 .child(
                     div()
