@@ -47,7 +47,6 @@ use modstudio_ui_kit::motion::{
 };
 use pages::PageCache;
 
-const TOAST_AUTO_DISMISS: Duration = Duration::from_millis(4200);
 const FPS_PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
 
 /// 标题栏 6 键悬浮提示内容与右对齐定位。
@@ -106,7 +105,6 @@ pub struct ModStudioApp {
     bg_service_launch_gen: u64,
     bg_layer: BackgroundLayerState,
     resize_debounce_task: Option<Task<()>>,
-    toast_dismiss_task: Option<Task<()>>,
     last_window_state: SavedWindowState,
     last_viewport: (u32, u32),
     pub(crate) ayakamods_webview: WebViewSlot,
@@ -127,6 +125,7 @@ pub struct ModStudioApp {
     header_mod_actions_width: ScalarTransition,
     titlebar_tooltip: PresenceTransition<TitlebarTooltip>,
     progress_presence: PresenceTransition<BusyActivity>,
+    toast_revision: u64,
     toast_presence: PresenceTransition<ActionBanner>,
     toast_icon_enter: OneShotTransition,
     pub(crate) drag_overlay: PresenceTransition<()>,
@@ -301,7 +300,6 @@ impl ModStudioApp {
             bg_service_launch_gen: 0,
             bg_layer: BackgroundLayerState::default(),
             resize_debounce_task: None,
-            toast_dismiss_task: None,
             last_window_state: initial_window_state,
             last_viewport: (init_w, init_h),
             ayakamods_webview: WebViewSlot::Empty,
@@ -322,6 +320,7 @@ impl ModStudioApp {
             header_mod_actions_width,
             titlebar_tooltip: PresenceTransition::new(motion.tooltip),
             progress_presence: PresenceTransition::new(motion.panel),
+            toast_revision: 0,
             toast_presence: PresenceTransition::new(motion.toast),
             toast_icon_enter: OneShotTransition::settled(),
             drag_overlay: PresenceTransition::new(motion.overlay),

@@ -1,9 +1,11 @@
+use std::time::Duration;
+
 use crate::theme::ThemeManager;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Transformation, Window, div, size, svg,
+    Styled as _, Task, Transformation, Window, div, size, svg,
 };
 
 #[cfg(test)]
@@ -211,7 +213,35 @@ pub enum ToastKind {
     Error,
 }
 
-type OnDismiss = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+const TOAST_AUTO_DISMISS: Duration = Duration::from_millis(4200);
+
+type OnDismiss = Box<dyn Fn(&(), &mut Window, &mut App)>;
+
+#[derive(Default)]
+struct ToastTimer {
+    notification: Option<(ToastKind, SharedString, u64)>,
+    hovered: bool,
+    dismiss: Option<OnDismiss>,
+    task: Option<Task<()>>,
+}
+
+impl ToastTimer {
+    fn restart(&mut self, window: &Window, cx: &Context<Self>) {
+        self.task = None;
+        if self.hovered || self.dismiss.is_none() {
+            return;
+        }
+        let window = window.window_handle();
+        self.task = Some(cx.spawn(async move |timer, cx| {
+            cx.background_executor().timer(TOAST_AUTO_DISMISS).await;
+            let _ = window.update(cx, |_, window, cx| {
+                if let Ok(Some(dismiss)) = timer.update(cx, |state, _| state.dismiss.take()) {
+                    dismiss(&(), window, cx);
+                }
+            });
+        }));
+    }
+}
 
 #[derive(IntoElement)]
 pub struct Toast {
@@ -222,6 +252,7 @@ pub struct Toast {
     presence: f32,
     icon_progress: f32,
     on_dismiss: Option<OnDismiss>,
+    revision: u64,
     action: Option<AnyElement>,
 }
 
@@ -239,6 +270,7 @@ impl Toast {
             presence: 1.0,
             icon_progress: 1.0,
             on_dismiss: None,
+            revision: 0,
             action: None,
         }
     }
@@ -259,9 +291,15 @@ impl Toast {
         self
     }
 
+    /// 同一位置再次显示相同内容时，传入新的通知序号。
+    pub fn revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
+        self
+    }
+
     pub fn on_dismiss(
         mut self,
-        callback: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        callback: impl Fn(&(), &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_dismiss = Some(Box::new(callback));
         self
@@ -269,7 +307,17 @@ impl Toast {
 }
 
 impl RenderOnce for Toast {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let interactive = self.on_dismiss.is_some();
+        let timer = window.use_keyed_state(self.id.clone(), cx, |_, _| ToastTimer::default());
+        timer.update(cx, |state, cx| {
+            let notification = interactive.then(|| (self.kind, self.message.clone(), self.revision));
+            state.dismiss = self.on_dismiss;
+            if state.notification != notification {
+                state.notification = notification;
+                state.restart(window, cx);
+            }
+        });
         let theme = ThemeManager::current(cx);
         let c = theme.colors;
         let d = theme.dimensions;
@@ -282,7 +330,7 @@ impl RenderOnce for Toast {
         div()
             .debug_selector(|| self.id.to_string())
             .id(self.id)
-            .role(if self.on_dismiss.is_some() {
+            .role(if interactive {
                 Role::Button
             } else {
                 Role::Status
@@ -303,14 +351,30 @@ impl RenderOnce for Toast {
             .items_center()
             .gap(d.gap * 1.5)
             .occlude()
-            .when_some(self.on_dismiss, |el, dismiss| {
+            .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
+            .on_hover({
+                let timer = timer.clone();
+                move |&hovered, window, cx| {
+                    timer.update(cx, |state, cx| {
+                        state.hovered = hovered;
+                        state.restart(window, cx);
+                    });
+                }
+            })
+            .when(interactive, |el| {
                 el.cursor_pointer()
                     .focusable()
                     .tab_stop(true)
                     .focus_visible(|s| s.shadow(d.focus_ring(c.focus)))
-                    .on_click(move |event, window, cx| {
+                    .on_click(move |_, window, cx| {
                         cx.stop_propagation();
-                        dismiss(event, window, cx);
+                        let dismiss = timer.update(cx, |state, _| {
+                            state.task = None;
+                            state.dismiss.take()
+                        });
+                        if let Some(dismiss) = dismiss {
+                            dismiss(&(), window, cx);
+                        }
                     })
             })
             .when_some(self.icon, |el, path| {

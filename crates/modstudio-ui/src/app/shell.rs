@@ -1,6 +1,6 @@
 use super::header::window_control_btn;
 use super::navigation::AppIntent;
-use super::{AppPage, FPS_PUBLISH_INTERVAL, ModStudioApp, Overlay, TOAST_AUTO_DISMISS};
+use super::{AppPage, FPS_PUBLISH_INTERVAL, ModStudioApp, Overlay};
 use crate::app::Session;
 use crate::app::modals::ActiveModal;
 use crate::assets::svg_icon;
@@ -30,7 +30,7 @@ impl ModStudioApp {
         self.page_enter.sample(self.frame_now)
     }
 
-    /// 显示右下角 Toast 通知（360ms 滑入＋280ms 图标弹入，4.2s 后自动柔和退场）。
+    /// 显示右下角 Toast 通知。
     pub(crate) fn show_toast(
         &mut self,
         success: bool,
@@ -49,21 +49,15 @@ impl ModStudioApp {
 
     pub(crate) fn show_banner(&mut self, banner: ActionBanner, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
+        self.toast_revision = self.toast_revision.wrapping_add(1);
         self.toast_presence.reopen(banner, now);
         self.toast_icon_enter =
             OneShotTransition::start(now, ThemeManager::current(cx).motion.accent_pop);
-        self.toast_dismiss_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TOAST_AUTO_DISMISS).await;
-            let _ = this.update(cx, |view, cx| {
-                view.dismiss_toast(cx);
-            });
-        }));
         cx.notify();
     }
 
     /// 柔和关闭当前 Toast 通知。
     pub(crate) fn dismiss_toast(&mut self, cx: &mut Context<Self>) {
-        self.toast_dismiss_task = None;
         self.toast_presence.close(cx.background_executor().now());
         cx.notify();
     }
@@ -424,6 +418,7 @@ impl Render for ModStudioApp {
             )
         });
 
+        let revision = self.toast_revision;
         let toast_icon_progress = self.toast_icon_enter.sample(now);
         let toast_overlay = self.toast_presence.sample(now).map(|frame| {
             let banner = frame.value;
@@ -434,6 +429,7 @@ impl Render for ModStudioApp {
             };
             let toast = Toast::new("toast-dismiss", kind, banner.message.clone())
                 .icon(icon)
+                .revision(revision)
                 .transition(frame.progress, toast_icon_progress)
                 .when(banner.retry.is_some(), |toast| {
                     toast.action(
@@ -452,7 +448,11 @@ impl Render for ModStudioApp {
                     )
                 })
                 .when(!frame.exiting, |toast| {
-                    toast.on_dismiss(cx.listener(|this, _, _, cx| this.dismiss_toast(cx)))
+                    toast.on_dismiss(cx.listener(move |this, _, _, cx| {
+                        if this.toast_revision == revision {
+                            this.dismiss_toast(cx);
+                        }
+                    }))
                 });
             div()
                 .absolute()

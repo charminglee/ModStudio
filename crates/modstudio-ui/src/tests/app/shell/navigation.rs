@@ -1,6 +1,32 @@
 use super::*;
 
 #[gpui::test]
+fn toast_restarts_full_timeout_after_hover(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    let clock = cx.update(|_, cx| cx.background_executor().clone());
+    window.edit(cx, |app, _, cx| app.show_toast(true, "操作成功。", cx));
+    clock.advance_clock(Duration::from_secs(4));
+    window.edit(cx, |_, _, _| {});
+    let center = cx.debug_bounds("toast-dismiss").unwrap().center();
+    cx.simulate_mouse_move(center, None, Modifiers::default());
+    cx.run_until_parked();
+    clock.advance_clock(Duration::from_secs(8));
+    window.edit(cx, |app, _, cx| {
+        assert!(app.toast_presence.is_open());
+        app.show_toast(false, "操作失败。", cx);
+    });
+    clock.advance_clock(Duration::from_secs(8));
+    window.edit(cx, |app, _, _| assert!(app.toast_presence.is_open()));
+    cx.simulate_mouse_move(point(px(10.), px(10.)), None, Modifiers::default());
+    cx.run_until_parked();
+    clock.advance_clock(Duration::from_millis(4100));
+    window.edit(cx, |app, _, _| assert!(app.toast_presence.is_open()));
+    clock.advance_clock(Duration::from_millis(200));
+    cx.run_until_parked();
+    window.edit(cx, |app, _, _| assert!(!app.toast_presence.is_open()));
+}
+
+#[gpui::test]
 fn background_mask_tracks_theme_and_chrome_visibility(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
     for (hidden, expected) in [(false, 0.5), (true, 0.0), (false, 0.5)] {

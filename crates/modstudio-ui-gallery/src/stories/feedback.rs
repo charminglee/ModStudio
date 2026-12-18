@@ -146,7 +146,11 @@ impl FeedbackStory {
         .variant(ButtonVariant::Primary).loading({busy}));
 
 Toast::new("feedback-toast", ToastKind::{kind:?}, "{message}")
-    .icon("{icon}");
+    .icon("{icon}")
+    .on_dismiss(cx.listener(|this, _, _, cx| {{
+        this.feedback.dismissed = true;
+        cx.notify();
+    }}));
 
 InlineNotice::new("feedback-inline", "{inline_text}"){activity};
 ProgressBar::new("feedback-progress", "保存进度"){progress_code};"#

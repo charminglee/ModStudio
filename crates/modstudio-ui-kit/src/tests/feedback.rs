@@ -6,6 +6,7 @@ use gpui::{Context, Render, TestAppContext, px};
 #[derive(Default)]
 struct Fixture {
     dismissed: usize,
+    revision: u64,
     confirmed: bool,
     outside_hits: usize,
 }
@@ -32,7 +33,7 @@ impl Render for Fixture {
                 Toast::new("notification", ToastKind::Error, "保存失败，请重试。").when(
                     self.dismissed == 0,
                     |toast| {
-                        toast.on_dismiss(cx.listener(|this, _, _, cx| {
+                        toast.revision(self.revision).on_dismiss(cx.listener(|this, _, _, cx| {
                             this.dismissed += 1;
                             cx.notify();
                         }))
@@ -66,6 +67,67 @@ fn long_dialog_keeps_actions_visible_and_toast_respects_host_dismissal(cx: &mut 
     cx.simulate_click(toast.center(), Default::default());
     cx.run_until_parked();
     cx.simulate_click(toast.center(), Default::default());
+    cx.update(|_, cx| assert_eq!(view.read(cx).dismissed, 1));
+}
+
+#[gpui::test]
+fn toast_pauses_on_hover_and_restarts_full_timeout_on_leave(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui::init(cx);
+        ThemeManager::install(fixture::registry(), fixture::BASE, cx).unwrap();
+    });
+    let (view, cx) = cx.add_window_view(|_, _| Fixture::default());
+    cx.simulate_resize(size(px(420.), px(360.)));
+    cx.simulate_mouse_move(gpui::point(px(400.), px(300.)), None, Default::default());
+    cx.run_until_parked();
+    let clock = cx.update(|_, cx| cx.background_executor().clone());
+    let toast = cx.debug_bounds("notification").unwrap();
+    clock.advance_clock(Duration::from_secs(4));
+    cx.simulate_mouse_move(toast.center(), None, Default::default());
+    cx.run_until_parked();
+    clock.advance_clock(Duration::from_secs(10));
+    cx.run_until_parked();
+    cx.update(|_, cx| assert_eq!(view.read(cx).dismissed, 0));
+    cx.simulate_mouse_move(gpui::point(px(400.), px(300.)), None, Default::default());
+    cx.run_until_parked();
+    clock.advance_clock(Duration::from_millis(4199));
+    cx.run_until_parked();
+    cx.update(|_, cx| assert_eq!(view.read(cx).dismissed, 0));
+    clock.advance_clock(Duration::from_millis(1));
+    cx.run_until_parked();
+    cx.update(|_, cx| assert_eq!(view.read(cx).dismissed, 1));
+}
+
+#[gpui::test]
+fn repeated_toast_replaces_old_timeout_but_redraw_preserves_it(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui::init(cx);
+        ThemeManager::install(fixture::registry(), fixture::BASE, cx).unwrap();
+    });
+    let (view, cx) = cx.add_window_view(|_, _| Fixture::default());
+    cx.simulate_resize(size(px(420.), px(360.)));
+    cx.simulate_mouse_move(gpui::point(px(400.), px(300.)), None, Default::default());
+    cx.run_until_parked();
+    let clock = cx.update(|_, cx| cx.background_executor().clone());
+    clock.advance_clock(Duration::from_secs(4));
+    cx.update(|_, cx| {
+        view.update(cx, |state, cx| {
+            state.revision += 1;
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    clock.advance_clock(Duration::from_secs(4));
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        view.update(cx, |state, cx| {
+            assert_eq!(state.dismissed, 0);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    clock.advance_clock(Duration::from_millis(200));
+    cx.run_until_parked();
     cx.update(|_, cx| assert_eq!(view.read(cx).dismissed, 1));
 }
 
