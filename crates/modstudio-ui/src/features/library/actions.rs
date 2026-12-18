@@ -14,7 +14,7 @@ use modstudio_core::logger::AppLogger;
 use modstudio_mods::archive::is_supported_archive;
 use modstudio_mods::manifest::last_packaging_path;
 use modstudio_mods::operations::{
-    BatchInstall, InstallScope, detect_running_game_process, execute_install,
+    BatchInstall, InstallScope, RunningGame, execute_install,
     install_mod_exclusively, repackage_mod, resolve_reusable_packaging_source,
     run_batch_mod_action,
 };
@@ -38,11 +38,19 @@ pub struct BusyActivity {
     pub percent: Option<u8>,
 }
 
+pub(crate) struct BlockedEdit {
+    process: RunningGame,
+    game: String,
+    paths: RepoPaths,
+    item: ModInfo,
+    retry: Box<dyn FnOnce(&mut ModStudioApp, String, &mut Window, &mut Context<ModStudioApp>)>,
+}
+
 /// 最近一次操作的结果提示条。
-#[derive(Debug, Clone)]
 pub struct ActionBanner {
     pub success: bool,
     pub message: String,
+    pub(crate) retry: Option<BlockedEdit>,
 }
 
 impl ModStudioApp {
@@ -146,22 +154,96 @@ impl ModStudioApp {
         true
     }
 
-    fn editable_mod(&mut self, name: &str, cx: &mut Context<Self>) -> Option<ModInfo> {
+    fn editable_mod(
+        &mut self,
+        name: &str,
+        cx: &mut Context<Self>,
+        retry: impl FnOnce(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Option<ModInfo> {
         if !self.guard_not_busy(cx) {
             return None;
         }
         let item = self.find_mod_clone(name, cx)?;
+        let config = Session::config(cx);
         if item.installed
-            && let Some(process) = detect_running_game_process(&Session::config(cx).game)
+            && let Some(process) = RunningGame::detect(&config.game)
         {
-            let msg = format!(
-                "游戏进程「{process}」正在运行，请退出游戏后再修改已安装的模组「{name}」。"
+            let message = format!(
+                "游戏进程「{}」正在运行，请退出游戏后再修改已安装的模组「{name}」。",
+                process.name
             );
-            AppLogger::global().warning(msg.clone());
-            self.show_toast(false, msg, cx);
+            AppLogger::global().warning(message.clone());
+            let edit = BlockedEdit {
+                process,
+                game: config.game.id.clone(),
+                paths: RepoPaths::from_config(config),
+                item,
+                retry: Box::new(retry),
+            };
+            self.show_banner(
+                ActionBanner {
+                    success: false,
+                    message,
+                    retry: Some(edit),
+                },
+                cx,
+            );
             return None;
         }
         Some(item)
+    }
+
+    pub(crate) fn retry_blocked_edit(&mut self, edit: BlockedEdit, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.guard_not_busy(cx) {
+            return;
+        }
+        let BlockedEdit {
+            process,
+            game,
+            paths,
+            item,
+            retry,
+        } = edit;
+        let name = item.name.clone();
+        let still_current = move |app: &Self, cx: &App| {
+            let config = Session::config(cx);
+            config.game.id == game
+                && Path::new(&config.mods_directory) == paths.mods_dir
+                && Path::new(&config.backups_directory) == paths.backups_dir
+                && app.pages.library.read(cx).mods.contains(&item)
+        };
+        let changed = "游戏或模组已变更，请重新操作。";
+        if !still_current(self, cx) {
+            self.show_toast(false, changed, cx);
+            return;
+        }
+        let exe = process.name.clone();
+        let message = format!("正在结束游戏进程「{exe}」……");
+        AppLogger::global().info(message.clone());
+        self.set_busy_activity(Some(BusyActivity { message, percent: None }), cx);
+        let job = Session::runtime(cx).spawn_blocking(move || process.terminate());
+        let window = window.window_handle();
+        cx.spawn(async move |entity, cx| {
+            let result = job
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r.map_err(|e| e.to_string()));
+            let _ = window.update(cx, |_, window, cx| {
+                let _ = entity.update(cx, |app, cx| {
+                    app.set_busy_activity(None, cx);
+                    if let Err(error) = result {
+                        let message = format!("结束游戏进程「{exe}」失败：{error}");
+                        AppLogger::global().error(message.clone());
+                        app.show_toast(false, message, cx);
+                    } else if still_current(app, cx) {
+                        retry(app, name, window, cx);
+                    } else {
+                        app.show_toast(false, changed, cx);
+                    }
+                });
+            });
+        })
+        .detach();
     }
 
     fn run_mod_task<F>(
@@ -443,7 +525,9 @@ impl ModStudioApp {
     }
 
     pub(crate) fn start_uninstall_mod(&mut self, mod_name: String, cx: &mut Context<Self>) {
-        let Some(item) = self.editable_mod(&mod_name, cx) else {
+        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+            app.start_uninstall_mod(name, cx)
+        }) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -455,7 +539,9 @@ impl ModStudioApp {
     }
 
     pub(crate) fn start_reinstall_mod(&mut self, mod_name: String, cx: &mut Context<Self>) {
-        let Some(item) = self.editable_mod(&mod_name, cx) else {
+        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+            app.start_reinstall_mod(name, cx)
+        }) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -477,7 +563,9 @@ impl ModStudioApp {
         invalid: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(item) = self.editable_mod(&mod_name, cx) else {
+        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+            app.start_toggle_invalid(name, invalid, cx)
+        }) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -501,7 +589,9 @@ impl ModStudioApp {
     }
 
     pub(crate) fn start_remove_mod(&mut self, mod_name: String, cx: &mut Context<Self>) {
-        let Some(item) = self.editable_mod(&mod_name, cx) else {
+        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+            app.start_remove_mod(name, cx)
+        }) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -518,7 +608,10 @@ impl ModStudioApp {
         new_name: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(item) = self.editable_mod(&old_name, cx) else {
+        let retry_new_name = new_name.clone();
+        let Some(item) = self.editable_mod(&old_name, cx, move |app, name, _, cx| {
+            app.start_rename_mod(name, retry_new_name, cx)
+        }) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -540,7 +633,10 @@ impl ModStudioApp {
         enabled: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(item) = self.editable_mod(&mod_name, cx) else {
+        let retry_child_name = child_name.clone();
+        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+            app.start_toggle_sub_mod(name, retry_child_name, enabled, cx)
+        }) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -566,7 +662,11 @@ impl ModStudioApp {
         new_name: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(item) = self.editable_mod(&mod_name, cx) else {
+        let retry_child_name = child_name.clone();
+        let retry_new_name = new_name.clone();
+        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+            app.start_rename_sub_mod(name, retry_child_name, retry_new_name, cx)
+        }) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -584,7 +684,11 @@ impl ModStudioApp {
         new_file_name: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(item) = self.editable_mod(&mod_name, cx) else {
+        let retry_rel_path = rel_path.clone();
+        let retry_new_file_name = new_file_name.clone();
+        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+            app.start_rename_file(name, retry_rel_path, retry_new_file_name, cx)
+        }) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -613,22 +717,11 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(item) = self.editable_mod(&mod_name, cx) else {
+        if let Some(source) = resolve_reusable_packaging_source(Session::config(cx), &mod_name) {
+            self.repackage_mod_from_path(mod_name, source, cx);
             return;
-        };
-        if let Some(source_dir) = resolve_reusable_packaging_source(Session::config(cx), &mod_name)
-        {
-            let cfg = Session::config(cx).clone();
-            self.run_mod_task(
-                format!("正在重新打包 {mod_name}……"),
-                move |report| {
-                    let res = repackage_mod(&cfg, &item, &source_dir, |msg, pct| {
-                        report(msg, Some(pct));
-                    });
-                    (res, None)
-                },
-                cx,
-            );
+        }
+        if self.editable_mod(&mod_name, cx, Self::start_repackage_mod).is_none() {
             return;
         }
 
@@ -644,23 +737,27 @@ impl ModStudioApp {
             window,
             cx,
             || dialog.pick_folder(),
-            move |this, handle, _, cx| {
-                let Some(item) = this.editable_mod(&mod_name, cx) else {
-                    return;
-                };
-                let source_dir = PathBuf::from(handle);
-                let cfg = Session::config(cx).clone();
-                this.run_mod_task(
-                    format!("正在重新打包 {mod_name}……"),
-                    move |report| {
-                        let res = repackage_mod(&cfg, &item, &source_dir, |msg, pct| {
-                            report(msg, Some(pct));
-                        });
-                        (res, None)
-                    },
-                    cx,
-                );
+            move |this, handle, _, cx| this.repackage_mod_from_path(mod_name, PathBuf::from(handle), cx),
+        );
+    }
+
+    fn repackage_mod_from_path(&mut self, mod_name: String, source_dir: PathBuf, cx: &mut Context<Self>) {
+        let path = source_dir.clone();
+        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+            app.repackage_mod_from_path(name, path, cx);
+        }) else {
+            return;
+        };
+        let cfg = Session::config(cx).clone();
+        self.run_mod_task(
+            format!("正在重新打包 {mod_name}……"),
+            move |report| {
+                let res = repackage_mod(&cfg, &item, &source_dir, |msg, pct| {
+                    report(msg, Some(pct));
+                });
+                (res, None)
             },
+            cx,
         );
     }
 
@@ -670,7 +767,7 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.editable_mod(&mod_name, cx).is_none() {
+        if self.editable_mod(&mod_name, cx, Self::start_add_from_archive).is_none() {
             return;
         }
         let dialog = rfd::AsyncFileDialog::new()
@@ -681,18 +778,22 @@ impl ModStudioApp {
             window,
             cx,
             || dialog.pick_file(),
-            move |this, handle, _, cx| {
-                let Some(item) = this.editable_mod(&mod_name, cx) else {
-                    return;
-                };
-                let archive = PathBuf::from(handle);
-                let config = Session::config(cx).clone();
-                this.run_mod_task(
-                    format!("正在向 {mod_name} 合并文件……"),
-                    move |_| (add_from_archive(&config, &item, &archive, false), None),
-                    cx,
-                );
-            },
+            move |this, handle, _, cx| this.add_selected_archive(mod_name, PathBuf::from(handle), cx),
+        );
+    }
+
+    fn add_selected_archive(&mut self, mod_name: String, archive: PathBuf, cx: &mut Context<Self>) {
+        let path = archive.clone();
+        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+            app.add_selected_archive(name, path, cx);
+        }) else {
+            return;
+        };
+        let config = Session::config(cx).clone();
+        self.run_mod_task(
+            format!("正在向 {mod_name} 合并文件……"),
+            move |_| (add_from_archive(&config, &item, &archive, false), None),
+            cx,
         );
     }
 
@@ -702,7 +803,7 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.editable_mod(&mod_name, cx).is_none() {
+        if self.editable_mod(&mod_name, cx, Self::start_replace_from_archive).is_none() {
             return;
         }
         let dialog = rfd::AsyncFileDialog::new()
@@ -713,18 +814,22 @@ impl ModStudioApp {
             window,
             cx,
             || dialog.pick_file(),
-            move |this, handle, _, cx| {
-                let Some(item) = this.editable_mod(&mod_name, cx) else {
-                    return;
-                };
-                let archive = PathBuf::from(handle);
-                let paths = RepoPaths::from_config(Session::config(cx));
-                this.run_mod_task(
-                    format!("正在更新 {mod_name} 源文件……"),
-                    move |_| (replace_from_archive(&paths, &item, &archive, false), None),
-                    cx,
-                );
-            },
+            move |this, handle, _, cx| this.replace_with_selected_archive(mod_name, PathBuf::from(handle), cx),
+        );
+    }
+
+    fn replace_with_selected_archive(&mut self, mod_name: String, archive: PathBuf, cx: &mut Context<Self>) {
+        let path = archive.clone();
+        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+            app.replace_with_selected_archive(name, path, cx);
+        }) else {
+            return;
+        };
+        let paths = RepoPaths::from_config(Session::config(cx));
+        self.run_mod_task(
+            format!("正在更新 {mod_name} 源文件……"),
+            move |_| (replace_from_archive(&paths, &item, &archive, false), None),
+            cx,
         );
     }
 

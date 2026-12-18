@@ -1,6 +1,49 @@
 use super::*;
 
 #[gpui::test]
+fn running_game_retry_cancels_after_library_change(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    populate_library(&window, cx);
+    window.edit(cx, |app, _, cx| {
+        let config = &mut cx.global_mut::<Session>().config;
+        config.backups_directory = "D:/Test/Backups".into();
+        let game = std::sync::Arc::make_mut(&mut config.game);
+        game.processes = vec![
+            std::env::current_exe()
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+        ];
+        game.process_fragments.clear();
+        app.pages.library.update(cx, |page, _| page.mods[0].installed = true);
+        app.start_uninstall_mod("角色-组000-A".into(), cx);
+        assert!(app.toast_presence.value().unwrap().retry.is_some());
+        cx.global_mut::<Session>().config.backups_directory = "D:/Test/Other".into();
+    });
+    window.settle(cx);
+    let toast = cx.debug_bounds("toast-dismiss").unwrap();
+    let retry = cx.debug_bounds("toast-stop-game-retry").unwrap();
+    let inset = cx.update(|_, cx| {
+        let d = modstudio_ui_kit::theme::ThemeManager::current(cx).dimensions;
+        d.gap * 2.0 + d.border
+    });
+    assert_eq!(toast.right() - retry.right(), inset);
+    assert!(retry.top() > toast.top() && retry.bottom() < toast.bottom());
+    cx.simulate_click(retry.center(), Modifiers::default());
+    window.settle(cx);
+    window.edit(cx, |app, _, cx| {
+        assert!(cx.global::<Session>().busy_activity.is_none());
+        assert_eq!(
+            app.toast_presence.value().unwrap().message,
+            "游戏或模组已变更，请重新操作。"
+        );
+    });
+    assert!(cx.debug_bounds("toast-stop-game-retry").is_none());
+}
+
+#[gpui::test]
 fn batch_check_does_not_trigger_row_or_open_details(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
     populate_library(&window, cx);

@@ -13,6 +13,7 @@ use gpui::{
     IntoElement, MouseButton, ParentElement as _, Render, Styled as _, Window, div, px,
 };
 use modstudio_core::window_state::save_window_state;
+use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
 use modstudio_ui_kit::feedback::{Toast, ToastKind};
 use modstudio_ui_kit::motion::InteractionHost as _;
 use modstudio_ui_kit::motion::{OneShotTransition, fade};
@@ -36,11 +37,18 @@ impl ModStudioApp {
         message: impl Into<String>,
         cx: &mut Context<Self>,
     ) {
+        self.show_banner(
+            ActionBanner {
+                success,
+                message: message.into(),
+                retry: None,
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn show_banner(&mut self, banner: ActionBanner, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
-        let banner = ActionBanner {
-            success,
-            message: message.into(),
-        };
         self.toast_presence.reopen(banner, now);
         self.toast_icon_enter =
             OneShotTransition::start(now, ThemeManager::current(cx).motion.accent_pop);
@@ -427,6 +435,22 @@ impl Render for ModStudioApp {
             let toast = Toast::new("toast-dismiss", kind, banner.message.clone())
                 .icon(icon)
                 .transition(frame.progress, toast_icon_progress)
+                .when(banner.retry.is_some(), |toast| {
+                    toast.action(
+                        Button::new("toast-stop-game-retry")
+                            .label("结束进程并重试")
+                            .size(ButtonSize::Small)
+                            .variant(ButtonVariant::Secondary)
+                            .disabled(frame.exiting)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                if let Some(retry) = this.toast_presence.active_mut().and_then(|b| b.retry.take()) {
+                                    this.dismiss_toast(cx);
+                                    this.retry_blocked_edit(retry, window, cx);
+                                }
+                            })),
+                    )
+                })
                 .when(!frame.exiting, |toast| {
                     toast.on_dismiss(cx.listener(|this, _, _, cx| this.dismiss_toast(cx)))
                 });
