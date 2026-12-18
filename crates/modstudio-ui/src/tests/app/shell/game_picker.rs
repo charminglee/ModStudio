@@ -84,6 +84,9 @@ fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::Test
     assert_eq!(arrow.left() - logo.right(), px(2.));
     assert_eq!(trigger.right() - arrow.right(), px(5.));
     let name = cx.debug_bounds("game-nte-label").unwrap();
+    let icon = cx.debug_bounds("game-nte-icon").unwrap();
+    assert_eq!(icon.size, size(px(15.), px(15.)));
+    assert_eq!(name.left() - icon.right(), px(8.));
     let check = cx.debug_bounds("game-nte-check").unwrap();
     assert_eq!(
         name.left(),

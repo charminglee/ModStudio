@@ -101,11 +101,12 @@ impl ModStudioApp {
         .min_width(px(144.))
         .max_height(px(320.));
         for (index, game) in session.games.iter().enumerate() {
-            menu = menu.option(
-                format!("game-{}", game.rules.id),
-                game.rules.name.clone(),
-                index,
-            );
+            let icon = match game.rules.id.as_str() {
+                "nte" => "icons/orbit.svg",
+                "sp" => "icons/castle.svg",
+                _ => "icons/gamepad-2.svg",
+            };
+            menu = menu.option_with_icon(format!("game-{}", game.rules.id), game.rules.name.clone(), index, icon);
         }
         Some(menu.overlay(
             self.game_anchor.get(),
