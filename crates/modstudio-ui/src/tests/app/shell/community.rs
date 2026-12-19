@@ -321,8 +321,7 @@ fn gamebanana_detail_and_lightbox_stack_and_handle_keys(cx: &mut gpui::TestAppCo
         authors: "也许".into(),
         author: GameBananaAuthor {
             name: "也许".into(),
-            avatar_url: String::new(),
-            profile_url: String::new(),
+            ..Default::default()
         },
         profile_url: String::new(),
         description: "<p>Sample description</p>".into(),

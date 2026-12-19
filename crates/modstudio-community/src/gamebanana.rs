@@ -24,7 +24,11 @@ const API_BASE: &str = "https://api.gamebanana.com";
 const APIV11_BASE: &str = "https://gamebanana.com/apiv11";
 const POST_STATUS_TRASHED: u64 = 3;
 
-const MOD_FIELDS: &str = "name,authors,Credits().aAuthors(),Credits().ssvAuthorNames(),Game().name,downloads,likes,views,postcount,date,udate,description,Files().aFiles(),Preview().sSubFeedImageUrl(),Url().sDownloadUrl(),Url().sProfileUrl(),install_instructions";
+const MOD_FIELDS: &str = concat!(
+    "name,userid,Owner().name,authors,Credits().aAuthors(),Credits().ssvAuthorNames(),Game().name,",
+    "downloads,likes,views,postcount,date,udate,description,Files().aFiles(),Preview().sSubFeedImageUrl(),",
+    "Url().sDownloadUrl(),Url().sProfileUrl(),install_instructions"
+);
 
 pub(crate) fn shared_http_client() -> &'static Client {
     static CLIENT: OnceLock<Client> = OnceLock::new();
@@ -187,12 +191,12 @@ fn parse_author(value: Option<&Value>) -> GameBananaAuthor {
     let Some(obj) = value.and_then(Value::as_object) else {
         return GameBananaAuthor {
             name: "未知作者".to_string(),
-            avatar_url: String::new(),
-            profile_url: String::new(),
+            ..Default::default()
         };
     };
     let name = as_string(obj.get("_sName"));
     GameBananaAuthor {
+        id: as_u64(obj.get("_idRow")),
         name: if name.is_empty() {
             "未知作者".to_string()
         } else {
@@ -389,9 +393,9 @@ pub async fn get_mod_summary(id: u64) -> Result<GameBananaMod> {
             name
         },
         author: GameBananaAuthor {
-            name: authors.clone(),
-            avatar_url: String::new(),
-            profile_url: String::new(),
+            id: as_u64(obj.get("userid")),
+            name: as_string(obj.get("Owner().name")),
+            ..Default::default()
         },
         authors,
         game_name: as_string(obj.get("Game().name")),

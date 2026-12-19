@@ -12,8 +12,10 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameBananaAuthor {
-    pub name: String,
-    pub avatar_url: String,
+    #[serde(default)]
+    pub id:          u64,
+    pub name:        String,
+    pub avatar_url:  String,
     pub profile_url: String,
 }
 

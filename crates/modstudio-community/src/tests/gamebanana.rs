@@ -3,6 +3,17 @@ use serde_json::json;
 use super::*;
 
 #[test]
+fn submitters_and_posters_keep_their_member_ids() {
+    for id in [json!("5957090"), json!(5957090)] {
+        let author = parse_author(Some(&json!({ "_idRow": id, "_sName": "Example" })));
+        assert_eq!(author.id, 5957090);
+        assert_eq!(author.name, "Example");
+    }
+    assert_eq!(parse_author(None).id, 0);
+    assert_eq!(parse_author(Some(&json!({}))).id, 0);
+}
+
+#[test]
 fn liked_submissions_page_by_all_types_and_only_return_valid_mod_ids() {
     let mut data = json!({
         "_aMetadata": { "_nRecordCount": 317, "_nPerpage": 15, "_bIsComplete": false },
