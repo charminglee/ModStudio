@@ -12,6 +12,7 @@ use gpui::{
     App, Context, DragMoveEvent, ExternalPaths, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Render, Styled as _, Window, div, px,
 };
+use modstudio_core::logger::AppLogger;
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
 use modstudio_ui_kit::feedback::{Toast, ToastKind};
 use modstudio_ui_kit::motion::InteractionHost as _;
@@ -50,6 +51,36 @@ impl ModStudioApp {
         self.toast_revision = self.toast_revision.wrapping_add(1);
         self.toast = Some(banner);
         cx.notify();
+    }
+
+    pub(crate) fn on_game_launched(
+        &mut self,
+        mut message: String,
+        warning: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let minimize = Session::config(cx).minimize_after_game_launch;
+        if minimize {
+            message.push_str("主窗口已自动最小化。");
+        }
+        AppLogger::global().info(&message);
+        match warning {
+            Some(warning) if minimize || !self.window_visible => self.launch_warning = Some(warning),
+            Some(warning) => self.show_toast(false, warning, cx),
+            None => self.show_toast(true, message, cx),
+        }
+        if minimize {
+            self.minimize(window);
+        }
+    }
+
+    fn minimize(&mut self, window: &mut Window) {
+        self.bg_suspended = true;
+        if let Some(handle) = &self.bg_handle {
+            handle.set_suspended(true);
+        }
+        window.minimize_window();
     }
 
     /// 更新顶栏后台操作进度条状态（带 240ms 入场／160ms 退场与确定进度平滑宽度）。
@@ -315,13 +346,7 @@ impl Render for ModStudioApp {
                     94.0,
                     false,
                     self.interaction_sample("win-minimize"),
-                    cx.listener(|this, _, window, _| {
-                        this.bg_suspended = true;
-                        if let Some(handle) = &this.bg_handle {
-                            handle.set_suspended(true);
-                        }
-                        window.minimize_window();
-                    }),
+                    cx.listener(|this, _, window, _| this.minimize(window)),
                     cx,
                 ))
                 .child(window_control_btn(

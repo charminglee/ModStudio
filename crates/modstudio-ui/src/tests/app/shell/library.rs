@@ -103,6 +103,22 @@ fn random_button_saves_the_choice_without_opening_or_selecting_the_card(cx: &mut
 }
 
 #[gpui::test]
+fn disabling_auto_minimize_keeps_the_window_active_and_shows_launch_warnings(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    window.edit(cx, |app, w, c| {
+        c.global_mut::<Session>().config.minimize_after_game_launch = false;
+        app.on_game_launched("已启动游戏启动器。".into(), None, w, c);
+        assert!(!app.bg_suspended);
+        let toast = app.toast.take().unwrap();
+        assert!(toast.success && !toast.message.contains("最小化"));
+        app.on_game_launched("已启动游戏启动器。".into(), Some("随机切换失败".into()), w, c);
+        assert!(!app.bg_suspended && app.launch_warning.is_none());
+        let toast = app.toast.take().unwrap();
+        assert!(!toast.success && toast.message == "随机切换失败");
+    });
+}
+
+#[gpui::test]
 fn launch_warning_is_shown_once_when_the_window_is_restored(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
     window.edit(cx, |app, _, _| app.launch_warning = Some("随机切换失败".into()));
@@ -190,6 +206,7 @@ fn launch_attempts_the_launcher_after_a_partial_random_failure(cx: &mut gpui::Te
         let app = window.app.read(c);
         let toast = app.toast.as_ref().unwrap();
         assert!(!toast.success);
+        assert!(!app.bg_suspended && app.launch_warning.is_none());
         assert!(toast.message.contains("随机切换失败"), "{}", toast.message);
         assert!(toast.message.contains("角色-A"));
         assert!(toast.message.contains("启动游戏失败"), "{}", toast.message);

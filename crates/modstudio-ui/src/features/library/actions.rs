@@ -1360,13 +1360,10 @@ impl ModStudioApp {
             let name = game.name();
             (
                 format!("正在通过官方启动器启动{name}…"),
-                format!("已检测到{name}游戏进程，主窗口已自动最小化。"),
+                format!("已检测到{name}游戏进程。"),
             )
         } else {
-            (
-                "正在启动游戏……".to_owned(),
-                "已启动游戏启动器，主窗口已自动最小化。".to_owned(),
-            )
+            ("正在启动游戏……".to_owned(), "已启动游戏启动器。".to_owned())
         };
         self.set_busy_activity(Some(BusyActivity { message, percent: None }), cx);
         AppLogger::global().info(format!("正在启动游戏：{}", launcher.display()));
@@ -1386,19 +1383,7 @@ impl ModStudioApp {
             let _ = this.update_in(cx, |app, window, cx| {
                 app.set_busy_activity(None, cx);
                 match result {
-                    Ok(()) => {
-                        AppLogger::global().info(&success);
-                        if let Some(warning) = warning {
-                            app.launch_warning = Some(warning);
-                        } else {
-                            app.show_toast(true, success, cx);
-                        }
-                        app.bg_suspended = true;
-                        if let Some(handle) = &app.bg_handle {
-                            handle.set_suspended(true);
-                        }
-                        window.minimize_window();
-                    },
+                    Ok(()) => app.on_game_launched(success, warning, window, cx),
                     Err(mut message) => {
                         AppLogger::global().error(&message);
                         if let Some(warning) = warning {

@@ -231,7 +231,7 @@ fn render_general_section(
     let colors = theme.colors;
     let total_cache = app.cache_sizes.format_total();
     let paths = render_path_rows(app, 0, cx);
-    let cache_index = paths.len();
+    let path_count = paths.len();
     let clear_cache_btn = Button::new("set-clear-cache")
         .icon("icons/trash.svg")
         .label("清除缓存")
@@ -244,7 +244,23 @@ fn render_general_section(
         .children(paths)
         .child(stagger_settings_item(
             app,
-            cache_index,
+            path_count,
+            settings_toggle_row(
+                "set-toggle-minimize-after-launch",
+                "成功启动游戏后最小化 Mod Studio",
+                "关闭后，启动游戏时保持主窗口打开。",
+                Session::config(cx).minimize_after_game_launch,
+                cx.listener(|_, &next: &bool, _, cx| {
+                    cx.emit(SettingsEvent::Update(Box::new(AppConfigPatch {
+                        minimize_after_game_launch: Some(next),
+                        ..Default::default()
+                    })));
+                }),
+            ),
+        ))
+        .child(stagger_settings_item(
+            app,
+            path_count + 1,
             div()
                 .flex()
                 .items_center()

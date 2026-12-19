@@ -310,6 +310,39 @@ fn settings_are_created_on_demand_and_restore_the_same_section(cx: &mut gpui::Te
 }
 
 #[gpui::test]
+fn general_settings_save_minimize_after_launch(cx: &mut gpui::TestAppContext) {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use modstudio_core::config::{AppConfigData, GameRules};
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp")
+        .join(format!("minimize-after-launch-{}", uuid::Uuid::new_v4()));
+    let games = GameRules::discover(&root).unwrap();
+    let path = root.join("config.ini");
+    fs::write(&path, "[Preferences]\r\nlast_game=nte\r\n").unwrap();
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(1280.), px(1080.)));
+    window.edit(cx, |app, w, c| {
+        c.global_mut::<Session>().config = AppConfigData::load(&path, &games).unwrap();
+        assert!(Session::config(c).minimize_after_game_launch);
+        app.switch_page(AppPage::Settings, w, c);
+    });
+    window.settle(cx);
+    let toggle = cx.debug_bounds("set-toggle-minimize-after-launch").unwrap();
+    assert!(toggle.top() > cx.debug_bounds("set-browse-bg-exe").unwrap().bottom());
+    assert!(toggle.bottom() < cx.debug_bounds("set-clear-cache").unwrap().top());
+    for expected in [false, true] {
+        cx.simulate_click(toggle.center(), Modifiers::default());
+        window.settle(cx);
+        assert_eq!(AppConfigData::load(&path, &games).unwrap().minimize_after_game_launch, expected);
+        cx.update(|_, c| assert_eq!(Session::config(c).minimize_after_game_launch, expected));
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
 fn random_switch_persists_and_preserves_the_library_selection(cx: &mut gpui::TestAppContext) {
     use std::fs;
     use std::path::PathBuf;

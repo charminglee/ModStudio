@@ -290,6 +290,7 @@ fn global_config_shares_preferences_and_isolates_game_paths() {
     let prefs = root.join("config.ini");
     let nte = AppConfigData::load(&prefs, &games).unwrap();
     assert!(nte.random_on_launch_enabled);
+    assert!(nte.minimize_after_game_launch);
     assert!(nte.game_directory.is_empty() && nte.mods_directory.is_empty());
     assert!(nte.game_launcher.is_empty() && !nte.library_ready() && !nte.workbench_ready());
     let nte = update_config(
@@ -303,6 +304,7 @@ fn global_config_shares_preferences_and_isolates_game_paths() {
             bg_service_exe: Some("D:/Background.exe".into()),
             restore_last_category: Some(true),
             random_on_launch_enabled: Some(false),
+            minimize_after_game_launch: Some(false),
             workbench_aes_key: Some("nte-only".into()),
             split_layout: Some(LayoutChange::AssetsTree(444)),
             ..Default::default()
@@ -317,6 +319,7 @@ fn global_config_shares_preferences_and_isolates_game_paths() {
     assert_eq!(sp.bg_service_exe, nte.bg_service_exe);
     assert!(sp.restore_last_category);
     assert!(!sp.random_on_launch_enabled);
+    assert!(!sp.minimize_after_game_launch);
     assert_eq!(sp.split_layout.assets_tree_width, 444);
     assert!(sp.workbench_aes_key.is_empty());
     assert_eq!(AppConfigData::load(&prefs, &games).unwrap(), sp);
