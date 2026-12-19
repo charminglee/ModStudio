@@ -807,48 +807,52 @@ fn render_card(app: &mut CommunityPage, idx: usize, cx: &mut Context<CommunityPa
                         .child(metrics),
                 ),
         )
-        .when(show_new || owned, |card| {
-            let badge = |text: &'static str| {
+        .when(show_new || owned || liked, |card| {
+            let badge = || {
                 div()
                     .flex_shrink_0()
+                    .min_w(ty.caption + d.small_gap * 2.)
+                    .h(ty.label_line)
                     .px(d.small_gap)
                     .rounded(d.badge_radius)
                     .bg(colors.accent)
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .text_color(colors.on_accent)
                     .text_size(ty.caption)
                     .line_height(ty.label_line)
                     .font_weight(ty.bold)
-                    .child(text)
             };
+            let labels = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_wrap()
+                .gap(d.small_gap)
+                .when(show_new, |row| {
+                    row.child(badge().child("新").debug_selector(move || format!("gb-new-{id}")))
+                })
+                .when(owned, |row| {
+                    row.child(badge().child("你的 Mod").debug_selector(move || format!("gb-owned-{id}")))
+                });
             card.child(
                 div()
                     .absolute()
                     .top(d.gap)
                     .left(d.gap)
-                    .right(if liked { d.gap * 2. + ty.label_line } else { d.gap })
-                    .flex()
-                    .flex_wrap()
-                    .gap(d.small_gap)
-                    .when(show_new, |row| row.child(badge("新").debug_selector(move || format!("gb-new-{id}"))))
-                    .when(owned, |row| {
-                        row.child(badge("你的 Mod").debug_selector(move || format!("gb-owned-{id}")))
-                    }),
-            )
-        })
-        .when(liked, |card| {
-            card.child(
-                div()
-                    .debug_selector(move || format!("gb-liked-{id}"))
-                    .absolute()
-                    .top(d.gap)
                     .right(d.gap)
-                    .size(ty.label_line)
-                    .rounded_full()
-                    .bg(colors.surface.opacity(0.94))
                     .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(svg_icon("custom/liked.svg", d.icon.into(), colors.danger)),
+                    .items_start()
+                    .gap(d.gap)
+                    .child(labels)
+                    .when(liked, |row| {
+                        row.child(
+                            badge()
+                                .debug_selector(move || format!("gb-liked-{id}"))
+                                .child(svg_icon("custom/liked.svg", ty.caption.into(), colors.on_accent)),
+                        )
+                    }),
             )
         })
 }

@@ -143,6 +143,8 @@ fn owned_card_keeps_its_badge_and_heart_when_the_new_badge_disappears(cx: &mut T
     assert!(new.right() < owned.left() && owned.right() < heart.left());
     assert_eq!(owned.top(), new.top());
     assert_eq!(heart.top(), new.top());
+    assert_eq!(heart.size, new.size);
+    assert_eq!(card.right() - heart.right(), new.left() - card.left());
     assert!(cx.debug_bounds("gb-liked-2").is_none());
     assert!(cx.debug_bounds("gb-owned-2").is_none());
     cx.simulate_mouse_move(heart.center(), None, Default::default());
