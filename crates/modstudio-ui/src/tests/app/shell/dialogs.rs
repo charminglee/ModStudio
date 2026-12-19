@@ -51,9 +51,11 @@ fn rename_traps_input_and_restores_focus(cx: &mut gpui::TestAppContext) {
             )
         });
     }
+    let panel = cx.debug_bounds("modal-rename-mod").unwrap();
+    cx.simulate_click(panel.origin + point(px(12.), px(12.)), Modifiers::default());
+    cx.update(|_, c| assert!(window.app.read(c).modal.is_open()));
     simulate_pointer_input(cx);
     assert_eq!(window.take_hits(cx), 0);
-    cx.simulate_keystrokes("escape");
     cx.update(|_, c| assert!(!window.app.read(c).modal.is_open()));
     window.settle(cx);
     cx.update(|w, c| {

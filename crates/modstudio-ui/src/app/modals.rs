@@ -202,14 +202,7 @@ pub fn render_active_modal(
         500.0 * (0.985 + 0.015 * progress)
     };
 
-    let overlay_can_dismiss = interactive
-        && matches!(
-            modal,
-            ActiveModal::ClearCache {
-                clearing: false,
-                ..
-            }
-        );
+    let overlay_can_dismiss = interactive && !app.modal.is_closing_locked();
 
     let panel = match modal {
         ActiveModal::ImportItem {
