@@ -60,7 +60,7 @@ fn render_settings_view(
         ),
         (
             "set-nav-preferences",
-            "icons/settings.svg",
+            "icons/package.svg",
             SettingsSection::Preferences,
         ),
         ("set-nav-workbench", "icons/wrench.svg", SettingsSection::Workbench),
