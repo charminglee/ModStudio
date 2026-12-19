@@ -922,7 +922,14 @@ fn render_mod_row(
         .flex()
         .flex_col()
         .when(row.heading, |el| {
-            let label = app.index.groups[indexed.group].clone();
+            let group = &app.index.groups[indexed.group];
+            let label = if app.selected_category == ALL_CATEGORY && indexed.category != OTHER_CATEGORY
+                && app.index.shared_group_names.contains(group)
+            {
+                format!("{}-{group}", indexed.category)
+            } else {
+                group.clone()
+            };
             el.child(trapezoid_group_heading(label, ThemeManager::current(cx)))
         })
         .child(body)

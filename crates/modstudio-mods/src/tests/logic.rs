@@ -23,16 +23,19 @@ fn categorizes_and_groups_mods_consistently() {
         dummy_mod("黑羽-泳装-白"),
         dummy_mod("黑羽-泳装-黑"),
         dummy_mod("未归类模组"),
+        dummy_mod("薄荷-泳装"),
     ];
     assert_eq!(category_for_mod(&mods[0], &cats), "黑羽");
     assert_eq!(category_for_mod(&mods[2], &cats), OTHER_CATEGORY);
 
     let refs: Vec<&ModInfo> = mods.iter().collect();
     let groups = group_by_secondary_name(&refs, &cats);
-    assert_eq!(groups.len(), 2);
+    assert_eq!(groups.len(), 3);
     assert_eq!(groups[0].secondary, "泳装");
     assert_eq!(groups[0].mods.len(), 2);
     assert_eq!(groups[1].secondary, OTHER_CATEGORY);
+    assert_eq!(groups[2].secondary, "泳装");
+    assert_eq!(groups[2].mods, [&mods[3]]);
 }
 
 #[test]

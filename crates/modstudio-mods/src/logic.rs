@@ -77,7 +77,7 @@ pub fn filter_by_category<'a>(
         .collect()
 }
 
-/// 按二级名称分组，组内保持原始扫描顺序。
+/// 按分类和二级名称分组，组内保持原始扫描顺序。
 pub struct ModGroup<'a> {
     pub secondary: String,
     pub mods: Vec<&'a ModInfo>,
@@ -88,23 +88,17 @@ pub fn group_by_secondary_name<'a>(
     categories: &[String],
 ) -> Vec<ModGroup<'a>> {
     let mut groups: Vec<ModGroup<'a>> = Vec::new();
-    let mut index_by_name: HashMap<String, usize> = HashMap::new();
+    let mut index_by_name = HashMap::new();
     for &item in mods {
-        let sec = secondary_name_for_mod(item, categories);
-        let key = if sec.is_empty() {
-            OTHER_CATEGORY.to_string()
-        } else {
-            sec.to_string()
-        };
-        if let Some(&idx) = index_by_name.get(&key) {
-            groups[idx].mods.push(item);
-        } else {
-            index_by_name.insert(key.clone(), groups.len());
+        let key = parse_mod_name(&item.name, categories).unwrap_or((OTHER_CATEGORY, OTHER_CATEGORY));
+        let index = *index_by_name.entry(key).or_insert_with(|| {
             groups.push(ModGroup {
-                secondary: key,
-                mods: vec![item],
+                secondary: key.1.to_owned(),
+                mods: Vec::new(),
             });
-        }
+            groups.len() - 1
+        });
+        groups[index].mods.push(item);
     }
     groups
 }

@@ -4,7 +4,7 @@ use modstudio_mods::ModInfo;
 use modstudio_mods::logic::{
     ALL_CATEGORY, OTHER_CATEGORY, category_for_mod, normalize_categories, secondary_name_for_mod,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// 与一次扫描的模组按下标对应。分类规则变化时一起重建，筛选和换色复用。
 #[derive(Debug, Default)]
@@ -13,6 +13,7 @@ pub(super) struct LibraryIndex {
     pub normalized: Vec<String>,
     pub category_counts: HashMap<String, usize>,
     pub groups: Vec<String>,
+    pub shared_group_names: HashSet<String>,
     pub items: Vec<IndexedMod>,
 }
 
@@ -31,6 +32,8 @@ impl LibraryIndex {
         let mut category_counts = HashMap::from([(ALL_CATEGORY.to_owned(), mods.len())]);
         let mut groups = Vec::new();
         let mut group_ids = HashMap::new();
+        let mut seen = HashSet::new();
+        let mut shared_group_names = HashSet::new();
         let mut items = Vec::with_capacity(mods.len());
         for item in mods {
             let category = category_for_mod(item, &normalized);
@@ -39,7 +42,10 @@ impl LibraryIndex {
                 "" => OTHER_CATEGORY,
                 name => name,
             };
-            let group = *group_ids.entry(secondary).or_insert_with(|| {
+            let group = *group_ids.entry((category, secondary)).or_insert_with(|| {
+                if !seen.insert(secondary) {
+                    shared_group_names.insert(secondary.to_owned());
+                }
                 groups.push(secondary.to_owned());
                 groups.len() - 1
             });
@@ -64,6 +70,7 @@ impl LibraryIndex {
             normalized,
             category_counts,
             groups,
+            shared_group_names,
             items,
         }
     }
