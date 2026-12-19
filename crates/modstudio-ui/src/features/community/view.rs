@@ -51,7 +51,7 @@ pub fn render_gamebanana_page(app: &mut CommunityPage, cx: &mut Context<Communit
         .icon_only("icons/refresh-cw.svg", "刷新模组列表")
         .disabled(app.loading_list)
         .on_click(cx.listener(move |this, _, _, cx| {
-            this.sync_likes(true, cx);
+            this.sync_account(true, cx);
             this.load_gamebanana_page(1, cx);
         }));
 
@@ -659,7 +659,17 @@ fn render_card(app: &mut CommunityPage, idx: usize, cx: &mut Context<CommunityPa
     let id = item.id;
     let revision = item.uploaded_at.max(item.updated_at);
     let is_new = app.is_unseen(id, revision);
-    let liked = cx.global::<Session>().gamebanana_likes.contains(id);
+    let show_new = is_new && Session::config(cx).gamebanana_show_new;
+    let account = &cx.global::<Session>().gamebanana_account;
+    let liked = account.has_liked(id);
+    let owned = account.is_me(&item.author);
+    let mut label = item.name.clone();
+    if owned {
+        label.push_str("，你的 Mod");
+    }
+    if liked {
+        label.push_str("，已点赞");
+    }
     let is_selected = app.detail_id() == Some(id);
     let cover = match thumb {
         Some(image) => div()
@@ -694,11 +704,7 @@ fn render_card(app: &mut CommunityPage, idx: usize, cx: &mut Context<CommunityPa
     div()
         .id(("gb-card", id))
         .role(gpui::Role::Button)
-        .aria_label(if liked {
-            format!("{}，已点赞", item.name)
-        } else {
-            item.name.clone()
-        })
+        .aria_label(label)
         .focusable()
         .tab_stop(true)
         .debug_selector(move || format!("gb-card-{id}"))
@@ -786,13 +792,10 @@ fn render_card(app: &mut CommunityPage, idx: usize, cx: &mut Context<CommunityPa
                         .child(metrics),
                 ),
         )
-        .when(is_new && Session::config(cx).gamebanana_show_new, |card| {
-            card.child(
+        .when(show_new || owned, |card| {
+            let badge = |text: &'static str| {
                 div()
-                    .debug_selector(move || format!("gb-new-{id}"))
-                    .absolute()
-                    .top(d.gap)
-                    .left(d.gap)
+                    .flex_shrink_0()
                     .px(d.small_gap)
                     .rounded(d.badge_radius)
                     .bg(colors.accent)
@@ -800,7 +803,21 @@ fn render_card(app: &mut CommunityPage, idx: usize, cx: &mut Context<CommunityPa
                     .text_size(ty.caption)
                     .line_height(ty.label_line)
                     .font_weight(ty.bold)
-                    .child("新"),
+                    .child(text)
+            };
+            card.child(
+                div()
+                    .absolute()
+                    .top(d.gap)
+                    .left(d.gap)
+                    .right(if liked { d.gap * 2. + ty.label_line } else { d.gap })
+                    .flex()
+                    .flex_wrap()
+                    .gap(d.small_gap)
+                    .when(show_new, |row| row.child(badge("新").debug_selector(move || format!("gb-new-{id}"))))
+                    .when(owned, |row| {
+                        row.child(badge("你的 Mod").debug_selector(move || format!("gb-owned-{id}")))
+                    }),
             )
         })
         .when(liked, |card| {

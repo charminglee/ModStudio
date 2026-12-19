@@ -4,28 +4,50 @@ use gpui::TestAppContext;
 
 #[test]
 fn partial_likes_keep_previous_marks_until_complete_and_never_mix_accounts() {
-    let mut likes = GameBananaLikes::default();
-    likes.start("A");
-    likes.append(vec![41, 42], None);
-    likes.start("A");
-    likes.append(vec![42, 43], Some((1, 2)));
-    assert!(likes.contains(41) && likes.contains(43));
-    likes.start("A");
-    assert!(likes.contains(41) && likes.contains(43));
-    likes.append(vec![42, 43, 43], None);
-    assert!(!likes.contains(41));
-    assert!(likes.contains(42) && likes.contains(43));
-    assert_eq!(likes.ids.len(), 2);
-    likes.start("B");
-    assert!(!likes.contains(42));
-    likes.append(vec![10], Some((2, 2)));
-    assert!(likes.contains(10));
-    likes.start("");
-    assert!(likes.sync.is_none() && !likes.contains(10));
+    let mut account = GameBananaAccount::default();
+    account.start("A");
+    account.append(vec![41, 42], None);
+    account.start("A");
+    account.append(vec![42, 43], Some(2));
+    assert!(account.has_liked(41) && account.has_liked(43));
+    account.start("A");
+    assert!(account.has_liked(41) && account.has_liked(43));
+    account.append(vec![42, 43, 43], None);
+    assert!(!account.has_liked(41));
+    assert!(account.has_liked(42) && account.has_liked(43));
+    assert_eq!(account.liked.len(), 2);
+    account.start("B");
+    assert!(!account.has_liked(42));
+    account.append(vec![10], Some(2));
+    assert!(account.has_liked(10));
+    account.start("");
+    assert!(account.sync.is_none() && !account.has_liked(10));
+}
+
+#[test]
+fn account_prefers_member_ids_and_forgets_the_previous_user() {
+    let mut account = GameBananaAccount::default();
+    let mut author = GameBananaAuthor {
+        id: 23,
+        name: "Example".into(),
+        ..Default::default()
+    };
+    assert!(!account.is_me(&GameBananaAuthor::default()));
+    account.start("example");
+    assert!(account.is_me(&author));
+    account.member_id = Some(42);
+    assert!(!account.is_me(&author));
+    author.id = 42;
+    author.name = "Old name".into();
+    assert!(account.is_me(&author));
+    account.start("Other");
+    assert!(!account.is_me(&author));
+    account.start("");
+    assert!(!account.is_me(&author));
 }
 
 #[gpui::test]
-fn liked_card_has_an_independent_top_right_heart(cx: &mut TestAppContext) {
+fn owned_card_keeps_its_badge_and_heart_when_the_new_badge_disappears(cx: &mut TestAppContext) {
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     cx.update(|cx| {
         gpui::init(cx);
@@ -41,19 +63,22 @@ fn liked_card_has_an_independent_top_right_heart(cx: &mut TestAppContext) {
                 Ok(vec![
                     GameBananaMod {
                         id: 1,
+                        author: GameBananaAuthor { id: 5, ..Default::default() },
                         ..Default::default()
                     },
                     GameBananaMod {
                         id: 2,
                         likes: 100,
+                        authors: "Example".into(),
                         ..Default::default()
                     },
                 ]),
             );
             page.finish_list(2, Ok(Vec::new()));
-            let likes = &mut cx.global_mut::<Session>().gamebanana_likes;
-            likes.start("Example");
-            likes.append(vec![1], Some((5, 2)));
+            let account = &mut cx.global_mut::<Session>().gamebanana_account;
+            account.start("Example");
+            account.member_id = Some(5);
+            account.append(vec![1], Some(2));
             cx.notify();
         });
     });
@@ -61,11 +86,16 @@ fn liked_card_has_an_independent_top_right_heart(cx: &mut TestAppContext) {
     let card = cx.debug_bounds("gb-card-1").unwrap();
     let heart = cx.debug_bounds("gb-liked-1").unwrap();
     let new = cx.debug_bounds("gb-new-1").unwrap();
+    let owned = cx.debug_bounds("gb-owned-1").unwrap();
     assert!(heart.left() > card.center().x && heart.right() < card.right());
+    assert!(new.right() < owned.left() && owned.right() < heart.left());
+    assert_eq!(owned.top(), new.top());
     assert_eq!(heart.top(), new.top());
     assert!(cx.debug_bounds("gb-liked-2").is_none());
+    assert!(cx.debug_bounds("gb-owned-2").is_none());
     cx.simulate_mouse_move(heart.center(), None, Default::default());
     assert!(cx.debug_bounds("gb-new-1").is_none());
+    assert_eq!(cx.debug_bounds("gb-owned-1").unwrap().origin, new.origin);
     assert_eq!(cx.debug_bounds("gb-liked-1"), Some(heart));
     assert_eq!(cx.debug_bounds("gb-card-1"), Some(card));
     cx.update(|_, cx| {
@@ -76,6 +106,7 @@ fn liked_card_has_an_independent_top_right_heart(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("gb-liked-1").is_none());
+    assert!(cx.debug_bounds("gb-owned-1").is_none());
 }
 
 #[gpui::test]
@@ -147,14 +178,14 @@ fn obsolete_reads_cannot_repopulate_a_detail_or_cleared_cache(cx: &mut TestAppCo
         entity.update(cx, |page, cx| {
             page.clear_download_marks();
             page.show(AppPage::GameBanana, cx);
-            page.request(ReadKey::Likes, async { Ok(()) }, cx, |_, _, _| {
+            page.request(ReadKey::Account, async { Ok(()) }, cx, |_, _, _| {
                 panic!("离开页面后仍收到点赞记录")
             });
             page.request(ReadKey::Profile, async { Ok(1) }, cx, |_, _, _| {
                 panic!("已关闭的详情仍返回结果")
             });
             page.close_gamebanana_detail(cx);
-            assert!(page.pending.contains_key(&ReadKey::Likes));
+            assert!(page.pending.contains_key(&ReadKey::Account));
             assert_eq!(page.pending.len(), 1);
             page.request(ReadKey::Profile, async { Ok(2) }, cx, |_, _, _| {
                 panic!("旧请求覆盖重试")

@@ -21,12 +21,17 @@ fn community_section_saves_account_and_switches_and_updates_cached_cards(cx: &mu
         app.community_page(w, c).update(c, |page, _| {
             page.mods.push(modstudio_community::GameBananaMod {
                 id: 77,
+                author: modstudio_community::GameBananaAuthor {
+                    name: "Example User".into(),
+                    ..Default::default()
+                },
                 ..Default::default()
             });
         });
     });
     window.settle(cx);
     assert!(cx.debug_bounds("gb-new-77").is_some());
+    assert!(cx.debug_bounds("gb-owned-77").is_none());
     let click = |id: &'static str, cx: &mut VisualTestContext| {
         let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("找不到控件：{id}"));
         cx.simulate_click(bounds.center(), Modifiers::default());
@@ -61,6 +66,7 @@ fn community_section_saves_account_and_switches_and_updates_cached_cards(cx: &mu
     click("nav-gb", cx);
     assert!(cx.debug_bounds("gb-card-77").is_some());
     assert!(cx.debug_bounds("gb-new-77").is_none());
+    assert!(cx.debug_bounds("gb-owned-77").is_some());
     let saved = AppConfigData::load(&path, &games).unwrap();
     assert!(saved.gamebanana_install_after_download && !saved.gamebanana_show_new);
     click("nav-set", cx);
@@ -75,6 +81,7 @@ fn community_section_saves_account_and_switches_and_updates_cached_cards(cx: &mu
             .is_empty()
     );
     assert!(cx.debug_bounds("gb-new-77").is_some());
+    assert!(cx.debug_bounds("gb-owned-77").is_none());
     fs::remove_dir_all(root).unwrap();
 }
 

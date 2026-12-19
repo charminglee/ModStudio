@@ -21,7 +21,7 @@ use modstudio_community::{CommunityDownloadTask, GameBananaComment, GameBananaMo
 use modstudio_ui_kit::form::{InputEvent, InputState};
 use modstudio_ui_kit::motion::{InteractionMotionBank, InteractionSample, PresenceTransition, ScalarTransition};
 use modstudio_ui_kit::theme::ThemeManager;
-pub(crate) use requests::GameBananaLikes;
+pub(crate) use requests::GameBananaAccount;
 use requests::{PendingRead, ReadKey};
 use smallvec::smallvec;
 use tokio::sync::mpsc;
@@ -222,7 +222,7 @@ impl CommunityPage {
     pub(crate) fn show(&mut self, route: AppPage, cx: &mut Context<Self>) {
         self.visible = Some(route);
         if route == AppPage::GameBanana {
-            self.sync_likes(false, cx);
+            self.sync_account(false, cx);
             if !self.loaded_once && !cfg!(test) && std::env::var_os("MODSTUDIO_SMOKE_OFFLINE").is_none() {
                 self.load_gamebanana_page(1, cx);
             }
@@ -246,7 +246,7 @@ impl CommunityPage {
         }
         self.visible = None;
         self.pending
-            .retain(|key, _| !matches!(key, ReadKey::Image(_) | ReadKey::Likes));
+            .retain(|key, _| !matches!(key, ReadKey::Image(_) | ReadKey::Account));
         self.interactions = InteractionMotionBank::default();
     }
 

@@ -8,29 +8,44 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, ElementId, InteractiveElement as _, IntoElement, MouseButton, ObjectFit,
-    ParentElement as _, ScrollEvent, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Transformation, Window, div, img, px, radians,
+    AnyElement,
+    Context,
+    ElementId,
+    InteractiveElement as _,
+    IntoElement,
+    MouseButton,
+    ObjectFit,
+    ParentElement as _,
+    ScrollEvent,
+    StatefulInteractiveElement as _,
+    Styled as _,
+    StyledImage as _,
+    Transformation,
+    Window,
+    div,
+    img,
+    px,
+    radians,
 };
 use modstudio_community::rich_html::{
-    RichBlock, build_update_translation_html, extract_translatable_text, parse_safe_html,
+    RichBlock,
+    build_update_translation_html,
+    extract_translatable_text,
+    parse_safe_html,
 };
-use modstudio_community::{
-    GameBananaAuthor, GameBananaComment, GameBananaFile, GameBananaMod, GameBananaUpdate,
-};
+use modstudio_community::{GameBananaAuthor, GameBananaComment, GameBananaFile, GameBananaMod, GameBananaUpdate};
 use modstudio_core::cache::format_bytes;
 use modstudio_mods::repository::sanitize_directory_name;
-
-use super::CommunityPage;
-use super::DownloadFile;
-use super::rich_text::render_rich_blocks;
-use super::{CommunityEvent, DetailRequest};
-use crate::assets::{spinning_loader_icon, svg_icon, svg_icon_transformed};
-use crate::open_external_url;
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
 use modstudio_ui_kit::motion::fade;
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 use modstudio_ui_kit::tokens::ButtonOverride;
+
+use super::rich_text::render_rich_blocks;
+use super::{CommunityEvent, CommunityPage, DetailRequest, DownloadFile};
+use crate::app::Session;
+use crate::assets::{spinning_loader_icon, svg_icon, svg_icon_transformed};
+use crate::open_external_url;
 
 /// 按 Windows 本地时区将 Unix 秒时间戳格式化为 `YYYY/M/D HH:MM:SS`（对齐 JS `toLocaleString('zh-CN', { hour12: false })`）。
 pub(crate) fn format_unix_timestamp(timestamp: u64) -> String {
@@ -95,7 +110,7 @@ pub fn render_gamebanana_detail_overlay(
     vw: f32,
     vh: f32,
     cx: &mut Context<CommunityPage>,
-) -> Option<impl IntoElement + use<>> {
+) -> Option<impl IntoElement+use<>> {
     let theme = &ThemeManager::snapshot(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
@@ -126,16 +141,13 @@ pub fn render_gamebanana_detail_overlay(
 
     let profile_state = app.detail_profile.clone();
     let ready_mod = match &profile_state {
-        DetailRequest::Ready(m) => Some(m.clone()),
+        DetailRequest::Ready(m) => Some(m.as_ref()),
         _ => None,
     };
+    let item = ready_mod.unwrap_or(initial);
+    let owned = cx.global::<Session>().gamebanana_account.is_me(&item.author);
 
-    let title_text = ready_mod
-        .as_ref()
-        .map(|m| m.name.clone())
-        .unwrap_or_else(|| initial.name.clone());
-
-    let source_btn = ready_mod.as_ref().map(|m| {
+    let source_btn = ready_mod.map(|m| {
         let profile_url = m.profile_url.clone();
         Button::new("gb-detail-source-btn")
             .variant(ButtonVariant::Inverse)
@@ -176,19 +188,35 @@ pub fn render_gamebanana_detail_overlay(
                         .min_w_0()
                         .mt(px(5.0))
                         .mb(px(1.0))
-                        .text_size(if narrow {
-                            ty.article_heading
-                        } else {
-                            ty.heading
-                        })
-                        .line_height(if narrow {
-                            ty.compact_detail_heading_line
-                        } else {
-                            ty.detail_heading_line
-                        })
-                        .font_weight(ty.semibold)
-                        .text_color(colors.canvas)
-                        .child(title_text),
+                        .flex()
+                        .items_center()
+                        .gap(d.gap)
+                        .child(
+                            div()
+                                .debug_selector(|| "gb-detail-title".into())
+                                .min_w_0()
+                                .text_size(if narrow { ty.article_heading } else { ty.heading })
+                                .line_height(if narrow {
+                                    ty.compact_detail_heading_line
+                                } else {
+                                    ty.detail_heading_line
+                                })
+                                .font_weight(ty.semibold)
+                                .text_color(colors.canvas)
+                                .child(item.name.clone()),
+                        )
+                        .when(owned, |row| {
+                            row.child(
+                                render_accent_badge(theme, "你的 Mod")
+                                    .flex_shrink_0()
+                                    .relative()
+                                    .top(px(2.))
+                                    .text_size(ty.caption)
+                                    .line_height(ty.caption_line)
+                                    .font_weight(ty.semibold)
+                                    .debug_selector(|| "gb-detail-owned".into()),
+                            )
+                        }),
                 ),
         )
         .when_some(source_btn, |hdr, btn| hdr.child(btn));
@@ -390,12 +418,12 @@ fn render_overview_section(
     has_updates: bool,
     narrow: bool,
     cx: &mut Context<CommunityPage>,
-) -> impl IntoElement + use<> {
+) -> impl IntoElement+use<> {
     let theme = ThemeManager::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
-    let author_el = render_author(app, &detail.author, false, false, "overview", cx);
+    let author_el = render_author(app, &detail.author, None, "overview", cx);
 
     let stats_items = [
         ("下载", detail.downloads),
@@ -528,16 +556,24 @@ fn render_overview_section(
 fn render_author(
     app: &mut CommunityPage,
     author: &GameBananaAuthor,
-    compact: bool,
-    is_mod_author: bool,
+    mod_author: Option<&GameBananaAuthor>,
     id_suffix: &str,
     cx: &mut Context<CommunityPage>,
-) -> impl IntoElement + use<> {
+) -> impl IntoElement+use<> {
     let theme = &ThemeManager::snapshot(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
-    let avatar_size = if compact { 34.0 } else { 42.0 };
+    let is_comment = mod_author.is_some();
+    let is_me = is_comment && cx.global::<Session>().gamebanana_account.is_me(author);
+    let is_mod_author = mod_author.is_some_and(|owner| {
+        if owner.id != 0 && author.id != 0 {
+            owner.id == author.id
+        } else {
+            !owner.profile_url.is_empty() && owner.profile_url == author.profile_url
+        }
+    });
+    let avatar_size = if is_comment { 34.0 } else { 42.0 };
     let avatar_img = (!author.avatar_url.is_empty())
         .then(|| app.request_image(&author.avatar_url, cx))
         .flatten();
@@ -570,35 +606,27 @@ fn render_author(
             .flex()
             .items_center()
             .justify_center()
-            .text_size(if compact { ty.body } else { ty.base })
+            .text_size(if is_comment { ty.body } else { ty.base })
             .font_weight(ty.semibold)
             .text_color(colors.inverse_emphasis)
             .child(initial_char)
             .into_any_element(),
     };
 
-    let name_el: AnyElement = if !author.profile_url.is_empty() {
-        let profile_url = author.profile_url.clone();
-        div()
-            .id(ElementId::from(format!("gb-author-{id_suffix}")))
-            .cursor_pointer()
-            .text_size(ty.subtitle)
-            .font_weight(ty.semibold)
-            .text_color(colors.inverse_heading)
-            .hover(|s| s.text_color(colors.inverse_link).underline())
-            .on_click(move |_, _, _| {
-                open_external_url(&profile_url);
-            })
-            .child(author.name.clone())
-            .into_any_element()
-    } else {
-        div()
-            .text_size(ty.subtitle)
-            .font_weight(ty.semibold)
-            .text_color(colors.inverse_heading)
-            .child(author.name.clone())
-            .into_any_element()
-    };
+    let name_el = div()
+        .id(ElementId::from(format!("gb-author-{id_suffix}")))
+        .debug_selector(|| format!("gb-author-{id_suffix}"))
+        .min_w_0()
+        .text_size(ty.subtitle)
+        .font_weight(ty.semibold)
+        .text_color(colors.inverse_heading)
+        .when(!author.profile_url.is_empty(), |name| {
+            let profile_url = author.profile_url.clone();
+            name.cursor_pointer()
+                .hover(|s| s.text_color(colors.inverse_link).underline())
+                .on_click(move |_, _, _| open_external_url(&profile_url))
+        })
+        .child(author.name.clone());
 
     div()
         .min_w_0()
@@ -607,8 +635,19 @@ fn render_author(
         .gap(d.group_gap * 0.5)
         .child(avatar)
         .child(name_el)
+        .when(is_me, |row| {
+            row.child(
+                render_accent_badge(theme, "你")
+                    .flex_shrink_0()
+                    .debug_selector(|| format!("gb-me-{id_suffix}")),
+            )
+        })
         .when(is_mod_author, |row| {
-            row.child(render_accent_badge(theme, "作者"))
+            row.child(
+                render_accent_badge(theme, "作者")
+                    .flex_shrink_0()
+                    .debug_selector(|| format!("gb-owner-{id_suffix}")),
+            )
         })
 }
 
@@ -1093,7 +1132,7 @@ fn render_comments_section(
     narrow: bool,
     interactive: bool,
     cx: &mut Context<CommunityPage>,
-) -> impl IntoElement + use<> {
+) -> impl IntoElement+use<> {
     let theme = &ThemeManager::snapshot(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
@@ -1114,8 +1153,7 @@ fn render_comments_section(
     if !comments.is_empty() {
         content = content.child(render_comment_thread(
             app,
-            detail.id,
-            &detail.author.profile_url,
+            detail,
             &comments,
             narrow,
             interactive,
@@ -1196,13 +1234,12 @@ fn render_comments_section(
 
 fn render_comment_thread(
     app: &mut CommunityPage,
-    mod_id: u64,
-    mod_author_url: &str,
+    detail: &GameBananaMod,
     comments: &[GameBananaComment],
     narrow: bool,
     interactive: bool,
     cx: &mut Context<CommunityPage>,
-) -> impl IntoElement + use<> {
+) -> impl IntoElement+use<> {
     let theme = ThemeManager::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
@@ -1211,20 +1248,16 @@ fn render_comment_thread(
     for (idx, comment) in comments.iter().enumerate() {
         let section_key = format!("comment:{}", comment.id);
         let updated_at = comment.uploaded_at.max(comment.edited_at);
-        let is_mod_author =
-            !mod_author_url.is_empty() && comment.author.profile_url == mod_author_url;
-
         let author_el = render_author(
             app,
             &comment.author,
-            true,
-            is_mod_author,
+            Some(&detail.author),
             &format!("cmt-{}", comment.id),
             cx,
         );
         let trans_btn = render_translation_button(
             app,
-            mod_id,
+            detail.id,
             &section_key,
             updated_at,
             &comment.content,
@@ -1300,8 +1333,7 @@ fn render_comment_thread(
                     .border_color(colors.inverse_panel_border)
                     .child(render_comment_thread(
                         app,
-                        mod_id,
-                        mod_author_url,
+                        detail,
                         &comment.replies,
                         narrow,
                         interactive,
@@ -1626,7 +1658,7 @@ fn render_tag_badge(theme: &ResolvedTheme, label: &str) -> impl IntoElement + us
         .child(label.to_string())
 }
 
-fn render_accent_badge(theme: &ResolvedTheme, label: &'static str) -> impl IntoElement + use<> {
+fn render_accent_badge(theme: &ResolvedTheme, label: &'static str) -> gpui::Div {
     let colors = &theme.colors;
     let ty = theme.typography;
     let d = theme.dimensions;

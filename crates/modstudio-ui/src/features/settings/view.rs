@@ -331,7 +331,7 @@ fn render_community_section(app: &SettingsPage, cx: &Context<SettingsPage>) -> i
             2,
             settings_field_row(
                 "GameBanana 用户名",
-                "在该用户点过赞的模组卡片右上角显示爱心。",
+                "标记你发布的模组和评论，并在你点赞的模组上显示爱心。",
                 div()
                     .debug_selector(|| "set-gb-username".into())
                     .child(TextInput::new(&app.gamebanana_username_input)),

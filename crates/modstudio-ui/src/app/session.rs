@@ -7,7 +7,7 @@ use modstudio_core::paths::{config_file_path, config_root};
 use modstudio_ui_kit::theme::{ThemeId, ThemeManager};
 use tokio::runtime::Handle;
 
-use crate::features::community::GameBananaLikes;
+use crate::features::community::GameBananaAccount;
 use crate::features::library::BusyActivity;
 
 pub(super) struct GameChoice {
@@ -21,7 +21,7 @@ pub(crate) struct Session {
     pub(super) games: Vec<GameChoice>,
     pub(super) game: usize,
     pub(super) config: AppConfigData,
-    pub(crate) gamebanana_likes: GameBananaLikes,
+    pub(crate) gamebanana_account: GameBananaAccount,
     pub(crate) bg_connected: bool,
     pub(crate) busy_activity: Option<BusyActivity>,
     pub(super) file_dialog_open: bool,
@@ -97,7 +97,7 @@ impl Session {
             games,
             game,
             config,
-            gamebanana_likes: GameBananaLikes::default(),
+            gamebanana_account: GameBananaAccount::default(),
             bg_connected: false,
             busy_activity: None,
             file_dialog_open: false,

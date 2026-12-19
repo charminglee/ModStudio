@@ -6,7 +6,6 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::{Context, point, px};
-use modstudio_community::GameBananaMod;
 use modstudio_community::gamebanana::{
     get_member_id,
     get_mod,
@@ -18,6 +17,7 @@ use modstudio_community::gamebanana::{
 use modstudio_community::rich_html::extract_translatable_text;
 use modstudio_community::translation_cache::translate_section;
 use modstudio_community::view_marks::{load_view_marks, record_view};
+use modstudio_community::{GameBananaAuthor, GameBananaMod};
 use modstudio_core::logger::AppLogger;
 
 use super::detail::hash_html;
@@ -27,7 +27,7 @@ use crate::app::Session;
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum ReadKey {
     List,
-    Likes,
+    Account,
     Profile,
     Updates,
     Comments,
@@ -38,44 +38,58 @@ pub(super) enum ReadKey {
 }
 
 #[derive(Default)]
-pub(crate) struct GameBananaLikes {
-    username: String,
-    ids:      HashSet<u64>,
-    sync:     Option<LikesSync>,
+pub(crate) struct GameBananaAccount {
+    username:  String,
+    member_id: Option<u64>,
+    liked:     HashSet<u64>,
+    sync:      Option<LikesSync>,
 }
 
-#[derive(Default)]
 struct LikesSync {
-    next: Option<(u64, u32)>,
-    ids:  HashSet<u64>,
+    next_page: u32,
+    ids:       HashSet<u64>,
 }
 
-impl GameBananaLikes {
+impl GameBananaAccount {
     fn start(&mut self, username: &str) {
         if self.username != username {
-            self.ids.clear();
+            self.liked.clear();
             username.clone_into(&mut self.username);
         } else if let Some(sync) = self.sync.take() {
-            self.ids.extend(sync.ids);
+            self.liked.extend(sync.ids);
         }
-        self.sync = (!username.is_empty()).then(LikesSync::default);
+        self.member_id = None;
+        self.sync = (!username.is_empty()).then(|| LikesSync {
+            next_page: 1,
+            ids:       HashSet::new(),
+        });
     }
 
-    fn append(&mut self, ids: Vec<u64>, next: Option<(u64, u32)>) {
+    fn append(&mut self, ids: Vec<u64>, next: Option<u32>) {
         let Some(sync) = &mut self.sync else {
             return;
         };
         sync.ids.extend(ids);
-        sync.next = next;
         // 刷新时立即显示新增点赞，等最后一页成功后再移除已取消的点赞。
-        if next.is_none() {
-            self.ids = std::mem::take(&mut sync.ids);
+        if let Some(next) = next {
+            sync.next_page = next;
+        } else {
+            self.liked = std::mem::take(&mut sync.ids);
             self.sync = None;
         }
     }
 
-    pub(super) fn contains(&self, id: u64) -> bool {
-        self.ids.contains(&id) || self.sync.as_ref().is_some_and(|sync| sync.ids.contains(&id))
+    pub(super) fn has_liked(&self, id: u64) -> bool {
+        self.liked.contains(&id) || self.sync.as_ref().is_some_and(|sync| sync.ids.contains(&id))
+    }
+
+    pub(super) fn is_me(&self, author: &GameBananaAuthor) -> bool {
+        if let Some(id) = self.member_id
+            && author.id != 0
+        {
+            return id == author.id;
+        }
+        !self.username.is_empty() && author.name != "未知作者" && self.username.eq_ignore_ascii_case(author.name.trim())
     }
 }
 
@@ -131,39 +145,46 @@ impl CommunityPage {
         );
     }
 
-    pub(super) fn sync_likes(&mut self, refresh: bool, cx: &mut Context<Self>) {
+    pub(super) fn sync_account(&mut self, refresh: bool, cx: &mut Context<Self>) {
         let username = Session::config(cx).gamebanana_username.clone();
-        let likes = &mut cx.global_mut::<Session>().gamebanana_likes;
-        if refresh || likes.username != username {
-            self.pending.remove(&ReadKey::Likes);
-            likes.start(&username);
+        let account = &mut cx.global_mut::<Session>().gamebanana_account;
+        if refresh || account.username != username {
+            self.pending.remove(&ReadKey::Account);
+            account.start(&username);
         }
-        let Some(sync) = &likes.sync else {
+        let Some(sync) = &account.sync else {
             return;
         };
-        if self.pending.contains_key(&ReadKey::Likes)
+        if self.pending.contains_key(&ReadKey::Account)
             || cfg!(test)
             || std::env::var_os("MODSTUDIO_SMOKE_OFFLINE").is_some()
         {
             return;
         }
-        let next = sync.next;
+        let Some(member) = account.member_id else {
+            self.request(
+                ReadKey::Account,
+                async move { get_member_id(&username).await },
+                cx,
+                |page, result, cx| match result {
+                    Ok(id) => {
+                        cx.global_mut::<Session>().gamebanana_account.member_id = Some(id);
+                        page.sync_account(false, cx);
+                    },
+                    Err(error) => AppLogger::global().warning(format!("查询 GameBanana 账号失败：{error:#}")),
+                },
+            );
+            return;
+        };
         self.request(
-            ReadKey::Likes,
-            async move {
-                let (member, page) = match next {
-                    Some(next) => next,
-                    None => (get_member_id(&username).await?, 1),
-                };
-                let (ids, next) = list_liked_mods(member, page).await?;
-                Ok((ids, next.map(|page| (member, page))))
-            },
+            ReadKey::Account,
+            list_liked_mods(member, sync.next_page),
             cx,
             |page, result, cx| match result {
                 Ok((ids, next)) => {
-                    cx.global_mut::<Session>().gamebanana_likes.append(ids, next);
+                    cx.global_mut::<Session>().gamebanana_account.append(ids, next);
                     if next.is_some() {
-                        page.sync_likes(false, cx);
+                        page.sync_account(false, cx);
                     }
                 },
                 Err(error) => AppLogger::global().warning(format!("读取 GameBanana 点赞记录失败：{error:#}")),
@@ -232,7 +253,7 @@ impl CommunityPage {
             .filter_map(|item| item.preview_url.as_deref())
             .collect();
         self.pending.retain(|key, _| match key {
-            ReadKey::List | ReadKey::Likes | ReadKey::Marks | ReadKey::ViewMarks => true,
+            ReadKey::List | ReadKey::Account | ReadKey::Marks | ReadKey::ViewMarks => true,
             ReadKey::Image(url) => covers.contains(url.as_str()),
             _ => false,
         });

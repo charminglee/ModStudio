@@ -309,6 +309,86 @@ fn queued_downloads_prompt_in_order_with_focus(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn gamebanana_marks_own_mod_and_comments_including_nested_replies(cx: &mut gpui::TestAppContext) {
+    use modstudio_community::{GameBananaAuthor, GameBananaComment, GameBananaMod};
+
+    use crate::features::community::DetailRequest;
+
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(940.), px(760.)));
+    let owner = GameBananaAuthor {
+        id: 11,
+        name: "Example".into(),
+        ..Default::default()
+    };
+    let item = GameBananaMod {
+        id: 42,
+        name: "Example Mod".into(),
+        author: owner.clone(),
+        ..Default::default()
+    };
+    window.edit(cx, |app, w, c| {
+        c.global_mut::<Session>().config.gamebanana_username = "Example".into();
+        app.switch_page(AppPage::GameBanana, w, c);
+        app.community_page(w, c).update(c, |page, _| {
+            page.detail_dialog_presence.snap_present(item.clone());
+        });
+    });
+    assert!(cx.debug_bounds("gb-detail-owned").is_some());
+    window.edit(cx, |app, w, c| {
+        app.community_page(w, c).update(c, |page, _| {
+            page.detail_profile = DetailRequest::Ready(item.into());
+            page.detail_updates = DetailRequest::Ready(Vec::new().into());
+            page.detail_comments = vec![GameBananaComment {
+                id: "1".into(),
+                author: GameBananaAuthor {
+                    id: 22,
+                    name: "Reader".into(),
+                    ..Default::default()
+                },
+                replies: vec![GameBananaComment {
+                    id: "2".into(),
+                    author: owner,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }]
+            .into();
+        });
+    });
+    window.settle(cx);
+    let title = cx.debug_bounds("gb-detail-title").unwrap();
+    let owned = cx.debug_bounds("gb-detail-owned").unwrap();
+    assert!(title.right() < owned.left() && owned.right() < px(940.));
+    assert_eq!(title.center().y + px(2.), owned.center().y);
+    assert!(cx.debug_bounds("gb-me-overview").is_none());
+    window.edit(cx, |app, w, c| {
+        app.community_page(w, c)
+            .read(c)
+            .detail_scroll
+            .set_offset(point(px(0.), px(-5000.)));
+    });
+    let name = cx.debug_bounds("gb-author-cmt-2").unwrap();
+    let me = cx.debug_bounds("gb-me-cmt-2").unwrap();
+    let author = cx.debug_bounds("gb-owner-cmt-2").unwrap();
+    assert!(name.right() < me.left() && me.right() < author.left());
+    assert_eq!(me.top(), author.top());
+    assert_eq!(me.size.height, author.size.height);
+    assert!(cx.debug_bounds("gb-me-cmt-1").is_none());
+    assert!(cx.debug_bounds("gb-owner-cmt-1").is_none());
+    window.edit(cx, |app, w, c| {
+        c.global_mut::<Session>().config.gamebanana_username = "Reader".into();
+        app.community_page(w, c)
+            .update(c, |page, c| page.show(AppPage::GameBanana, c));
+    });
+    assert!(cx.debug_bounds("gb-detail-owned").is_none());
+    assert!(cx.debug_bounds("gb-me-cmt-1").is_some());
+    assert!(cx.debug_bounds("gb-owner-cmt-1").is_none());
+    assert!(cx.debug_bounds("gb-me-cmt-2").is_none());
+    assert!(cx.debug_bounds("gb-owner-cmt-2").is_some());
+}
+
+#[gpui::test]
 fn gamebanana_detail_and_lightbox_stack_and_handle_keys(cx: &mut gpui::TestAppContext) {
     use crate::features::community::DetailRequest;
     use modstudio_community::{GameBananaAuthor, GameBananaMod, GameBananaScreenshot};
