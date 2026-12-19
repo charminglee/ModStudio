@@ -41,6 +41,14 @@ fn running_game_retry_cancels_after_library_change(cx: &mut gpui::TestAppContext
         );
     });
     assert!(cx.debug_bounds("toast-stop-game-retry").is_none());
+    let retry = cx.debug_bounds("toast-retry").unwrap();
+    window.edit(cx, |_, _, cx| {
+        cx.global_mut::<Session>().config.backups_directory = "D:/Test/Backups".into();
+    });
+    cx.simulate_click(retry.center(), Modifiers::default());
+    window.settle(cx);
+    assert!(cx.debug_bounds("toast-stop-game-retry").is_some());
+    assert!(cx.debug_bounds("toast-retry").is_none());
 }
 
 #[gpui::test]

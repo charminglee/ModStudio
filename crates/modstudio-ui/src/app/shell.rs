@@ -389,17 +389,17 @@ impl Render for ModStudioApp {
             let toast = Toast::new("toast-dismiss", kind, banner.message.clone())
                 .icon(icon)
                 .revision(revision)
-                .when(banner.retry.is_some(), |toast| {
+                .when_some(banner.retry.as_ref(), |toast, retry| {
                     toast.action(
-                        Button::new("toast-stop-game-retry")
-                            .label("结束进程并重试")
+                        Button::new(if retry.stop_first() { "toast-stop-game-retry" } else { "toast-retry" })
+                            .label(if retry.stop_first() { "结束进程并重试" } else { "重试" })
                             .size(ButtonSize::Small)
                             .variant(ButtonVariant::Secondary),
                         cx.listener(move |this, _, window, cx| {
                             if this.toast_revision == revision
                                 && let Some(retry) = this.toast.as_mut().and_then(|b| b.retry.take())
                             {
-                                this.retry_blocked_edit(retry, window, cx);
+                                this.retry_action(retry, window, cx);
                             }
                         }),
                     )

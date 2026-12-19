@@ -40,19 +40,77 @@ pub struct BusyActivity {
     pub percent: Option<u8>,
 }
 
-pub(crate) struct BlockedEdit {
-    process: RunningGame,
+enum RetryStep {
+    Run,
+    Stop(RunningGame),
+    RetryStop(RunningGame),
+    Recheck,
+}
+
+pub(crate) struct RetryAction {
     game: String,
     paths: RepoPaths,
-    item: ModInfo,
-    retry: Box<dyn FnOnce(&mut ModStudioApp, String, &mut Window, &mut Context<ModStudioApp>)>,
+    items: Vec<ModInfo>,
+    step: RetryStep,
+    batch: Option<BatchModAction>,
+    run: Box<dyn FnOnce(&mut ModStudioApp, &mut Window, &mut Context<ModStudioApp>)>,
+}
+
+impl RetryAction {
+    fn new(
+        cx: &App,
+        run: impl FnOnce(&mut ModStudioApp, &mut Window, &mut Context<ModStudioApp>) + 'static,
+    ) -> Self {
+        let config = Session::config(cx);
+        Self {
+            game: config.game.id.clone(),
+            paths: RepoPaths::from_config(config),
+            items: Vec::new(),
+            step: RetryStep::Run,
+            batch: None,
+            run: Box::new(run),
+        }
+    }
+
+    pub(crate) fn stop_first(&self) -> bool {
+        matches!(self.step, RetryStep::Stop(_))
+    }
+
+    fn current(&self, app: &ModStudioApp, cx: &App) -> bool {
+        let config = Session::config(cx);
+        config.game.id == self.game
+            && Path::new(&config.mods_directory) == self.paths.mods_dir
+            && Path::new(&config.backups_directory) == self.paths.backups_dir
+            && self.items.iter().all(|item| app.pages.library.read(cx).mods.contains(item))
+    }
 }
 
 /// 最近一次操作的结果提示条。
 pub struct ActionBanner {
     pub success: bool,
     pub message: String,
-    pub(crate) retry: Option<BlockedEdit>,
+    pub(crate) retry: Option<RetryAction>,
+}
+
+fn retryable_error(message: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "模组任务异常：", "无法创建模组安装目录：", "无法创建硬链接：", "无法删除模组备份文件夹 ",
+        "重命名模组失败：", "重命名子模组失败：", "无法创建临时解压目录：", "无法启动 7-Zip：",
+        "解压失败：", "无法创建模组源文件夹：", "无法移走原模组源文件夹：", "无法访问模组源目录：",
+        "无法创建导出目录：", "无法访问导出目录：", "保存导出压缩包失败：", "等待 7-Zip 完成失败：",
+        "压缩失败：", "封包失败：", "重新打包失败：", "无法创建目标模组目录：", "无法复制打包产物 ",
+        "无法创建模组备份目录：", "无法写入模组备份目录：", "移动文件夹失败：", "无法删除目录 ",
+        "无法创建目录：", "无法读取目录：", "无法复制文件：", "无法覆盖目录：", "无法替换 ",
+        "无法读取模组备份目录：", "读取备份目录项失败：", "无法完整读取模组「",
+    ];
+    matches!(message, "无法获取模组目录名称" | "无法获取模组父目录")
+        || message.ends_with("，已回滚目录名称")
+        || message.contains("，旧源文件保留在 ")
+        || (message.starts_with("重命名模组文件失败（") && message.ends_with("）。已回滚已完成的文件操作。"))
+        || message.lines().any(|line| {
+            PREFIXES.iter().any(|prefix| line.starts_with(prefix))
+                || (line.starts_with("无法读取「") && (line.contains("」安装状态：") || line.contains("」安装文件：")))
+        })
 }
 
 impl ModStudioApp {
@@ -180,71 +238,64 @@ impl ModStudioApp {
         name: &str,
         cx: &mut Context<Self>,
         retry: impl FnOnce(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
-    ) -> Option<ModInfo> {
+    ) -> Option<(ModInfo, RetryAction)> {
         if !self.guard_not_busy(cx) {
             return None;
         }
         let item = self.find_mod_clone(name, cx)?;
-        let config = Session::config(cx);
-        if item.installed
-            && let Some(process) = RunningGame::detect(&config.game)
-        {
-            let message = format!(
-                "游戏进程「{}」正在运行，请退出游戏后再修改已安装的模组「{name}」。",
-                process.names()
-            );
+        let target = item.name.clone();
+        let mut action = RetryAction::new(cx, move |app, window, cx| retry(app, target, window, cx));
+        action.items.push(item.clone());
+        if item.installed && let Some(process) = RunningGame::detect(&Session::config(cx).game) {
+            let message = format!("游戏进程「{process}」正在运行，请退出游戏后再修改已安装的模组「{name}」。");
             AppLogger::global().warning(message.clone());
-            let edit = BlockedEdit {
-                process,
-                game: config.game.id.clone(),
-                paths: RepoPaths::from_config(config),
-                item,
-                retry: Box::new(retry),
-            };
-            self.show_banner(
-                ActionBanner {
-                    success: false,
-                    message,
-                    retry: Some(edit),
-                },
-                cx,
-            );
+            action.step = RetryStep::Stop(process);
+            self.show_retry(message, action, cx);
             return None;
         }
-        Some(item)
+        Some((item, action))
     }
 
-    pub(crate) fn retry_blocked_edit(&mut self, edit: BlockedEdit, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard_not_busy(cx) {
+    fn show_retry(&mut self, message: String, action: RetryAction, cx: &mut Context<Self>) {
+        self.show_banner(
+            ActionBanner {
+                success: false,
+                message,
+                retry: Some(action),
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn retry_action(&mut self, mut action: RetryAction, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.global::<Session>().busy_activity.is_some() {
+            self.show_toast(false, "当前已有模组操作正在执行，请等待完成后再试。", cx);
             return;
         }
-        let BlockedEdit {
-            process,
-            game,
-            paths,
-            item,
-            retry,
-        } = edit;
-        let name = item.name.clone();
-        let still_current = move |app: &Self, cx: &App| {
-            let config = Session::config(cx);
-            config.game.id == game
-                && Path::new(&config.mods_directory) == paths.mods_dir
-                && Path::new(&config.backups_directory) == paths.backups_dir
-                && app.pages.library.read(cx).mods.contains(&item)
-        };
-        let changed = "游戏或模组已变更，请重新操作。";
-        if !still_current(self, cx) {
-            self.show_toast(false, changed, cx);
-            return;
-        }
-        self.end_game(process, window, cx, move |app, window, cx| {
-            if still_current(app, cx) {
-                retry(app, name, window, cx);
-            } else {
-                app.show_toast(false, changed, cx);
+        if !action.current(self, cx) {
+            if !matches!(action.step, RetryStep::Run) {
+                action.step = RetryStep::Recheck;
             }
-        });
+            self.show_retry("游戏或模组已变更，请重新操作。".into(), action, cx);
+            return;
+        }
+        match std::mem::replace(&mut action.step, RetryStep::Run) {
+            RetryStep::Run => (action.run)(self, window, cx),
+            RetryStep::Stop(process) | RetryStep::RetryStop(process) => {
+                self.stop_for_action(process, action, window, cx);
+            }
+            RetryStep::Recheck => {
+                // 原句柄不可用或操作上下文已变更，重新检测到的进程需要单独确认。
+                if let Some(current) = RunningGame::detect(&Session::config(cx).game) {
+                    let message = format!("游戏进程「{current}」正在运行。");
+                    action.step = RetryStep::Stop(current);
+                    self.show_retry(message, action, cx);
+                } else {
+                    self.game_running = false;
+                    (action.run)(self, window, cx);
+                }
+            }
+        }
     }
 
     pub(crate) fn end_game(
@@ -254,10 +305,21 @@ impl ModStudioApp {
         cx: &mut Context<Self>,
         on_success: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) {
+        self.stop_for_action(process, RetryAction::new(cx, on_success), window, cx);
+    }
+
+    fn stop_for_action(
+        &mut self,
+        process: RunningGame,
+        mut action: RetryAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let message = format!("正在结束游戏进程「{}」……", process.names());
         AppLogger::global().info(message.clone());
         self.set_busy_activity(Some(BusyActivity { message, percent: None }), cx);
-        let job = Session::runtime(cx).spawn_blocking(move || process.terminate());
+        let target = process.clone();
+        let job = Session::runtime(cx).spawn_blocking(move || target.terminate());
         let window = window.window_handle();
         cx.spawn(async move |entity, cx| {
             let result = job
@@ -270,11 +332,16 @@ impl ModStudioApp {
                     if let Err(error) = result {
                         let message = format!("结束游戏进程失败：{error}");
                         AppLogger::global().error(message.clone());
-                        app.show_toast(false, message, cx);
+                        action.step = if process.has_all_handles() {
+                            RetryStep::RetryStop(process)
+                        } else {
+                            RetryStep::Recheck
+                        };
+                        app.show_retry(message, action, cx);
                     } else {
                         app.game_running = false;
                         AppLogger::global().info("游戏进程已结束。");
-                        on_success(app, window, cx);
+                        app.retry_action(action, window, cx);
                     }
                 });
             });
@@ -282,8 +349,41 @@ impl ModStudioApp {
         .detach();
     }
 
+    fn show_mod_result(&mut self, result: OperationResult, mut retry: RetryAction, cx: &mut Context<Self>) {
+        if result.success
+            || (result.blocking_game.is_none() && result.failed_names.is_empty() && !retryable_error(&result.message))
+        {
+            self.show_toast(result.success, result.message, cx);
+            return;
+        }
+        if result.message.starts_with("无法读取模组备份目录：") || result.message.starts_with("无法完整读取模组「") {
+            // 安装任务会重新扫描，失败后的页面可能已清空。
+            retry.items.clear();
+        }
+        if let Some(action) = retry.batch && !result.failed_names.is_empty() {
+            let failed: std::collections::HashSet<_> = result.failed_names.iter().collect();
+            let library = self.pages.library.read(cx);
+            retry.items.extend(
+                library.mods.iter().filter(|item| failed.contains(&item.name)).cloned(),
+            );
+            retry.run = Box::new(move |app, _, cx| app.start_batch_action(action, result.failed_names, cx));
+        }
+        // 删除备份失败前可能已成功移除安装目录。
+        for item in &mut retry.items {
+            if result.message.contains(&format!("无法删除模组备份文件夹 {}：", item.name)) {
+                item.installed = false;
+                item.installation = None;
+            }
+        }
+        if let Some(process) = result.blocking_game {
+            retry.step = RetryStep::Stop(process);
+        }
+        self.show_retry(result.message, retry, cx);
+    }
+
     fn run_mod_task<F>(
         &mut self,
+        retry: RetryAction,
         initial_message: impl Into<String>,
         job: F,
         cx: &mut Context<Self>,
@@ -324,7 +424,7 @@ impl ModStudioApp {
                 view.set_busy_activity(None, cx);
                 view.refresh_mod_library(next_selected, cx);
                 if !result.cancelled && !result.message.is_empty() {
-                    view.show_toast(result.success, result.message, cx);
+                    view.show_mod_result(result, retry, cx);
                 }
                 cx.notify();
             });
@@ -412,12 +512,6 @@ impl ModStudioApp {
         if !self.guard_not_busy(cx) {
             return;
         }
-        let paths = RepoPaths::from_config(Session::config(cx));
-        let label = source
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-
         // 若队列仍有下一项，先切至下一项的待确认状态；否则关闭模态框。
         if let Some(next_item) = remaining.pop_front() {
             self.open_import_modal_for(next_item, remaining, window, cx);
@@ -425,7 +519,30 @@ impl ModStudioApp {
             self.close_modal(cx);
         }
 
+        self.import_item(source, is_folder, keep_archive, preferred_name, cx);
+    }
+
+    fn import_item(
+        &mut self,
+        source: PathBuf,
+        is_folder: bool,
+        keep_archive: bool,
+        preferred_name: String,
+        cx: &mut Context<Self>,
+    ) {
+        let retry = {
+            let source = source.clone();
+            let name = preferred_name.clone();
+            RetryAction::new(cx, move |app, _, cx| app.import_item(source, is_folder, keep_archive, name, cx))
+        };
+        let paths = RepoPaths::from_config(Session::config(cx));
+        let label = source
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+
         self.run_mod_task(
+            retry,
             format!("正在导入 {label}……"),
             move |report| {
                 report(&format!("正在导入 {label}……"), None);
@@ -518,7 +635,13 @@ impl ModStudioApp {
         }
         let paths = RepoPaths::from_config(Session::config(cx));
         let game = Session::config(cx).game.clone();
+        let retry = {
+            let source = source_dir.clone();
+            let name = mod_name.clone();
+            RetryAction::new(cx, move |app, _, cx| app.start_package_and_import(source, name, cx))
+        };
         self.run_mod_task(
+            retry,
             format!("正在封包并导入 {mod_name}……"),
             move |report| {
                 let packaged = match run_native_packager(&game, &source_dir, |msg, pct| {
@@ -548,7 +671,11 @@ impl ModStudioApp {
             return;
         }
         let config = Session::config(cx).clone();
+        let name = mod_name.clone();
+        let mut retry = RetryAction::new(cx, move |app, _, cx| app.start_install_mod(name, cx));
+        retry.items.extend(self.find_mod_clone(&mod_name, cx));
         self.run_mod_task(
+            retry,
             format!("正在安装 {mod_name}……"),
             move |report| {
                 let res = install_mod_exclusively(&config, &mod_name, |msg, pct| {
@@ -561,13 +688,14 @@ impl ModStudioApp {
     }
 
     pub(crate) fn start_uninstall_mod(&mut self, mod_name: String, cx: &mut Context<Self>) {
-        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+        let Some((item, retry)) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
             app.start_uninstall_mod(name, cx)
         }) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
+            retry,
             format!("正在卸载 {mod_name}……"),
             move |_| (uninstall(&paths, &item), None),
             cx,
@@ -575,13 +703,14 @@ impl ModStudioApp {
     }
 
     pub(crate) fn start_reinstall_mod(&mut self, mod_name: String, cx: &mut Context<Self>) {
-        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+        let Some((item, retry)) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
             app.start_reinstall_mod(name, cx)
         }) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
+            retry,
             format!("正在重新安装 {mod_name}……"),
             move |report| {
                 let res = repository::install(&paths, &item, |pct| {
@@ -599,13 +728,14 @@ impl ModStudioApp {
         invalid: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+        let Some((item, retry)) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
             app.start_toggle_invalid(name, invalid, cx)
         }) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
+            retry,
             if invalid {
                 format!("正在标记 {mod_name} 失效……")
             } else {
@@ -625,13 +755,14 @@ impl ModStudioApp {
     }
 
     pub(crate) fn start_remove_mod(&mut self, mod_name: String, cx: &mut Context<Self>) {
-        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+        let Some((item, retry)) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
             app.start_remove_mod(name, cx)
         }) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
+            retry,
             format!("正在删除 {mod_name}……"),
             move |_| (remove_mod(&paths, &item), None),
             cx,
@@ -645,13 +776,14 @@ impl ModStudioApp {
         cx: &mut Context<Self>,
     ) {
         let retry_new_name = new_name.clone();
-        let Some(item) = self.editable_mod(&old_name, cx, move |app, name, _, cx| {
+        let Some((item, retry)) = self.editable_mod(&old_name, cx, move |app, name, _, cx| {
             app.start_rename_mod(name, retry_new_name, cx)
         }) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
+            retry,
             format!("正在重命名 {old_name}……"),
             move |_| {
                 let res = rename_mod(&paths, &item, &new_name);
@@ -670,13 +802,14 @@ impl ModStudioApp {
         cx: &mut Context<Self>,
     ) {
         let retry_child_name = child_name.clone();
-        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+        let Some((item, retry)) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
             app.start_toggle_sub_mod(name, retry_child_name, enabled, cx)
         }) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
+            retry,
             format!(
                 "正在{}子模组 {child_name}……",
                 if enabled { "启用" } else { "停用" }
@@ -700,13 +833,14 @@ impl ModStudioApp {
     ) {
         let retry_child_name = child_name.clone();
         let retry_new_name = new_name.clone();
-        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+        let Some((item, retry)) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
             app.start_rename_sub_mod(name, retry_child_name, retry_new_name, cx)
         }) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
+            retry,
             format!("正在重命名子模组 {child_name}……"),
             move |_| (rename_sub_mod(&paths, &item, &child_name, &new_name), None),
             cx,
@@ -722,7 +856,7 @@ impl ModStudioApp {
     ) {
         let retry_rel_path = rel_path.clone();
         let retry_new_file_name = new_file_name.clone();
-        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+        let Some((item, retry)) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
             app.start_rename_file(name, retry_rel_path, retry_new_file_name, cx)
         }) else {
             return;
@@ -730,6 +864,7 @@ impl ModStudioApp {
         let paths = RepoPaths::from_config(Session::config(cx));
         let game = Session::config(cx).game.clone();
         self.run_mod_task(
+            retry,
             "正在重命名模组文件……",
             move |_| {
                 (
@@ -779,13 +914,14 @@ impl ModStudioApp {
 
     fn repackage_mod_from_path(&mut self, mod_name: String, source_dir: PathBuf, cx: &mut Context<Self>) {
         let path = source_dir.clone();
-        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+        let Some((item, retry)) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
             app.repackage_mod_from_path(name, path, cx);
         }) else {
             return;
         };
         let cfg = Session::config(cx).clone();
         self.run_mod_task(
+            retry,
             format!("正在重新打包 {mod_name}……"),
             move |report| {
                 let res = repackage_mod(&cfg, &item, &source_dir, |msg, pct| {
@@ -820,13 +956,14 @@ impl ModStudioApp {
 
     fn add_selected_archive(&mut self, mod_name: String, archive: PathBuf, cx: &mut Context<Self>) {
         let path = archive.clone();
-        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+        let Some((item, retry)) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
             app.add_selected_archive(name, path, cx);
         }) else {
             return;
         };
         let config = Session::config(cx).clone();
         self.run_mod_task(
+            retry,
             format!("正在向 {mod_name} 合并文件……"),
             move |_| (add_from_archive(&config, &item, &archive, false), None),
             cx,
@@ -856,13 +993,14 @@ impl ModStudioApp {
 
     fn replace_with_selected_archive(&mut self, mod_name: String, archive: PathBuf, cx: &mut Context<Self>) {
         let path = archive.clone();
-        let Some(item) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
+        let Some((item, retry)) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
             app.replace_with_selected_archive(name, path, cx);
         }) else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
+            retry,
             format!("正在更新 {mod_name} 源文件……"),
             move |_| (replace_from_archive(&paths, &item, &archive, false), None),
             cx,
@@ -897,18 +1035,31 @@ impl ModStudioApp {
                 let Some(item) = this.find_mod_clone(&mod_name, cx) else {
                     return;
                 };
-                let dest = PathBuf::from(handle);
-                this.run_mod_task(
-                    format!("正在将 {mod_name} 压缩导出为 ZIP……"),
-                    move |report| {
-                        let res = export_archive(&item, &dest, |pct| {
-                            report(&format!("正在导出 {mod_name}（{pct}%）……"), Some(pct));
-                        });
-                        (res, None)
-                    },
-                    cx,
-                );
+                this.export_selected(item, PathBuf::from(handle), cx);
             },
+        );
+    }
+
+    fn export_selected(&mut self, item: ModInfo, dest: PathBuf, cx: &mut Context<Self>) {
+        let mod_name = item.name.clone();
+        let path = dest.clone();
+        let name = mod_name.clone();
+        let mut retry = RetryAction::new(cx, move |app, _, cx| {
+            if let Some(item) = app.find_mod_clone(&name, cx) {
+                app.export_selected(item, path, cx);
+            }
+        });
+        retry.items.push(item.clone());
+        self.run_mod_task(
+            retry,
+            format!("正在将 {mod_name} 压缩导出为 ZIP……"),
+            move |report| {
+                let res = export_archive(&item, &dest, |pct| {
+                    report(&format!("正在导出 {mod_name}（{pct}%）……"), Some(pct));
+                });
+                (res, None)
+            },
+            cx,
         );
     }
 
@@ -973,6 +1124,9 @@ impl ModStudioApp {
             cx,
         );
         let (tx, mut rx) = mpsc::unbounded_channel();
+        let original = request.clone();
+        let mut retry = RetryAction::new(cx, move |app, _, cx| app.install_batch(original, cx));
+        retry.batch = Some(BatchModAction::Install);
         let job = runtime.spawn_blocking(move || {
             execute_install(&config, request, |msg, pct| {
                 let _ = tx.send(BusyActivity {
@@ -997,9 +1151,9 @@ impl ModStudioApp {
                             });
                         }
                         view.refresh_mod_library(None, cx);
-                        view.show_toast(result.success, result.message, cx);
+                        view.show_mod_result(result, retry, cx);
                     }
-                    Err(error) => view.show_toast(false, format!("安装任务异常：{error}"), cx),
+                    Err(error) => view.show_retry(format!("安装任务异常：{error}"), retry, cx),
                 }
             });
         })
@@ -1029,7 +1183,11 @@ impl ModStudioApp {
         self.pages.library.update(cx, |page, cx| {
             page.clear_batch_selection(cx.background_executor().now())
         });
+        let targets = names.clone();
+        let mut retry = RetryAction::new(cx, move |app, _, cx| app.start_batch_action(action, targets, cx));
+        retry.batch = Some(action);
         self.run_mod_task(
+            retry,
             format!("正在批量{}（{} 个模组）……", action.label(), names.len()),
             move |report| {
                 let res = run_batch_mod_action(&cfg, action, &names, |msg, pct| {
@@ -1144,3 +1302,7 @@ impl ModStudioApp {
             .detach();
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/features/library/actions.rs"]
+mod tests;
