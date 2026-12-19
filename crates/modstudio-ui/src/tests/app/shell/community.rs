@@ -309,6 +309,124 @@ fn queued_downloads_prompt_in_order_with_focus(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn detail_heart_updates_immediately_and_rolls_back_on_failure(cx: &mut gpui::TestAppContext) {
+    use modstudio_community::GameBananaMod;
+
+    use crate::features::community::DetailRequest;
+    use crate::integrations::webview::{GameBananaAction, GameBananaReply};
+
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(940.), px(680.)));
+    let item = GameBananaMod {
+        id: 42,
+        likes: 7,
+        name: "Example".into(),
+        ..Default::default()
+    };
+    window.edit(cx, |app, w, c| {
+        app.switch_page(AppPage::GameBanana, w, c);
+        app.community_page(w, c).update(c, |page, _| {
+            page.mods.push(item.clone());
+            page.detail_dialog_presence.snap_present(item.clone());
+            page.detail_profile = DetailRequest::Ready(item.into());
+            page.detail_updates = DetailRequest::Ready(Vec::new().into());
+        });
+    });
+    window.settle(cx);
+    let like = cx.debug_bounds("gb-detail-like-btn").unwrap();
+    let source = cx.debug_bounds("gb-detail-source-btn").unwrap();
+    assert!(like.right() < source.left());
+    assert_eq!(like.size.width, like.size.height);
+    assert_eq!(like.top(), source.top());
+    assert_eq!(like.bottom(), source.bottom());
+    let click = |cx: &mut VisualTestContext| {
+        cx.simulate_click(like.center(), Modifiers::default());
+        window.settle(cx);
+    };
+    click(cx);
+    window.edit(cx, |app, w, c| {
+        assert_eq!(
+            c.global::<Session>().gamebanana_account.pending,
+            Some(GameBananaAction::Login)
+        );
+        app.finish_gamebanana(GameBananaAction::Login, Ok(GameBananaReply::Cancelled), w, c);
+        c.global_mut::<Session>()
+            .gamebanana_account
+            .sign_in(11, "Player".into());
+    });
+    let action = |liked| GameBananaAction::Like {
+        mod_id: 42,
+        member: 11,
+        liked,
+    };
+    click(cx);
+    assert!(cx.debug_bounds("gb-detail-like-btn-icon").is_some());
+    assert!(cx.debug_bounds("gb-liked-42").is_some());
+    window.edit(cx, |app, w, c| {
+        app.finish_gamebanana(action(true), Err(anyhow::anyhow!("模拟点赞失败")), w, c);
+        assert!(!c.global::<Session>().gamebanana_account.has_liked(42));
+        assert_eq!(app.pages.community.as_ref().unwrap().read(c).mods[0].likes, 7);
+    });
+    assert!(cx.debug_bounds("gb-liked-42").is_none());
+    click(cx);
+    click(cx);
+    window.edit(cx, |app, w, c| {
+        let account = &c.global::<Session>().gamebanana_account;
+        assert_eq!(account.pending, Some(action(true)));
+        assert!(account.has_liked(42));
+        app.finish_gamebanana(
+            action(true),
+            Ok(GameBananaReply::Liked { liked: true, count: 10 }),
+            w,
+            c,
+        );
+        assert!(c.global::<Session>().gamebanana_account.has_liked(42));
+        let page = app.pages.community.as_ref().unwrap().read(c);
+        assert_eq!(page.mods[0].likes, 10);
+        assert!(matches!(&page.detail_profile, DetailRequest::Ready(m) if m.likes == 10));
+    });
+    assert!(cx.debug_bounds("gb-liked-42").is_some());
+    click(cx);
+    assert!(cx.debug_bounds("gb-detail-like-btn-icon").is_some());
+    assert!(cx.debug_bounds("gb-liked-42").is_none());
+    window.edit(cx, |app, w, c| {
+        assert_eq!(c.global::<Session>().gamebanana_account.pending, Some(action(false)));
+        assert!(!c.global::<Session>().gamebanana_account.has_liked(42));
+        app.finish_gamebanana(action(false), Err(anyhow::anyhow!("模拟取消点赞失败")), w, c);
+        assert!(c.global::<Session>().gamebanana_account.has_liked(42));
+        assert_eq!(app.pages.community.as_ref().unwrap().read(c).mods[0].likes, 10);
+    });
+    assert!(cx.debug_bounds("gb-liked-42").is_some());
+    click(cx);
+    window.edit(cx, |app, w, c| {
+        app.community_page(w, c).update(c, |page, _| {
+            page.detail_profile = DetailRequest::Ready(
+                GameBananaMod {
+                    id: 99,
+                    likes: 3,
+                    ..Default::default()
+                }
+                .into(),
+            );
+        });
+        let cached = app.pages.community.take().unwrap();
+        app.communities.insert("previous".into(), cached);
+        app.finish_gamebanana(
+            action(false),
+            Ok(GameBananaReply::Liked { liked: false, count: 9 }),
+            w,
+            c,
+        );
+        app.pages.community = app.communities.remove("previous");
+        assert!(!c.global::<Session>().gamebanana_account.has_liked(42));
+        let page = app.pages.community.as_ref().unwrap().read(c);
+        assert_eq!(page.mods[0].likes, 9);
+        assert!(matches!(&page.detail_profile, DetailRequest::Ready(m) if m.id == 99 && m.likes == 3));
+    });
+    assert!(cx.debug_bounds("gb-liked-42").is_none());
+}
+
+#[gpui::test]
 fn gamebanana_marks_own_mod_and_comments_including_nested_replies(cx: &mut gpui::TestAppContext) {
     use modstudio_community::{GameBananaAuthor, GameBananaComment, GameBananaMod};
 
@@ -328,7 +446,7 @@ fn gamebanana_marks_own_mod_and_comments_including_nested_replies(cx: &mut gpui:
         ..Default::default()
     };
     window.edit(cx, |app, w, c| {
-        c.global_mut::<Session>().config.gamebanana_username = "Example".into();
+        c.global_mut::<Session>().gamebanana_account.sign_in(11, "Example".into());
         app.switch_page(AppPage::GameBanana, w, c);
         app.community_page(w, c).update(c, |page, _| {
             page.detail_dialog_presence.snap_present(item.clone());
@@ -361,6 +479,11 @@ fn gamebanana_marks_own_mod_and_comments_including_nested_replies(cx: &mut gpui:
     let owned = cx.debug_bounds("gb-detail-owned").unwrap();
     assert!(title.right() < owned.left() && owned.right() < px(940.));
     assert_eq!(title.center().y + px(2.), owned.center().y);
+    let heart = cx.debug_bounds("gb-detail-like-btn").unwrap();
+    assert!(owned.right() < heart.left());
+    cx.simulate_click(heart.center(), Modifiers::default());
+    window.settle(cx);
+    cx.update(|_, c| assert!(c.global::<Session>().gamebanana_account.pending.is_none()));
     assert!(cx.debug_bounds("gb-me-overview").is_none());
     window.edit(cx, |app, w, c| {
         app.community_page(w, c)
@@ -377,7 +500,7 @@ fn gamebanana_marks_own_mod_and_comments_including_nested_replies(cx: &mut gpui:
     assert!(cx.debug_bounds("gb-me-cmt-1").is_none());
     assert!(cx.debug_bounds("gb-owner-cmt-1").is_none());
     window.edit(cx, |app, w, c| {
-        c.global_mut::<Session>().config.gamebanana_username = "Reader".into();
+        c.global_mut::<Session>().gamebanana_account.sign_in(22, "Reader".into());
         app.community_page(w, c)
             .update(c, |page, c| page.show(AppPage::GameBanana, c));
     });

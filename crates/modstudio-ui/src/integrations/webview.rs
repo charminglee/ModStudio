@@ -1,6 +1,7 @@
 //! 统一 WebView2 宿主封装：复用于 AyakaMods 社区与工作台离线 model-viewer 3D 预览，并管理空域防遮挡。
 
 mod download;
+mod gamebanana;
 mod model;
 mod surface;
 
@@ -25,6 +26,7 @@ use wry::raw_window_handle::{
 };
 
 pub(crate) use download::InterceptedDownload;
+pub(crate) use gamebanana::{GameBananaAction, GameBananaBrowser, GameBananaReply};
 use model::{ModelProtocol, ModelStore};
 pub(crate) use surface::{WebViewSurface, WebViewVisibility};
 

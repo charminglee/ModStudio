@@ -5,23 +5,76 @@ use gpui::TestAppContext;
 #[test]
 fn partial_likes_keep_previous_marks_until_complete_and_never_mix_accounts() {
     let mut account = GameBananaAccount::default();
-    account.start("A");
+    account.sign_in(1, "A".into());
     account.append(vec![41, 42], None);
-    account.start("A");
+    account.refresh();
     account.append(vec![42, 43], Some(2));
     assert!(account.has_liked(41) && account.has_liked(43));
-    account.start("A");
+    account.refresh();
     assert!(account.has_liked(41) && account.has_liked(43));
     account.append(vec![42, 43, 43], None);
     assert!(!account.has_liked(41));
     assert!(account.has_liked(42) && account.has_liked(43));
     assert_eq!(account.liked.len(), 2);
-    account.start("B");
+    account.sign_in(2, "B".into());
     assert!(!account.has_liked(42));
     account.append(vec![10], Some(2));
     assert!(account.has_liked(10));
-    account.start("");
+    account = GameBananaAccount::default();
     assert!(account.sync.is_none() && !account.has_liked(10));
+}
+
+#[test]
+fn incoming_likes_do_not_reverse_confirmed_changes() {
+    let mut account = GameBananaAccount::default();
+    account.sign_in(5, "Example".into());
+    account.append(vec![1, 2], Some(2));
+    account.set_liked(1, false);
+    account.set_liked(3, true);
+    account.append(vec![1, 4], None);
+    assert!(!account.has_liked(1));
+    assert!(account.has_liked(2) && account.has_liked(3) && account.has_liked(4));
+    account.refresh();
+    account.set_liked(3, false);
+    account.set_liked(3, true);
+    account.append(vec![], None);
+    assert!(account.has_liked(3));
+}
+
+#[test]
+fn pending_like_only_affects_the_target_mod_and_account() {
+    let mut account = GameBananaAccount::default();
+    account.sign_in(5, "Example".into());
+    let item = GameBananaMod {
+        id: 42,
+        likes: 7,
+        ..Default::default()
+    };
+    let other = GameBananaMod { id: 41, ..item.clone() };
+    for (liked, expected, limit) in [(true, 8, u64::MAX), (false, 6, 0)] {
+        account.set_liked(42, !liked);
+        account.pending = Some(GameBananaAction::Like {
+            mod_id: 42,
+            member: 5,
+            liked,
+        });
+        assert_eq!(account.has_liked(42), liked);
+        assert_eq!(account.like_count(&item), expected);
+        assert_eq!(account.like_count(&other), 7);
+        let boundary = GameBananaMod { likes: limit, ..item.clone() };
+        assert_eq!(account.like_count(&boundary), limit);
+        account.pending = None;
+        assert_eq!(account.has_liked(42), !liked);
+        assert_eq!(account.like_count(&item), 7);
+    }
+    account.set_liked(42, true);
+    account.pending = Some(GameBananaAction::Like {
+        mod_id: 42,
+        member: 6,
+        liked: false,
+    });
+    assert!(account.has_liked(42));
+    assert_eq!(account.like_count(&item), 7);
 }
 
 #[test]
@@ -33,16 +86,16 @@ fn account_prefers_member_ids_and_forgets_the_previous_user() {
         ..Default::default()
     };
     assert!(!account.is_me(&GameBananaAuthor::default()));
-    account.start("example");
+    account.sign_in(23, "example".into());
     assert!(account.is_me(&author));
     account.member_id = Some(42);
     assert!(!account.is_me(&author));
     author.id = 42;
     author.name = "Old name".into();
     assert!(account.is_me(&author));
-    account.start("Other");
+    account.sign_in(33, "Other".into());
     assert!(!account.is_me(&author));
-    account.start("");
+    account = GameBananaAccount::default();
     assert!(!account.is_me(&author));
 }
 
@@ -76,8 +129,7 @@ fn owned_card_keeps_its_badge_and_heart_when_the_new_badge_disappears(cx: &mut T
             );
             page.finish_list(2, Ok(Vec::new()));
             let account = &mut cx.global_mut::<Session>().gamebanana_account;
-            account.start("Example");
-            account.member_id = Some(5);
+            account.sign_in(5, "Example".into());
             account.append(vec![1], Some(2));
             cx.notify();
         });
@@ -101,6 +153,7 @@ fn owned_card_keeps_its_badge_and_heart_when_the_new_badge_disappears(cx: &mut T
     cx.update(|_, cx| {
         entity.update(cx, |page, cx| {
             page.hide();
+            cx.global_mut::<Session>().gamebanana_account = GameBananaAccount::default();
             page.show(AppPage::GameBanana, cx);
         });
     });

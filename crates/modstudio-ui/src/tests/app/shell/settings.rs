@@ -7,6 +7,8 @@ fn community_section_saves_account_and_switches_and_updates_cached_cards(cx: &mu
 
     use modstudio_core::config::{AppConfigData, GameRules};
 
+    use crate::integrations::webview::{GameBananaAction, GameBananaReply};
+
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../.tmp")
         .join(format!("community-settings-{}", std::process::id()));
@@ -49,15 +51,38 @@ fn community_section_saves_account_and_switches_and_updates_cached_cards(cx: &mu
     click("set-nav-community", cx);
     let install = cx.debug_bounds("set-toggle-gb-install").unwrap();
     let divider = cx.debug_bounds("set-community-divider").unwrap();
-    let input = cx.debug_bounds("set-gb-username").unwrap();
+    let login = cx.debug_bounds("set-gb-login").unwrap();
     let show_new = cx.debug_bounds("set-toggle-gb-new").unwrap();
-    assert!(install.bottom() < divider.top() && divider.bottom() < input.top());
-    assert!(input.bottom() < show_new.top() && input.size.width > px(100.));
+    assert!(install.bottom() < divider.top() && divider.bottom() < login.top());
+    assert!(login.bottom() < show_new.top());
+    assert!(cx.debug_bounds("set-gb-login-icon").is_some());
+    assert_eq!(login.right(), install.right());
+    assert_eq!(login.right(), show_new.right());
     click("set-toggle-gb-install", cx);
-    click("set-gb-username", cx);
-    cx.simulate_input("  Example User  ");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    click("set-gb-login", cx);
+    assert!(cx.debug_bounds("set-gb-login-icon").is_none());
+    assert_eq!(cx.debug_bounds("set-gb-login").unwrap().right(), login.right());
+    window.edit(cx, |app, w, c| {
+        assert_eq!(
+            c.global::<Session>().gamebanana_account.pending,
+            Some(GameBananaAction::Login)
+        );
+        app.finish_gamebanana(
+            GameBananaAction::Login,
+            Ok(GameBananaReply::Member {
+                id:   5,
+                name: "Example User".into(),
+            }),
+            w,
+            c,
+        );
+    });
+    let member = cx.debug_bounds("set-gb-member").unwrap();
+    let logout = cx.debug_bounds("set-gb-logout").unwrap();
+    assert!(member.right() < logout.left());
+    assert!(logout.size.width > login.size.width);
+    assert_eq!(logout.right(), login.right());
+    assert!(cx.debug_bounds("set-gb-login").is_none());
     assert_eq!(
         AppConfigData::load(&path, &games).unwrap().gamebanana_username,
         "Example User"
@@ -71,8 +96,17 @@ fn community_section_saves_account_and_switches_and_updates_cached_cards(cx: &mu
     assert!(saved.gamebanana_install_after_download && !saved.gamebanana_show_new);
     click("nav-set", cx);
     click("set-toggle-gb-new", cx);
-    click("set-gb-username", cx);
-    cx.simulate_keystrokes("ctrl-a backspace");
+    click("set-gb-logout", cx);
+    assert_eq!(cx.debug_bounds("set-gb-logout").unwrap().right(), login.right());
+    window.edit(cx, |app, w, c| {
+        assert_eq!(
+            c.global::<Session>().gamebanana_account.pending,
+            Some(GameBananaAction::Logout)
+        );
+        app.finish_gamebanana(GameBananaAction::Logout, Ok(GameBananaReply::Guest), w, c);
+    });
+    assert!(cx.debug_bounds("set-gb-login").is_some());
+    assert!(cx.debug_bounds("set-gb-member").is_none());
     click("nav-gb", cx);
     assert!(
         AppConfigData::load(&path, &games)

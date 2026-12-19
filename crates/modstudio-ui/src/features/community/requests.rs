@@ -6,14 +6,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::{Context, point, px};
-use modstudio_community::gamebanana::{
-    get_member_id,
-    get_mod,
-    get_mod_comments,
-    get_mod_updates,
-    list_liked_mods,
-    list_mods,
-};
+use modstudio_community::gamebanana::{get_mod, get_mod_comments, get_mod_updates, list_liked_mods, list_mods};
 use modstudio_community::rich_html::extract_translatable_text;
 use modstudio_community::translation_cache::translate_section;
 use modstudio_community::view_marks::{load_view_marks, record_view};
@@ -23,6 +16,7 @@ use modstudio_core::logger::AppLogger;
 use super::detail::hash_html;
 use super::{CommunityPage, DetailRequest};
 use crate::app::Session;
+use crate::integrations::webview::GameBananaAction;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum ReadKey {
@@ -39,29 +33,39 @@ pub(super) enum ReadKey {
 
 #[derive(Default)]
 pub(crate) struct GameBananaAccount {
-    username:  String,
-    member_id: Option<u64>,
-    liked:     HashSet<u64>,
-    sync:      Option<LikesSync>,
+    pub(crate) username: String,
+    pub(crate) member_id: Option<u64>,
+    pub(crate) pending: Option<GameBananaAction>,
+    pub(crate) checked: bool,
+    liked: HashSet<u64>,
+    sync: Option<LikesSync>,
 }
 
 struct LikesSync {
     next_page: u32,
     ids:       HashSet<u64>,
+    removed:   HashSet<u64>,
 }
 
 impl GameBananaAccount {
-    fn start(&mut self, username: &str) {
-        if self.username != username {
-            self.liked.clear();
-            username.clone_into(&mut self.username);
-        } else if let Some(sync) = self.sync.take() {
+    pub(crate) fn sign_in(&mut self, member: u64, username: String) {
+        *self = Self {
+            username,
+            member_id: Some(member),
+            checked: true,
+            ..Default::default()
+        };
+        self.refresh();
+    }
+
+    fn refresh(&mut self) {
+        if let Some(sync) = self.sync.take() {
             self.liked.extend(sync.ids);
         }
-        self.member_id = None;
-        self.sync = (!username.is_empty()).then(|| LikesSync {
+        self.sync = self.member_id.map(|_| LikesSync {
             next_page: 1,
             ids:       HashSet::new(),
+            removed:   HashSet::new(),
         });
     }
 
@@ -69,7 +73,7 @@ impl GameBananaAccount {
         let Some(sync) = &mut self.sync else {
             return;
         };
-        sync.ids.extend(ids);
+        sync.ids.extend(ids.into_iter().filter(|id| !sync.removed.contains(id)));
         // 刷新时立即显示新增点赞，等最后一页成功后再移除已取消的点赞。
         if let Some(next) = next {
             sync.next_page = next;
@@ -79,8 +83,41 @@ impl GameBananaAccount {
         }
     }
 
-    pub(super) fn has_liked(&self, id: u64) -> bool {
-        self.liked.contains(&id) || self.sync.as_ref().is_some_and(|sync| sync.ids.contains(&id))
+    pub(crate) fn set_liked(&mut self, id: u64, liked: bool) {
+        if liked {
+            self.liked.insert(id);
+            if let Some(sync) = &mut self.sync {
+                sync.removed.remove(&id);
+                sync.ids.insert(id);
+            }
+        } else {
+            self.liked.remove(&id);
+            if let Some(sync) = &mut self.sync {
+                sync.ids.remove(&id);
+                sync.removed.insert(id);
+            }
+        }
+    }
+
+    pub(super) fn pending_like(&self, id: u64) -> Option<bool> {
+        let GameBananaAction::Like { mod_id, member, liked } = self.pending? else {
+            return None;
+        };
+        (mod_id == id && self.member_id == Some(member)).then_some(liked)
+    }
+
+    pub(crate) fn has_liked(&self, id: u64) -> bool {
+        self.pending_like(id).unwrap_or_else(|| {
+            self.liked.contains(&id) || self.sync.as_ref().is_some_and(|sync| sync.ids.contains(&id))
+        })
+    }
+
+    pub(super) fn like_count(&self, item: &GameBananaMod) -> u64 {
+        match self.pending_like(item.id) {
+            Some(true) => item.likes.saturating_add(1),
+            Some(false) => item.likes.saturating_sub(1),
+            None => item.likes,
+        }
     }
 
     pub(super) fn is_me(&self, author: &GameBananaAuthor) -> bool {
@@ -145,14 +182,13 @@ impl CommunityPage {
         );
     }
 
-    pub(super) fn sync_account(&mut self, refresh: bool, cx: &mut Context<Self>) {
-        let username = Session::config(cx).gamebanana_username.clone();
+    pub(crate) fn sync_account(&mut self, refresh: bool, cx: &mut Context<Self>) {
         let account = &mut cx.global_mut::<Session>().gamebanana_account;
-        if refresh || account.username != username {
+        if refresh {
             self.pending.remove(&ReadKey::Account);
-            account.start(&username);
+            account.refresh();
         }
-        let Some(sync) = &account.sync else {
+        let (Some(member), Some(sync)) = (account.member_id, &account.sync) else {
             return;
         };
         if self.pending.contains_key(&ReadKey::Account)
@@ -161,28 +197,17 @@ impl CommunityPage {
         {
             return;
         }
-        let Some(member) = account.member_id else {
-            self.request(
-                ReadKey::Account,
-                async move { get_member_id(&username).await },
-                cx,
-                |page, result, cx| match result {
-                    Ok(id) => {
-                        cx.global_mut::<Session>().gamebanana_account.member_id = Some(id);
-                        page.sync_account(false, cx);
-                    },
-                    Err(error) => AppLogger::global().warning(format!("查询 GameBanana 账号失败：{error:#}")),
-                },
-            );
-            return;
-        };
         self.request(
             ReadKey::Account,
             list_liked_mods(member, sync.next_page),
             cx,
-            |page, result, cx| match result {
+            move |page, result, cx| match result {
                 Ok((ids, next)) => {
-                    cx.global_mut::<Session>().gamebanana_account.append(ids, next);
+                    let account = &mut cx.global_mut::<Session>().gamebanana_account;
+                    if account.member_id != Some(member) {
+                        return;
+                    }
+                    account.append(ids, next);
                     if next.is_some() {
                         page.sync_account(false, cx);
                     }
@@ -190,6 +215,17 @@ impl CommunityPage {
                 Err(error) => AppLogger::global().warning(format!("读取 GameBanana 点赞记录失败：{error:#}")),
             },
         );
+    }
+
+    pub(crate) fn update_like_count(&mut self, mod_id: u64, count: u64) {
+        if let Some(item) = self.mods.iter_mut().find(|item| item.id == mod_id) {
+            item.likes = count;
+        }
+        if let DetailRequest::Ready(item) = &mut self.detail_profile
+            && item.id == mod_id
+        {
+            Rc::make_mut(item).likes = count;
+        }
     }
 
     pub(super) fn load_marks(&mut self, cx: &mut Context<Self>) {

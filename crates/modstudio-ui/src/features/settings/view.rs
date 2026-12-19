@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Anchor, Context, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
     Render, StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -19,6 +20,7 @@ use super::{
 };
 use crate::app::Session;
 use crate::app::sidebar::{render_sidebar, sidebar_layout};
+use crate::integrations::webview::GameBananaAction;
 use modstudio_ui_kit::motion::{content_in_offset_y, fade};
 
 impl Render for SettingsPage {
@@ -297,6 +299,16 @@ fn render_community_section(app: &SettingsPage, cx: &Context<SettingsPage>) -> i
     let theme = ThemeManager::current(cx);
     let d = theme.dimensions;
     let config = Session::config(cx);
+    let account = &cx.global::<Session>().gamebanana_account;
+    let signed_in = account.member_id.is_some();
+    let account_button = match account.pending {
+        Some(GameBananaAction::Login | GameBananaAction::Restore) => Button::new("set-gb-login").label("登录中…"),
+        Some(GameBananaAction::Logout) => Button::new("set-gb-logout").label("退出中…"),
+        _ if signed_in => Button::new("set-gb-logout").icon("icons/log-out.svg").label("退出登录"),
+        _ => Button::new("set-gb-login").icon("icons/log-in.svg").label("登录"),
+    }
+    .disabled(account.pending.is_some())
+    .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::GameBananaAccount)));
     div()
         .flex()
         .flex_col()
@@ -330,11 +342,26 @@ fn render_community_section(app: &SettingsPage, cx: &Context<SettingsPage>) -> i
             app,
             2,
             settings_field_row(
-                "GameBanana 用户名",
-                "标记你发布的模组和评论，并在你点赞的模组上显示爱心。",
+                "GameBanana 账号",
+                "登录后可点赞，并标记你发布的模组和评论。",
                 div()
-                    .debug_selector(|| "set-gb-username".into())
-                    .child(TextInput::new(&app.gamebanana_username_input)),
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(d.block_gap)
+                    .when(signed_in, |row| {
+                        row.child(
+                            div()
+                                .debug_selector(|| "set-gb-member".into())
+                                .min_w_0()
+                                .truncate()
+                                .text_size(theme.typography.body)
+                                .text_color(theme.colors.text)
+                                .child(account.username.clone()),
+                        )
+                    })
+                    .child(account_button),
             ),
         ))
         .child(stagger_settings_item(

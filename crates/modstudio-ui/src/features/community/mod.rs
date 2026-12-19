@@ -32,6 +32,7 @@ use crate::assets::BrandImages;
 use crate::integrations::webview::InterceptedDownload;
 
 pub(crate) enum CommunityEvent {
+    Like(u64),
     PendingDownload,
     ConfirmDownload(DownloadFile, String),
     Imported,

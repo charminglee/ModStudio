@@ -2,6 +2,7 @@
 
 mod background;
 mod game_picker;
+mod gamebanana;
 mod header;
 pub(crate) mod modals;
 mod navigation;
@@ -41,7 +42,7 @@ use crate::features::library::{ActionBanner, BusyActivity};
 use crate::features::workbench::WorkbenchSubTab;
 use crate::graphics::CityScroll;
 use crate::integrations::background::BackgroundLayerState;
-use crate::integrations::webview::WebViewSlot;
+use crate::integrations::webview::{GameBananaBrowser, WebViewSlot};
 use modstudio_ui_kit::dropdown::DropdownMenuState;
 use modstudio_ui_kit::motion::{
     InteractionMotionBank, InteractionSample, NavHighlightState, OneShotTransition,
@@ -113,6 +114,7 @@ pub struct ModStudioApp {
     last_window_state: SavedWindowState,
     last_viewport: (u32, u32),
     pub(crate) ayakamods_webview: WebViewSlot,
+    gamebanana_browser: Option<GameBananaBrowser>,
     webview_building: bool,
     pub(crate) frame_now: Instant,
     pub(crate) interactions: InteractionMotionBank,
@@ -314,6 +316,7 @@ impl ModStudioApp {
             last_window_state: initial_window_state,
             last_viewport: (init_w, init_h),
             ayakamods_webview: WebViewSlot::Empty,
+            gamebanana_browser: None,
             webview_building: false,
             frame_now: now,
             interactions: InteractionMotionBank::default(),

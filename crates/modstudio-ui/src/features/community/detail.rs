@@ -145,16 +145,49 @@ pub fn render_gamebanana_detail_overlay(
         _ => None,
     };
     let item = ready_mod.unwrap_or(initial);
-    let owned = cx.global::<Session>().gamebanana_account.is_me(&item.author);
+    let account = &cx.global::<Session>().gamebanana_account;
+    let owned = account.is_me(&item.author);
 
-    let source_btn = ready_mod.map(|m| {
+    let actions = ready_mod.map(|m| {
+        let id = m.id;
+        let liked = account.has_liked(id);
+        let busy_elsewhere = account.pending.is_some() && account.pending_like(id).is_none();
+        let like = Button::new("gb-detail-like-btn")
+            .variant(ButtonVariant::Inverse)
+            .disabled(!interactive || owned || busy_elsewhere)
+            .when(account.pending.is_none(), |btn| {
+                btn.on_click(cx.listener(move |_, _, _, cx| cx.emit(CommunityEvent::Like(id))))
+            });
+        let like = if liked {
+            like.icon_only("custom/liked.svg", "取消点赞")
+                .token_override(ButtonOverride {
+                    foreground: Some(colors.inverse_danger),
+                    ..Default::default()
+                })
+        } else {
+            let label = if owned {
+                "不能给自己的模组点赞"
+            } else if account.member_id.is_none() {
+                "登录 GameBanana 后点赞"
+            } else {
+                "点赞"
+            };
+            like.icon_only("icons/heart.svg", label)
+        };
         let profile_url = m.profile_url.clone();
-        Button::new("gb-detail-source-btn")
+        let source = Button::new("gb-detail-source-btn")
             .variant(ButtonVariant::Inverse)
             .icon("icons/external-link.svg")
             .label("查看原页面")
             .disabled(!interactive)
-            .on_click(move |_, _, _| open_external_url(&profile_url))
+            .on_click(move |_, _, _| open_external_url(&profile_url));
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(d.gap)
+            .child(like)
+            .child(source)
     });
 
     let header = div()
@@ -219,7 +252,7 @@ pub fn render_gamebanana_detail_overlay(
                         }),
                 ),
         )
-        .when_some(source_btn, |hdr, btn| hdr.child(btn));
+        .children(actions);
 
     let body: AnyElement = match &profile_state {
         DetailRequest::Loading => div()
@@ -427,7 +460,7 @@ fn render_overview_section(
 
     let stats_items = [
         ("下载", detail.downloads),
-        ("喜欢", detail.likes),
+        ("喜欢", cx.global::<Session>().gamebanana_account.like_count(detail)),
         ("浏览", detail.views),
         ("评论", detail.comments),
     ];

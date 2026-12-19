@@ -697,7 +697,7 @@ fn render_card(app: &mut CommunityPage, idx: usize, cx: &mut Context<CommunityPa
     let metrics = format!(
         "下载 {}  -  喜欢 {}  -  浏览 {}  -  评论 {}",
         super::detail::format_number_zh(item.downloads),
-        super::detail::format_number_zh(item.likes),
+        super::detail::format_number_zh(account.like_count(item)),
         super::detail::format_number_zh(item.views),
         super::detail::format_number_zh(item.comments),
     );

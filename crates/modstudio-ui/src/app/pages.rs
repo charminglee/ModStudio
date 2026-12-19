@@ -6,6 +6,7 @@ use crate::features::library::LibraryPage;
 use crate::features::logs::{LogHistory, LogsPage};
 use crate::features::settings::{CacheSizesState, PathField, SettingsEvent, SettingsPage};
 use crate::features::workbench::{WorkbenchEvent, WorkbenchPage, WorkbenchSubTab};
+use crate::integrations::webview::GameBananaAction;
 use gpui::{App, AppContext as _, Context, Entity, Window};
 use modstudio_core::config::{AppConfigData, AppConfigPatch, LayoutChange, normalize_path_input};
 use modstudio_core::logger::AppLogger;
@@ -73,6 +74,7 @@ impl ModStudioApp {
         self.pages.visible = page;
         self.show_page(page, window, cx);
     }
+
     pub(super) fn hide_page(&mut self, cx: &mut Context<Self>) {
         match self.pages.visible.take() {
             Some(AppPage::GameBanana | AppPage::AyakaMods) => {
@@ -99,7 +101,11 @@ impl ModStudioApp {
             None => {}
         }
     }
+
     fn show_page(&mut self, page: Option<AppPage>, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(page, Some(AppPage::GameBanana | AppPage::Settings)) {
+            self.restore_gamebanana(window, cx);
+        }
         match page {
             Some(route @ (AppPage::GameBanana | AppPage::AyakaMods)) => {
                 self.community_page(window, cx)
@@ -234,6 +240,18 @@ impl ModStudioApp {
                             return;
                         }
                         match event {
+                            CommunityEvent::Like(id) => {
+                                let account = &cx.global::<super::Session>().gamebanana_account;
+                                let action = match account.member_id {
+                                    Some(member) => GameBananaAction::Like {
+                                        mod_id: *id,
+                                        member,
+                                        liked: !account.has_liked(*id),
+                                    },
+                                    None => GameBananaAction::Login,
+                                };
+                                this.start_gamebanana(action, window, cx);
+                            },
                             CommunityEvent::PendingDownload => cx.notify(),
                             CommunityEvent::ConfirmDownload(file, name) => {
                                 let auto_install =
@@ -282,6 +300,11 @@ impl ModStudioApp {
                     &page,
                     window,
                     |this, page, event, window, cx| match event {
+                        SettingsEvent::GameBananaAccount => {
+                            let signed_in = cx.global::<super::Session>().gamebanana_account.member_id.is_some();
+                            let action = if signed_in { GameBananaAction::Logout } else { GameBananaAction::Login };
+                            this.start_gamebanana(action, window, cx);
+                        },
                         SettingsEvent::SelectSection(section) => {
                             if page.read(cx).section != *section {
                                 this.record_navigation(cx);
