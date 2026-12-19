@@ -136,24 +136,19 @@ impl RenderOnce for Dialog {
             .bg(c.inverse_header)
             .border_b(d.border)
             .border_color(c.inverse_rule)
-            .flex()
-            .flex_col()
-            .gap(d.gap - d.border)
-            .child(
-                div()
-                    .text_size(ty.dialog_heading)
-                    .font_weight(ty.semibold)
-                    .child(self.title.clone()),
-            )
-            .when_some(self.description, |el, text| {
-                el.child(div().text_size(ty.body).child(text))
-            });
+            .text_size(ty.dialog_heading)
+            .font_weight(ty.semibold)
+            .child(self.title.clone());
+
         let body = div()
             .px(d.dialog_padding)
             .py(d.gap * 2.75)
             .flex()
             .flex_col()
             .gap(d.gap * 2.0)
+            .when_some(self.description, |el, text| {
+                el.child(div().text_size(ty.body).child(text))
+            })
             .children(self.content)
             .when_some(self.notice, |el, message| {
                 el.child(
