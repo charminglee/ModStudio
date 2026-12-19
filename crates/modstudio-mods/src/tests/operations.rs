@@ -428,11 +428,17 @@ fn random_launch_replaces_unmarked_installs_and_skips_the_current_pick() {
     let old = "黑羽-泳装-白";
     let new = "黑羽-泳装-黑";
     let other = "薄荷-泳装";
-    let (_root, config, paths) = random_library(&[old, new, other]);
+    let (_root, mut config, paths) = random_library(&[old, new, other]);
+    config.random_on_launch_enabled = false;
     assert!(install_mod_exclusively(&config, old, |_, _| {}).success);
     for name in [new, other] {
         assert!(repository::set_random_on_launch(&paths, name, true).success);
     }
+    let skipped = execute_install(&config, launch_install(), |_, _| panic!()).unwrap();
+    assert!(skipped.success && skipped.message.is_empty());
+    assert!(paths.mods_dir.join(old).is_dir());
+    assert!(!paths.mods_dir.join(new).exists() && !paths.mods_dir.join(other).exists());
+    config.random_on_launch_enabled = true;
     let mut progress = 0;
     let result = execute_install(&config, launch_install(), |_, pct| progress = pct).unwrap();
     assert!(result.success, "{}", result.message);

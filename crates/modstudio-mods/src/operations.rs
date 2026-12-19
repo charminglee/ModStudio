@@ -297,11 +297,14 @@ pub fn execute_install(
     mut request: BatchInstall,
     mut report: impl FnMut(&str, u8),
 ) -> std::result::Result<OperationResult, BatchInstall> {
+    let random = matches!(request.scope, InstallScope::RandomOnLaunch);
+    if random && !config.random_on_launch_enabled {
+        return Ok(OperationResult::ok(""));
+    }
     let _write = crate::LIBRARY_WRITE.lock();
     let paths = RepoPaths::from_config(config);
     let categories = normalize_categories(&config.categories);
     let exempt = &config.exclusive_install_exempt_groups;
-    let random = matches!(request.scope, InstallScope::RandomOnLaunch);
     if random {
         let manifest = match load_manifest(&paths.backups_dir) {
             Ok(manifest) => manifest,

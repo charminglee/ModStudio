@@ -172,6 +172,16 @@ fn launch_attempts_the_launcher_after_a_partial_random_failure(cx: &mut gpui::Te
         .unwrap();
     window.settle(cx);
     let launch = cx.debug_bounds("hdr-launch-game").unwrap();
+    window.edit(cx, |_, _, c| c.global_mut::<Session>().config.random_on_launch_enabled = false);
+    cx.simulate_click(launch.center(), Modifiers::default());
+    wait_for_mod_job(cx);
+    assert!(!paths.mods_dir.join("角色-B").exists());
+    window.edit(cx, |app, _, c| {
+        let toast = app.toast.take().unwrap();
+        assert!(toast.message.contains("启动游戏失败"), "{}", toast.message);
+        assert!(!toast.message.contains("随机切换"));
+        c.global_mut::<Session>().config.random_on_launch_enabled = true;
+    });
     cx.simulate_click(launch.center(), Modifiers::default());
     wait_for_mod_job(cx);
     assert!(!paths.mods_dir.join("角色-A").exists());

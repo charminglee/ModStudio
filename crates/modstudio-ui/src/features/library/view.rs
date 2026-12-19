@@ -695,8 +695,11 @@ fn render_mod_row(
     let name_for_ctx = item.name.clone();
     let installed = item.installed;
     let invalid = item.invalid;
-    let exempt = &Session::config(cx).exclusive_install_exempt_groups;
-    let random_button = (!invalid && exclusive_group(&item.name, &app.index.normalized, exempt).is_some()).then(|| {
+    let config = Session::config(cx);
+    let allow_random = config.random_on_launch_enabled
+        && !invalid
+        && exclusive_group(&item.name, &app.index.normalized, &config.exclusive_install_exempt_groups).is_some();
+    let random_button = allow_random.then(|| {
         let name = item.name.clone();
         let enabled = item.random_on_launch;
         let action = if enabled { "关闭" } else { "开启" };

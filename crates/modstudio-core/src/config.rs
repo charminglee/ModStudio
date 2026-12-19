@@ -45,6 +45,7 @@ pub struct AppConfigData {
     pub categories: Vec<String>,
     pub last_category: String,
     pub restore_last_category: bool,
+    pub random_on_launch_enabled: bool,
     pub fps_counter_enabled: bool,
     #[serde(default)]
     pub split_layout: SplitLayout,
@@ -71,6 +72,7 @@ pub struct AppConfigPatch {
     pub auto_use_last_packaging_path: Option<bool>,
     pub exclusive_install_exempt_groups: Option<Vec<String>>,
     pub restore_last_category: Option<bool>,
+    pub random_on_launch_enabled: Option<bool>,
     pub fps_counter_enabled: Option<bool>,
     pub split_layout: Option<LayoutChange>,
     pub gamebanana_install_after_download: Option<bool>,
@@ -170,6 +172,7 @@ fn default_ini() -> IniFile {
     ini.set("Preferences", "gamebanana_username", "");
     ini.set("Preferences", "gamebanana_show_new", "1");
     ini.set("Preferences", "restore_last_category", "0");
+    ini.set("Preferences", "random_on_launch_enabled", "1");
     ini.set("Debug", "fps_counter", "0");
     SplitLayout::default().write(&mut ini);
     ini
@@ -448,6 +451,7 @@ fn build_config_from_ini(ini: &IniFile, local: &IniFile, path: PathBuf, game: Ar
             .map(|v| unquote(v).trim().to_string())
             .unwrap_or_default(),
         restore_last_category: get_bool(ini, "Preferences", "restore_last_category", false),
+        random_on_launch_enabled: get_bool(ini, "Preferences", "random_on_launch_enabled", true),
         fps_counter_enabled: get_bool(ini, "Debug", "fps_counter", false) || fps_forced,
         split_layout: SplitLayout::read(ini),
         gamebanana_install_after_download: get_bool(
@@ -522,6 +526,9 @@ pub fn update_config(current: &AppConfigData, patch: AppConfigPatch) -> Result<A
             "restore_last_category",
             if v { "1" } else { "0" },
         );
+    }
+    if let Some(enabled) = patch.random_on_launch_enabled {
+        ini.set("Preferences", "random_on_launch_enabled", if enabled { "1" } else { "0" });
     }
     if let Some(v) = patch.fps_counter_enabled {
         ini.set("Debug", "fps_counter", if v { "1" } else { "0" });

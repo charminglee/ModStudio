@@ -757,7 +757,7 @@ impl ModStudioApp {
     }
 
     fn start_toggle_random(&mut self, name: String, enabled: bool, cx: &mut Context<Self>) {
-        if !self.guard_not_busy(cx) {
+        if !Session::config(cx).random_on_launch_enabled || !self.guard_not_busy(cx) {
             return;
         }
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -1298,7 +1298,7 @@ impl ModStudioApp {
             cx.notify();
             return;
         }
-        if !config.library_ready() {
+        if !config.random_on_launch_enabled || !config.library_ready() {
             self.start_launcher(launcher, None, window, cx);
             return;
         }

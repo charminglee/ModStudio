@@ -388,9 +388,8 @@ fn render_preferences_section(
 ) -> impl IntoElement + use<> {
     let theme = ThemeManager::current(cx);
     let d = theme.dimensions;
-    let auto_pack = Session::config(cx).auto_use_last_packaging_path;
-    let restore_cat = Session::config(cx).restore_last_category;
-    let selected_count = Session::config(cx)
+    let config = Session::config(cx);
+    let selected_count = config
         .exclusive_install_exempt_groups
         .iter()
         .filter(|group| {
@@ -426,7 +425,7 @@ fn render_preferences_section(
                 "set-toggle-pack",
                 "重新打包时使用上次的源文件夹",
                 "关闭后，每次重新打包都会选择源文件夹。",
-                auto_pack,
+                config.auto_use_last_packaging_path,
                 cx.listener(|_, &next: &bool, _, cx| {
                     cx.emit(SettingsEvent::Update(Box::new(AppConfigPatch {
                         auto_use_last_packaging_path: Some(next),
@@ -442,7 +441,7 @@ fn render_preferences_section(
                 "set-toggle-restore",
                 "启动时恢复上次打开的分类",
                 "关闭后，启动时显示全部模组。",
-                restore_cat,
+                config.restore_last_category,
                 cx.listener(|_, &next: &bool, _, cx| {
                     cx.emit(SettingsEvent::Update(Box::new(AppConfigPatch {
                         restore_last_category: Some(next),
@@ -454,6 +453,22 @@ fn render_preferences_section(
         .child(stagger_settings_item(
             app,
             2,
+            settings_toggle_row(
+                "set-toggle-random-on-launch",
+                "模组随机切换",
+                "用骰子标记候选模组。启动游戏时，每个独占分组随机启用一个。",
+                config.random_on_launch_enabled,
+                cx.listener(|_, &next: &bool, _, cx| {
+                    cx.emit(SettingsEvent::Update(Box::new(AppConfigPatch {
+                        random_on_launch_enabled: Some(next),
+                        ..Default::default()
+                    })));
+                }),
+            ),
+        ))
+        .child(stagger_settings_item(
+            app,
+            3,
             settings_field_row(
                 "独占安装豁免分组",
                 if groups_available {
