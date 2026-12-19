@@ -26,6 +26,57 @@ fn obsolete_visual_keys_are_removed_without_touching_other_settings() {
 }
 
 #[test]
+fn community_preferences_preserve_existing_install_choice_and_allow_unlinking() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp")
+        .join(format!("community-{}.ini", std::process::id()));
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "[Preferences]\r\ngamebanana_install_after_download=1\r\n").unwrap();
+    let old = AppConfigData {
+        config_path: path.clone(),
+        ..Default::default()
+    }
+    .reload()
+    .unwrap();
+    assert!(old.gamebanana_install_after_download && old.gamebanana_show_new);
+    assert!(old.gamebanana_username.is_empty());
+    let configured = update_config(
+        &old,
+        AppConfigPatch {
+            gamebanana_username: Some("  #示例 & 玩家  ".into()),
+            gamebanana_show_new: Some(false),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let saved = configured.reload().unwrap();
+    assert_eq!(saved.gamebanana_username, "#示例 & 玩家");
+    assert!(!saved.gamebanana_show_new && saved.gamebanana_install_after_download);
+    assert!(
+        update_config(
+            &saved,
+            AppConfigPatch {
+                gamebanana_username: Some("name\r\nlast_game=sp".into()),
+                ..Default::default()
+            },
+        )
+        .is_err()
+    );
+    assert_eq!(saved.reload().unwrap(), saved);
+    let cleared = update_config(
+        &saved,
+        AppConfigPatch {
+            gamebanana_username: Some(" ".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(cleared.reload().unwrap().gamebanana_username.is_empty());
+    assert!(!cleared.gamebanana_show_new);
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn split_layout_rejects_invalid_versions_and_recovers_per_panel() {
     let mut ini = IniFile::default();
     ini.set("SplitPane", "assets_tree_width", "360");

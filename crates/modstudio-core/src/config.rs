@@ -49,6 +49,8 @@ pub struct AppConfigData {
     #[serde(default)]
     pub split_layout: SplitLayout,
     pub gamebanana_install_after_download: bool,
+    pub gamebanana_username: String,
+    pub gamebanana_show_new: bool,
 }
 
 /// 设置界面增量修改补丁，未指定字段保持原值不变。
@@ -72,6 +74,8 @@ pub struct AppConfigPatch {
     pub fps_counter_enabled: Option<bool>,
     pub split_layout: Option<LayoutChange>,
     pub gamebanana_install_after_download: Option<bool>,
+    pub gamebanana_username: Option<String>,
+    pub gamebanana_show_new: Option<bool>,
 }
 
 pub fn normalize_path_input(path: &str) -> String {
@@ -163,6 +167,8 @@ fn default_ini() -> IniFile {
     ini.set("BgService", "exe_path", "");
     ini.set("Preferences", "auto_use_last_packaging_path", "1");
     ini.set("Preferences", "gamebanana_install_after_download", "0");
+    ini.set("Preferences", "gamebanana_username", "");
+    ini.set("Preferences", "gamebanana_show_new", "1");
     ini.set("Preferences", "restore_last_category", "0");
     ini.set("Debug", "fps_counter", "0");
     SplitLayout::default().write(&mut ini);
@@ -388,12 +394,7 @@ impl AppConfigData {
     }
 }
 
-fn build_config_from_ini(
-    ini: &IniFile,
-    local: &IniFile,
-    path: PathBuf,
-    game: Arc<GameRules>,
-) -> AppConfigData {
+fn build_config_from_ini(ini: &IniFile, local: &IniFile, path: PathBuf, game: Arc<GameRules>) -> AppConfigData {
     let absolute_path = |key| {
         let value = path_value(local, key);
         if Path::new(&value).is_absolute() {
@@ -455,6 +456,11 @@ fn build_config_from_ini(
             "gamebanana_install_after_download",
             false,
         ),
+        gamebanana_username: ini
+            .get("Preferences", "gamebanana_username")
+            .map(|value| unquote(value).trim().to_owned())
+            .unwrap_or_default(),
+        gamebanana_show_new: get_bool(ini, "Preferences", "gamebanana_show_new", true),
     }
 }
 
@@ -526,6 +532,14 @@ pub fn update_config(current: &AppConfigData, patch: AppConfigPatch) -> Result<A
             "gamebanana_install_after_download",
             if v { "1" } else { "0" },
         );
+    }
+    if let Some(username) = patch.gamebanana_username {
+        let username = username.trim();
+        ensure!(!username.contains(['\r', '\n']), "GameBanana 用户名不能包含换行符。");
+        ini.set("Preferences", "gamebanana_username", username);
+    }
+    if let Some(show) = patch.gamebanana_show_new {
+        ini.set("Preferences", "gamebanana_show_new", if show { "1" } else { "0" });
     }
 
     if let Some(change) = patch.split_layout {
