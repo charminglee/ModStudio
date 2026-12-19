@@ -567,11 +567,75 @@ fn context_menu_blocks_input_and_escape_closes_one_layer(cx: &mut gpui::TestAppC
 }
 
 #[gpui::test]
-fn cancelling_second_install_choice_preserves_selection(cx: &mut gpui::TestAppContext) {
+fn enter_renames_with_committed_text_only(cx: &mut gpui::TestAppContext) {
+    use std::fs;
+
+    use gpui::EntityInputHandler as _;
+    use modstudio_mods::scanner::scan_mod_library;
+
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp")
+        .join(format!("rename-enter-{}", uuid::Uuid::new_v4()));
+    let backup = root.join("备份");
+    let mods = root.join("安装");
+    fs::create_dir_all(backup.join("旧名称")).unwrap();
+    let (window, cx) = TestWindow::open(cx);
+    cx.update(|_, c| c.background_executor().allow_parking());
+    window.edit(cx, |app, w, c| {
+        let config = &mut c.global_mut::<Session>().config;
+        config.backups_directory = backup.display().to_string();
+        config.mods_directory = mods.display().to_string();
+        app.pages.library.update(c, |page, _| {
+            page.mods = scan_mod_library(&backup, &mods).unwrap();
+            page.mark_filter_changed();
+        });
+        app.open_modal_with_text(
+            ActiveModal::RenameMod {
+                mod_name: "旧名称".into(),
+            },
+            " ",
+            w,
+            c,
+        );
+    });
+    cx.simulate_keystrokes("enter");
+    window.edit(cx, |app, w, c| {
+        assert!(app.modal.is_open());
+        app.modal.text_input.update(c, |input, c| {
+            input.replace_and_mark_text_in_range(None, "xin", Some(3..3), w, c);
+            assert!(input.is_composing());
+        });
+    });
+    let enter = gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    };
+    cx.simulate_event(enter.clone());
+    window.edit(cx, |app, w, c| {
+        assert!(app.modal.is_open());
+        app.modal.text_input.update(c, |input, c| {
+            assert!(input.is_composing());
+            input.replace_text_in_range(None, "新名称", w, c);
+        });
+    });
+    cx.simulate_keystrokes("shift-enter ctrl-enter");
+    cx.simulate_event(gpui::KeyDownEvent { is_held: true, ..enter });
+    cx.update(|_, c| assert!(window.app.read(c).modal.is_open()));
+    cx.simulate_keystrokes("enter");
+    wait_for_mod_job(cx);
+    cx.update(|_, c| assert!(!window.app.read(c).modal.is_open()));
+    assert!(backup.join("新名称").is_dir());
+    assert!(!backup.join("旧名称").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
+fn cancelling_after_install_choices_preserves_selection(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
     window.edit(cx, |a, _, c| {
         use modstudio_mods::operations::{BatchInstall, InstallConflict, InstallScope};
-        let names: Vec<_> = (0..5).map(|i| format!("角色-组{}-{i}", i / 2)).collect();
+        let names: Vec<_> = (0..7).map(|i| format!("角色-组{}-{i}", i / 2)).collect();
         a.pages.library.update(c, |page, _| {
             page.selected_batch = names.iter().cloned().collect()
         });
@@ -599,6 +663,7 @@ fn cancelling_second_install_choice_preserves_selection(cx: &mut gpui::TestAppCo
         cx.simulate_click(bounds.center(), Modifiers::default());
         cx.run_until_parked();
     }
+    cx.simulate_keystrokes("enter");
     window.edit(cx, |a, _, _| {
         let Some(ActiveModal::InstallChoice { request, selection }) = a.modal.active_mut() else {
             panic!()
@@ -607,9 +672,20 @@ fn cancelling_second_install_choice_preserves_selection(cx: &mut gpui::TestAppCo
         assert_eq!(request.conflicts[0].selected.as_deref(), Some("角色-组0-1"));
         assert!(selection.is_none());
     });
+    let bounds = cx.debug_bounds("install-choice-0").unwrap();
+    cx.simulate_click(bounds.center(), Modifiers::default());
+    cx.simulate_keystrokes("enter");
+    window.edit(cx, |a, _, _| {
+        let Some(ActiveModal::InstallChoice { request, selection }) = a.modal.active_mut() else {
+            panic!()
+        };
+        assert_eq!(request.pending().unwrap().0, 2);
+        assert_eq!(request.conflicts[1].selected.as_deref(), Some("角色-组1-2"));
+        assert!(selection.is_none());
+    });
     cx.simulate_keystrokes("escape");
     window.edit(cx, |a, _, c| {
         assert!(!a.modal.is_open() && c.global::<Session>().busy_activity.is_none());
-        assert_eq!(a.pages.library.read(c).selected_batch.len(), 5);
+        assert_eq!(a.pages.library.read(c).selected_batch.len(), 7);
     });
 }

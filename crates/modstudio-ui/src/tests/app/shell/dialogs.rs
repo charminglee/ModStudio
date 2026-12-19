@@ -74,6 +74,26 @@ fn rename_traps_input_and_restores_focus(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn enter_respects_a_focused_cancel_button(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    window.edit(cx, |app, w, c| {
+        app.open_modal_with_text(
+            ActiveModal::RenameMod {
+                mod_name: "原名".into(),
+            },
+            "",
+            w,
+            c,
+        );
+    });
+    cx.simulate_keystrokes("tab enter");
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    cx.update(|_, c| assert!(!window.app.read(c).modal.is_open()));
+}
+
+#[gpui::test]
 fn import_switch_inverts_keep_archive_and_preserves_the_name(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
     window.edit(cx, |a, w, c| {
@@ -218,7 +238,7 @@ fn locked_and_exiting_dialogs_block_input(cx: &mut gpui::TestAppContext) {
         )
     });
     press_back(cx);
-    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("enter escape");
     simulate_pointer_input(cx);
     assert_eq!(window.take_hits(cx), 0);
     cx.update(|_, c| assert!(window.app.read(c).modal.is_open()));

@@ -2,18 +2,26 @@
 //!
 //! 集成 280ms `--motion-out` 弹入、160ms `ease-in` 退场保留快照与 240ms 开关滑块过渡。
 
-use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
-use crate::features::community::DownloadFile;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    App,
+    AppContext as _,
+    Context,
+    Entity,
+    InteractiveElement as _,
+    IntoElement,
+    ParentElement as _,
+    StatefulInteractiveElement as _,
+    Styled as _,
+    Window,
+    div,
+    px,
 };
 use modstudio_core::cache::{CacheKind, format_bytes};
 use modstudio_core::config::AppConfigPatch;
@@ -22,9 +30,12 @@ use modstudio_mods::operations::RunningGame;
 use modstudio_ui_kit::button::{Button, ButtonVariant};
 use modstudio_ui_kit::feedback::Dialog;
 use modstudio_ui_kit::form::{ControlSurface, InputState, TextInput, Toggle, ToggleKind};
-
-use crate::ModStudioApp;
 use modstudio_ui_kit::motion::{PresenceTransition, fade};
+use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
+
+use super::Session;
+use crate::ModStudioApp;
+use crate::features::community::DownloadFile;
 
 /// 当前打开的模态对话框种类。
 #[derive(Debug, Clone)]
@@ -72,6 +83,18 @@ pub enum ActiveModal {
         selection: Vec<CacheKind>,
         clearing: bool,
     },
+}
+
+impl ActiveModal {
+    fn can_confirm(&self, cx: &App) -> bool {
+        match self {
+            Self::ConfirmEndGame { .. } => cx.global::<Session>().busy_activity.is_none(),
+            Self::InstallChoice { selection, .. } => selection.is_some(),
+            Self::CommunityDownload { .. } => Session::config(cx).library_ready(),
+            Self::ClearCache { selection, clearing } => !clearing && !selection.is_empty(),
+            _ => true,
+        }
+    }
 }
 
 pub struct ModalState {
@@ -160,19 +183,89 @@ impl ModalState {
     }
 }
 
-pub fn render_active_modal(
-    app: &ModStudioApp,
-    cx: &mut Context<ModStudioApp>,
-) -> Option<impl IntoElement + use<>> {
+impl ModStudioApp {
+    pub(super) fn confirm_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(modal) = self.modal.active_mut().filter(|modal| modal.can_confirm(cx)).cloned() else {
+            return;
+        };
+        let name = self.modal.text_input.read(cx).value().trim().to_owned();
+        if name.is_empty() && self.modal.has_text_input() {
+            return;
+        }
+
+        match modal {
+            ActiveModal::ImportItem {
+                source,
+                is_folder,
+                keep_archive,
+                remaining,
+            } => self.confirm_import_item(source, is_folder, keep_archive, name, remaining, window, cx),
+            ActiveModal::PackageImport { source_dir } => {
+                self.close_modal(cx);
+                self.start_package_and_import(source_dir, name, cx);
+            },
+            ActiveModal::RenameMod { mod_name } => {
+                self.close_modal(cx);
+                self.start_rename_mod(mod_name, name, cx);
+            },
+            ActiveModal::RenameSubMod { mod_name, child_name } => {
+                self.close_modal(cx);
+                self.start_rename_sub_mod(mod_name, child_name, name, cx);
+            },
+            ActiveModal::RenameFile { mod_name, rel_path, .. } => {
+                self.close_modal(cx);
+                self.start_rename_file(mod_name, rel_path, name, cx);
+            },
+            ActiveModal::ConfirmEndGame { process, .. } => {
+                if let Some(process) = process.borrow_mut().take() {
+                    self.close_modal(cx);
+                    self.end_game(process, window, cx, |app, _, cx| {
+                        app.show_toast(true, "游戏进程已结束。", cx);
+                    });
+                }
+            },
+            ActiveModal::ConfirmDeleteMod { mod_name } => {
+                self.close_modal(cx);
+                self.start_remove_mod(mod_name, cx);
+            },
+            ActiveModal::InstallChoice { mut request, selection } => {
+                let Some((index, group)) = request.pending() else {
+                    return;
+                };
+                let Some((choice, _)) = selection.and_then(|i| group.candidates.get(i)) else {
+                    return;
+                };
+                request.conflicts[index].selected = Some(choice.clone());
+                if request.pending().is_none() {
+                    self.close_modal(cx);
+                }
+                self.install_batch(request, cx);
+            },
+            ActiveModal::ConfirmBatchDelete { mod_names } => {
+                self.close_modal(cx);
+                self.start_batch_action(BatchModAction::Remove, mod_names, cx);
+            },
+            ActiveModal::CommunityDownload { file, auto_install } => {
+                self.close_modal(cx);
+                self.community_page(window, cx).update(cx, |page, cx| {
+                    page.start_community_download(file, name, auto_install, cx)
+                });
+            },
+            ActiveModal::ClearCache { .. } => self.start_clear_cache(cx),
+        }
+    }
+}
+
+pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -> Option<impl IntoElement+use<>> {
     let theme = ThemeManager::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let now = app.frame_now;
     let frame = app.modal.presence.sample(now)?;
-    let modal = frame.value.clone();
+    let modal = frame.value;
     let interactive = !frame.exiting;
     let busy_notice = cx
-        .global::<crate::app::Session>()
+        .global::<Session>()
         .busy_activity
         .as_ref()
         .map(|_| "当前有后台模组任务正在执行，请稍候……");
@@ -202,7 +295,22 @@ pub fn render_active_modal(
         500.0 * (0.985 + 0.015 * progress)
     };
 
-    let overlay_can_dismiss = interactive && !app.modal.is_closing_locked();
+    let can_dismiss = interactive && !app.modal.is_closing_locked();
+    let cancel_button = || {
+        Button::new("modal-cancel")
+            .label("取消")
+            .variant(ButtonVariant::Secondary)
+            .disabled(!can_dismiss)
+            .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
+    };
+    let can_confirm = modal.can_confirm(cx);
+    let confirm_button = |id: &'static str, label: &'static str, variant| {
+        Button::new(id)
+            .label(label)
+            .variant(variant)
+            .disabled(!interactive || !can_confirm)
+            .on_click(cx.listener(|this, _, window, cx| this.confirm_modal(window, cx)))
+    };
 
     let panel = match modal {
         ActiveModal::ImportItem {
@@ -218,7 +326,7 @@ pub fn render_active_modal(
             };
             let title = format!(
                 "{}{queue_hint}",
-                if is_folder {
+                if *is_folder {
                     "导入模组文件夹"
                 } else {
                     "重命名模组"
@@ -258,27 +366,7 @@ pub fn render_active_modal(
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.advance_import_queue(window, cx);
                 }));
-            let src = source.clone();
-            let rem_clone = remaining.clone();
-            let confirm_btn = Button::new("modal-import-confirm")
-                .label("确认导入")
-                .variant(ButtonVariant::Primary)
-                .disabled(!interactive)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    let name = this.modal.text_input.read(cx).value().trim().to_string();
-                    if name.is_empty() {
-                        return;
-                    }
-                    this.confirm_import_item(
-                        src.clone(),
-                        is_folder,
-                        keep_archive,
-                        name,
-                        rem_clone.clone(),
-                        window,
-                        cx,
-                    );
-                }));
+            let confirm = confirm_button("modal-import-confirm", "确认导入", ButtonVariant::Primary);
 
             Dialog::new("modal-import", title)
                 .description(desc)
@@ -286,109 +374,51 @@ pub fn render_active_modal(
                 .when_some(switch_row, Dialog::body)
                 .when_some(busy_notice, Dialog::notice)
                 .action(skip_btn)
-                .action(confirm_btn)
+                .action(confirm)
         }
         ActiveModal::PackageImport { source_dir } => {
             let desc = format!(
                 "源目录：{}\n将依次执行 Morph Target 修复、repak V11 压包与 retoc UE5.6 IO Store 封包。",
                 source_dir.display()
             );
-            let cancel_btn = Button::new("modal-cancel")
-                .label("取消")
-                .variant(ButtonVariant::Secondary)
-                .disabled(!interactive)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_modal(cx);
-                }));
-            let dir = source_dir.clone();
-            let confirm_btn = Button::new("modal-pkg-confirm")
-                .label("开始打包并导入")
-                .variant(ButtonVariant::Primary)
-                .disabled(!interactive)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let name = this.modal.text_input.read(cx).value().trim().to_string();
-                    if name.is_empty() {
-                        return;
-                    }
-                    this.close_modal(cx);
-                    this.start_package_and_import(dir.clone(), name, cx);
-                }));
+            let confirm = confirm_button("modal-pkg-confirm", "开始打包并导入", ButtonVariant::Primary);
             Dialog::new("modal-package", "原生打包并导入模组")
                 .description(desc)
                 .body(dialog_input())
                 .when_some(busy_notice, Dialog::notice)
-                .action(cancel_btn)
-                .action(confirm_btn)
+                .action(cancel_button())
+                .action(confirm)
         }
         ActiveModal::RenameMod { mod_name } => {
             let desc = format!("原名称：{mod_name}");
-            let cancel_btn = Button::new("modal-cancel")
-                .label("取消")
-                .variant(ButtonVariant::Secondary)
-                .disabled(!interactive)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_modal(cx);
-                }));
-            let old_name = mod_name.clone();
-            let confirm_btn = Button::new("modal-rename-mod-confirm")
-                .label("确定")
-                .variant(ButtonVariant::Primary)
-                .disabled(!interactive)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let next = this.modal.text_input.read(cx).value().trim().to_string();
-                    if next.is_empty() {
-                        return;
-                    }
-                    this.close_modal(cx);
-                    this.start_rename_mod(old_name.clone(), next, cx);
-                }));
+            let confirm = confirm_button("modal-rename-mod-confirm", "确定", ButtonVariant::Primary);
             Dialog::new("modal-rename-mod", "重命名模组")
                 .description(desc)
                 .body(dialog_input())
                 .when_some(busy_notice, Dialog::notice)
-                .action(cancel_btn)
-                .action(confirm_btn)
+                .action(cancel_button())
+                .action(confirm)
         }
         ActiveModal::RenameSubMod {
             mod_name,
             child_name,
         } => {
             let desc = format!("所属整合包：{mod_name}\n原名称：{child_name}");
-            let cancel_btn = Button::new("modal-cancel")
-                .label("取消")
-                .variant(ButtonVariant::Secondary)
-                .disabled(!interactive)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_modal(cx);
-                }));
-            let m_name = mod_name.clone();
-            let c_name = child_name.clone();
-            let confirm_btn = Button::new("modal-rename-sub-confirm")
-                .label("确定")
-                .variant(ButtonVariant::Primary)
-                .disabled(!interactive)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let next = this.modal.text_input.read(cx).value().trim().to_string();
-                    if next.is_empty() {
-                        return;
-                    }
-                    this.close_modal(cx);
-                    this.start_rename_sub_mod(m_name.clone(), c_name.clone(), next, cx);
-                }));
+            let confirm = confirm_button("modal-rename-sub-confirm", "确定", ButtonVariant::Primary);
             Dialog::new("modal-rename-sub", "重命名子模组")
                 .description(desc)
                 .body(dialog_input())
                 .when_some(busy_notice, Dialog::notice)
-                .action(cancel_btn)
-                .action(confirm_btn)
+                .action(cancel_button())
+                .action(confirm)
         }
         ActiveModal::RenameFile {
-            mod_name,
             rel_path,
             is_package_file,
+            ..
         } => {
-            let desc = if is_package_file {
-                let suffix = &super::Session::config(cx).game.rename_suffix;
+            let desc = if *is_package_file {
+                let suffix = &Session::config(cx).game.rename_suffix;
                 let mut message = format!(
                     "文件：{rel_path}\n将自动联动重命名同目录的 .pak、.ucas 和 .utoc 文件。"
                 );
@@ -399,84 +429,31 @@ pub fn render_active_modal(
             } else {
                 format!("文件：{rel_path}")
             };
-            let cancel_btn = Button::new("modal-cancel")
-                .label("取消")
-                .variant(ButtonVariant::Secondary)
-                .disabled(!interactive)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_modal(cx);
-                }));
-            let m_name = mod_name.clone();
-            let r_path = rel_path.clone();
-            let confirm_btn = Button::new("modal-rename-file-confirm")
-                .label("确定")
-                .variant(ButtonVariant::Primary)
-                .disabled(!interactive)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let next = this.modal.text_input.read(cx).value().trim().to_string();
-                    if next.is_empty() {
-                        return;
-                    }
-                    this.close_modal(cx);
-                    this.start_rename_file(m_name.clone(), r_path.clone(), next, cx);
-                }));
+            let confirm = confirm_button("modal-rename-file-confirm", "确定", ButtonVariant::Primary);
             Dialog::new("modal-rename-file", "重命名文件")
                 .description(desc)
                 .body(dialog_input())
                 .when_some(busy_notice, Dialog::notice)
-                .action(cancel_btn)
-                .action(confirm_btn)
+                .action(cancel_button())
+                .action(confirm)
         }
-        ActiveModal::ConfirmEndGame { description, process } => {
-            let cancel = Button::new("modal-cancel")
-                .label("取消")
-                .variant(ButtonVariant::Secondary)
-                .disabled(!interactive)
-                .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)));
-            let confirm = Button::new("modal-end-game-confirm")
-                .label("结束进程")
-                .variant(ButtonVariant::Danger)
-                .disabled(!interactive || busy_notice.is_some())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if cx.global::<crate::app::Session>().busy_activity.is_none()
-                        && let Some(process) = process.borrow_mut().take()
-                    {
-                        this.close_modal(cx);
-                        this.end_game(process, window, cx, |app, _, cx| {
-                            app.show_toast(true, "游戏进程已结束。", cx);
-                        });
-                    }
-                }));
+        ActiveModal::ConfirmEndGame { description, .. } => {
+            let confirm = confirm_button("modal-end-game-confirm", "结束进程", ButtonVariant::Danger);
             Dialog::new("modal-end-game", "结束游戏进程")
-                .body(div().text_size(ty.body).child(description))
+                .body(div().text_size(ty.body).child(description.clone()))
                 .when_some(busy_notice, Dialog::notice)
-                .action(cancel)
+                .action(cancel_button())
                 .action(confirm)
         }
         ActiveModal::ConfirmDeleteMod { mod_name } => {
             let desc =
                 format!("将永久删除“{mod_name}”的备份文件及已安装的模组文件。此操作无法撤销。");
-            let cancel_btn = Button::new("modal-cancel")
-                .label("取消")
-                .variant(ButtonVariant::Secondary)
-                .disabled(!interactive)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_modal(cx);
-                }));
-            let target = mod_name.clone();
-            let confirm_btn = Button::new("modal-delete-confirm")
-                .label("删除")
-                .variant(ButtonVariant::Danger)
-                .disabled(!interactive)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.close_modal(cx);
-                    this.start_remove_mod(target.clone(), cx);
-                }));
+            let confirm = confirm_button("modal-delete-confirm", "删除", ButtonVariant::Danger);
             Dialog::new("modal-delete", "删除模组")
                 .body(div().text_size(ty.body).child(desc))
                 .when_some(busy_notice, Dialog::notice)
-                .action(cancel_btn)
-                .action(confirm_btn)
+                .action(cancel_button())
+                .action(confirm)
         }
         ActiveModal::InstallChoice { request, selection } => {
             let (index, group) = request.pending()?;
@@ -489,7 +466,7 @@ pub fn render_active_modal(
                 .flex_col()
                 .gap(d.control_gap * 0.5);
             for (idx, (name, installed)) in group.candidates.iter().enumerate() {
-                let checked = selection == Some(idx);
+                let checked = *selection == Some(idx);
                 let label = if *installed {
                     format!("{name}（已安装）")
                 } else {
@@ -532,32 +509,12 @@ pub fn render_active_modal(
                         .child(label),
                 );
             }
-            let cancel = Button::new("modal-cancel")
-                .label("取消")
-                .variant(ButtonVariant::Secondary)
-                .disabled(!interactive)
-                .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)));
             let last = index + 1 == count;
-            let confirm = Button::new("install-choice-next")
-                .label(if last { "确认安装" } else { "下一组" })
-                .variant(ButtonVariant::Primary)
-                .disabled(!interactive || selection.is_none())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let Some(ActiveModal::InstallChoice {
-                        request,
-                        selection: Some(selected),
-                    }) = this.modal.active_mut()
-                    else {
-                        return;
-                    };
-                    let group = &mut request.conflicts[index];
-                    group.selected = Some(group.candidates[*selected].0.clone());
-                    let request = request.clone();
-                    if last {
-                        this.close_modal(cx);
-                    }
-                    this.install_batch(request, cx);
-                }));
+            let confirm = confirm_button(
+                "install-choice-next",
+                if last { "确认安装" } else { "下一组" },
+                ButtonVariant::Primary,
+            );
             Dialog::new(
                 "modal-install-choice",
                 format!("选择要安装的模组（{}／{count}）", index + 1),
@@ -567,7 +524,7 @@ pub fn render_active_modal(
                 group.category, group.group
             ))
             .body(options)
-            .action(cancel)
+            .action(cancel_button())
             .action(confirm)
         }
         ActiveModal::ConfirmBatchDelete { mod_names } => {
@@ -581,27 +538,12 @@ pub fn render_active_modal(
                 "将永久删除选中的 {} 个模组的备份文件及已安装的模组文件：\n{preview}\n此操作无法撤销。",
                 mod_names.len()
             );
-            let cancel_btn = Button::new("modal-cancel")
-                .label("取消")
-                .variant(ButtonVariant::Secondary)
-                .disabled(!interactive)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_modal(cx);
-                }));
-            let targets = mod_names.clone();
-            let confirm_btn = Button::new("modal-batch-delete-confirm")
-                .label("删除")
-                .variant(ButtonVariant::Danger)
-                .disabled(!interactive)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.close_modal(cx);
-                    this.start_batch_action(BatchModAction::Remove, targets.clone(), cx);
-                }));
+            let confirm = confirm_button("modal-batch-delete-confirm", "删除", ButtonVariant::Danger);
             Dialog::new("modal-batch-delete", "删除模组")
                 .body(div().text_size(ty.body).child(desc))
                 .when_some(busy_notice, Dialog::notice)
-                .action(cancel_btn)
-                .action(confirm_btn)
+                .action(cancel_button())
+                .action(confirm)
         }
         ActiveModal::CommunityDownload { file, auto_install } => {
             let source = file.source();
@@ -610,8 +552,7 @@ pub fn render_active_modal(
                 .size
                 .map(|s| format!("（{}）", format_bytes(s)))
                 .unwrap_or_default();
-            let ready = super::Session::config(cx).library_ready();
-            let desc = if ready {
+            let desc = if can_confirm {
                 format!("即将下载 {file_name}{size_hint}，请输入保存到模组库的名称。")
             } else {
                 "当前游戏尚未配置模组库，请先补全游戏规则和模组目录。".to_owned()
@@ -620,7 +561,7 @@ pub fn render_active_modal(
                 theme,
                 "modal-community-auto-install",
                 "下载完成后安装",
-                auto_install,
+                *auto_install,
                 interactive,
                 cx.listener(|this, &checked: &bool, window, cx| {
                     if let Some(ActiveModal::CommunityDownload { auto_install, .. }) =
@@ -639,34 +580,14 @@ pub fn render_active_modal(
                     }
                 }),
             );
-            let cancel_btn = Button::new("modal-cancel")
-                .label("取消")
-                .variant(ButtonVariant::Secondary)
-                .disabled(!interactive)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_modal(cx);
-                }));
-            let confirm_btn = Button::new("modal-community-dl-confirm")
-                .label("开始下载")
-                .variant(ButtonVariant::Primary)
-                .disabled(!interactive || !ready)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    let mod_name = this.modal.text_input.read(cx).value().trim().to_string();
-                    if mod_name.is_empty() {
-                        return;
-                    }
-                    this.close_modal(cx);
-                    this.community_page(window, cx).update(cx, |page, cx| {
-                        page.start_community_download(file.clone(), mod_name, auto_install, cx)
-                    });
-                }));
+            let confirm = confirm_button("modal-community-dl-confirm", "开始下载", ButtonVariant::Primary);
             Dialog::new("modal-download", format!("下载 {} 模组", source.label()))
                 .description(desc)
                 .body(dialog_input())
                 .body(switch_row)
                 .when_some(busy_notice, Dialog::notice)
-                .action(cancel_btn)
-                .action(confirm_btn)
+                .action(cancel_button())
+                .action(confirm)
         }
         ActiveModal::ClearCache {
             selection,
@@ -714,7 +635,7 @@ pub fn render_active_modal(
                             .border_color(colors.inverse_rule)
                     })
                     .when(idx + 1 < CacheKind::ALL.len(), |r| r.pb(px(12.0)))
-                    .when(clearing, |r| r.opacity(theme.elevation.busy_opacity))
+                    .when(*clearing, |r| r.opacity(theme.elevation.busy_opacity))
                     .when(row_interactive, |r| {
                         r.cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -742,33 +663,17 @@ pub fn render_active_modal(
                 list = list.child(row);
             }
 
-            let cancel_disabled = clearing;
-            let confirm_disabled = clearing || selection.is_empty();
-            let cancel_btn = Button::new("modal-cancel")
-                .label("取消")
-                .variant(ButtonVariant::Secondary)
-                .disabled(!interactive || cancel_disabled)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_modal(cx);
-                }));
-
-            let confirm_btn = Button::new("modal-clear-cache-confirm")
-                .label(if clearing {
-                    "正在清理…"
-                } else {
-                    "清理所选项目"
-                })
-                .variant(ButtonVariant::Danger)
-                .disabled(!interactive || confirm_disabled)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.start_clear_cache(cx);
-                }));
+            let confirm = confirm_button(
+                "modal-clear-cache-confirm",
+                if *clearing { "正在清理…" } else { "清理所选项目" },
+                ButtonVariant::Danger,
+            );
 
             Dialog::new("modal-clear-cache", "清除缓存")
                 .description("勾选需要清理的项目。")
                 .body(list)
-                .action(cancel_btn)
-                .action(confirm_btn)
+                .action(cancel_button())
+                .action(confirm)
         }
     };
 
@@ -782,7 +687,7 @@ pub fn render_active_modal(
             .items_center()
             .justify_center()
             .p(px(20.0))
-            .when(overlay_can_dismiss, |overlay| {
+            .when(can_dismiss, |overlay| {
                 overlay.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
             })
             .child(

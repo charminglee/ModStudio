@@ -120,12 +120,21 @@ impl ModStudioApp {
         cx.notify();
     }
 
-    pub(super) fn capture_overlay_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn capture_overlay_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.top_overlay == Some(Overlay::Modal)
+            && event.keystroke.key == "enter"
+            && !event.keystroke.modifiers.modified()
+            && (self.overlay_focus.is_focused(window)
+                || (self.modal.text_input.focus_handle(cx).is_focused(window)
+                    && !self.modal.text_input.read(cx).is_composing()))
+        {
+            window.prevent_default();
+            cx.stop_propagation();
+            if !event.is_held {
+                self.confirm_modal(window, cx);
+            }
+            return;
+        }
         if self.top_overlay == Some(Overlay::GamePicker)
             && self.handle_game_key(&event.keystroke.key, window, cx)
         {

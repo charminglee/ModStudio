@@ -350,6 +350,7 @@ fn queued_downloads_prompt_in_order_with_focus(cx: &mut gpui::TestAppContext) {
     window.edit(cx, |a, w, c| {
         a.active_page = AppPage::AyakaMods;
         a.webview_building = true;
+        c.global_mut::<Session>().config.mods_directory.clear();
         for name in ["A.zip", "B.7z"] {
             let (start, request) = tokio::sync::mpsc::unbounded_channel();
             requests.push(request);
@@ -367,6 +368,7 @@ fn queued_downloads_prompt_in_order_with_focus(cx: &mut gpui::TestAppContext) {
     });
     for (expected, mut request) in ["A.zip", "B.7z"].into_iter().zip(requests) {
         assert!(cx.debug_bounds("modal-community-dl-confirm").is_some());
+        cx.simulate_keystrokes("enter");
         cx.update(|w, c| {
             window.app.update(c, |a, c| {
                 let Some(ActiveModal::CommunityDownload { file, .. }) = a.modal.active_mut() else {
