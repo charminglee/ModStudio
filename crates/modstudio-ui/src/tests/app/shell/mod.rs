@@ -133,6 +133,7 @@ fn populate_library(window: &TestWindow, cx: &mut VisualTestContext) {
                     installed: false,
                     installation: None,
                     invalid: false,
+                    random_on_launch: false,
                     sub_mods: None,
                 })
                 .collect();

@@ -352,3 +352,145 @@ fn batch_install_retry_only_replays_failed_targets() {
     assert!(mods.join("目标/Mod_P.pak").is_file());
     assert!(!mods.join("无关").exists());
 }
+
+fn random_library(names: &[&str]) -> (tempfile::TempDir, AppConfigData, RepoPaths) {
+    let root = tempfile::tempdir().unwrap();
+    let mut config = AppConfigData {
+        backups_directory: root.path().join("备份").display().to_string(),
+        mods_directory: root.path().join("Paks/~mods").display().to_string(),
+        categories: vec!["黑羽".into(), "薄荷".into()],
+        exclusive_install_exempt_groups: vec!["UI".into()],
+        ..Default::default()
+    };
+    let game = std::sync::Arc::make_mut(&mut config.game);
+    game.processes = vec!["ModStudioTestGame.exe".into()];
+    game.process_fragments.clear();
+    let paths = RepoPaths::from_config(&config);
+    fs::create_dir_all(&paths.mods_dir).unwrap();
+    for name in names {
+        let dir = paths.backups_dir.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        for ext in ["pak", "ucas", "utoc"] {
+            fs::write(dir.join(format!("M_P.{ext}")), name).unwrap();
+        }
+    }
+    (root, config, paths)
+}
+
+fn launch_install() -> BatchInstall {
+    BatchInstall {
+        scope:     InstallScope::RandomOnLaunch,
+        conflicts: Vec::new(),
+    }
+}
+
+#[test]
+fn random_launch_draws_only_enabled_valid_candidates_in_each_exclusive_group() {
+    let names = [
+        "黑羽-泳装-白",
+        "黑羽-泳装-黑",
+        "黑羽-泳装-灰",
+        "黑羽-泳装-蓝",
+        "薄荷-泳装",
+        "黑羽-UI",
+        "独立",
+    ];
+    let (_root, config, paths) = random_library(&names);
+    let initial = execute_install(&config, launch_install(), |_, _| panic!()).unwrap();
+    assert!(initial.success && initial.message.is_empty());
+    assert!(install_mod_exclusively(&config, names[0], |_, _| {}).success);
+    for name in names {
+        if name != names[2] {
+            assert!(repository::set_random_on_launch(&paths, name, true).success);
+        }
+    }
+    let scan = || scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
+    let invalid = scan().into_iter().find(|m| m.name == names[3]).unwrap();
+    assert!(repository::set_invalid(&paths, &invalid, true).success);
+    let all = scan();
+    let mut drawn = HashSet::new();
+    fastrand::seed(2026);
+    for _ in 0..16 {
+        let mut request = launch_install();
+        let targets = request.resolve(&all, &config.categories, &config.exclusive_install_exempt_groups);
+        assert!(request.pending().is_none());
+        assert_eq!(targets.len(), 2);
+        assert!(targets.iter().any(|m| m.name == names[4]));
+        for item in targets {
+            drawn.insert(item.name.as_str());
+        }
+    }
+    assert_eq!(drawn, HashSet::from([names[0], names[1], names[4]]));
+}
+
+#[test]
+fn random_launch_replaces_unmarked_installs_and_skips_the_current_pick() {
+    let old = "黑羽-泳装-白";
+    let new = "黑羽-泳装-黑";
+    let other = "薄荷-泳装";
+    let (_root, config, paths) = random_library(&[old, new, other]);
+    assert!(install_mod_exclusively(&config, old, |_, _| {}).success);
+    for name in [new, other] {
+        assert!(repository::set_random_on_launch(&paths, name, true).success);
+    }
+    let mut progress = 0;
+    let result = execute_install(&config, launch_install(), |_, pct| progress = pct).unwrap();
+    assert!(result.success, "{}", result.message);
+    assert_eq!(progress, 100);
+    assert!(!paths.mods_dir.join(old).exists());
+    for name in [new, other] {
+        assert_eq!(
+            fs::read_to_string(paths.mods_dir.join(name).join("M_P.pak")).unwrap(),
+            name
+        );
+    }
+    assert!(
+        execute_install(&config, launch_install(), |_, _| panic!())
+            .unwrap()
+            .success
+    );
+    let manifest = load_manifest(&paths.backups_dir).unwrap();
+    assert_eq!(manifest.mods[old].history[1].action, "uninstalled");
+    for name in [new, other] {
+        assert_eq!(manifest.mods[name].history.len(), 1);
+        assert_eq!(manifest.mods[name].history[0].action, "installed");
+        assert!(manifest.mods[name].random_on_launch);
+    }
+}
+
+#[test]
+fn random_launch_failure_preserves_the_previous_install_and_continues_other_groups() {
+    let old = "黑羽-A-白";
+    let broken = "黑羽-A-黑";
+    let good = "黑羽-B";
+    let missing = "黑羽-C";
+    let (_root, config, paths) = random_library(&[old, broken, good, missing]);
+    assert!(install_mod_exclusively(&config, old, |_, _| {}).success);
+    for name in [broken, good, missing] {
+        assert!(repository::set_random_on_launch(&paths, name, true).success);
+    }
+    fs::remove_file(paths.backups_dir.join(broken).join("M_P.utoc")).unwrap();
+    fs::remove_file(paths.backups_dir.join(missing).join("M_P.ucas")).unwrap();
+    let result = execute_install(&config, launch_install(), |_, _| {}).unwrap();
+    assert!(!result.success);
+    assert_eq!(result.failed_names, [broken, missing]);
+    for name in [broken, missing] {
+        assert!(result.message.contains(name));
+        assert!(!paths.mods_dir.join(name).exists());
+    }
+    assert!(paths.mods_dir.join(old).join("M_P.pak").is_file());
+    assert!(paths.mods_dir.join(good).join("M_P.pak").is_file());
+}
+
+#[test]
+fn random_launch_rechecks_for_a_running_game_before_writing() {
+    let name = "黑羽-A";
+    let (_root, mut config, paths) = random_library(&[name]);
+    assert!(repository::set_random_on_launch(&paths, name, true).success);
+    let exe = std::env::current_exe().unwrap();
+    std::sync::Arc::make_mut(&mut config.game).processes =
+        vec![exe.file_name().unwrap().to_string_lossy().into_owned()];
+    let result = execute_install(&config, launch_install(), |_, _| panic!()).unwrap();
+    assert!(result.blocking_game.is_some());
+    assert!(!paths.mods_dir.join(name).exists());
+}

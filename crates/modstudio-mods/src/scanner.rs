@@ -177,6 +177,7 @@ pub fn scan_for_display(backups_dir: &Path, mods_dir: &Path) -> Result<LibrarySc
             installed,
             installation,
             invalid: meta.is_some_and(|m| m.invalid),
+            random_on_launch: meta.is_some_and(|m| m.random_on_launch),
             sub_mods: if subs.is_empty() { None } else { Some(subs) },
         });
     }

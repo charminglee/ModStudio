@@ -29,6 +29,7 @@ fn scan_reconciles_batch_items_and_discards_stale_popups(cx: &mut TestAppContext
                             installed: false,
                             installation: None,
                             invalid: false,
+                            random_on_launch: false,
                             sub_mods: None,
                         })
                         .collect(),
@@ -98,6 +99,7 @@ fn index_matches_category_search_status_and_grouping_rules(cx: &mut TestAppConte
                 installed: i % 2 == 0,
                 installation: None,
                 invalid: i % 3 == 0,
+                random_on_launch: false,
                 sub_mods: None,
             })
             .collect();

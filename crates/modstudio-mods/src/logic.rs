@@ -50,6 +50,10 @@ pub fn secondary_name_for_mod<'a>(mod_info: &'a ModInfo, categories: &[String]) 
         .unwrap_or("")
 }
 
+pub fn exclusive_group<'a>(mod_name: &'a str, categories: &[String], exempt: &[String]) -> Option<(&'a str, &'a str)> {
+    parse_mod_name(mod_name, categories).filter(|(_, group)| !exempt.iter().any(|name| name == group))
+}
+
 pub fn count_by_category(mods: &[ModInfo], categories: &[String]) -> HashMap<String, usize> {
     let mut counts = HashMap::new();
     counts.insert(ALL_CATEGORY.to_string(), mods.len());

@@ -36,6 +36,8 @@ pub struct ManifestMod {
     #[serde(default, skip_serializing_if = "is_false")]
     pub invalid: bool,
     #[serde(default, skip_serializing_if = "is_false")]
+    pub random_on_launch: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
     pub copied_packages: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_packaging_path: Option<String>,

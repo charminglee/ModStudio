@@ -251,6 +251,29 @@ fn triplet_rename_updates_source_and_installed_and_rejects_missing_suffix() {
 }
 
 #[test]
+fn random_on_launch_follows_renames_without_installing_or_rewriting_history() {
+    let (_tmp, paths) = setup_repo();
+    let old = "薄荷-泳装-白";
+    let new = "薄荷-泳装-黑";
+    write_triplet(&paths.backups_dir.join(old), "M_P", "x");
+    assert!(record_action(&paths.backups_dir, old, "imported").success);
+    let scan = || scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap().remove(0);
+    assert!(!scan().random_on_launch);
+    assert!(set_random_on_launch(&paths, old, true).success);
+    assert!(scan().random_on_launch);
+    assert!(!scan().installed);
+    assert!(rename_mod(&paths, &scan(), new).success);
+    assert!(scan().random_on_launch);
+    assert!(!set_random_on_launch(&paths, old, true).success);
+    assert!(set_random_on_launch(&paths, new, false).success);
+    assert!(!scan().random_on_launch);
+    let manifest = load_manifest(&paths.backups_dir).unwrap();
+    assert_eq!(manifest.mods.len(), 1);
+    assert_eq!(manifest.mods[new].history.len(), 1);
+    assert_eq!(manifest.mods[new].history[0].action, "imported");
+}
+
+#[test]
 fn rename_mod_and_remove_mod_sync_manifest_and_installed() {
     let (_tmp, paths) = setup_repo();
     write_triplet(&paths.backups_dir.join("薄荷-旧名"), "M_P", "x");

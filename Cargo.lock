@@ -5137,6 +5137,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "encoding_rs",
+ "fastrand",
  "modstudio-core",
  "parking_lot",
  "same-file",

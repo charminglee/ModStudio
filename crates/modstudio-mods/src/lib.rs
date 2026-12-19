@@ -46,17 +46,19 @@ pub enum Installation {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModInfo {
-    pub name: String,
-    pub source_path: String,
-    pub size_bytes: u64,
-    pub files: Vec<ModFileEntry>,
-    pub imported_at: String,
+    pub name:             String,
+    pub source_path:      String,
+    pub size_bytes:       u64,
+    pub files:            Vec<ModFileEntry>,
+    pub imported_at:      String,
     #[serde(default)]
-    pub source_url: Option<String>,
-    pub installed: bool,
-    pub installation: Option<Installation>,
-    pub invalid: bool,
-    pub sub_mods: Option<Vec<SubModInfo>>,
+    pub source_url:       Option<String>,
+    pub installed:        bool,
+    pub installation:     Option<Installation>,
+    pub invalid:          bool,
+    #[serde(default)]
+    pub random_on_launch: bool,
+    pub sub_mods:         Option<Vec<SubModInfo>>,
 }
 
 /// 所有模组写操作的统一返回结构。

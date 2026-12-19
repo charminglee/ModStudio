@@ -648,6 +648,25 @@ pub fn set_invalid(paths: &RepoPaths, mod_info: &ModInfo, invalid: bool) -> Oper
     finalize("设置失效标记", res)
 }
 
+pub fn set_random_on_launch(paths: &RepoPaths, name: &str, enabled: bool) -> OperationResult {
+    let _write = crate::LIBRARY_WRITE.lock();
+    let result = (|| {
+        if !paths.backups_dir.join(name).is_dir() {
+            return OperationResult::err("模组已变化，请刷新后重试。");
+        }
+        let mut manifest = try_operation!(load_manifest(&paths.backups_dir));
+        let entry = manifest.mods.entry(name.to_owned()).or_default();
+        entry.random_on_launch = enabled;
+        let saved = save_manifest(&paths.backups_dir, &manifest);
+        if !saved.success {
+            return saved;
+        }
+        let action = if enabled { "开启" } else { "关闭" };
+        OperationResult::ok(format!("已{action}「{name}」的启动随机切换。"))
+    })();
+    finalize("设置启动随机切换", result)
+}
+
 /// 重命名模组（同步更新备份目录、已安装目录与状态清单，任一步失败自动完整回滚）。
 pub fn rename_mod(paths: &RepoPaths, mod_info: &ModInfo, new_name: &str) -> OperationResult {
     let _write = crate::LIBRARY_WRITE.lock();

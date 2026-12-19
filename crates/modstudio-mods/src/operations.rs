@@ -10,8 +10,8 @@ use modstudio_core::config::{AppConfigData, GameRules};
 use modstudio_core::logger::AppLogger;
 use uuid::Uuid;
 
-use crate::logic::{ALL_CATEGORY, category_for_mod, normalize_categories, secondary_name_for_mod};
-use crate::manifest::{last_packaging_path, set_last_packaging_path};
+use crate::logic::{ALL_CATEGORY, category_for_mod, exclusive_group, normalize_categories};
+use crate::manifest::{last_packaging_path, load_manifest, set_last_packaging_path};
 use crate::packager::run_native_packager;
 use crate::repository::{self, RepoPaths};
 use crate::scanner::scan_mod_library;
@@ -170,11 +170,7 @@ impl RunningGame {
 }
 
 /// 同一角色下同一二级名称分组仅允许安装一个模组；安装前自动卸载同组已装模组（豁免分组除外）。
-pub fn install_mod_exclusively<F>(
-    config: &AppConfigData,
-    mod_name: &str,
-    mut report: F,
-) -> OperationResult
+pub fn install_mod_exclusively<F>(config: &AppConfigData, mod_name: &str, mut report: F) -> OperationResult
 where
     F: FnMut(&str, u8),
 {
@@ -186,14 +182,14 @@ where
     };
     let normalized = normalize_categories(&config.categories);
     let exempt_groups = &config.exclusive_install_exempt_groups;
-    let group = exclusive_group(item, &normalized, exempt_groups);
+    let group = exclusive_group(&item.name, &normalized, exempt_groups);
     let conflicts: Vec<_> = all
         .iter()
         .filter(|old| {
             old.installed
                 && old.name != item.name
                 && group.is_some()
-                && exclusive_group(old, &normalized, exempt_groups) == group
+                && exclusive_group(&old.name, &normalized, exempt_groups) == group
         })
         .collect();
     if (item.installed || !conflicts.is_empty())
@@ -208,20 +204,11 @@ where
     repository::install_group(&paths, item, &conflicts, |pct| report(&msg, pct))
 }
 
-fn exclusive_group<'a>(
-    item: &'a ModInfo,
-    categories: &[String],
-    exempt: &[String],
-) -> Option<(&'a str, &'a str)> {
-    let name = secondary_name_for_mod(item, categories);
-    (!name.is_empty() && !exempt.iter().any(|g| g == name))
-        .then(|| (category_for_mod(item, categories), name))
-}
-
 #[derive(Debug, Clone)]
 pub enum InstallScope {
     Selected(Vec<String>),
     Category(String),
+    RandomOnLaunch,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,14 +233,10 @@ impl BatchInstall {
             .find(|(_, g)| g.selected.is_none())
     }
 
-    fn resolve<'a>(
-        &mut self,
-        all: &'a [ModInfo],
-        categories: &[String],
-        exempt: &[String],
-    ) -> Vec<&'a ModInfo> {
+    fn resolve<'a>(&mut self, all: &'a [ModInfo], categories: &[String], exempt: &[String]) -> Vec<&'a ModInfo> {
         let mut groups = BTreeMap::new();
         let mut targets = Vec::new();
+        let random = matches!(self.scope, InstallScope::RandomOnLaunch);
         let selected: HashSet<_> = match &self.scope {
             InstallScope::Selected(names) => names.iter().collect(),
             _ => HashSet::new(),
@@ -264,18 +247,24 @@ impl BatchInstall {
                     cat == ALL_CATEGORY || category_for_mod(item, categories) == cat
                 }
                 InstallScope::Selected(_) => selected.contains(&item.name),
+                InstallScope::RandomOnLaunch => item.random_on_launch && !item.invalid,
             };
             if !include {
                 continue;
             }
-            if let Some(key) = exclusive_group(item, categories, exempt) {
+            if let Some(key) = exclusive_group(&item.name, categories, exempt) {
                 groups.entry(key).or_insert_with(Vec::new).push(item);
-            } else {
+            } else if !random {
                 targets.push(item);
             }
         }
         let previous = std::mem::take(&mut self.conflicts);
         for ((category, group), items) in groups {
+            if random {
+                let choice = items[fastrand::usize(..items.len())];
+                targets.push(choice);
+                continue;
+            }
             if items.len() == 1 {
                 targets.push(items[0]);
                 continue;
@@ -310,12 +299,24 @@ pub fn execute_install(
 ) -> std::result::Result<OperationResult, BatchInstall> {
     let _write = crate::LIBRARY_WRITE.lock();
     let paths = RepoPaths::from_config(config);
+    let categories = normalize_categories(&config.categories);
+    let exempt = &config.exclusive_install_exempt_groups;
+    let random = matches!(request.scope, InstallScope::RandomOnLaunch);
+    if random {
+        let manifest = match load_manifest(&paths.backups_dir) {
+            Ok(manifest) => manifest,
+            Err(error) => return Ok(OperationResult::err(format!("{error:#}"))),
+        };
+        if !manifest.mods.iter().any(|(name, entry)| {
+            entry.random_on_launch && !entry.invalid && exclusive_group(name, &categories, exempt).is_some()
+        }) {
+            return Ok(OperationResult::ok(""));
+        }
+    }
     let all = match scan_mod_library(&paths.backups_dir, &paths.mods_dir) {
         Ok(items) => items,
         Err(e) => return Ok(OperationResult::err(format!("{e:#}"))),
     };
-    let categories = normalize_categories(&config.categories);
-    let exempt = &config.exclusive_install_exempt_groups;
     if let InstallScope::Selected(names) = &request.scope {
         let available: HashSet<_> = all.iter().map(|i| &i.name).collect();
         if names.iter().any(|n| !available.contains(n)) {
@@ -328,7 +329,7 @@ pub fn execute_install(
     }
     let mut installed: HashMap<_, Vec<_>> = HashMap::new();
     for item in all.iter().filter(|i| i.installed) {
-        if let Some(key) = exclusive_group(item, &categories, exempt) {
+        if let Some(key) = exclusive_group(&item.name, &categories, exempt) {
             installed.entry(key).or_default().push(item);
         }
     }
@@ -337,6 +338,10 @@ pub fn execute_install(
     let mut unchanged = 0;
     let mut failures = Vec::new();
     let running = RunningGame::detect(&config.game);
+    if random && let Some(process) = running {
+        let message = format!("游戏进程「{process}」正在运行，已取消随机切换。");
+        return Ok(OperationResult::blocked(message, process));
+    }
     let mut blocked = false;
     let mut failed_names = Vec::new();
     let skipped: usize = request
@@ -346,13 +351,16 @@ pub fn execute_install(
         .sum();
     let total = targets.len();
     for (idx, item) in targets.into_iter().enumerate() {
-        let conflicts = exclusive_group(item, &categories, exempt)
+        let conflicts = exclusive_group(&item.name, &categories, exempt)
             .and_then(|k| installed.remove(&k))
             .unwrap_or_default()
             .into_iter()
             .filter(|old| old.name != item.name)
             .collect::<Vec<_>>();
-        if item.installed && conflicts.is_empty() {
+        if random {
+            AppLogger::global().info(format!("启动时随机选中「{}」。", item.name));
+        }
+        if item.installed && (random || conflicts.is_empty()) {
             unchanged += 1;
             continue;
         }
@@ -386,6 +394,17 @@ pub fn execute_install(
     );
     Ok(if failures.is_empty() {
         OperationResult::ok(summary)
+    } else if random {
+        let details = failed_names
+            .iter()
+            .zip(failures)
+            .map(|(name, error)| format!("「{name}」：{error}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        OperationResult {
+            failed_names,
+            ..OperationResult::err(details)
+        }
     } else {
         let message = format!("{summary}\n{}", failures.join("\n"));
         AppLogger::global().warning(message.clone());
