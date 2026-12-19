@@ -648,21 +648,43 @@ pub fn set_invalid(paths: &RepoPaths, mod_info: &ModInfo, invalid: bool) -> Oper
     finalize("设置失效标记", res)
 }
 
-pub fn set_random_on_launch(paths: &RepoPaths, name: &str, enabled: bool) -> OperationResult {
+#[derive(Clone)]
+pub enum RandomSetting {
+    Group(String),
+    ExcludeMod(String),
+}
+
+pub fn set_random_on_launch(paths: &RepoPaths, setting: &RandomSetting, enabled: bool) -> OperationResult {
     let _write = crate::LIBRARY_WRITE.lock();
     let result = (|| {
-        if !paths.backups_dir.join(name).is_dir() {
-            return OperationResult::err("模组已变化，请刷新后重试。");
+        if !paths.backups_dir.is_dir() {
+            return OperationResult::err("模组备份目录不可用，请刷新后重试。");
         }
         let mut manifest = try_operation!(load_manifest(&paths.backups_dir));
-        let entry = manifest.mods.entry(name.to_owned()).or_default();
-        entry.random_on_launch = enabled;
+        let message = match setting {
+            RandomSetting::Group(key) => {
+                if enabled {
+                    manifest.random_groups.insert(key.clone());
+                } else {
+                    manifest.random_groups.remove(key);
+                }
+                let action = if enabled { "开启" } else { "关闭" };
+                format!("已{action}分组「{key}」的启动随机切换。")
+            }
+            RandomSetting::ExcludeMod(name) => {
+                if !paths.backups_dir.join(name).is_dir() {
+                    return OperationResult::err("模组已变化，请刷新后重试。");
+                }
+                manifest.mods.entry(name.clone()).or_default().random_excluded = enabled;
+                let action = if enabled { "禁用" } else { "恢复" };
+                format!("已{action}「{name}」的启动随机切换。")
+            }
+        };
         let saved = save_manifest(&paths.backups_dir, &manifest);
         if !saved.success {
             return saved;
         }
-        let action = if enabled { "开启" } else { "关闭" };
-        OperationResult::ok(format!("已{action}「{name}」的启动随机切换。"))
+        OperationResult::ok(message)
     })();
     finalize("设置启动随机切换", result)
 }

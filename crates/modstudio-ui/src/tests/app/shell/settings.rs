@@ -369,28 +369,31 @@ fn random_switch_persists_and_preserves_the_library_selection(cx: &mut gpui::Tes
     )
     .unwrap();
     assert!(config.random_on_launch_enabled);
+    fs::create_dir_all(root.join("Backups/角色-组000-A")).unwrap();
     let (window, cx) = TestWindow::open(cx);
+    cx.update(|_, c| c.background_executor().allow_parking());
     window.edit(cx, |_, _, c| c.global_mut::<Session>().config = config);
     populate_library(&window, cx);
-    window.edit(cx, |app, _, c| {
-        app.pages.library.update(c, |page, _| page.mods[0].random_on_launch = true);
-    });
     window.settle(cx);
     let click = |id: &'static str, cx: &mut VisualTestContext| {
         let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("未找到控件：{id}"));
         cx.simulate_click(bounds.center(), Modifiers::default());
         window.settle(cx);
     };
-    assert!(cx.debug_bounds("mod-random-角色-组000-A").is_some());
+    click("group-random-角色-组000", cx);
+    wait_for_mod_job(cx);
+    click("mod-random-exclude-角色-组000-A", cx);
+    wait_for_mod_job(cx);
     click("nav-set", cx);
     click("set-nav-preferences", cx);
     for enabled in [false, true] {
         click("set-toggle-random-on-launch", cx);
         assert_eq!(AppConfigData::load(&path, &games).unwrap().random_on_launch_enabled, enabled);
         click("nav-mods", cx);
-        assert!(cx.debug_bounds("mod-act-角色-组000-A").is_some());
-        assert_eq!(cx.debug_bounds("mod-random-角色-组000-A").is_some(), enabled);
-        cx.update(|_, c| assert!(window.app.read(c).pages.library.read(c).mods[0].random_on_launch));
+        assert_eq!(cx.debug_bounds("mod-act-角色-组000-A").is_some(), !enabled);
+        assert_eq!(cx.debug_bounds("group-random-角色-组000").is_some(), enabled);
+        assert_eq!(cx.debug_bounds("mod-random-exclude-角色-组000-A").is_some(), enabled);
+        cx.update(|_, c| assert!(window.app.read(c).pages.library.read(c).mods[0].random_excluded));
         click("nav-set", cx);
     }
     fs::remove_dir_all(root).unwrap();

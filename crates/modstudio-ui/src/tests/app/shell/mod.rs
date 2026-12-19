@@ -116,6 +116,18 @@ impl TestWindow {
     }
 }
 
+fn wait_for_mod_job(cx: &mut VisualTestContext) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        cx.run_until_parked();
+        if cx.update(|_, c| c.global::<Session>().busy_activity.is_none()) {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "等待模组操作超时");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 fn populate_library(window: &TestWindow, cx: &mut VisualTestContext) {
     window.edit(cx, |a, _, c| {
         a.pages.library.update(c, |page, c| {
@@ -133,7 +145,7 @@ fn populate_library(window: &TestWindow, cx: &mut VisualTestContext) {
                     installed: false,
                     installation: None,
                     invalid: false,
-                    random_on_launch: false,
+                    random_excluded: false,
                     sub_mods: None,
                 })
                 .collect();

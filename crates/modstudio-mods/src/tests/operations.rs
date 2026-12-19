@@ -1,4 +1,5 @@
 use super::*;
+use crate::repository::{RandomSetting, set_random_on_launch};
 
 #[test]
 fn silver_palace_retry_targets_both_clients_and_excludes_launcher() {
@@ -399,20 +400,20 @@ fn random_launch_draws_only_enabled_valid_candidates_in_each_exclusive_group() {
     let initial = execute_install(&config, launch_install(), |_, _| panic!()).unwrap();
     assert!(initial.success && initial.message.is_empty());
     assert!(install_mod_exclusively(&config, names[0], |_, _| {}).success);
-    for name in names {
-        if name != names[2] {
-            assert!(repository::set_random_on_launch(&paths, name, true).success);
-        }
+    for key in ["黑羽-泳装", "薄荷-泳装", "黑羽-UI"] {
+        assert!(set_random_on_launch(&paths, &RandomSetting::Group(key.into()), true).success);
     }
+    assert!(set_random_on_launch(&paths, &RandomSetting::ExcludeMod(names[2].into()), true).success);
     let scan = || scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
     let invalid = scan().into_iter().find(|m| m.name == names[3]).unwrap();
     assert!(repository::set_invalid(&paths, &invalid, true).success);
     let all = scan();
+    let groups = load_manifest(&paths.backups_dir).unwrap().random_groups;
     let mut drawn = HashSet::new();
     fastrand::seed(2026);
     for _ in 0..16 {
         let mut request = launch_install();
-        let targets = request.resolve(&all, &config.categories, &config.exclusive_install_exempt_groups);
+        let targets = request.resolve(&all, &config.categories, &config.exclusive_install_exempt_groups, &groups);
         assert!(request.pending().is_none());
         assert_eq!(targets.len(), 2);
         assert!(targets.iter().any(|m| m.name == names[4]));
@@ -424,16 +425,53 @@ fn random_launch_draws_only_enabled_valid_candidates_in_each_exclusive_group() {
 }
 
 #[test]
-fn random_launch_replaces_unmarked_installs_and_skips_the_current_pick() {
+fn legacy_flags_stay_off_and_new_mods_join_only_their_enabled_group() {
+    let old = "黑羽-原皮-白";
+    let other = "薄荷-原皮-黑";
+    let new = "黑羽-原皮-新";
+    let (_root, config, paths) = random_library(&[old, other]);
+    let manifest_path = paths.backups_dir.join(crate::logic::MANIFEST_FILE_NAME);
+    fs::write(&manifest_path, r#"{"mods":{"黑羽-原皮-白":{"randomOnLaunch":true}}}"#).unwrap();
+    let launch = || execute_install(&config, launch_install(), |_, _| {}).unwrap();
+    assert!(launch().message.is_empty());
+    assert!(!paths.mods_dir.join(old).exists());
+    let group = RandomSetting::Group("黑羽-原皮".into());
+    assert!(set_random_on_launch(&paths, &group, true).success);
+    let excluded = RandomSetting::ExcludeMod(old.into());
+    assert!(set_random_on_launch(&paths, &excluded, true).success);
+    assert!(launch().message.is_empty());
+    assert!(!paths.mods_dir.join(other).exists());
+    let dir = paths.backups_dir.join(new);
+    fs::create_dir_all(&dir).unwrap();
+    for ext in ["pak", "ucas", "utoc"] {
+        fs::write(dir.join(format!("M_P.{ext}")), new).unwrap();
+    }
+    assert!(launch().success);
+    assert!(paths.mods_dir.join(new).join("M_P.pak").is_file());
+    assert!(!paths.mods_dir.join(old).exists() && !paths.mods_dir.join(other).exists());
+    assert!(set_random_on_launch(&paths, &group, false).success);
+    assert!(launch().message.is_empty());
+    assert!(paths.mods_dir.join(new).exists());
+    assert!(set_random_on_launch(&paths, &group, true).success);
+    let scan = crate::scanner::scan_for_display(&paths.backups_dir, &paths.mods_dir).unwrap();
+    assert!(scan.random_groups.contains("黑羽-原皮"));
+    assert!(scan.items.iter().find(|item| item.name == old).unwrap().random_excluded);
+    assert!(set_random_on_launch(&paths, &excluded, false).success);
+    assert!(!load_manifest(&paths.backups_dir).unwrap().mods[old].random_excluded);
+}
+
+#[test]
+fn random_launch_replaces_excluded_installs_and_skips_the_current_pick() {
     let old = "黑羽-泳装-白";
     let new = "黑羽-泳装-黑";
     let other = "薄荷-泳装";
     let (_root, mut config, paths) = random_library(&[old, new, other]);
     config.random_on_launch_enabled = false;
     assert!(install_mod_exclusively(&config, old, |_, _| {}).success);
-    for name in [new, other] {
-        assert!(repository::set_random_on_launch(&paths, name, true).success);
+    for key in ["黑羽-泳装", "薄荷-泳装"] {
+        assert!(set_random_on_launch(&paths, &RandomSetting::Group(key.into()), true).success);
     }
+    assert!(set_random_on_launch(&paths, &RandomSetting::ExcludeMod(old.into()), true).success);
     let skipped = execute_install(&config, launch_install(), |_, _| panic!()).unwrap();
     assert!(skipped.success && skipped.message.is_empty());
     assert!(paths.mods_dir.join(old).is_dir());
@@ -460,7 +498,7 @@ fn random_launch_replaces_unmarked_installs_and_skips_the_current_pick() {
     for name in [new, other] {
         assert_eq!(manifest.mods[name].history.len(), 1);
         assert_eq!(manifest.mods[name].history[0].action, "installed");
-        assert!(manifest.mods[name].random_on_launch);
+        assert!(!manifest.mods[name].random_excluded);
     }
 }
 
@@ -472,9 +510,10 @@ fn random_launch_failure_preserves_the_previous_install_and_continues_other_grou
     let missing = "黑羽-C";
     let (_root, config, paths) = random_library(&[old, broken, good, missing]);
     assert!(install_mod_exclusively(&config, old, |_, _| {}).success);
-    for name in [broken, good, missing] {
-        assert!(repository::set_random_on_launch(&paths, name, true).success);
+    for key in ["黑羽-A", "黑羽-B", "黑羽-C"] {
+        assert!(set_random_on_launch(&paths, &RandomSetting::Group(key.into()), true).success);
     }
+    assert!(set_random_on_launch(&paths, &RandomSetting::ExcludeMod(old.into()), true).success);
     fs::remove_file(paths.backups_dir.join(broken).join("M_P.utoc")).unwrap();
     fs::remove_file(paths.backups_dir.join(missing).join("M_P.ucas")).unwrap();
     let result = execute_install(&config, launch_install(), |_, _| {}).unwrap();
@@ -492,7 +531,7 @@ fn random_launch_failure_preserves_the_previous_install_and_continues_other_grou
 fn random_launch_rechecks_for_a_running_game_before_writing() {
     let name = "黑羽-A";
     let (_root, mut config, paths) = random_library(&[name]);
-    assert!(repository::set_random_on_launch(&paths, name, true).success);
+    assert!(set_random_on_launch(&paths, &RandomSetting::Group(name.into()), true).success);
     let exe = std::env::current_exe().unwrap();
     std::sync::Arc::make_mut(&mut config.game).processes =
         vec![exe.file_name().unwrap().to_string_lossy().into_owned()];

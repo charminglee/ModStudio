@@ -57,7 +57,7 @@ pub struct ModInfo {
     pub installation:     Option<Installation>,
     pub invalid:          bool,
     #[serde(default)]
-    pub random_on_launch: bool,
+    pub random_excluded:  bool,
     pub sub_mods:         Option<Vec<SubModInfo>>,
 }
 

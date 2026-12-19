@@ -1,6 +1,6 @@
 //! 高层模组编排：同组互斥安装、批量操作、重新打包、备份目录迁移与游戏进程占用检测。
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
@@ -233,7 +233,13 @@ impl BatchInstall {
             .find(|(_, g)| g.selected.is_none())
     }
 
-    fn resolve<'a>(&mut self, all: &'a [ModInfo], categories: &[String], exempt: &[String]) -> Vec<&'a ModInfo> {
+    fn resolve<'a>(
+        &mut self,
+        all: &'a [ModInfo],
+        categories: &[String],
+        exempt: &[String],
+        random_groups: &BTreeSet<String>,
+    ) -> Vec<&'a ModInfo> {
         let mut groups = BTreeMap::new();
         let mut targets = Vec::new();
         let random = matches!(self.scope, InstallScope::RandomOnLaunch);
@@ -247,7 +253,7 @@ impl BatchInstall {
                     cat == ALL_CATEGORY || category_for_mod(item, categories) == cat
                 }
                 InstallScope::Selected(_) => selected.contains(&item.name),
-                InstallScope::RandomOnLaunch => item.random_on_launch && !item.invalid,
+                InstallScope::RandomOnLaunch => !item.random_excluded && !item.invalid,
             };
             if !include {
                 continue;
@@ -261,8 +267,9 @@ impl BatchInstall {
         let previous = std::mem::take(&mut self.conflicts);
         for ((category, group), items) in groups {
             if random {
-                let choice = items[fastrand::usize(..items.len())];
-                targets.push(choice);
+                if random_groups.contains(&format!("{category}-{group}")) {
+                    targets.push(items[fastrand::usize(..items.len())]);
+                }
                 continue;
             }
             if items.len() == 1 {
@@ -305,17 +312,18 @@ pub fn execute_install(
     let paths = RepoPaths::from_config(config);
     let categories = normalize_categories(&config.categories);
     let exempt = &config.exclusive_install_exempt_groups;
-    if random {
+    let random_groups = if random {
         let manifest = match load_manifest(&paths.backups_dir) {
             Ok(manifest) => manifest,
             Err(error) => return Ok(OperationResult::err(format!("{error:#}"))),
         };
-        if !manifest.mods.iter().any(|(name, entry)| {
-            entry.random_on_launch && !entry.invalid && exclusive_group(name, &categories, exempt).is_some()
-        }) {
+        if manifest.random_groups.is_empty() {
             return Ok(OperationResult::ok(""));
         }
-    }
+        manifest.random_groups
+    } else {
+        BTreeSet::new()
+    };
     let all = match scan_mod_library(&paths.backups_dir, &paths.mods_dir) {
         Ok(items) => items,
         Err(e) => return Ok(OperationResult::err(format!("{e:#}"))),
@@ -326,7 +334,10 @@ pub fn execute_install(
             return Ok(OperationResult::err("选中的模组已变化，请刷新后重试。"));
         }
     }
-    let targets = request.resolve(&all, &categories, exempt);
+    let targets = request.resolve(&all, &categories, exempt, &random_groups);
+    if random && targets.is_empty() {
+        return Ok(OperationResult::ok(""));
+    }
     if request.pending().is_some() {
         return Err(request);
     }

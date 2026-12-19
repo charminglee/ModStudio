@@ -11,7 +11,7 @@ fn dummy_mod(name: &str) -> ModInfo {
         installed: false,
         installation: None,
         invalid: false,
-        random_on_launch: false,
+        random_excluded: false,
         sub_mods: None,
     }
 }

@@ -88,7 +88,7 @@ pub fn brand_barcode(color: gpui::Hsla) -> impl IntoElement + use<> {
 }
 
 /// 模组分组斜切墨黑梯形标签（精确 `polygon(0 0, 100% 0, calc(100% - 9px) 100%, 0 100%)` ＋ 底部通栏 1px 黑线）。
-pub fn trapezoid_group_heading(label: String, theme: &ResolvedTheme) -> impl IntoElement + use<> {
+pub fn trapezoid_group_heading(label: String, theme: &ResolvedTheme) -> gpui::Div {
     let colors = &theme.colors;
     let ty = theme.typography;
     let d = theme.dimensions;
@@ -97,7 +97,8 @@ pub fn trapezoid_group_heading(label: String, theme: &ResolvedTheme) -> impl Int
 
     div()
         .flex()
-        .items_end()
+        .items_center()
+        .gap(d.small_gap)
         .w_full()
         .border_b(d.border)
         .border_color(ink)
@@ -106,6 +107,7 @@ pub fn trapezoid_group_heading(label: String, theme: &ResolvedTheme) -> impl Int
             div()
                 .relative()
                 .min_w(px(60.0))
+                .overflow_hidden()
                 .px(d.control_gap)
                 .pr(px(20.0))
                 .py(px(3.0))
@@ -143,6 +145,7 @@ pub fn trapezoid_group_heading(label: String, theme: &ResolvedTheme) -> impl Int
                         .font_weight(ty.extrabold)
                         .text_color(paper)
                         .line_height(ty.section_line)
+                        .truncate()
                         .child(label),
                 ),
         )

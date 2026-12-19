@@ -15,6 +15,7 @@ use gpui::{
 };
 use modstudio_mods::BatchModAction;
 use modstudio_mods::logic::{ALL_CATEGORY, OTHER_CATEGORY, exclusive_group};
+use modstudio_mods::repository::RandomSetting;
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
 use modstudio_ui_kit::category::Ripple;
 use modstudio_ui_kit::form::{TextInput, Toggle, ToggleKind};
@@ -691,60 +692,66 @@ fn render_mod_row(
 
     let name_for_open = item.name.clone();
     let name_for_check = item.name.clone();
-    let name_for_action = item.name.clone();
     let name_for_ctx = item.name.clone();
     let installed = item.installed;
     let invalid = item.invalid;
     let config = Session::config(cx);
-    let allow_random = config.random_on_launch_enabled
-        && !invalid
-        && exclusive_group(&item.name, &app.index.normalized, &config.exclusive_install_exempt_groups).is_some();
-    let random_button = allow_random.then(|| {
+    let random_group = if config.random_on_launch_enabled {
+        exclusive_group(&item.name, &app.index.normalized, &config.exclusive_install_exempt_groups)
+            .map(|(category, group)| format!("{category}-{group}"))
+    } else {
+        None
+    };
+    let random_enabled = random_group.as_ref().is_some_and(|key| app.random_groups.contains(key));
+    let exclude_button = (random_enabled && !invalid).then(|| {
         let name = item.name.clone();
-        let enabled = item.random_on_launch;
-        let action = if enabled { "关闭" } else { "开启" };
-        Button::new(gpui::SharedString::from(format!("mod-random-{name}")))
+        let excluded = item.random_excluded;
+        let action = if excluded { "恢复" } else { "禁用" };
+        Button::new(gpui::SharedString::from(format!("mod-random-exclude-{name}")))
             .size(ButtonSize::Small)
-            .variant(
-                if enabled {
-                    ButtonVariant::Primary
-                } else {
-                    ButtonVariant::Secondary
-                },
-            )
-            .icon_only("icons/dices.svg", format!("{action}「{name}」的启动随机切换"))
+            .variant(if excluded {
+                ButtonVariant::Danger
+            } else {
+                ButtonVariant::Secondary
+            })
+            .icon_only("custom/dices-off.svg", format!("{action}「{name}」的启动随机切换"))
             .disabled(busy)
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
-                cx.emit(LibraryEvent::ToggleRandomOnLaunch(name.clone(), !enabled));
+                cx.emit(LibraryEvent::ToggleRandomOnLaunch(
+                    RandomSetting::ExcludeMod(name.clone()),
+                    !excluded,
+                ));
             }))
     });
 
-    let install_label = if installed {
-        "卸载"
-    } else if invalid {
-        "仍要安装"
-    } else {
-        "安装"
-    };
-
-    let action_btn = Button::new(gpui::SharedString::from(format!("mod-act-{}", item.name)))
-        .size(ButtonSize::Small)
-        .variant(if installed || invalid {
-            ButtonVariant::Secondary
+    let install_button = (!random_enabled).then(|| {
+        let name = item.name.clone();
+        let label = if installed {
+            "卸载"
+        } else if invalid {
+            "仍要安装"
         } else {
-            ButtonVariant::Primary
-        })
-        .label(install_label)
-        .disabled(busy)
-        .on_click(cx.listener(move |_, _, _, cx| {
-            cx.stop_propagation();
-            if installed {
-                cx.emit(LibraryEvent::Uninstall(name_for_action.clone()));
+            "安装"
+        };
+        Button::new(gpui::SharedString::from(format!("mod-act-{name}")))
+            .size(ButtonSize::Small)
+            .variant(if installed || invalid {
+                ButtonVariant::Secondary
             } else {
-                cx.emit(LibraryEvent::Install(name_for_action.clone()));
-            }
-        }));
+                ButtonVariant::Primary
+            })
+            .label(label)
+            .disabled(busy)
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.stop_propagation();
+                if installed {
+                    cx.emit(LibraryEvent::Uninstall(name.clone()));
+                } else {
+                    cx.emit(LibraryEvent::Install(name.clone()));
+                }
+            }))
+    });
 
     // 原版复选框：批量模式或已选中常显，平时随行悬停 140ms 平滑渐显
     let checkbox_alpha = if !selected_batch.is_empty() || is_checked {
@@ -884,7 +891,6 @@ fn render_mod_row(
                         .child(indexed.meta_line.clone()),
                 ),
         )
-        .when_some(random_button, |row, button| row.child(button))
         .child(
             div()
                 .opacity(status_alpha)
@@ -898,14 +904,10 @@ fn render_mod_row(
                 .child(svg_icon(status_icon, 14.0, status_color))
                 .child(status_text),
         )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_shrink_0()
-                .w(px(72.))
-                .child(action_btn),
-        );
+        .when_some(exclude_button, |row, button| row.child(button))
+        .when_some(install_button, |row, button| {
+            row.child(div().flex().flex_col().flex_shrink_0().w(px(72.)).child(button))
+        });
 
     let body = div()
         .w_full()
@@ -923,14 +925,35 @@ fn render_mod_row(
         .flex_col()
         .when(row.heading, |el| {
             let group = &app.index.groups[indexed.group];
-            let label = if app.selected_category == ALL_CATEGORY && indexed.category != OTHER_CATEGORY
+            let label = if app.selected_category == ALL_CATEGORY
+                && indexed.category != OTHER_CATEGORY
                 && app.index.shared_group_names.contains(group)
             {
                 format!("{}-{group}", indexed.category)
             } else {
                 group.clone()
             };
-            el.child(trapezoid_group_heading(label, ThemeManager::current(cx)))
+            let heading = trapezoid_group_heading(label, ThemeManager::current(cx));
+            el.child(heading.when_some(random_group, |heading, key| {
+                let action = if random_enabled { "关闭" } else { "开启" };
+                let button = Button::new(gpui::SharedString::from(format!("group-random-{key}")))
+                    .size(ButtonSize::Small)
+                    .variant(if random_enabled {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Secondary
+                    })
+                    .icon_only("icons/dices.svg", format!("{action}分组「{key}」的启动随机切换"))
+                    .disabled(busy)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.emit(LibraryEvent::ToggleRandomOnLaunch(
+                            RandomSetting::Group(key.clone()),
+                            !random_enabled,
+                        ));
+                    }));
+                heading.child(button)
+            }))
         })
         .child(body)
         .when(row.last, |el| el.pb(px(ESTIMATED_GROUP_GAP)))

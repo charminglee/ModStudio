@@ -29,11 +29,12 @@ fn scan_reconciles_batch_items_and_discards_stale_popups(cx: &mut TestAppContext
                             installed: false,
                             installation: None,
                             invalid: false,
-                            random_on_launch: false,
+                            random_excluded: false,
                             sub_mods: None,
                         })
                         .collect(),
                     warnings: Vec::new(),
+                    random_groups: BTreeSet::new(),
                 };
                 let index = LibraryIndex::new(&scan.items, &config.categories);
                 Ok((scan, index))
@@ -99,7 +100,7 @@ fn index_matches_category_search_status_and_grouping_rules(cx: &mut TestAppConte
                 installed: i % 2 == 0,
                 installation: None,
                 invalid: i % 3 == 0,
-                random_on_launch: false,
+                random_excluded: false,
                 sub_mods: None,
             })
             .collect();

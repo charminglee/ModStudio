@@ -472,7 +472,7 @@ fn render_preferences_section(
             settings_toggle_row(
                 "set-toggle-random-on-launch",
                 "模组随机切换",
-                "用骰子标记候选模组。启动游戏时，每个独占分组随机启用一个。",
+                "点击组名旁的骰子，启动游戏时从该组随机启用一个模组。点击带斜杠的骰子可排除或恢复单个模组。",
                 config.random_on_launch_enabled,
                 cx.listener(|_, &next: &bool, _, cx| {
                     cx.emit(SettingsEvent::Update(Box::new(AppConfigPatch {

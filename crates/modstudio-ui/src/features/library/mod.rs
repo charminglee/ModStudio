@@ -26,13 +26,14 @@ use modstudio_core::logger::AppLogger;
 use modstudio_mods::logic::{
     ALL_CATEGORY, OTHER_CATEGORY, normalize_categories, secondary_name_for_mod,
 };
+use modstudio_mods::repository::RandomSetting;
 use modstudio_mods::scanner::{LibraryScan, scan_for_display};
 use modstudio_mods::{BatchModAction, ModInfo};
 use modstudio_ui_kit::category::Ripple;
 use modstudio_ui_kit::form::{InputEvent, InputState};
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -56,7 +57,7 @@ pub(crate) enum LibraryEvent {
     ReplaceArchive(String),
     ExportZip(String),
     ToggleInvalid(String, bool),
-    ToggleRandomOnLaunch(String, bool),
+    ToggleRandomOnLaunch(RandomSetting, bool),
     ToggleSubMod(String, String, bool),
     SetCategoryInstalled(bool),
     Batch(BatchModAction, Vec<String>),
@@ -132,6 +133,7 @@ pub(crate) struct LibraryPage {
     pub batch_mode: bool,
     pub selected_batch: HashSet<String>,
     pub mods: Vec<ModInfo>,
+    random_groups: BTreeSet<String>,
     pub backups_unavailable: bool,
     scan_warning: Option<String>,
     scanning: bool,
@@ -229,6 +231,7 @@ impl LibraryPage {
 
     pub(crate) fn reset_mod_library(&mut self, cx: &mut Context<Self>) {
         self.mods.clear();
+        self.random_groups.clear();
         self.index = LibraryIndex::default();
         self.backups_unavailable = true;
         self.scan_warning = None;
@@ -322,6 +325,7 @@ impl LibraryPage {
             batch_mode: false,
             selected_batch: HashSet::new(),
             mods: Vec::new(),
+            random_groups: BTreeSet::new(),
             backups_unavailable: true,
             scan_warning: None,
             scanning: false,
@@ -367,6 +371,7 @@ impl LibraryPage {
             Ok((
                 LibraryScan {
                     items: list,
+                    random_groups,
                     warnings,
                 },
                 index,
@@ -380,6 +385,7 @@ impl LibraryPage {
                 });
                 let count = list.len();
                 self.mods = list;
+                self.random_groups = random_groups;
                 if self.open_first_on_scan
                     && let Some(item) = self.mods.first()
                 {
@@ -422,6 +428,7 @@ impl LibraryPage {
                 self.dismiss_detail();
                 self.scan_warning = Some(format!("{error:#}"));
                 self.mods.clear();
+                self.random_groups.clear();
                 self.index = LibraryIndex::default();
                 self.selected_batch.clear();
                 self.reset_batch();

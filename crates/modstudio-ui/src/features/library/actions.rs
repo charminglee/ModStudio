@@ -26,6 +26,7 @@ use modstudio_mods::operations::{
 use modstudio_mods::packager::run_native_packager;
 use modstudio_mods::repository::{
     self,
+    RandomSetting,
     RepoPaths,
     add_from_archive,
     export_archive,
@@ -184,8 +185,8 @@ impl ModStudioApp {
             LibraryEvent::ToggleInvalid(name, invalid) => {
                 self.start_toggle_invalid(name.clone(), *invalid, cx)
             }
-            LibraryEvent::ToggleRandomOnLaunch(name, enabled) => {
-                self.start_toggle_random(name.clone(), *enabled, cx)
+            LibraryEvent::ToggleRandomOnLaunch(setting, enabled) => {
+                self.start_toggle_random(setting.clone(), *enabled, cx)
             }
             LibraryEvent::ToggleSubMod(name, sub, enabled) => {
                 self.start_toggle_sub_mod(name.clone(), sub.clone(), *enabled, cx)
@@ -756,21 +757,21 @@ impl ModStudioApp {
         );
     }
 
-    fn start_toggle_random(&mut self, name: String, enabled: bool, cx: &mut Context<Self>) {
+    fn start_toggle_random(&mut self, setting: RandomSetting, enabled: bool, cx: &mut Context<Self>) {
         if !Session::config(cx).random_on_launch_enabled || !self.guard_not_busy(cx) {
             return;
         }
         let paths = RepoPaths::from_config(Session::config(cx));
-        let target = name.clone();
+        let target = setting.clone();
         let retry = RetryAction::new(cx, move |app, _, cx| app.start_toggle_random(target, enabled, cx));
         let job = self.spawn_mod_job(
             "正在保存启动随机设置……",
-            move |_| (set_random_on_launch(&paths, &name, enabled), name),
+            move |_| (set_random_on_launch(&paths, &setting, enabled), setting),
             cx,
         );
         cx.spawn(async move |this, cx| {
             let saved = match job.await {
-                Ok((result, name)) if result.success => Ok(name),
+                Ok((result, setting)) if result.success => Ok(setting),
                 Ok((result, _)) => Err(result.message),
                 Err(error) => Err(format!("保存启动随机设置失败：{error}")),
             };
@@ -780,9 +781,20 @@ impl ModStudioApp {
                     return;
                 }
                 match saved {
-                    Ok(name) => app.pages.library.update(cx, |page, cx| {
-                        if let Some(item) = page.mods.iter_mut().find(|item| item.name == name) {
-                            item.random_on_launch = enabled;
+                    Ok(setting) => app.pages.library.update(cx, |page, cx| {
+                        match setting {
+                            RandomSetting::Group(key) => {
+                                if enabled {
+                                    page.random_groups.insert(key);
+                                } else {
+                                    page.random_groups.remove(&key);
+                                }
+                            },
+                            RandomSetting::ExcludeMod(name) => {
+                                if let Some(item) = page.mods.iter_mut().find(|item| item.name == name) {
+                                    item.random_excluded = enabled;
+                                }
+                            },
                         }
                         if page.scanning {
                             page.refresh_mod_library(None, cx);

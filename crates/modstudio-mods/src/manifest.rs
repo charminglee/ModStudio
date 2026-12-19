@@ -1,6 +1,6 @@
-//! `.nte-mod-manager.json` 状态清单读写与原子落盘（与旧版 100% Schema 兼容）。
+//! `.nte-mod-manager.json` 状态清单读写与原子落盘。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -36,7 +36,7 @@ pub struct ManifestMod {
     #[serde(default, skip_serializing_if = "is_false")]
     pub invalid: bool,
     #[serde(default, skip_serializing_if = "is_false")]
-    pub random_on_launch: bool,
+    pub random_excluded: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub copied_packages: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -57,6 +57,8 @@ pub struct Manifest {
     pub version: u32,
     #[serde(default)]
     pub mods: BTreeMap<String, ManifestMod>,
+    #[serde(default, rename = "randomGroups", skip_serializing_if = "BTreeSet::is_empty")]
+    pub random_groups: BTreeSet<String>,
 }
 
 fn default_version() -> u32 {
@@ -69,6 +71,7 @@ impl Default for Manifest {
             original: None,
             version: 1,
             mods: BTreeMap::new(),
+            random_groups: BTreeSet::new(),
         }
     }
 }

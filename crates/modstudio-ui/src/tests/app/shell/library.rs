@@ -1,104 +1,108 @@
 use super::*;
 
-fn wait_for_mod_job(cx: &mut VisualTestContext) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    loop {
-        cx.run_until_parked();
-        if cx.update(|_, c| c.global::<Session>().busy_activity.is_none()) {
-            return;
-        }
-        assert!(std::time::Instant::now() < deadline, "等待模组操作超时");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-}
-
 #[gpui::test]
-fn random_button_saves_the_choice_without_opening_or_selecting_the_card(cx: &mut gpui::TestAppContext) {
+fn group_random_and_mod_exclusions_save_without_opening_or_selecting_the_card(cx: &mut gpui::TestAppContext) {
     use std::fs;
     use std::os::windows::fs::OpenOptionsExt;
 
     use modstudio_mods::logic::MANIFEST_FILE_NAME;
-    use modstudio_mods::scanner::scan_mod_library;
+    use modstudio_mods::scanner::scan_for_display;
 
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../.tmp")
         .join(format!("random-button-{}", uuid::Uuid::new_v4()));
     let backup = root.join("备份");
     let mods = root.join("Paks/~mods");
-    for name in ["角色-A", "角色-B", "角色-UI", "未分类"] {
+    for name in ["角色-A", "角色-A-白", "角色-A-失效", "场景-A", "角色-UI", "未分类"] {
         fs::create_dir_all(backup.join(name)).unwrap();
     }
     let (window, cx) = TestWindow::open(cx);
-    cx.simulate_resize(size(px(940.), px(920.)));
+    cx.simulate_resize(size(px(940.), px(1050.)));
     cx.update(|_, cx| cx.background_executor().allow_parking());
     window.edit(cx, |app, _, c| {
         let config = &mut c.global_mut::<Session>().config;
         config.backups_directory = backup.display().to_string();
         config.mods_directory = mods.display().to_string();
-        config.categories = vec!["角色".into()];
+        config.categories = vec!["角色".into(), "场景".into()];
         config.exclusive_install_exempt_groups = vec!["UI".into()];
         app.pages.library.update(c, |page, _| {
             page.selected_category = modstudio_mods::logic::ALL_CATEGORY.into();
             page.backups_unavailable = false;
-            page.mods = scan_mod_library(&backup, &mods).unwrap();
-            page.mods.iter_mut().find(|m| m.name == "角色-B").unwrap().invalid = true;
+            page.mods = scan_for_display(&backup, &mods).unwrap().items;
+            page.mods.iter_mut().find(|m| m.name == "角色-A-白").unwrap().installed = true;
+            page.mods.iter_mut().find(|m| m.name == "角色-A-失效").unwrap().invalid = true;
             page.mark_filter_changed();
         });
     });
     window.settle(cx);
-    for (row, button) in [
-        ("mod-row-角色-B", "mod-random-角色-B"),
-        ("mod-row-角色-UI", "mod-random-角色-UI"),
-        ("mod-row-未分类", "mod-random-未分类"),
-    ] {
-        assert!(cx.debug_bounds(row).is_some(), "{row}");
-        assert!(cx.debug_bounds(button).is_none(), "{button}");
-    }
-    let button = cx.debug_bounds("mod-random-角色-A").unwrap();
-    let install = cx.debug_bounds("mod-act-角色-A").unwrap();
-    assert_eq!(button.size.width, button.size.height);
-    assert_eq!(button.top(), install.top());
-    assert!(button.right() < install.left());
-    for enabled in [true, false] {
-        let locked = (!enabled).then(|| {
-            fs::File::options()
-                .read(true)
-                .share_mode(1)
-                .open(backup.join(MANIFEST_FILE_NAME))
-                .unwrap()
-        });
-        cx.simulate_click(button.center(), Modifiers::default());
+    let group = "group-random-角色-A";
+    let exclude = "mod-random-exclude-角色-A";
+    let click = |id: &'static str, cx: &mut VisualTestContext| {
+        let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("未找到控件：{id}"));
+        cx.simulate_click(bounds.center(), Modifiers::default());
         wait_for_mod_job(cx);
-        if let Some(lock) = locked {
-            assert!(
-                scan_mod_library(&backup, &mods)
-                    .unwrap()
-                    .iter()
-                    .any(|m| m.random_on_launch)
-            );
-            cx.update(|_, c| {
-                let page = window.app.read(c).pages.library.read(c);
-                assert!(page.mods.iter().any(|m| m.random_on_launch));
-            });
-            drop(lock);
-            window.settle(cx);
-            let retry = cx.debug_bounds("toast-retry").unwrap();
-            cx.simulate_click(retry.center(), Modifiers::default());
-            wait_for_mod_job(cx);
-        }
+        window.settle(cx);
+    };
+    let scan = || scan_for_display(&backup, &mods).unwrap();
+    let search = |value: &'static str, cx: &mut VisualTestContext| {
+        window.edit(cx, |app, w, c| {
+            let input = app.pages.library.read(c).search_input.clone();
+            input.update(c, |input, c| input.set_value(value, w, c));
+        });
+        window.settle(cx);
+    };
+    let button = cx.debug_bounds(group).unwrap();
+    let row = cx.debug_bounds("mod-row-角色-A").unwrap();
+    assert_eq!(button.size.width, button.size.height);
+    assert!(button.bottom() < row.top() && button.center().x < row.center().x);
+    assert!(cx.debug_bounds("group-random-场景-A").is_some());
+    assert!(cx.debug_bounds("mod-row-角色-UI").is_some());
+    assert!(cx.debug_bounds("mod-row-未分类").is_some());
+    assert!(cx.debug_bounds("group-random-角色-UI").is_none());
+    assert!(cx.debug_bounds("group-random-其他-其他").is_none());
+    assert!(cx.debug_bounds(exclude).is_none());
+    let install = cx.debug_bounds("mod-act-角色-A").unwrap();
+    search("白", cx);
+    assert!(cx.debug_bounds("mod-row-角色-A").is_none());
+    click(group, cx);
+    search("", cx);
+    assert!(scan().random_groups.contains("角色-A"));
+    assert!(cx.debug_bounds("mod-random-exclude-角色-A-白").is_some());
+    assert!(cx.debug_bounds("mod-random-exclude-角色-A-失效").is_none());
+    assert!(cx.debug_bounds("mod-random-exclude-场景-A").is_none());
+    assert!(cx.debug_bounds("mod-act-场景-A").is_some());
+    assert!(cx.debug_bounds("mod-act-角色-A").is_none());
+    assert!(cx.debug_bounds("mod-act-角色-A-白").is_none());
+    assert!(cx.debug_bounds("mod-act-角色-A-失效").is_none());
+    let block = cx.debug_bounds(exclude).unwrap();
+    assert_eq!(block.top(), install.top());
+    assert_eq!(block.right(), install.right());
+    for excluded in [true, false, true] {
+        click(exclude, cx);
+        assert!(cx.debug_bounds("mod-act-角色-A").is_none());
+        let saved = scan();
+        assert_eq!(saved.items.iter().any(|item| item.random_excluded), excluded);
         cx.update(|_, c| {
             let page = window.app.read(c).pages.library.read(c);
-            assert_eq!(
-                page.mods.iter().find(|m| m.name == "角色-A").unwrap().random_on_launch,
-                enabled
-            );
+            assert_eq!(page.mods.iter().find(|m| m.name == "角色-A").unwrap().random_excluded, excluded);
             assert!(!page.is_detail_open());
             assert!(page.selected_batch.is_empty());
         });
-        let saved = scan_mod_library(&backup, &mods).unwrap();
-        assert_eq!(saved.iter().any(|m| m.random_on_launch), enabled);
-        assert!(!mods.exists());
     }
+    let lock = fs::File::options()
+        .read(true)
+        .share_mode(1)
+        .open(backup.join(MANIFEST_FILE_NAME))
+        .unwrap();
+    click(group, cx);
+    assert!(scan().random_groups.contains("角色-A"));
+    assert!(cx.debug_bounds(exclude).is_some());
+    drop(lock);
+    click("toast-retry", cx);
+    assert!(scan().random_groups.is_empty());
+    assert!(cx.debug_bounds(exclude).is_none());
+    assert_eq!(cx.debug_bounds("mod-act-角色-A"), Some(install));
+    assert!(!mods.exists());
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -142,7 +146,7 @@ fn launch_attempts_the_launcher_after_a_partial_random_failure(cx: &mut gpui::Te
     use std::fs;
     use std::os::windows::fs::OpenOptionsExt;
 
-    use modstudio_mods::repository::{RepoPaths, set_random_on_launch};
+    use modstudio_mods::repository::{RandomSetting, RepoPaths, set_random_on_launch};
 
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../.tmp")
@@ -158,7 +162,7 @@ fn launch_attempts_the_launcher_after_a_partial_random_failure(cx: &mut gpui::Te
         for ext in ["pak", "ucas", "utoc"] {
             fs::write(dir.join(format!("Mod_P.{ext}")), name).unwrap();
         }
-        assert!(set_random_on_launch(&paths, name, true).success);
+        assert!(set_random_on_launch(&paths, &RandomSetting::Group(name.into()), true).success);
     }
     fs::remove_file(paths.backups_dir.join("角色-A/Mod_P.utoc")).unwrap();
     let launcher = root.join("test-launcher.exe");

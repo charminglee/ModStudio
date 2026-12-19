@@ -1,6 +1,7 @@
 //! 只读模组仓库扫描与 .nte-mod-manager.json 状态清单解析。
 
 use anyhow::{Context, Result};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -59,6 +60,7 @@ pub(crate) fn read_directory_entries(dir: &Path) -> std::io::Result<(Vec<ModFile
 
 pub struct LibraryScan {
     pub items: Vec<ModInfo>,
+    pub random_groups: BTreeSet<String>,
     pub warnings: Vec<String>,
 }
 
@@ -177,7 +179,7 @@ pub fn scan_for_display(backups_dir: &Path, mods_dir: &Path) -> Result<LibrarySc
             installed,
             installation,
             invalid: meta.is_some_and(|m| m.invalid),
-            random_on_launch: meta.is_some_and(|m| m.random_on_launch),
+            random_excluded: meta.is_some_and(|m| m.random_excluded),
             sub_mods: if subs.is_empty() { None } else { Some(subs) },
         });
     }
@@ -186,6 +188,7 @@ pub fn scan_for_display(backups_dir: &Path, mods_dir: &Path) -> Result<LibrarySc
     mods.sort_by_key(|m| !m.installed);
     Ok(LibraryScan {
         items: mods,
+        random_groups: manifest.random_groups,
         warnings,
     })
 }
