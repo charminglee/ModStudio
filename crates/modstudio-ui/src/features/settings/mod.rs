@@ -155,7 +155,7 @@ pub enum SettingsSection {
 impl SettingsSection {
     fn title(self) -> &'static str {
         match self {
-            Self::General => "通用",
+            Self::General => "常规",
             Self::Preferences => "模组库",
             Self::Workbench => "工作台",
             Self::Community => "社区",
