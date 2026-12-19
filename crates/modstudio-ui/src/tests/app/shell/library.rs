@@ -1,5 +1,194 @@
 use super::*;
 
+fn wait_for_mod_job(cx: &mut VisualTestContext) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        cx.run_until_parked();
+        if cx.update(|_, c| c.global::<Session>().busy_activity.is_none()) {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "等待模组操作超时");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[gpui::test]
+fn random_button_saves_the_choice_without_opening_or_selecting_the_card(cx: &mut gpui::TestAppContext) {
+    use std::fs;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    use modstudio_mods::logic::MANIFEST_FILE_NAME;
+    use modstudio_mods::scanner::scan_mod_library;
+
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp")
+        .join(format!("random-button-{}", uuid::Uuid::new_v4()));
+    let backup = root.join("备份");
+    let mods = root.join("Paks/~mods");
+    for name in ["角色-A", "角色-B", "角色-UI", "未分类"] {
+        fs::create_dir_all(backup.join(name)).unwrap();
+    }
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(940.), px(920.)));
+    cx.update(|_, cx| cx.background_executor().allow_parking());
+    window.edit(cx, |app, _, c| {
+        let config = &mut c.global_mut::<Session>().config;
+        config.backups_directory = backup.display().to_string();
+        config.mods_directory = mods.display().to_string();
+        config.categories = vec!["角色".into()];
+        config.exclusive_install_exempt_groups = vec!["UI".into()];
+        app.pages.library.update(c, |page, _| {
+            page.selected_category = modstudio_mods::logic::ALL_CATEGORY.into();
+            page.backups_unavailable = false;
+            page.mods = scan_mod_library(&backup, &mods).unwrap();
+            page.mods.iter_mut().find(|m| m.name == "角色-B").unwrap().invalid = true;
+            page.mark_filter_changed();
+        });
+    });
+    window.settle(cx);
+    for (row, button) in [
+        ("mod-row-角色-B", "mod-random-角色-B"),
+        ("mod-row-角色-UI", "mod-random-角色-UI"),
+        ("mod-row-未分类", "mod-random-未分类"),
+    ] {
+        assert!(cx.debug_bounds(row).is_some(), "{row}");
+        assert!(cx.debug_bounds(button).is_none(), "{button}");
+    }
+    let button = cx.debug_bounds("mod-random-角色-A").unwrap();
+    let install = cx.debug_bounds("mod-act-角色-A").unwrap();
+    assert_eq!(button.size.width, button.size.height);
+    assert_eq!(button.top(), install.top());
+    assert!(button.right() < install.left());
+    for enabled in [true, false] {
+        let locked = (!enabled).then(|| {
+            fs::File::options()
+                .read(true)
+                .share_mode(1)
+                .open(backup.join(MANIFEST_FILE_NAME))
+                .unwrap()
+        });
+        cx.simulate_click(button.center(), Modifiers::default());
+        wait_for_mod_job(cx);
+        if let Some(lock) = locked {
+            assert!(
+                scan_mod_library(&backup, &mods)
+                    .unwrap()
+                    .iter()
+                    .any(|m| m.random_on_launch)
+            );
+            cx.update(|_, c| {
+                let page = window.app.read(c).pages.library.read(c);
+                assert!(page.mods.iter().any(|m| m.random_on_launch));
+            });
+            drop(lock);
+            window.settle(cx);
+            let retry = cx.debug_bounds("toast-retry").unwrap();
+            cx.simulate_click(retry.center(), Modifiers::default());
+            wait_for_mod_job(cx);
+        }
+        cx.update(|_, c| {
+            let page = window.app.read(c).pages.library.read(c);
+            assert_eq!(
+                page.mods.iter().find(|m| m.name == "角色-A").unwrap().random_on_launch,
+                enabled
+            );
+            assert!(!page.is_detail_open());
+            assert!(page.selected_batch.is_empty());
+        });
+        let saved = scan_mod_library(&backup, &mods).unwrap();
+        assert_eq!(saved.iter().any(|m| m.random_on_launch), enabled);
+        assert!(!mods.exists());
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
+fn launch_warning_is_shown_once_when_the_window_is_restored(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    window.edit(cx, |app, _, _| app.launch_warning = Some("随机切换失败".into()));
+    for expected in [true, false] {
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        window.edit(cx, |app, _, _| {
+            assert!(app.launch_warning.is_none());
+            assert_eq!(
+                app.toast
+                    .take()
+                    .is_some_and(|t| !t.success && t.message == "随机切换失败"),
+                expected
+            );
+        });
+    }
+}
+
+#[gpui::test]
+fn launch_attempts_the_launcher_after_a_partial_random_failure(cx: &mut gpui::TestAppContext) {
+    use std::fs;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    use modstudio_mods::repository::{RepoPaths, set_random_on_launch};
+
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp")
+        .join(format!("random-launch-{}", uuid::Uuid::new_v4()));
+    let paths = RepoPaths {
+        backups_dir: root.join("备份"),
+        mods_dir:    root.join("Paks/~mods"),
+    };
+    fs::create_dir_all(&paths.mods_dir).unwrap();
+    for name in ["角色-A", "角色-B"] {
+        let dir = paths.backups_dir.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        for ext in ["pak", "ucas", "utoc"] {
+            fs::write(dir.join(format!("Mod_P.{ext}")), name).unwrap();
+        }
+        assert!(set_random_on_launch(&paths, name, true).success);
+    }
+    fs::remove_file(paths.backups_dir.join("角色-A/Mod_P.utoc")).unwrap();
+    let launcher = root.join("test-launcher.exe");
+    let (window, cx) = TestWindow::open(cx);
+    cx.update(|_, cx| cx.background_executor().allow_parking());
+    window.edit(cx, |app, w, c| {
+        let config = &mut c.global_mut::<Session>().config;
+        config.backups_directory = paths.backups_dir.display().to_string();
+        config.mods_directory = paths.mods_dir.display().to_string();
+        config.categories = vec!["角色".into()];
+        config.game_launcher = launcher.display().to_string();
+        let game = std::sync::Arc::make_mut(&mut config.game);
+        game.processes = vec!["ModStudioTestGame.exe".into()];
+        game.process_fragments.clear();
+        app.handle_game_button(false, w, c);
+        assert!(app.toast.as_ref().unwrap().message.contains("找不到游戏启动器"));
+        assert!(c.global::<Session>().busy_activity.is_none());
+    });
+    assert!(!paths.mods_dir.join("角色-B").exists());
+
+    // 允许检查路径，拒绝执行，用启动报错证明切换失败后仍尝试启动。
+    let lock = fs::File::options()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .open(&launcher)
+        .unwrap();
+    window.settle(cx);
+    let launch = cx.debug_bounds("hdr-launch-game").unwrap();
+    cx.simulate_click(launch.center(), Modifiers::default());
+    wait_for_mod_job(cx);
+    assert!(!paths.mods_dir.join("角色-A").exists());
+    assert!(paths.mods_dir.join("角色-B/Mod_P.pak").is_file());
+    cx.update(|_, c| {
+        let app = window.app.read(c);
+        let toast = app.toast.as_ref().unwrap();
+        assert!(!toast.success);
+        assert!(toast.message.contains("随机切换失败"), "{}", toast.message);
+        assert!(toast.message.contains("角色-A"));
+        assert!(toast.message.contains("启动游戏失败"), "{}", toast.message);
+        assert!(!app.modal.is_open());
+    });
+    drop(lock);
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[gpui::test]
 fn running_game_retry_cancels_after_library_change(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);

@@ -1,35 +1,54 @@
 //! 模组命令与窗口协调。写入任务在运行时继续执行，页面负责维护最新的扫描视图。
 
-use super::{LibraryEvent, LibraryPage, StatusFilter};
-use crate::app::Session;
-use gpui::{App, Entity};
-use modstudio_core::config::AppConfigPatch;
-use modstudio_mods::logic::normalize_categories;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
+use gpui::{App, Entity};
 use gpui_kit::{Context, Window};
+use modstudio_core::config::AppConfigPatch;
 use modstudio_core::logger::AppLogger;
 use modstudio_mods::archive::is_supported_archive;
+use modstudio_mods::logic::normalize_categories;
 use modstudio_mods::manifest::last_packaging_path;
 use modstudio_mods::operations::{
-    BatchInstall, InstallScope, RunningGame, execute_install,
-    install_mod_exclusively, repackage_mod, resolve_reusable_packaging_source,
+    BatchInstall,
+    InstallScope,
+    RunningGame,
+    execute_install,
+    install_mod_exclusively,
+    repackage_mod,
+    resolve_reusable_packaging_source,
     run_batch_mod_action,
 };
 use modstudio_mods::packager::run_native_packager;
 use modstudio_mods::repository::{
-    self, RepoPaths, add_from_archive, export_archive, import_archive, import_folder,
-    import_packaged_mod, remove_mod, rename_mod, rename_mod_file, rename_sub_mod,
-    replace_from_archive, sanitize_directory_name, set_invalid, set_sub_mod_enabled, uninstall,
+    self,
+    RepoPaths,
+    add_from_archive,
+    export_archive,
+    import_archive,
+    import_folder,
+    import_packaged_mod,
+    remove_mod,
+    rename_mod,
+    rename_mod_file,
+    rename_sub_mod,
+    replace_from_archive,
+    sanitize_directory_name,
+    set_invalid,
+    set_random_on_launch,
+    set_sub_mod_enabled,
+    uninstall,
 };
 use modstudio_mods::{BatchModAction, ModInfo, OperationResult};
 use tokio::sync::mpsc;
 
+use super::{LibraryEvent, LibraryPage, StatusFilter};
 use crate::ModStudioApp;
+use crate::app::Session;
 use crate::app::modals::ActiveModal;
 use crate::integrations::launcher::GameLauncher;
 
@@ -164,6 +183,9 @@ impl ModStudioApp {
             LibraryEvent::ExportZip(name) => self.start_export_zip(name.clone(), window, cx),
             LibraryEvent::ToggleInvalid(name, invalid) => {
                 self.start_toggle_invalid(name.clone(), *invalid, cx)
+            }
+            LibraryEvent::ToggleRandomOnLaunch(name, enabled) => {
+                self.start_toggle_random(name.clone(), *enabled, cx)
             }
             LibraryEvent::ToggleSubMod(name, sub, enabled) => {
                 self.start_toggle_sub_mod(name.clone(), sub.clone(), *enabled, cx)
@@ -381,15 +403,12 @@ impl ModStudioApp {
         self.show_retry(result.message, retry, cx);
     }
 
-    fn run_mod_task<F>(
+    fn spawn_mod_job<T: Send+'static>(
         &mut self,
-        retry: RetryAction,
         initial_message: impl Into<String>,
-        job: F,
+        job: impl FnOnce(&dyn Fn(&str, Option<u8>)) -> T+Send+'static,
         cx: &mut Context<Self>,
-    ) where
-        F: FnOnce(&dyn Fn(&str, Option<u8>)) -> (OperationResult, Option<String>) + Send + 'static,
-    {
+    ) -> gpui::Task<Result<T, tokio::task::JoinError>> {
         let initial = initial_message.into();
         self.set_busy_activity(
             Some(BusyActivity {
@@ -414,9 +433,24 @@ impl ModStudioApp {
                     .update(cx, |view, cx| view.set_busy_activity(Some(progress), cx))
                     .is_err()
                 {
-                    return;
+                    break;
                 }
             }
+            job.await
+        })
+    }
+
+    fn run_mod_task<F>(
+        &mut self,
+        retry: RetryAction,
+        initial_message: impl Into<String>,
+        job: F,
+        cx: &mut Context<Self>,
+    ) where
+        F: FnOnce(&dyn Fn(&str, Option<u8>)) -> (OperationResult, Option<String>)+Send+'static,
+    {
+        let job = self.spawn_mod_job(initial_message, job, cx);
+        cx.spawn(async move |this, cx| {
             let (result, next_selected) = job.await.unwrap_or_else(|error| {
                 (OperationResult::err(format!("模组任务异常：{error}")), None)
             });
@@ -720,6 +754,46 @@ impl ModStudioApp {
             },
             cx,
         );
+    }
+
+    fn start_toggle_random(&mut self, name: String, enabled: bool, cx: &mut Context<Self>) {
+        if !self.guard_not_busy(cx) {
+            return;
+        }
+        let paths = RepoPaths::from_config(Session::config(cx));
+        let target = name.clone();
+        let retry = RetryAction::new(cx, move |app, _, cx| app.start_toggle_random(target, enabled, cx));
+        let job = self.spawn_mod_job(
+            "正在保存启动随机设置……",
+            move |_| (set_random_on_launch(&paths, &name, enabled), name),
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            let saved = match job.await {
+                Ok((result, name)) if result.success => Ok(name),
+                Ok((result, _)) => Err(result.message),
+                Err(error) => Err(format!("保存启动随机设置失败：{error}")),
+            };
+            let _ = this.update(cx, |app, cx| {
+                app.set_busy_activity(None, cx);
+                if !retry.current(app, cx) {
+                    return;
+                }
+                match saved {
+                    Ok(name) => app.pages.library.update(cx, |page, cx| {
+                        if let Some(item) = page.mods.iter_mut().find(|item| item.name == name) {
+                            item.random_on_launch = enabled;
+                        }
+                        if page.scanning {
+                            page.refresh_mod_library(None, cx);
+                        }
+                        cx.notify();
+                    }),
+                    Err(message) => app.show_retry(message, retry, cx),
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn start_toggle_invalid(
@@ -1115,30 +1189,15 @@ impl ModStudioApp {
             return;
         }
         let config = Session::config(cx).clone();
-        let runtime = Session::runtime(cx);
-        self.set_busy_activity(
-            Some(BusyActivity {
-                message: "正在检查批量安装计划……".into(),
-                percent: None,
-            }),
-            cx,
-        );
-        let (tx, mut rx) = mpsc::unbounded_channel();
         let original = request.clone();
         let mut retry = RetryAction::new(cx, move |app, _, cx| app.install_batch(original, cx));
         retry.batch = Some(BatchModAction::Install);
-        let job = runtime.spawn_blocking(move || {
-            execute_install(&config, request, |msg, pct| {
-                let _ = tx.send(BusyActivity {
-                    message: msg.into(),
-                    percent: Some(pct),
-                });
-            })
-        });
+        let job = self.spawn_mod_job(
+            "正在检查批量安装计划……",
+            move |report| execute_install(&config, request, |msg, pct| report(msg, Some(pct))),
+            cx,
+        );
         cx.spawn(async move |this, cx| {
-            while let Some(progress) = rx.recv().await {
-                let _ = this.update(cx, |view, cx| view.set_busy_activity(Some(progress), cx));
-            }
             let result = job.await;
             let _ = this.update(cx, |view, cx| {
                 view.set_busy_activity(None, cx);
@@ -1226,7 +1285,6 @@ impl ModStudioApp {
         }
     }
 
-    /// 启动游戏启动器，成功后自动最小化主窗口并向 SmartBackground 发送休眠指令。
     pub(crate) fn launch_game(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if cx.global::<Session>().busy_activity.is_some() {
             return;
@@ -1240,66 +1298,118 @@ impl ModStudioApp {
             cx.notify();
             return;
         }
-        let official = GameLauncher::detect(&config.game.id, &launcher);
-        let runtime = Session::runtime(cx);
-        let weak_app = cx.weak_entity();
-        let success = if let Some(game) = official {
-            let name = game.name();
-            self.set_busy_activity(
-                Some(BusyActivity {
-                    message: format!("正在通过官方启动器启动{name}…"),
-                    percent: None,
-                }),
-                cx,
-            );
-            format!("已检测到{name}游戏进程，主窗口已自动最小化。")
-        } else {
-            "已启动游戏启动器，主窗口已自动最小化。".to_owned()
+        if !config.library_ready() {
+            self.start_launcher(launcher, None, window, cx);
+            return;
+        }
+        let config = config.clone();
+        let request = BatchInstall {
+            scope:     InstallScope::RandomOnLaunch,
+            conflicts: Vec::new(),
         };
-        AppLogger::global().info(format!("正在启动游戏：{}", launcher.display()));
-        window
-            .spawn(cx, async move |cx| {
-                let result = runtime
-                    .spawn_blocking(move || {
-                        if let Some(game) = official {
-                            game.launch(&launcher)
-                        } else {
-                            Command::new(launcher).spawn()?;
-                            Ok(())
-                        }
-                    })
-                    .await;
-                let _ = cx.update(|window, cx| {
-                    let _ = weak_app.update(cx, |this, cx| {
-                        if official.is_some() {
-                            this.set_busy_activity(None, cx);
-                        }
-                        match result {
-                            Ok(Ok(_)) => {
-                                AppLogger::global().info(&success);
-                                this.show_toast(true, success, cx);
-                                this.bg_suspended = true;
-                                if let Some(handle) = &this.bg_handle {
-                                    handle.set_suspended(true);
-                                }
-                                window.minimize_window();
-                            }
-                            Ok(Err(error)) => {
-                                let msg = format!("启动游戏失败：{error:#}");
-                                AppLogger::global().error(msg.clone());
-                                this.show_toast(false, msg, cx);
-                            }
-                            Err(error) => {
-                                let msg = format!("启动游戏启动器任务异常：{error}");
-                                AppLogger::global().error(msg.clone());
-                                this.show_toast(false, msg, cx);
-                            }
-                        }
-                        cx.notify();
-                    });
+        let job = self.spawn_mod_job(
+            "正在检查随机切换的模组……",
+            move |report| execute_install(&config, request, |msg, pct| report(msg, Some(pct))),
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let result = match job.await {
+                Ok(Ok(result)) => result,
+                Ok(Err(_)) => OperationResult::err("随机切换存在未解决的模组冲突。"),
+                Err(error) => OperationResult::err(format!("模组任务异常：{error}")),
+            };
+            let _ = this.update_in(cx, |app, window, cx| {
+                if !result.message.is_empty() {
+                    app.refresh_mod_library(None, cx);
+                }
+                if result.blocking_game.is_some() {
+                    app.game_running = true;
+                    app.set_busy_activity(None, cx);
+                    AppLogger::global().warning(&result.message);
+                    app.show_toast(false, result.message, cx);
+                    return;
+                }
+                let warning = (!result.success).then(|| {
+                    AppLogger::global().warning(format!("随机切换模组失败：{}", result.message));
+                    let names = &result.failed_names;
+                    let detail = if names.len() > 1 {
+                        format!("「{}」等 {} 个模组安装失败，详情见日志。", names[0], names.len())
+                    } else {
+                        result.message
+                    };
+                    let warning = format!("随机切换失败，继续启动游戏。{detail}");
+                    app.show_toast(false, &warning, cx);
+                    warning
                 });
-            })
-            .detach();
+                app.start_launcher(launcher, warning, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn start_launcher(
+        &mut self,
+        launcher: PathBuf,
+        warning: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let official = GameLauncher::detect(&Session::config(cx).game.id, &launcher);
+        let runtime = Session::runtime(cx);
+        let (message, success) = if let Some(game) = official {
+            let name = game.name();
+            (
+                format!("正在通过官方启动器启动{name}…"),
+                format!("已检测到{name}游戏进程，主窗口已自动最小化。"),
+            )
+        } else {
+            (
+                "正在启动游戏……".to_owned(),
+                "已启动游戏启动器，主窗口已自动最小化。".to_owned(),
+            )
+        };
+        self.set_busy_activity(Some(BusyActivity { message, percent: None }), cx);
+        AppLogger::global().info(format!("正在启动游戏：{}", launcher.display()));
+        cx.spawn_in(window, async move |this, cx| {
+            let result = runtime
+                .spawn_blocking(move || {
+                    if let Some(game) = official {
+                        game.launch(&launcher)
+                    } else {
+                        Command::new(launcher).spawn()?;
+                        Ok(())
+                    }
+                })
+                .await
+                .map_err(|error| format!("启动游戏启动器任务异常：{error}"))
+                .and_then(|result| result.map_err(|error| format!("启动游戏失败：{error:#}")));
+            let _ = this.update_in(cx, |app, window, cx| {
+                app.set_busy_activity(None, cx);
+                match result {
+                    Ok(()) => {
+                        AppLogger::global().info(&success);
+                        if let Some(warning) = warning {
+                            app.launch_warning = Some(warning);
+                        } else {
+                            app.show_toast(true, success, cx);
+                        }
+                        app.bg_suspended = true;
+                        if let Some(handle) = &app.bg_handle {
+                            handle.set_suspended(true);
+                        }
+                        window.minimize_window();
+                    },
+                    Err(mut message) => {
+                        AppLogger::global().error(&message);
+                        if let Some(warning) = warning {
+                            message = format!("{warning}\n{message}");
+                        }
+                        app.show_toast(false, message, cx);
+                    },
+                }
+            });
+        })
+        .detach();
     }
 }
 

@@ -97,6 +97,7 @@ pub struct ModStudioApp {
     window_visible: bool,
     window_active: bool,
     pub(crate) game_running: bool,
+    pub(crate) launch_warning: Option<String>,
     game_watch: Option<Task<()>>,
     city_scroll: CityScroll,
     debug_overlay_enabled: bool,
@@ -152,11 +153,7 @@ impl ModStudioApp {
         );
     }
 
-    pub fn new(
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        initial_window_state: SavedWindowState,
-    ) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>, initial_window_state: SavedWindowState) -> Self {
         window.set_window_title(WINDOW_TITLE);
 
         let config = Session::config(cx).clone();
@@ -226,6 +223,9 @@ impl ModStudioApp {
                         handle.set_suspended(true);
                     }
                 } else {
+                    if let Some(warning) = this.launch_warning.take() {
+                        this.show_toast(false, warning, cx);
+                    }
                     if this.bg_suspended {
                         this.bg_suspended = false;
                         if let Some(handle) = &this.bg_handle {
@@ -298,6 +298,7 @@ impl ModStudioApp {
             window_visible: true,
             window_active: window.is_window_active(),
             game_running: false,
+            launch_warning: None,
             game_watch: None,
             city_scroll: CityScroll::new(now, window.is_window_active()),
             debug_overlay_enabled: false,

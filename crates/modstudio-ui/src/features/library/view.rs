@@ -1,28 +1,35 @@
-use super::motion::ModStatusKind;
-use super::{ESTIMATED_GROUP_GAP, LibraryEvent, LibraryPage, StatusFilter};
-use crate::app::{
-    Session,
-    modals::ActiveModal,
-    sidebar::{render_sidebar, sidebar_layout},
-};
-use crate::assets::svg_icon;
-use crate::graphics::{GroupBorders, trapezoid_group_heading};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Render,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Context,
+    InteractiveElement as _,
+    IntoElement,
+    MouseButton,
+    ParentElement as _,
+    Pixels,
+    Render,
+    StatefulInteractiveElement as _,
+    Styled as _,
+    Window,
+    div,
+    px,
 };
 use modstudio_mods::BatchModAction;
-use modstudio_mods::logic::{ALL_CATEGORY, OTHER_CATEGORY};
+use modstudio_mods::logic::{ALL_CATEGORY, OTHER_CATEGORY, exclusive_group};
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
 use modstudio_ui_kit::category::Ripple;
 use modstudio_ui_kit::form::{TextInput, Toggle, ToggleKind};
-use modstudio_ui_kit::motion::{
-    InteractionHost as _, InteractionSample, content_in_offset_y, fade,
-};
+use modstudio_ui_kit::motion::{InteractionHost as _, InteractionSample, content_in_offset_y, fade};
 use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 use modstudio_ui_kit::tokens::Colors;
+
+use super::motion::ModStatusKind;
+use super::{ESTIMATED_GROUP_GAP, LibraryEvent, LibraryPage, StatusFilter};
+use crate::app::Session;
+use crate::app::modals::ActiveModal;
+use crate::app::sidebar::{render_sidebar, sidebar_layout};
+use crate::assets::svg_icon;
+use crate::graphics::{GroupBorders, trapezoid_group_heading};
 
 impl Render for LibraryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -688,6 +695,27 @@ fn render_mod_row(
     let name_for_ctx = item.name.clone();
     let installed = item.installed;
     let invalid = item.invalid;
+    let exempt = &Session::config(cx).exclusive_install_exempt_groups;
+    let random_button = (!invalid && exclusive_group(&item.name, &app.index.normalized, exempt).is_some()).then(|| {
+        let name = item.name.clone();
+        let enabled = item.random_on_launch;
+        let action = if enabled { "关闭" } else { "开启" };
+        Button::new(gpui::SharedString::from(format!("mod-random-{name}")))
+            .size(ButtonSize::Small)
+            .variant(
+                if enabled {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Secondary
+                },
+            )
+            .icon_only("icons/dices.svg", format!("{action}「{name}」的启动随机切换"))
+            .disabled(busy)
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.stop_propagation();
+                cx.emit(LibraryEvent::ToggleRandomOnLaunch(name.clone(), !enabled));
+            }))
+    });
 
     let install_label = if installed {
         "卸载"
@@ -853,6 +881,7 @@ fn render_mod_row(
                         .child(indexed.meta_line.clone()),
                 ),
         )
+        .when_some(random_button, |row, button| row.child(button))
         .child(
             div()
                 .opacity(status_alpha)

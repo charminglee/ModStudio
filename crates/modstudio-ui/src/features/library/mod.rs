@@ -56,6 +56,7 @@ pub(crate) enum LibraryEvent {
     ReplaceArchive(String),
     ExportZip(String),
     ToggleInvalid(String, bool),
+    ToggleRandomOnLaunch(String, bool),
     ToggleSubMod(String, String, bool),
     SetCategoryInstalled(bool),
     Batch(BatchModAction, Vec<String>),
