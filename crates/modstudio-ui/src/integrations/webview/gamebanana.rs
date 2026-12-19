@@ -100,6 +100,8 @@ fn parse_reply(value: &Value, action: GameBananaAction) -> Result<GameBananaRepl
             Ok(GameBananaReply::Liked { liked, count })
         },
         Some("denied") => bail!("GameBanana 不允许当前账号执行此操作。"),
+        Some("rate_limited") => bail!("GameBanana 请求过于频繁，请稍后重试。"),
+        Some("unchanged") => bail!("GameBanana 上的点赞状态未改变，请稍后重试。"),
         _ => bail!("GameBanana 未确认操作结果，请刷新后重试。"),
     }
 }

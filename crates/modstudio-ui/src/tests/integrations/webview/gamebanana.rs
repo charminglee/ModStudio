@@ -44,4 +44,6 @@ fn only_accepts_valid_members_and_confirmed_vote_counts() {
     assert!(parse_reply(&json!({"status":"liked","liked":false,"count":4}), like).is_err());
     assert!(parse_reply(&json!({"status":"liked","liked":true}), like).is_err());
     assert!(parse_reply(&json!({"status":"denied"}), like).is_err());
+    assert!(parse_reply(&json!({"status":"unchanged"}), like).unwrap_err().to_string().contains("未改变"));
+    assert!(parse_reply(&json!({"status":"rate_limited"}), like).unwrap_err().to_string().contains("过于频繁"));
 }
