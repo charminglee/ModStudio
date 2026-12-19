@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use modstudio_core::logger::AppLogger;
@@ -257,9 +257,11 @@ pub async fn get_member_id(username: &str) -> Result<u64> {
 /// 返回本页的模组编号和下一页页码。点赞列表混有工具、教程等其他投稿。
 pub async fn list_liked_mods(member_id: u64, page: u32) -> Result<(Vec<u64>, Option<u32>)> {
     let page = page.max(1);
+    // 公开点赞列表会缓存十分钟，不能让旧分页覆盖刚确认的点赞或取消点赞。
+    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let response = request_json(
         &format!("/Member/{member_id}/LikedSubmissions"),
-        &[("_nPage", page.to_string())],
+        &[("_nPage", page.to_string()), ("_", timestamp.to_string())],
     )
     .await?;
     parse_liked_mods(&response, page)
