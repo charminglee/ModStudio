@@ -28,6 +28,45 @@ fn activate_game_button(cx: &mut VisualTestContext, key: &str) {
 }
 
 #[gpui::test]
+fn running_game_can_be_cancelled_without_a_launcher(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    let exe = std::env::current_exe().unwrap();
+    let name = exe.file_name().unwrap().to_string_lossy();
+    window.edit(cx, |app, _, c| {
+        let config = &mut c.global_mut::<Session>().config;
+        config.game_launcher.clear();
+        let game = std::sync::Arc::make_mut(&mut config.game);
+        game.processes = vec![name.to_string()];
+        game.process_fragments.clear();
+        app.game_running = true;
+        c.notify();
+    });
+    window.settle(cx);
+    let button = cx.debug_bounds("hdr-launch-game").unwrap();
+    cx.simulate_click(button.center(), Modifiers::default());
+    window.settle(cx);
+    window.edit(cx, |app, _, _| {
+        let Some(ActiveModal::ConfirmEndGame { description, .. }) = app.modal.active_mut() else {
+            panic!("缺少结束游戏确认框");
+        };
+        assert!(description.contains(name.as_ref()));
+    });
+    let cancel = cx.debug_bounds("modal-cancel").unwrap();
+    cx.simulate_click(cancel.center(), Modifiers::default());
+    window.settle(cx);
+    window.edit(cx, |app, w, c| {
+        assert!(!app.modal.is_open());
+        assert!(app.game_running);
+        assert!(c.global::<Session>().busy_activity.is_none());
+        std::sync::Arc::make_mut(&mut c.global_mut::<Session>().config.game).processes.clear();
+        app.handle_game_button(true, w, c);
+        assert!(!app.game_running);
+        assert!(!app.modal.is_open());
+        assert!(app.toast.is_none());
+    });
+}
+
+#[gpui::test]
 fn pending_launch_blocks_repeated_clicks(cx: &mut gpui::TestAppContext) {
     use crate::features::library::BusyActivity;
 

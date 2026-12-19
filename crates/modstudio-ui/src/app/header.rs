@@ -232,7 +232,8 @@ impl ModStudioApp {
         });
 
         let ambient = theme.motion.ambient;
-        let launch_disabled = busy || !has_game_path;
+        let running = self.game_running;
+        let launch_disabled = busy || (!running && !has_game_path);
         let launch_sample = self.interaction_sample("hdr-launch-game");
         let launch_bg = mix_color(
             colors.surface,
@@ -266,8 +267,8 @@ impl ModStudioApp {
                         MouseButton::Left,
                         Self::bind_press_up(cx, "hdr-launch-game"),
                     )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.launch_game(window, cx);
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.handle_game_button(running, window, cx);
                     }))
             })
             .child(
@@ -288,12 +289,12 @@ impl ModStudioApp {
             .child(
                 action_content(
                     "hdr-launch-content",
-                    "icons/play.svg",
+                    if running { "icons/x.svg" } else { "icons/play.svg" },
                     colors.text,
                     launch_scale,
                 )
                 .font_weight(ty.extrabold)
-                .child("启动游戏"),
+                .child(if running { "正在运行" } else { "启动游戏" }),
             );
 
         let anchor = self.game_anchor.clone();

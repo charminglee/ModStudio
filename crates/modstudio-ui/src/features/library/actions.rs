@@ -5,9 +5,11 @@ use crate::app::Session;
 use gpui::{App, Entity};
 use modstudio_core::config::AppConfigPatch;
 use modstudio_mods::logic::normalize_categories;
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 
 use gpui_kit::{Context, Window};
 use modstudio_core::logger::AppLogger;
@@ -236,6 +238,22 @@ impl ModStudioApp {
             self.show_toast(false, changed, cx);
             return;
         }
+        self.end_game(process, window, cx, move |app, window, cx| {
+            if still_current(app, cx) {
+                retry(app, name, window, cx);
+            } else {
+                app.show_toast(false, changed, cx);
+            }
+        });
+    }
+
+    pub(crate) fn end_game(
+        &mut self,
+        process: RunningGame,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        on_success: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         let message = format!("正在结束游戏进程「{}」……", process.names());
         AppLogger::global().info(message.clone());
         self.set_busy_activity(Some(BusyActivity { message, percent: None }), cx);
@@ -253,10 +271,10 @@ impl ModStudioApp {
                         let message = format!("结束游戏进程失败：{error}");
                         AppLogger::global().error(message.clone());
                         app.show_toast(false, message, cx);
-                    } else if still_current(app, cx) {
-                        retry(app, name, window, cx);
                     } else {
-                        app.show_toast(false, changed, cx);
+                        app.game_running = false;
+                        AppLogger::global().info("游戏进程已结束。");
+                        on_success(app, window, cx);
                     }
                 });
             });
@@ -1021,6 +1039,33 @@ impl ModStudioApp {
             },
             cx,
         );
+    }
+
+    pub(crate) fn handle_game_button(&mut self, running: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.global::<Session>().busy_activity.is_some() {
+            return;
+        }
+        let game = &Session::config(cx).game;
+        if let Some(process) = RunningGame::detect(game) {
+            self.game_running = true;
+            let description = format!(
+                "确定要结束「{}」的游戏进程「{}」吗？未保存的进度可能会丢失。",
+                game.name,
+                process.names()
+            );
+            self.open_modal(
+                ActiveModal::ConfirmEndGame {
+                    description,
+                    process: Rc::new(RefCell::new(Some(process))),
+                },
+                cx,
+            );
+        } else if running {
+            self.game_running = false;
+            cx.notify();
+        } else {
+            self.launch_game(window, cx);
+        }
     }
 
     /// 启动游戏启动器，成功后自动最小化主窗口并向 SmartBackground 发送休眠指令。

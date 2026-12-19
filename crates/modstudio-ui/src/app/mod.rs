@@ -32,6 +32,7 @@ use modstudio_core::cache::{CacheKind, clear_cache};
 use modstudio_core::config::{AppConfigData, AppConfigPatch, update_config};
 use modstudio_core::logger::AppLogger;
 use modstudio_core::window_state::SavedWindowState;
+use modstudio_mods::operations::detect_running_game_process;
 use overlays::Overlay;
 
 use crate::app::modals::{ActiveModal, ModalState};
@@ -95,6 +96,8 @@ pub struct ModStudioApp {
     chrome_hidden: bool,
     window_visible: bool,
     window_active: bool,
+    pub(crate) game_running: bool,
+    game_watch: Option<Task<()>>,
     city_scroll: CityScroll,
     debug_overlay_enabled: bool,
     bg_image_count: usize,
@@ -294,6 +297,8 @@ impl ModStudioApp {
             chrome_hidden: false,
             window_visible: true,
             window_active: window.is_window_active(),
+            game_running: false,
+            game_watch: None,
             city_scroll: CityScroll::new(now, window.is_window_active()),
             debug_overlay_enabled: false,
             bg_image_count: 0,
@@ -340,7 +345,32 @@ impl ModStudioApp {
         app
     }
 
+    fn watch_game_process(&mut self, cx: &mut Context<Self>) {
+        self.game_running = false;
+        let game = Session::config(cx).game.clone();
+        self.game_watch = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let rules = game.clone();
+                let running = cx
+                    .background_executor()
+                    .spawn(async move { detect_running_game_process(&rules).is_some() })
+                    .await;
+                let updated = this.update(cx, |app, cx| {
+                    if app.game_running != running {
+                        app.game_running = running;
+                        cx.notify();
+                    }
+                });
+                if updated.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+            }
+        }));
+    }
+
     fn start_services(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.watch_game_process(cx);
         let initial_page = self.active_page;
         self.refresh_mod_library(None, cx);
         self.reconnect_background(cx);

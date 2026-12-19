@@ -219,6 +219,7 @@ impl ModStudioApp {
             self.switch_page(AppPage::Mods, window, cx);
         }
         if !cfg!(test) {
+            self.watch_game_process(cx);
             self.refresh_mod_library(None, cx);
             if background_changed {
                 self.reconnect_background(cx);

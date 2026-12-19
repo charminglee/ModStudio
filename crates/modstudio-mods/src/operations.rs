@@ -68,6 +68,7 @@ fn running_processes() -> impl Iterator<Item = (u32, String)> {
     })
 }
 
+#[derive(Debug)]
 pub struct RunningGame {
     processes: Vec<(String, Result<OwnedHandle>)>,
 }

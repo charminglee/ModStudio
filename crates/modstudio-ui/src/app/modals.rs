@@ -3,8 +3,10 @@
 //! 集成 280ms `--motion-out` 弹入、160ms `ease-in` 退场保留快照与 240ms 开关滑块过渡。
 
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Instant;
 
 use crate::features::community::DownloadFile;
@@ -16,6 +18,7 @@ use gpui_kit::{
 use modstudio_core::cache::{CacheKind, format_bytes};
 use modstudio_core::config::AppConfigPatch;
 use modstudio_mods::BatchModAction;
+use modstudio_mods::operations::RunningGame;
 use modstudio_ui_kit::button::{Button, ButtonVariant};
 use modstudio_ui_kit::feedback::Dialog;
 use modstudio_ui_kit::form::{ControlSurface, InputState, TextInput, Toggle, ToggleKind};
@@ -26,6 +29,10 @@ use modstudio_ui_kit::motion::{PresenceTransition, fade};
 /// 当前打开的模态对话框种类。
 #[derive(Debug, Clone)]
 pub enum ActiveModal {
+    ConfirmEndGame {
+        description: String,
+        process: Rc<RefCell<Option<RunningGame>>>,
+    },
     InstallChoice {
         request: modstudio_mods::operations::BatchInstall,
         selection: Option<usize>,
@@ -426,6 +433,32 @@ pub fn render_active_modal(
                 .when_some(busy_notice, Dialog::notice)
                 .action(cancel_btn)
                 .action(confirm_btn)
+        }
+        ActiveModal::ConfirmEndGame { description, process } => {
+            let cancel = Button::new("modal-cancel")
+                .label("取消")
+                .variant(ButtonVariant::Secondary)
+                .disabled(!interactive)
+                .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)));
+            let confirm = Button::new("modal-end-game-confirm")
+                .label("结束进程")
+                .variant(ButtonVariant::Danger)
+                .disabled(!interactive || busy_notice.is_some())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if cx.global::<crate::app::Session>().busy_activity.is_none()
+                        && let Some(process) = process.borrow_mut().take()
+                    {
+                        this.close_modal(cx);
+                        this.end_game(process, window, cx, |app, _, cx| {
+                            app.show_toast(true, "游戏进程已结束。", cx);
+                        });
+                    }
+                }));
+            Dialog::new("modal-end-game", "结束游戏进程")
+                .body(div().text_size(ty.body).child(description))
+                .when_some(busy_notice, Dialog::notice)
+                .action(cancel)
+                .action(confirm)
         }
         ActiveModal::ConfirmDeleteMod { mod_name } => {
             let desc =
