@@ -495,6 +495,13 @@ pub(crate) fn render_card_menu(
     let menu = frame.value;
     let item = app.mods.get(menu.index).filter(|item| item.id == menu.id)?;
     let count = item.files.len() + item.archived_files.len();
+    let account = &cx.global::<Session>().gamebanana_account;
+    let (like_icon, like_label) = if account.has_liked(item.id) {
+        ("custom/liked.svg", "取消点赞")
+    } else {
+        ("icons/heart.svg", "点赞")
+    };
+    let like_disabled = account.pending.is_some() || account.is_me(&item.author);
     let theme = &ThemeManager::snapshot(cx);
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -502,20 +509,25 @@ pub(crate) fn render_card_menu(
     let anchor = Rc::new(Cell::new(gpui::Bounds::default()));
     enum Action {
         Detail,
-        Download,
         Source,
+        Like,
+        Download,
     }
     for (key, icon, label, action) in [
         ("gb-menu-detail", "icons/info.svg", "查看详情", Action::Detail),
         ("gb-menu-source", "icons/external-link.svg", "查看原页面", Action::Source),
+        ("gb-menu-like", like_icon, like_label, Action::Like),
         ("gb-menu-download", "icons/download.svg", "下载", Action::Download),
     ] {
-        let download = matches!(action, Action::Download);
-        if download {
+        if matches!(action, Action::Like) {
             items = items.child(popup_menu_separator(&colors));
         }
-        let submenu = download && count > 1;
-        let disabled = download && count == 0;
+        let submenu = matches!(action, Action::Download) && count > 1;
+        let disabled = match action {
+            Action::Like => like_disabled,
+            Action::Download => count == 0,
+            _ => false,
+        };
         let hover_anchor = anchor.clone();
         let click_anchor = anchor.clone();
         let index = menu.index;
@@ -543,18 +555,20 @@ pub(crate) fn render_card_menu(
             .child(div().flex_1().child(label))
             .when(submenu, |row| row.child(svg_icon("icons/chevron-right.svg", MENU_ICON_SIZE, fg)))
             .when(disabled, |row| row.on_click(|_, _, cx| cx.stop_propagation()))
+            .when(!frame.exiting, |row| {
+                row.on_mouse_move(cx.listener(move |this, _, _, cx| {
+                    let next = submenu.then(|| hover_anchor.get());
+                    if let Some(menu) = this.card_menu.active_mut()
+                        && menu.files_anchor != next
+                    {
+                        menu.files_anchor = next;
+                        cx.notify();
+                    }
+                }))
+            })
             .when(!frame.exiting && !disabled, |row| {
                 row.cursor_pointer()
                     .on_hover(CommunityPage::bind_hover(cx, key))
-                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                        let next = submenu.then(|| hover_anchor.get());
-                        if let Some(menu) = this.card_menu.active_mut()
-                            && menu.files_anchor != next
-                        {
-                            menu.files_anchor = next;
-                            cx.notify();
-                        }
-                    }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         if submenu {
@@ -570,6 +584,7 @@ pub(crate) fn render_card_menu(
                             return;
                         };
                         match action {
+                            Action::Like => cx.emit(CommunityEvent::Like(id)),
                             Action::Download => {
                                 if let Some(file) = item.files.iter().chain(&item.archived_files).next() {
                                     cx.emit(CommunityEvent::ConfirmDownload(

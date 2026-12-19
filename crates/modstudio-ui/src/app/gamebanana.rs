@@ -71,7 +71,7 @@ impl ModStudioApp {
                 identity_changed = true;
                 if action == GameBananaAction::Login {
                     let message = if self.visible_page() == Some(AppPage::GameBanana) {
-                        "已登录 GameBanana。再次点击爱心即可操作。"
+                        "已登录 GameBanana。请在右键菜单或详情页再次操作。"
                     } else {
                         "已登录 GameBanana。"
                     };

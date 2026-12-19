@@ -22,9 +22,11 @@ fn community_card_menu_targets_clicked_mod_and_dismisses(cx: &mut gpui::TestAppC
         window.settle(cx);
         let detail = cx.debug_bounds("gb-menu-detail").unwrap();
         let source = cx.debug_bounds("gb-menu-source").unwrap();
+        let like = cx.debug_bounds("gb-menu-like").unwrap();
         let download = cx.debug_bounds("gb-menu-download").unwrap();
         assert!(detail.center().y < source.center().y);
-        assert!(download.top() - source.bottom() > source.top() - detail.bottom());
+        assert!(like.top() - source.bottom() > source.top() - detail.bottom());
+        assert_eq!(download.top() - like.bottom(), source.top() - detail.bottom());
         cx.update(|_, c| {
             let page = window.app.read(c).pages.community.as_ref().unwrap().read(c);
             assert_eq!(page.card_menu.value().unwrap().id, 42);
@@ -42,6 +44,82 @@ fn community_card_menu_targets_clicked_mod_and_dismisses(cx: &mut gpui::TestAppC
         window.settle(cx);
         assert!(cx.debug_bounds("gb-menu-detail").is_none());
     }
+}
+
+#[gpui::test]
+fn community_card_menu_toggles_the_selected_mod_without_opening_details(cx: &mut gpui::TestAppContext) {
+    use modstudio_community::{GameBananaAuthor, GameBananaMod};
+
+    use crate::integrations::webview::{GameBananaAction, GameBananaReply};
+
+    let (window, cx) = TestWindow::open(cx);
+    window.edit(cx, |app, w, c| {
+        app.switch_page(AppPage::GameBanana, w, c);
+        app.community_page(w, c).update(c, |page, _| {
+            page.mods = vec![
+                GameBananaMod {
+                    id: 41,
+                    author: GameBananaAuthor {
+                        id: 11,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                GameBananaMod {
+                    id: 42,
+                    ..Default::default()
+                },
+            ];
+        });
+    });
+    window.settle(cx);
+    let click_like = |card: &'static str, cx: &mut VisualTestContext| {
+        let pos = cx.debug_bounds(card).unwrap().center();
+        cx.simulate_mouse_down(pos, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(pos, MouseButton::Right, Modifiers::default());
+        window.settle(cx);
+        let like = cx.debug_bounds("gb-menu-like").unwrap();
+        cx.simulate_click(like.center(), Modifiers::default());
+        window.settle(cx);
+    };
+    click_like("gb-card-42", cx);
+    window.edit(cx, |app, w, c| {
+        assert_eq!(
+            c.global::<Session>().gamebanana_account.pending,
+            Some(GameBananaAction::Login)
+        );
+        app.finish_gamebanana(GameBananaAction::Login, Ok(GameBananaReply::Cancelled), w, c);
+        c.global_mut::<Session>().gamebanana_account.sign_in(11, "Player".into());
+    });
+    for liked in [true, false] {
+        click_like("gb-card-42", cx);
+        assert!(cx.debug_bounds("gb-menu-like").is_none());
+        assert_eq!(cx.debug_bounds("gb-liked-42").is_some(), liked);
+        assert!(cx.debug_bounds("gb-liked-41").is_none());
+        let action = GameBananaAction::Like {
+            mod_id: 42,
+            member: 11,
+            liked,
+        };
+        window.edit(cx, |app, w, c| {
+            assert_eq!(c.global::<Session>().gamebanana_account.pending, Some(action));
+            assert!(!app.pages.community.as_ref().unwrap().read(c).is_detail_open());
+            app.finish_gamebanana(
+                action,
+                Ok(GameBananaReply::Liked {
+                    liked,
+                    count: u64::from(liked),
+                }),
+                w,
+                c,
+            );
+        });
+        assert_eq!(cx.debug_bounds("gb-liked-42").is_some(), liked);
+        assert!(cx.debug_bounds("gb-liked-41").is_none());
+    }
+    click_like("gb-card-41", cx);
+    assert!(cx.debug_bounds("gb-menu-like").is_some());
+    cx.update(|_, c| assert!(c.global::<Session>().gamebanana_account.pending.is_none()));
 }
 
 #[gpui::test]
@@ -67,6 +145,8 @@ fn community_card_download_confirms_single_or_selected_archived_file(cx: &mut gp
                     ..Default::default()
                 };
                 if multiple {
+                    c.global_mut::<Session>().gamebanana_account.sign_in(11, "Player".into());
+                    item.author.id = 11;
                     item.archived_files.push(GameBananaFile {
                         id: "2".into(),
                         name: "old.zip".into(),
@@ -84,6 +164,13 @@ fn community_card_download_confirms_single_or_selected_archived_file(cx: &mut gp
         window.settle(cx);
         let download = cx.debug_bounds("gb-menu-download").unwrap();
         if multiple {
+            cx.simulate_mouse_move(download.center(), None, Modifiers::default());
+            window.settle(cx);
+            assert!(cx.debug_bounds("gb-download-file-1").is_some());
+            let like = cx.debug_bounds("gb-menu-like").unwrap();
+            cx.simulate_mouse_move(like.center(), None, Modifiers::default());
+            window.settle(cx);
+            assert!(cx.debug_bounds("gb-download-file-1").is_none());
             cx.simulate_mouse_move(download.center(), None, Modifiers::default());
             window.settle(cx);
             assert!(cx.debug_bounds("gb-download-file-1").is_some());
