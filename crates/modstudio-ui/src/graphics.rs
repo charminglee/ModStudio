@@ -11,15 +11,36 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Bounds, IntoElement, ParentElement as _, PathBuilder, Pixels, Styled as _, TimedTransformation,
-    Transformation, canvas, div, fill, point, px, size, svg,
+    Bounds,
+    ClickEvent,
+    InteractiveElement as _,
+    IntoElement,
+    MouseButton,
+    MouseDownEvent,
+    MouseUpEvent,
+    ParentElement as _,
+    PathBuilder,
+    Pixels,
+    Role,
+    SharedString,
+    StatefulInteractiveElement as _,
+    Styled as _,
+    TimedTransformation,
+    Transformation,
+    canvas,
+    div,
+    fill,
+    point,
+    px,
+    size,
+    svg,
 };
-
-use crate::assets::spinning_loader_icon;
 pub use modstudio_ui_kit::dropdown::{popup_menu_separator, popup_menu_surface};
-use modstudio_ui_kit::motion::{content_in_offset_y, fade, slide};
+use modstudio_ui_kit::motion::{InteractionSample, content_in_offset_y, fade, mix_color, slide};
 use modstudio_ui_kit::progress::ProgressBar;
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
+
+use crate::assets::{spinning_loader_icon, svg_icon};
 
 /// 品牌条朱红斜杠：`6×21px`，严格等价于原版 `transform: skew(-28deg)`。
 pub fn brand_slash(color: gpui::Hsla) -> impl IntoElement + use<> {
@@ -87,68 +108,216 @@ pub fn brand_barcode(color: gpui::Hsla) -> impl IntoElement + use<> {
     .flex_shrink_0()
 }
 
+type HeadingHover = Box<dyn Fn(&bool, &mut gpui::Window, &mut gpui::App)>;
+type HeadingMouseDown = Box<dyn Fn(&MouseDownEvent, &mut gpui::Window, &mut gpui::App)>;
+type HeadingMouseUp = Box<dyn Fn(&MouseUpEvent, &mut gpui::Window, &mut gpui::App)>;
+type HeadingClick = Box<dyn Fn(&ClickEvent, &mut gpui::Window, &mut gpui::App)>;
+
+/// 分体双仓梯形标题右仓的开关配置。
+pub struct GroupHeadingAction {
+    pub id:            SharedString,
+    pub icon:          &'static str,
+    pub aria_label:    SharedString,
+    pub active:        bool,
+    pub disabled:      bool,
+    pub sample:        InteractionSample,
+    pub on_hover:      HeadingHover,
+    pub on_mouse_down: HeadingMouseDown,
+    pub on_mouse_up:   HeadingMouseUp,
+    pub on_click:      HeadingClick,
+}
+
+fn paint_right_trapezoid(
+    window: &mut gpui::Window,
+    bounds: Bounds<Pixels>,
+    color: gpui::Hsla,
+    left_overlap: f32,
+) {
+    let x0 = f32::from(bounds.origin.x) - left_overlap;
+    let y0 = f32::from(bounds.origin.y);
+    let w = f32::from(bounds.size.width) + left_overlap;
+    let h = f32::from(bounds.size.height);
+    let cut = 9.0_f32.min(w * 0.4);
+    let mut pb = PathBuilder::fill();
+    pb.add_polygon(
+        &[
+            point(px(x0), px(y0)),
+            point(px(x0 + w), px(y0)),
+            point(px(x0 + w - cut), px(y0 + h)),
+            point(px(x0), px(y0 + h)),
+        ],
+        true,
+    );
+    if let Ok(path) = pb.build() {
+        window.paint_path(path, color);
+    }
+}
+
+pub(crate) fn group_heading_action_colors(
+    theme: &ResolvedTheme,
+    active: bool,
+    disabled: bool,
+    sample: InteractionSample,
+) -> (gpui::Hsla, gpui::Hsla) {
+    let colors = &theme.colors;
+    let hover = if disabled { 0.0 } else { fade(sample.hover_fast) };
+    let press = if disabled { 0.0 } else { fade(sample.press) };
+    if active {
+        let hover_bg = if colors.accent_hover.a < 1.0 {
+            mix_color(colors.canvas, colors.accent, colors.accent_hover.a)
+        } else {
+            colors.accent_hover
+        };
+        let bg = mix_color(
+            mix_color(colors.accent, hover_bg, hover),
+            colors.accent_pressed,
+            press,
+        );
+        let fg = if disabled {
+            colors.on_accent.opacity(theme.elevation.disabled_opacity)
+        } else {
+            colors.on_accent
+        };
+        (bg, fg)
+    } else {
+        let ink = colors.text;
+        let hovered = mix_color(ink, colors.inverse_navigation_hover, hover);
+        let bg = mix_color(hovered, ink, press * 0.45);
+        let fg = mix_color(colors.inverse_text_subtle, colors.canvas, hover);
+        let fg = if disabled {
+            fg.opacity(theme.elevation.inverse_disabled_opacity)
+        } else {
+            fg
+        };
+        (bg, fg)
+    }
+}
+
 /// 模组分组斜切墨黑梯形标签（精确 `polygon(0 0, 100% 0, calc(100% - 9px) 100%, 0 100%)` ＋ 底部通栏 1px 黑线）。
-pub fn trapezoid_group_heading(label: String, theme: &ResolvedTheme) -> gpui::Div {
+///
+/// 附带 `action` 时渲染为分体双仓一体梯形：左仓显示分组名，右仓承接斜切尾端并作为独立开关按钮。
+pub fn trapezoid_group_heading(
+    label: String,
+    action: Option<GroupHeadingAction>,
+    theme: &ResolvedTheme,
+) -> gpui::Div {
     let colors = &theme.colors;
     let ty = theme.typography;
     let d = theme.dimensions;
     let ink = colors.text;
     let paper = colors.canvas;
 
+    let heading_text = div()
+        .relative()
+        .text_size(ty.section_heading)
+        .font_weight(ty.extrabold)
+        .text_color(paper)
+        .line_height(ty.section_line)
+        .truncate()
+        .child(label);
+
+    let badge = if let Some(action) = action {
+        let (action_bg, action_fg) =
+            group_heading_action_colors(theme, action.active, action.disabled, action.sample);
+        let debug_id = action.id.to_string();
+        let right_chamber = div()
+            .id(action.id)
+            .debug_selector(move || debug_id.clone())
+            .role(Role::Button)
+            .aria_label(action.aria_label)
+            .relative()
+            .flex_shrink_0()
+            .pl(px(10.0))
+            .pr(px(15.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds: Bounds<Pixels>, _, window, _| {
+                        paint_right_trapezoid(window, bounds, action_bg, 0.5);
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .when(!action.active, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .flex()
+                        .items_center()
+                        .child(div().w(d.border).h(px(16.0)).bg(colors.inverse_separator)),
+                )
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(svg_icon(action.icon, f32::from(d.icon), action_fg)),
+            )
+            .when(!action.disabled, |el| {
+                el.cursor_pointer()
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(|style| style.shadow(d.focus_ring(colors.focus)))
+                    .on_hover(action.on_hover)
+                    .on_mouse_down(MouseButton::Left, action.on_mouse_down)
+                    .on_mouse_up(MouseButton::Left, action.on_mouse_up)
+                    .on_click(action.on_click)
+            });
+
+        div()
+            .flex()
+            .items_stretch()
+            .max_w_full()
+            .child(
+                div()
+                    .min_w(px(48.0))
+                    .overflow_hidden()
+                    .bg(ink)
+                    .pl(d.control_gap)
+                    .pr(px(11.0))
+                    .py(px(3.0))
+                    .child(heading_text),
+            )
+            .child(right_chamber)
+    } else {
+        div()
+            .relative()
+            .min_w(px(60.0))
+            .max_w_full()
+            .overflow_hidden()
+            .pl(d.control_gap)
+            .pr(px(20.0))
+            .py(px(3.0))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds: Bounds<Pixels>, _, window, _| {
+                        paint_right_trapezoid(window, bounds, ink, 0.0);
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .child(heading_text)
+    };
+
     div()
         .flex()
         .items_center()
-        .gap(d.small_gap)
         .w_full()
         .border_b(d.border)
         .border_color(ink)
         .mb(px(8.0))
-        .child(
-            div()
-                .relative()
-                .min_w(px(60.0))
-                .overflow_hidden()
-                .px(d.control_gap)
-                .pr(px(20.0))
-                .py(px(3.0))
-                .child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds: Bounds<Pixels>, _, window, _| {
-                            let x0 = f32::from(bounds.origin.x);
-                            let y0 = f32::from(bounds.origin.y);
-                            let w = f32::from(bounds.size.width);
-                            let h = f32::from(bounds.size.height);
-                            let cut = 9.0_f32.min(w * 0.4);
-                            let mut pb = PathBuilder::fill();
-                            pb.add_polygon(
-                                &[
-                                    point(px(x0), px(y0)),
-                                    point(px(x0 + w), px(y0)),
-                                    point(px(x0 + w - cut), px(y0 + h)),
-                                    point(px(x0), px(y0 + h)),
-                                ],
-                                true,
-                            );
-                            if let Ok(path) = pb.build() {
-                                window.paint_path(path, ink);
-                            }
-                        },
-                    )
-                    .absolute()
-                    .inset_0(),
-                )
-                .child(
-                    div()
-                        .relative()
-                        .text_size(ty.section_heading)
-                        .font_weight(ty.extrabold)
-                        .text_color(paper)
-                        .line_height(ty.section_line)
-                        .truncate()
-                        .child(label),
-                ),
-        )
+        .child(badge)
 }
 
 /// 场景时钟由 GPUI 连续推进。恢复时扣除暂停时间，失焦与隐藏重叠也只计一次。

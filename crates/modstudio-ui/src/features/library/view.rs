@@ -30,7 +30,7 @@ use crate::app::Session;
 use crate::app::modals::ActiveModal;
 use crate::app::sidebar::{render_sidebar, sidebar_layout};
 use crate::assets::svg_icon;
-use crate::graphics::{GroupBorders, trapezoid_group_heading};
+use crate::graphics::{GroupBorders, GroupHeadingAction, trapezoid_group_heading};
 
 impl Render for LibraryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -927,27 +927,35 @@ fn render_mod_row(
             } else {
                 group.clone()
             };
-            let heading = trapezoid_group_heading(label, ThemeManager::current(cx));
-            el.child(heading.when_some(random_group, |heading, key| {
-                let action = if random_enabled { "关闭" } else { "开启" };
-                let button = Button::new(gpui::SharedString::from(format!("group-random-{key}")))
-                    .size(ButtonSize::Small)
-                    .variant(if random_enabled {
-                        ButtonVariant::Primary
-                    } else {
-                        ButtonVariant::Secondary
-                    })
-                    .icon_only("icons/dices.svg", format!("{action}分组「{key}」的启动随机切换"))
-                    .disabled(busy)
-                    .on_click(cx.listener(move |_, _, _, cx| {
+            let action = random_group.map(|key| {
+                let verb = if random_enabled { "关闭" } else { "开启" };
+                let hover_key = format!("group-random::{key}");
+                GroupHeadingAction {
+                    id:            gpui::SharedString::from(format!("group-random-{key}")),
+                    icon:          "icons/dices.svg",
+                    aria_label:    gpui::SharedString::from(format!(
+                        "{verb}分组「{key}」的启动随机切换"
+                    )),
+                    active:        random_enabled,
+                    disabled:      busy,
+                    sample:        app.interaction_sample(&hover_key),
+                    on_hover:      Box::new(LibraryPage::bind_hover(cx, hover_key.clone())),
+                    on_mouse_down: Box::new(LibraryPage::bind_press_down(cx, hover_key.clone())),
+                    on_mouse_up:   Box::new(LibraryPage::bind_press_up(cx, hover_key)),
+                    on_click:      Box::new(cx.listener(move |_, _, _, cx| {
                         cx.stop_propagation();
                         cx.emit(LibraryEvent::ToggleRandomOnLaunch(
                             RandomSetting::Group(key.clone()),
                             !random_enabled,
                         ));
-                    }));
-                heading.child(button)
-            }))
+                    })),
+                }
+            });
+            el.child(trapezoid_group_heading(
+                label,
+                action,
+                ThemeManager::current(cx),
+            ))
         })
         .child(body)
         .when(row.last, |el| el.pb(px(ESTIMATED_GROUP_GAP)))

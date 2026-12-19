@@ -55,7 +55,8 @@ fn group_random_and_mod_exclusions_save_without_opening_or_selecting_the_card(cx
     };
     let button = cx.debug_bounds(group).unwrap();
     let row = cx.debug_bounds("mod-row-角色-A").unwrap();
-    assert_eq!(button.size.width, button.size.height);
+    assert_eq!(button.size.height, px(30.));
+    assert!(button.size.width > button.size.height);
     assert!(button.bottom() < row.top() && button.center().x < row.center().x);
     assert!(cx.debug_bounds("group-random-场景-A").is_some());
     assert!(cx.debug_bounds("mod-row-角色-UI").is_some());
@@ -68,6 +69,7 @@ fn group_random_and_mod_exclusions_save_without_opening_or_selecting_the_card(cx
     assert!(cx.debug_bounds("mod-row-角色-A").is_none());
     click(group, cx);
     search("", cx);
+    assert_eq!(cx.debug_bounds(group), Some(button));
     assert!(scan().random_groups.contains("角色-A"));
     assert!(cx.debug_bounds("mod-random-exclude-角色-A-白").is_some());
     assert!(cx.debug_bounds("mod-random-exclude-角色-A-失效").is_none());
