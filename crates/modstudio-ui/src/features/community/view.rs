@@ -675,12 +675,16 @@ fn render_card(app: &mut CommunityPage, idx: usize, cx: &mut Context<CommunityPa
     let revision = item.uploaded_at.max(item.updated_at);
     let is_new = app.is_unseen(id, revision);
     let show_new = is_new && Session::config(cx).gamebanana_show_new;
+    let downloaded = app.download_marks.contains_key(&id);
     let account = &cx.global::<Session>().gamebanana_account;
     let liked = account.has_liked(id);
     let owned = account.is_me(&item.author);
     let mut label = item.name.clone();
     if owned {
         label.push_str("，你的 Mod");
+    }
+    if downloaded {
+        label.push_str("，下载过");
     }
     if liked {
         label.push_str("，已点赞");
@@ -807,7 +811,7 @@ fn render_card(app: &mut CommunityPage, idx: usize, cx: &mut Context<CommunityPa
                         .child(metrics),
                 ),
         )
-        .when(show_new || owned || liked, |card| {
+        .when(show_new || owned || downloaded || liked, |card| {
             let badge = || {
                 div()
                     .flex_shrink_0()
@@ -824,6 +828,7 @@ fn render_card(app: &mut CommunityPage, idx: usize, cx: &mut Context<CommunityPa
                     .line_height(ty.label_line)
                     .font_weight(ty.bold)
             };
+            let icon_badge = |path| badge().child(svg_icon(path, ty.caption.into(), colors.on_accent));
             let labels = div()
                 .flex_1()
                 .min_w_0()
@@ -844,14 +849,15 @@ fn render_card(app: &mut CommunityPage, idx: usize, cx: &mut Context<CommunityPa
                     .right(d.gap)
                     .flex()
                     .items_start()
-                    .gap(d.gap)
+                    .gap(d.small_gap)
                     .child(labels)
-                    .when(liked, |row| {
+                    .when(downloaded, |row| {
                         row.child(
-                            badge()
-                                .debug_selector(move || format!("gb-liked-{id}"))
-                                .child(svg_icon("custom/liked.svg", ty.caption.into(), colors.on_accent)),
+                            icon_badge("icons/download.svg").debug_selector(move || format!("gb-downloaded-{id}")),
                         )
+                    })
+                    .when(liked, |row| {
+                        row.child(icon_badge("custom/liked.svg").debug_selector(move || format!("gb-liked-{id}")))
                     }),
             )
         })

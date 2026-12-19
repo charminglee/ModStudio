@@ -100,7 +100,7 @@ fn account_prefers_member_ids_and_forgets_the_previous_user() {
 }
 
 #[gpui::test]
-fn owned_card_keeps_its_badge_and_heart_when_the_new_badge_disappears(cx: &mut TestAppContext) {
+fn card_badges_follow_download_history_and_account_independently(cx: &mut TestAppContext) {
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     cx.update(|cx| {
         gpui::init(cx);
@@ -128,6 +128,7 @@ fn owned_card_keeps_its_badge_and_heart_when_the_new_badge_disappears(cx: &mut T
                 ]),
             );
             page.finish_list(2, Ok(Vec::new()));
+            page.download_marks.insert(1, "123".into());
             let account = &mut cx.global_mut::<Session>().gamebanana_account;
             account.sign_in(5, "Example".into());
             account.append(vec![1], Some(2));
@@ -137,19 +138,25 @@ fn owned_card_keeps_its_badge_and_heart_when_the_new_badge_disappears(cx: &mut T
     cx.run_until_parked();
     let card = cx.debug_bounds("gb-card-1").unwrap();
     let heart = cx.debug_bounds("gb-liked-1").unwrap();
+    let download = cx.debug_bounds("gb-downloaded-1").unwrap();
     let new = cx.debug_bounds("gb-new-1").unwrap();
     let owned = cx.debug_bounds("gb-owned-1").unwrap();
     assert!(heart.left() > card.center().x && heart.right() < card.right());
-    assert!(new.right() < owned.left() && owned.right() < heart.left());
+    assert!(new.right() < owned.left() && owned.right() < download.left());
+    assert_eq!(heart.left() - download.right(), owned.left() - new.right());
+    assert_eq!(download.top(), heart.top());
+    assert_eq!(download.size, heart.size);
     assert_eq!(owned.top(), new.top());
     assert_eq!(heart.top(), new.top());
     assert_eq!(heart.size, new.size);
     assert_eq!(card.right() - heart.right(), new.left() - card.left());
+    assert!(cx.debug_bounds("gb-downloaded-2").is_none());
     assert!(cx.debug_bounds("gb-liked-2").is_none());
     assert!(cx.debug_bounds("gb-owned-2").is_none());
     cx.simulate_mouse_move(heart.center(), None, Default::default());
     assert!(cx.debug_bounds("gb-new-1").is_none());
     assert_eq!(cx.debug_bounds("gb-owned-1").unwrap().origin, new.origin);
+    assert_eq!(cx.debug_bounds("gb-downloaded-1"), Some(download));
     assert_eq!(cx.debug_bounds("gb-liked-1"), Some(heart));
     assert_eq!(cx.debug_bounds("gb-card-1"), Some(card));
     cx.update(|_, cx| {
@@ -162,6 +169,15 @@ fn owned_card_keeps_its_badge_and_heart_when_the_new_badge_disappears(cx: &mut T
     cx.run_until_parked();
     assert!(cx.debug_bounds("gb-liked-1").is_none());
     assert!(cx.debug_bounds("gb-owned-1").is_none());
+    assert_eq!(cx.debug_bounds("gb-downloaded-1"), Some(heart));
+    cx.update(|_, cx| {
+        entity.update(cx, |page, cx| {
+            page.clear_download_marks();
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("gb-downloaded-1").is_none());
 }
 
 #[gpui::test]
