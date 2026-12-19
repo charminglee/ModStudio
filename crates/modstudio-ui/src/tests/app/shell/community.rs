@@ -1,6 +1,119 @@
 use super::*;
 
 #[gpui::test]
+fn community_card_menu_targets_clicked_mod_and_dismisses(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    window.edit(cx, |app, w, c| {
+        app.active_page = AppPage::GameBanana;
+        app.page_enter = modstudio_ui_kit::motion::OneShotTransition::settled();
+        app.community_page(w, c).update(c, |page, c| {
+            page.show(AppPage::GameBanana, c);
+            page.mods = vec![modstudio_community::GameBananaMod {
+                id: 42,
+                name: "社区模组".into(),
+                ..Default::default()
+            }];
+        });
+    });
+    for escape in [true, false] {
+        let pos = cx.debug_bounds("gb-card-42").unwrap().center();
+        cx.simulate_mouse_down(pos, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(pos, MouseButton::Right, Modifiers::default());
+        window.settle(cx);
+        let detail = cx.debug_bounds("gb-menu-detail").unwrap();
+        let source = cx.debug_bounds("gb-menu-source").unwrap();
+        let download = cx.debug_bounds("gb-menu-download").unwrap();
+        assert!(detail.center().y < source.center().y);
+        assert!(download.top() - source.bottom() > source.top() - detail.bottom());
+        cx.update(|_, c| {
+            let page = window.app.read(c).pages.community.as_ref().unwrap().read(c);
+            assert_eq!(page.card_menu.value().unwrap().id, 42);
+            assert!(!page.is_detail_open());
+        });
+        cx.simulate_click(download.center(), Modifiers::default());
+        window.settle(cx);
+        cx.update(|_, c| assert!(!window.app.read(c).modal.is_open()));
+        assert!(cx.debug_bounds("gb-menu-download").is_some());
+        if escape {
+            cx.simulate_keystrokes("escape");
+        } else {
+            cx.simulate_click(point(px(20.), px(300.)), Modifiers::default());
+        }
+        window.settle(cx);
+        assert!(cx.debug_bounds("gb-menu-detail").is_none());
+    }
+}
+
+#[gpui::test]
+fn community_card_download_confirms_single_or_selected_archived_file(cx: &mut gpui::TestAppContext) {
+    use modstudio_community::{GameBananaFile, GameBananaMod};
+
+    let (window, cx) = TestWindow::open(cx);
+    for multiple in [false, true] {
+        window.edit(cx, |app, w, c| {
+            app.active_page = AppPage::GameBanana;
+            app.page_enter = modstudio_ui_kit::motion::OneShotTransition::settled();
+            app.community_page(w, c).update(c, |page, c| {
+                page.show(AppPage::GameBanana, c);
+                let mut item = GameBananaMod {
+                    id: 42,
+                    name: "社区模组".into(),
+                    files: vec![GameBananaFile {
+                        id: "1".into(),
+                        name: "new.zip".into(),
+                        download_url: "https://example.org/new.zip".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                };
+                if multiple {
+                    item.archived_files.push(GameBananaFile {
+                        id: "2".into(),
+                        name: "old.zip".into(),
+                        download_url: "https://example.org/old.zip".into(),
+                        archived: true,
+                        ..Default::default()
+                    });
+                }
+                page.mods = vec![item];
+            });
+        });
+        let pos = cx.debug_bounds("gb-card-42").unwrap().center();
+        cx.simulate_mouse_down(pos, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(pos, MouseButton::Right, Modifiers::default());
+        window.settle(cx);
+        let download = cx.debug_bounds("gb-menu-download").unwrap();
+        if multiple {
+            cx.simulate_mouse_move(download.center(), None, Modifiers::default());
+            window.settle(cx);
+            assert!(cx.debug_bounds("gb-download-file-1").is_some());
+            cx.simulate_keystrokes("escape");
+            window.settle(cx);
+            assert!(cx.debug_bounds("gb-download-file-1").is_none());
+            assert!(cx.debug_bounds("gb-menu-download").is_some());
+        }
+        cx.simulate_click(download.center(), Modifiers::default());
+        window.settle(cx);
+        if multiple {
+            assert!(cx.debug_bounds("gb-download-file-0").is_some());
+            let archived = cx.debug_bounds("gb-download-file-1").unwrap();
+            cx.simulate_click(archived.center(), Modifiers::default());
+            window.settle(cx);
+        }
+        window.edit(cx, |app, _, c| {
+            let Some(ActiveModal::CommunityDownload { file, .. }) = app.modal.active_mut() else {
+                panic!("未打开下载确认框");
+            };
+            assert_eq!(file.name, if multiple { "old.zip" } else { "new.zip" });
+            assert_eq!(file.gamebanana_mark, Some((42, if multiple { "2" } else { "1" }.into())));
+            assert_eq!(app.modal.text_input.read(c).value().as_ref(), "社区模组");
+        });
+        cx.simulate_keystrokes("escape");
+        window.settle(cx);
+    }
+}
+
+#[gpui::test]
 fn community_grid_virtualizes_and_filters_names_and_authors(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
     cx.simulate_resize(size(px(940.), px(660.)));

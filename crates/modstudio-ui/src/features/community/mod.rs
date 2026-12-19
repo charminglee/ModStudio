@@ -8,7 +8,7 @@ mod view;
 
 pub(crate) use detail::{render_gamebanana_detail_overlay, render_gamebanana_lightbox_overlay};
 pub(crate) use downloads::{DownloadFile, render_download_drawer};
-pub(crate) use view::render_ayakamods_page;
+pub(crate) use view::{render_ayakamods_page, render_card_menu};
 
 use crate::app::AppPage;
 use crate::assets::BrandImages;
@@ -42,6 +42,12 @@ pub(crate) enum CommunityEvent {
 }
 impl EventEmitter<CommunityEvent> for CommunityPage {}
 
+impl modstudio_ui_kit::motion::InteractionHost for CommunityPage {
+    fn interactions(&mut self) -> &mut InteractionMotionBank {
+        &mut self.interactions
+    }
+}
+
 /// 详情页独立异步数据请求状态（1:1 对齐原版 `DetailRequest<T>`）。
 #[derive(Debug, Clone)]
 pub enum DetailRequest<T> {
@@ -70,6 +76,13 @@ pub struct CachedCommunityImage {
     pub image: Arc<RenderImage>,
     pub width: u32,
     pub height: u32,
+}
+
+pub(crate) struct CardMenu {
+    pub(crate) id: u64,
+    index: usize,
+    position: gpui::Point<gpui::Pixels>,
+    pub(crate) files_anchor: Option<gpui::Bounds<gpui::Pixels>>,
 }
 
 pub(crate) struct CommunityPage {
@@ -106,6 +119,7 @@ pub(crate) struct CommunityPage {
     pub(crate) ayaka_download_tx: mpsc::UnboundedSender<InterceptedDownload>,
     pending_ayaka_downloads: VecDeque<InterceptedDownload>,
     pub download_tasks: Vec<CommunityDownloadTask>,
+    pub(crate) card_menu: PresenceTransition<CardMenu>,
     drawer_presence: PresenceTransition<()>,
     pub detail_dialog_presence: PresenceTransition<GameBananaMod>,
     pub lightbox_presence: PresenceTransition<usize>,
@@ -173,6 +187,7 @@ impl CommunityPage {
             ayaka_download_tx,
             pending_ayaka_downloads: VecDeque::new(),
             download_tasks: Vec::new(),
+            card_menu: PresenceTransition::new(motion.popover),
             drawer_presence: PresenceTransition::new(motion.drawer),
             detail_dialog_presence: PresenceTransition::new(motion.dialog),
             lightbox_presence: PresenceTransition::new(motion.dialog),
@@ -220,6 +235,7 @@ impl CommunityPage {
     }
 
     pub(crate) fn hide(&mut self) {
+        self.card_menu.dismiss();
         if !self.drawer_presence.is_open() {
             self.drawer_presence.dismiss();
         }
@@ -326,6 +342,7 @@ impl CommunityPage {
         if !show_detail {
             return active;
         }
+        active |= self.card_menu.advance(now);
         active |= self.interactions.advance(now);
         let mounted = self.is_detail_mounted();
         active |= self.detail_dialog_presence.advance(now);
@@ -346,7 +363,8 @@ impl CommunityPage {
         if !show_detail {
             return false;
         }
-        self.interactions.is_active(now)
+        self.card_menu.is_animating(now)
+            || self.interactions.is_active(now)
             || self.detail_dialog_presence.is_animating(now)
             || self.lightbox_presence.is_animating(now)
             || self

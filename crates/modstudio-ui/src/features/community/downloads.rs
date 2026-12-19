@@ -9,7 +9,7 @@ use gpui::{
 };
 use modstudio_community::download_marks::record_download_mark;
 use modstudio_community::gamebanana::download_file_streaming;
-use modstudio_community::{CommunityDownloadTask, DownloadSource, DownloadTaskStatus};
+use modstudio_community::{CommunityDownloadTask, DownloadSource, DownloadTaskStatus, GameBananaFile, GameBananaMod};
 use modstudio_core::cache::format_bytes;
 use modstudio_core::logger::AppLogger;
 use modstudio_core::paths::community_download_dir;
@@ -74,6 +74,16 @@ pub(crate) struct DownloadFile {
 }
 
 impl DownloadFile {
+    pub(super) fn gamebanana(item: &GameBananaMod, file: &GameBananaFile) -> Self {
+        Self {
+            source_url: Some(item.profile_url.clone()),
+            request: DownloadRequest::GameBanana(file.download_url.clone()),
+            gamebanana_mark: Some((item.id, file.id.clone())),
+            name: file.name.clone(),
+            size: Some(file.size_bytes),
+        }
+    }
+
     pub(crate) fn source(&self) -> DownloadSource {
         match self.request {
             DownloadRequest::GameBanana(_) => DownloadSource::GameBanana,

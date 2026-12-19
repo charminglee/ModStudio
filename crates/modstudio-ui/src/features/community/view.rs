@@ -1,4 +1,7 @@
-use super::CommunityPage;
+use std::cell::Cell;
+use std::rc::Rc;
+
+use super::{CardMenu, CommunityEvent, CommunityPage, DownloadFile};
 use crate::ModStudioApp;
 use crate::app::Session;
 use crate::assets::{spinning_loader_icon, svg_icon};
@@ -9,9 +12,11 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px,
     uniform_list,
 };
+use modstudio_mods::repository::sanitize_directory_name;
 use modstudio_ui_kit::button::{Button, ButtonSize};
+use modstudio_ui_kit::dropdown::{MENU_ICON_SIZE, popup_menu_separator, popup_menu_surface};
 use modstudio_ui_kit::form::TextInput;
-use modstudio_ui_kit::motion::{content_in_offset_y, fade};
+use modstudio_ui_kit::motion::{InteractionHost as _, content_in_offset_y, fade, mix_color};
 use modstudio_ui_kit::theme::ThemeManager;
 
 const COMMUNITY_TITLE_HEIGHT: f32 = 32.0;
@@ -484,6 +489,165 @@ fn render_gamebanana_list(
         })
 }
 
+pub(crate) fn render_card_menu(
+    app: &CommunityPage,
+    cx: &mut Context<CommunityPage>,
+) -> Option<impl IntoElement + use<>> {
+    let frame = app.card_menu.sample(app.frame_now)?;
+    let menu = frame.value;
+    let item = app.mods.get(menu.index).filter(|item| item.id == menu.id)?;
+    let count = item.files.len() + item.archived_files.len();
+    let theme = &ThemeManager::snapshot(cx);
+    let d = theme.dimensions;
+    let colors = theme.colors;
+    let mut items = div().flex().flex_col();
+    let anchor = Rc::new(Cell::new(gpui::Bounds::default()));
+    enum Action {
+        Detail,
+        Download,
+        Source,
+    }
+    for (key, icon, label, action) in [
+        ("gb-menu-detail", "icons/info.svg", "查看详情", Action::Detail),
+        ("gb-menu-source", "icons/external-link.svg", "查看原页面", Action::Source),
+        ("gb-menu-download", "icons/download.svg", "下载", Action::Download),
+    ] {
+        let download = matches!(action, Action::Download);
+        if download {
+            items = items.child(popup_menu_separator(&colors));
+        }
+        let submenu = download && count > 1;
+        let disabled = download && count == 0;
+        let hover_anchor = anchor.clone();
+        let click_anchor = anchor.clone();
+        let index = menu.index;
+        let id = menu.id;
+        let hover = if disabled { 0.0 } else { app.interaction_sample(key).hover_fast };
+        let fg = if disabled {
+            colors.text_muted
+        } else {
+            mix_color(colors.text, colors.on_highlight, hover)
+        };
+        let row = div()
+            .id(key)
+            .debug_selector(move || key.to_owned())
+            .mx(px(4.0))
+            .px(d.gap)
+            .py(d.small_gap)
+            .rounded(d.control_radius)
+            .bg(colors.highlight.opacity(hover))
+            .flex()
+            .items_center()
+            .gap(d.gap)
+            .text_size(theme.typography.label)
+            .text_color(fg)
+            .child(svg_icon(icon, MENU_ICON_SIZE, fg))
+            .child(div().flex_1().child(label))
+            .when(submenu, |row| row.child(svg_icon("icons/chevron-right.svg", MENU_ICON_SIZE, fg)))
+            .when(disabled, |row| row.on_click(|_, _, cx| cx.stop_propagation()))
+            .when(!frame.exiting && !disabled, |row| {
+                row.cursor_pointer()
+                    .on_hover(CommunityPage::bind_hover(cx, key))
+                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                        let next = submenu.then(|| hover_anchor.get());
+                        if let Some(menu) = this.card_menu.active_mut()
+                            && menu.files_anchor != next
+                        {
+                            menu.files_anchor = next;
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if submenu {
+                            if let Some(menu) = this.card_menu.active_mut() {
+                                menu.files_anchor = Some(click_anchor.get());
+                                cx.notify();
+                            }
+                            return;
+                        }
+                        this.card_menu.close(cx.background_executor().now());
+                        cx.notify();
+                        let Some(item) = this.mods.get(index).filter(|item| item.id == id) else {
+                            return;
+                        };
+                        match action {
+                            Action::Download => {
+                                if let Some(file) = item.files.iter().chain(&item.archived_files).next() {
+                                    cx.emit(CommunityEvent::ConfirmDownload(
+                                        DownloadFile::gamebanana(item, file),
+                                        sanitize_directory_name(&item.name),
+                                    ));
+                                }
+                            },
+                            Action::Detail => {
+                                let item = item.clone();
+                                this.mark_viewed(id, item.uploaded_at.max(item.updated_at), cx);
+                                this.open_gamebanana_detail(item, cx);
+                            },
+                            Action::Source => {
+                                let url = item.profile_url.clone();
+                                this.mark_viewed(id, item.uploaded_at.max(item.updated_at), cx);
+                                crate::open_external_url(&url);
+                            },
+                        }
+                    }))
+            });
+        items = if submenu {
+            let anchor = anchor.clone();
+            items.child(div().child(row).on_children_prepainted(move |bounds, _, _| anchor.set(bounds[0])))
+        } else {
+            items.child(row)
+        };
+    }
+    let main = gpui::anchored()
+        .position(menu.position)
+        .snap_to_window()
+        .child(popup_menu_surface(theme, 160.0, frame.progress, frame.exiting, items));
+    Some(div().child(main).when_some(menu.files_anchor, |layer, bounds| {
+        let mut list = div()
+            .id("gb-download-files")
+            .w(px(300.0))
+            .max_h(px(300.0))
+            .overflow_y_scroll();
+        let mod_name = sanitize_directory_name(&item.name);
+        for (index, file) in item.files.iter().chain(&item.archived_files).enumerate() {
+            let download = DownloadFile::gamebanana(item, file);
+            let name = mod_name.clone();
+            list = list.child(
+                div()
+                    .id(("gb-download-file", index))
+                    .debug_selector(move || format!("gb-download-file-{index}"))
+                    .mx(px(4.0))
+                    .px(d.gap)
+                    .py(d.small_gap)
+                    .rounded(d.control_radius)
+                    .flex()
+                    .items_center()
+                    .gap(d.gap)
+                    .text_size(theme.typography.label)
+                    .child(div().flex_1().min_w_0().truncate().child(file.name.clone()))
+                    .when(file.archived, |row| row.child(div().text_size(theme.typography.hint).child("归档")))
+                    .when(!frame.exiting, |row| {
+                        row.cursor_pointer()
+                            .hover(|s| s.bg(colors.highlight).text_color(colors.on_highlight))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.card_menu.close(cx.background_executor().now());
+                                cx.emit(CommunityEvent::ConfirmDownload(download.clone(), name.clone()));
+                                cx.notify();
+                            }))
+                    }),
+            );
+        }
+        layer.child(
+            gpui::anchored()
+                .attach(bounds, gpui::Anchor::TopRight)
+                .child(popup_menu_surface(theme, 300.0, frame.progress, frame.exiting, list)),
+        )
+    }))
+}
+
 fn render_card(
     app: &mut CommunityPage,
     idx: usize,
@@ -564,6 +728,21 @@ fn render_card(
                 this.mark_viewed(id, revision, cx);
             }))
         })
+        .on_mouse_down(
+            gpui::MouseButton::Right,
+            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                this.card_menu.reopen(
+                    CardMenu {
+                        id,
+                        index: idx,
+                        position: event.position,
+                        files_anchor: None,
+                    },
+                    cx.background_executor().now(),
+                );
+                cx.notify();
+            }),
+        )
         .on_click(cx.listener(move |this, _, _, cx| {
             if let Some(item) = this.mods.get(idx).filter(|item| item.id == id).cloned() {
                 this.mark_viewed(id, revision, cx);

@@ -23,7 +23,6 @@ use modstudio_mods::repository::sanitize_directory_name;
 
 use super::CommunityPage;
 use super::DownloadFile;
-use super::downloads::DownloadRequest;
 use super::rich_text::render_rich_blocks;
 use super::{CommunityEvent, DetailRequest};
 use crate::assets::{spinning_loader_icon, svg_icon, svg_icon_transformed};
@@ -978,7 +977,6 @@ fn render_file_list(
     let colors = theme.colors;
     let mut list = div().w_full().min_w_0().flex().flex_col();
     let total = files.len();
-    let mod_id = detail.id;
     let default_mod_name = sanitize_directory_name(&detail.name);
 
     for (idx, file) in files.iter().enumerate() {
@@ -1001,29 +999,15 @@ fn render_file_list(
             )
         };
 
-        let f_id = file.id.clone();
-        let f_name = file.name.clone();
-        let source_url = detail.profile_url.clone();
-        let f_url = file.download_url.clone();
-        let f_size = file.size_bytes;
+        let download = DownloadFile::gamebanana(detail, file);
         let mod_name_for_modal = default_mod_name.clone();
-
         let dl_btn = Button::new(format!("gb-dl-{group_tag}-{}", file.id))
             .label("下载")
             .icon("icons/download.svg")
             .variant(ButtonVariant::Primary)
-            .disabled(!interactive || f_url.is_empty())
+            .disabled(!interactive || file.download_url.is_empty())
             .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(CommunityEvent::ConfirmDownload(
-                    DownloadFile {
-                        source_url: Some(source_url.clone()),
-                        request: DownloadRequest::GameBanana(f_url.clone()),
-                        gamebanana_mark: Some((mod_id, f_id.clone())),
-                        name: f_name.clone(),
-                        size: Some(f_size),
-                    },
-                    mod_name_for_modal.clone(),
-                ));
+                cx.emit(CommunityEvent::ConfirmDownload(download.clone(), mod_name_for_modal.clone()));
             }));
 
         let mut info = div()

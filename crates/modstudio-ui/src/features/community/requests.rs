@@ -201,6 +201,7 @@ impl CommunityPage {
             }
         };
         if target == 1 {
+            self.card_menu.dismiss();
             self.mods.clear();
             self.query = None;
         }

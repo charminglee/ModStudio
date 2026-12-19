@@ -1,6 +1,6 @@
 use crate::app::modals::render_active_modal;
 use crate::features::community::{
-    render_download_drawer, render_gamebanana_detail_overlay, render_gamebanana_lightbox_overlay,
+    render_card_menu, render_download_drawer, render_gamebanana_detail_overlay, render_gamebanana_lightbox_overlay,
 };
 use crate::features::library::{
     render_batch_menu_overlay, render_mod_context_menu_overlay, render_mod_detail_overlay,
@@ -24,6 +24,7 @@ pub(super) enum Overlay {
     ContextMenu,
     GroupPicker,
     GamePicker,
+    GameBananaCardMenu,
     GameBananaDetail,
     GameBananaLightbox,
     Downloads,
@@ -77,6 +78,11 @@ impl ModStudioApp {
                     page.update(cx, |page, cx| page.close_gamebanana_lightbox(cx));
                 }
                 return;
+            }
+            Some(Overlay::GameBananaCardMenu) => {
+                if let Some(page) = &self.pages.community {
+                    page.update(cx, |page, _| page.card_menu.close(now));
+                }
             }
             Some(Overlay::GameBananaDetail) => {
                 if let Some(page) = &self.pages.community {
@@ -151,7 +157,17 @@ impl ModStudioApp {
         if event.keystroke.key != "escape" {
             return;
         }
-        self.dismiss_overlay(cx);
+        let closed_submenu = self.top_overlay == Some(Overlay::GameBananaCardMenu)
+            && self.pages.community.as_ref().is_some_and(|page| {
+                page.update(cx, |page, _| {
+                    page.card_menu.active_mut().and_then(|menu| menu.files_anchor.take()).is_some()
+                })
+            });
+        if closed_submenu {
+            cx.notify();
+        } else {
+            self.dismiss_overlay(cx);
+        }
         window.prevent_default();
         cx.stop_propagation();
     }
@@ -202,6 +218,13 @@ impl ModStudioApp {
         {
             page.update(cx, |page, cx| {
                 if self.active_page == AppPage::GameBanana {
+                    if let Some(menu) = render_card_menu(page, cx) {
+                        layers.push((
+                            Overlay::GameBananaCardMenu,
+                            !page.card_menu.is_open(),
+                            menu.into_any_element(),
+                        ));
+                    }
                     let vp = window.viewport_size();
                     let vw = f32::from(vp.width);
                     let vh = f32::from(vp.height);
@@ -280,6 +303,7 @@ impl ModStudioApp {
                             Overlay::MoreMenu
                                 | Overlay::BatchMenu
                                 | Overlay::ContextMenu
+                                | Overlay::GameBananaCardMenu
                                 | Overlay::GamePicker
                                 | Overlay::GroupPicker
                         ),
