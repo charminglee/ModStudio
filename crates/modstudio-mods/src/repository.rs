@@ -1380,11 +1380,12 @@ pub fn add_from_archive(
         };
         let _write = crate::LIBRARY_WRITE.lock();
         let merged = if (mod_info.installed || paths.mods_dir.join(&mod_info.name).is_dir())
-            && let Some(process) = crate::operations::detect_running_game_process(&config.game)
+            && let Some(process) = crate::operations::RunningGame::detect(&config.game)
         {
-            OperationResult::err(format!(
-                "游戏进程「{process}」正在运行，请退出游戏后再向已安装的模组添加文件。"
-            ))
+            OperationResult::blocked(
+                format!("游戏进程「{process}」正在运行，请退出游戏后再向已安装的模组添加文件。"),
+                process,
+            )
         } else {
             update_source(paths, mod_info, |next| {
                 merge_directory(&staging.extracted_root, next)

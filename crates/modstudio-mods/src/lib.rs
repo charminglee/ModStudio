@@ -65,6 +65,8 @@ pub struct OperationResult {
     pub success: bool,
     pub message: String,
     pub cancelled: bool,
+    pub blocking_game: Option<operations::RunningGame>,
+    pub failed_names: Vec<String>,
 }
 
 impl OperationResult {
@@ -72,6 +74,8 @@ impl OperationResult {
         Self {
             success: true,
             message: message.into(),
+            blocking_game: None,
+            failed_names: Vec::new(),
             cancelled: false,
         }
     }
@@ -80,7 +84,16 @@ impl OperationResult {
         Self {
             success: false,
             message: message.into(),
+            blocking_game: None,
+            failed_names: Vec::new(),
             cancelled: false,
+        }
+    }
+
+    pub(crate) fn blocked(message: String, process: operations::RunningGame) -> Self {
+        Self {
+            blocking_game: Some(process),
+            ..Self::err(message)
         }
     }
 
@@ -88,6 +101,8 @@ impl OperationResult {
         Self {
             success: false,
             message: String::new(),
+            blocking_game: None,
+            failed_names: Vec::new(),
             cancelled: true,
         }
     }

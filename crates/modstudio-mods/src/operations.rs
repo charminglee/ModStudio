@@ -68,9 +68,23 @@ fn running_processes() -> impl Iterator<Item = (u32, String)> {
     })
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct RunningGame {
-    processes: Vec<(String, Result<OwnedHandle>)>,
+    processes: std::sync::Arc<[(String, Result<OwnedHandle>)]>,
+}
+
+impl PartialEq for RunningGame {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.processes, &other.processes)
+    }
+}
+
+impl Eq for RunningGame {}
+
+impl std::fmt::Display for RunningGame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.names())
+    }
 }
 
 impl RunningGame {
@@ -86,7 +100,7 @@ impl RunningGame {
                 (name, handle)
             })
             .collect();
-        (!processes.is_empty()).then_some(Self { processes })
+        (!processes.is_empty()).then_some(Self { processes: processes.into() })
     }
 
     pub fn names(&self) -> String {
@@ -121,16 +135,21 @@ impl RunningGame {
         Ok(handle)
     }
 
-    pub fn terminate(self) -> Result<()> {
-        for (name, handle) in self.processes {
-            if let Err(error) = handle.and_then(Self::terminate_process) {
+    pub fn has_all_handles(&self) -> bool {
+        self.processes.iter().all(|(_, handle)| handle.is_ok())
+    }
+
+    pub fn terminate(&self) -> Result<()> {
+        for (name, handle) in self.processes.iter() {
+            let handle = handle.as_ref().map_err(|error| anyhow::anyhow!("「{name}」：{error}"))?;
+            if let Err(error) = Self::terminate_process(handle) {
                 bail!("「{name}」：{error}");
             }
         }
         Ok(())
     }
 
-    fn terminate_process(handle: OwnedHandle) -> Result<()> {
+    fn terminate_process(handle: &OwnedHandle) -> Result<()> {
         use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
         use windows::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
 
@@ -178,11 +197,11 @@ where
         })
         .collect();
     if (item.installed || !conflicts.is_empty())
-        && let Some(process) = detect_running_game_process(&config.game)
+        && let Some(process) = RunningGame::detect(&config.game)
     {
         let msg = format!("游戏进程「{process}」正在运行，无法覆盖或替换已安装的模组。");
         AppLogger::global().warning(msg.clone());
-        return OperationResult::err(msg);
+        return OperationResult::blocked(msg, process);
     }
     let msg = format!("正在安装 {}……", item.name);
     report(&msg, 0);
@@ -317,7 +336,9 @@ pub fn execute_install(
     let mut replaced = 0;
     let mut unchanged = 0;
     let mut failures = Vec::new();
-    let running = detect_running_game_process(&config.game);
+    let running = RunningGame::detect(&config.game);
+    let mut blocked = false;
+    let mut failed_names = Vec::new();
     let skipped: usize = request
         .conflicts
         .iter()
@@ -338,6 +359,8 @@ pub fn execute_install(
         if !conflicts.is_empty()
             && let Some(process) = &running
         {
+            blocked = true;
+            failed_names.push(item.name.clone());
             failures.push(format!(
                 "{}：游戏进程「{process}」正在运行，已跳过同组替换。",
                 item.name
@@ -349,6 +372,7 @@ pub fn execute_install(
             report(&msg, ((idx * 100 + pct as usize) / total) as u8)
         });
         if !result.success {
+            failed_names.push(item.name.clone());
             failures.push(result.message);
         } else if conflicts.is_empty() {
             added += 1;
@@ -365,7 +389,11 @@ pub fn execute_install(
     } else {
         let message = format!("{summary}\n{}", failures.join("\n"));
         AppLogger::global().warning(message.clone());
-        OperationResult::err(message)
+        OperationResult {
+            failed_names,
+            blocking_game: running.filter(|_| blocked),
+            ..OperationResult::err(message)
+        }
     })
 }
 
@@ -402,16 +430,21 @@ where
     let total = names.len().max(1);
     let mut changed = 0usize;
     let mut failures = Vec::new();
-    let running = detect_running_game_process(&config.game);
+    let running = RunningGame::detect(&config.game);
+    let mut blocked = false;
+    let mut failed_names = Vec::new();
 
     for (idx, name) in names.iter().enumerate() {
         let Some(item) = by_name.get(name) else {
+            failed_names.push(name.clone());
             failures.push(format!("{name}：找不到模组"));
             continue;
         };
         if item.installed
             && let Some(process) = &running
         {
+            blocked = true;
+            failed_names.push(name.clone());
             failures.push(format!(
                 "{name}：游戏进程「{process}」正在运行，已跳过已安装的模组。"
             ));
@@ -451,6 +484,7 @@ where
         if res.success {
             changed += 1;
         } else {
+            failed_names.push(name.clone());
             failures.push(format!("{name}：{}", res.message));
         }
     }
@@ -462,7 +496,11 @@ where
     } else {
         let message = format!("{summary}\n{}", failures.join("\n"));
         AppLogger::global().warning(message.clone());
-        OperationResult::err(message)
+        OperationResult {
+            failed_names,
+            blocking_game: running.filter(|_| blocked),
+            ..OperationResult::err(message)
+        }
     }
 }
 

@@ -239,7 +239,8 @@ fn running_game_protects_installed_mods_and_allows_library_edits() {
     }
     assert!(install_mod_exclusively(&config, first, |_, _| {}).success);
     assert!(!install_mod_exclusively(&config, first, |_, _| {}).success);
-    assert!(!install_mod_exclusively(&config, other, |_, _| {}).success);
+    let blocked = install_mod_exclusively(&config, other, |_, _| {});
+    assert!(blocked.blocking_game.is_some());
     let result = run_batch_mod_action(
         &config,
         BatchModAction::Install,
@@ -247,6 +248,8 @@ fn running_game_protects_installed_mods_and_allows_library_edits() {
         |_, _| {},
     );
     assert!(!result.success);
+    assert_eq!(result.failed_names, [other]);
+    assert!(result.blocking_game.is_some());
     assert!(mods.join("独立").is_dir());
     assert!(!mods.join(other).exists());
     let items = scan_mod_library(&backup, &mods).unwrap();
@@ -262,6 +265,7 @@ fn running_game_protects_installed_mods_and_allows_library_edits() {
             "{}",
             added.message
         );
+        assert!(added.blocking_game.is_some());
         assert!(archive.is_file());
         assert_eq!(
             fs::read_to_string(backup.join(first).join("m_P.pak")).unwrap(),
@@ -297,7 +301,54 @@ fn running_game_protects_installed_mods_and_allows_library_edits() {
         |_, _| {},
     );
     assert!(!result.success);
+    assert_eq!(result.failed_names, [first]);
+    assert!(result.blocking_game.is_some());
     assert!(mods.join(first).exists());
     assert!(backup.join(first).exists());
     assert!(!backup.join(other).exists());
+
+    std::sync::Arc::make_mut(&mut config.game).processes.clear();
+    fs::create_dir(backup.join(other)).unwrap();
+    let retried = run_batch_mod_action(&config, BatchModAction::Remove, &result.failed_names, |_, _| {});
+    assert!(retried.success, "{}", retried.message);
+    assert!(backup.join(other).is_dir());
+    assert!(!backup.join(first).exists());
+    assert!(!mods.join(first).exists());
+}
+
+#[test]
+fn batch_install_retry_only_replays_failed_targets() {
+    let root = tempfile::tempdir().unwrap();
+    let backup = root.path().join("backup");
+    let mods = root.path().join("Paks/mods");
+    let mut config = AppConfigData {
+        backups_directory: backup.display().to_string(),
+        mods_directory: mods.display().to_string(),
+        ..Default::default()
+    };
+    let game = std::sync::Arc::make_mut(&mut config.game);
+    game.processes.clear();
+    game.process_fragments.clear();
+    fs::create_dir_all(&mods).unwrap();
+    let names = ["目标".to_owned(), "无关".to_owned()];
+    let install = |names: &[String]| run_batch_mod_action(&config, BatchModAction::Install, names, |_, _| {});
+    assert!(install(&names).message.starts_with("无法读取模组备份目录："));
+    for name in &names {
+        fs::create_dir_all(backup.join(name)).unwrap();
+        for ext in ["pak", "ucas", "utoc"] {
+            fs::write(backup.join(name).join(format!("Mod_P.{ext}")), name).unwrap();
+        }
+    }
+    let missing = backup.join("目标/Mod_P.ucas");
+    fs::remove_file(&missing).unwrap();
+    let result = install(&names);
+    assert_eq!(result.failed_names, ["目标"]);
+    assert!(result.blocking_game.is_none());
+    assert!(mods.join("无关").exists());
+    fs::write(missing, "目标").unwrap();
+    fs::remove_dir_all(mods.join("无关")).unwrap();
+    let retried = install(&result.failed_names);
+    assert!(retried.success, "{}", retried.message);
+    assert!(mods.join("目标/Mod_P.pak").is_file());
+    assert!(!mods.join("无关").exists());
 }
