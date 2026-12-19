@@ -13,6 +13,10 @@ const GAMEBANANA_ICON_PNG: &[u8] = include_bytes!("../../../assets/ui/gamebanana
 const AYAKAMODS_ICON_PNG: &[u8] = include_bytes!("../../../assets/ui/ayakamods.png");
 const GAMEBANANA_WORDMARK_PNG: &[u8] = include_bytes!("../../../assets/ui/gamebanana-wordmark.png");
 
+const SVG_LIKED: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
+    <path d="M12 21.5C10 20 1 13.7 1 8.5A6 6 0 0 1 12 5.2A6 6 0 0 1 23 8.5C23 13.7 14 20 12 21.5Z"/>
+</svg>"#;
+
 /// 精确复刻原版 `window-controls.tsx` 的 16×16 矢量线框图标。
 const SVG_WIN_EYE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.3-4 6.5-4 6.5 4 6.5 4-2.3 4-6.5 4-6.5-4-6.5-4Z"/><circle cx="8" cy="8" r="2"/></svg>"#;
 const SVG_WIN_EYE_OFF: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 2.5 11 11M6.8 6.8a1.7 1.7 0 0 0 2.4 2.4"/><path d="M4.3 4.5A7.7 7.7 0 0 1 8 3.5c4 0 6.5 4.5 6.5 4.5a12 12 0 0 1-2 2.4"/><path d="M2 6a12 12 0 0 0-.5 2s2.5 4.5 6.5 4.5c.6 0 1.2-.1 1.8-.3"/></svg>"#;
@@ -33,6 +37,7 @@ pub struct ModStudioAssets;
 impl AssetSource for ModStudioAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let custom: Option<&'static [u8]> = match path {
+            "custom/liked.svg" => Some(SVG_LIKED),
             "custom/win-eye.svg" => Some(SVG_WIN_EYE),
             "custom/win-eye-off.svg" => Some(SVG_WIN_EYE_OFF),
             "custom/win-image.svg" => Some(SVG_WIN_IMAGE),

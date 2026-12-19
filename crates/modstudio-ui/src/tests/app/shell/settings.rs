@@ -1,6 +1,81 @@
 use super::*;
 
 #[gpui::test]
+fn community_section_saves_account_and_switches_and_updates_cached_cards(cx: &mut gpui::TestAppContext) {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use modstudio_core::config::{AppConfigData, GameRules};
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp")
+        .join(format!("community-settings-{}", std::process::id()));
+    let games = GameRules::discover(&root).unwrap();
+    let path = root.join("config.ini");
+    let config = AppConfigData::load(&path, &games).unwrap();
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(940.), px(660.)));
+    window.edit(cx, |app, w, c| {
+        c.global_mut::<Session>().config = config;
+        app.switch_page(AppPage::GameBanana, w, c);
+        app.community_page(w, c).update(c, |page, _| {
+            page.mods.push(modstudio_community::GameBananaMod {
+                id: 77,
+                ..Default::default()
+            });
+        });
+    });
+    window.settle(cx);
+    assert!(cx.debug_bounds("gb-new-77").is_some());
+    let click = |id: &'static str, cx: &mut VisualTestContext| {
+        let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("找不到控件：{id}"));
+        cx.simulate_click(bounds.center(), Modifiers::default());
+        window.settle(cx);
+    };
+    click("nav-set", cx);
+    let community = cx.debug_bounds("set-nav-community").unwrap();
+    assert!(cx.debug_bounds("set-nav-workbench").unwrap().bottom() <= community.top());
+    assert!(community.bottom() <= cx.debug_bounds("set-nav-preferences").unwrap().top());
+    click("set-nav-preferences", cx);
+    assert!(cx.debug_bounds("set-toggle-gb-install").is_none());
+    click("set-nav-community", cx);
+    let install = cx.debug_bounds("set-toggle-gb-install").unwrap();
+    let divider = cx.debug_bounds("set-community-divider").unwrap();
+    let input = cx.debug_bounds("set-gb-username").unwrap();
+    let show_new = cx.debug_bounds("set-toggle-gb-new").unwrap();
+    assert!(install.bottom() < divider.top() && divider.bottom() < input.top());
+    assert!(input.bottom() < show_new.top() && input.size.width > px(100.));
+    click("set-toggle-gb-install", cx);
+    click("set-gb-username", cx);
+    cx.simulate_input("  Example User  ");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        AppConfigData::load(&path, &games).unwrap().gamebanana_username,
+        "Example User"
+    );
+    click("set-toggle-gb-new", cx);
+    click("nav-gb", cx);
+    assert!(cx.debug_bounds("gb-card-77").is_some());
+    assert!(cx.debug_bounds("gb-new-77").is_none());
+    let saved = AppConfigData::load(&path, &games).unwrap();
+    assert!(saved.gamebanana_install_after_download && !saved.gamebanana_show_new);
+    click("nav-set", cx);
+    click("set-toggle-gb-new", cx);
+    click("set-gb-username", cx);
+    cx.simulate_keystrokes("ctrl-a backspace");
+    click("nav-gb", cx);
+    assert!(
+        AppConfigData::load(&path, &games)
+            .unwrap()
+            .gamebanana_username
+            .is_empty()
+    );
+    assert!(cx.debug_bounds("gb-new-77").is_some());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
 fn advanced_editors_save_independently_and_preserve_conflicting_game_edits(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -288,7 +363,7 @@ fn settings_picker_aligns_and_scrolls(cx: &mut gpui::TestAppContext) {
     assert_eq!(button.size.height, px(36.));
     assert_eq!(list.left(), button.left().round() + px(1.));
     assert_eq!(list.size.width, px(126.));
-    assert_eq!(list.top(), button.bottom() + px(9.));
+    assert_eq!(list.top(), button.bottom().round() + px(9.));
     assert_eq!(clear.size.height, px(32.));
     assert_eq!(first.top(), clear.bottom() + px(9.));
     assert_eq!(first.size.height, px(32.));

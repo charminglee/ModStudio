@@ -38,7 +38,7 @@ fn render_settings_view(
     app: &mut SettingsPage,
     window: &mut Window,
     cx: &mut Context<SettingsPage>,
-) -> impl IntoElement + use<> {
+) -> impl IntoElement+use<> {
     let theme = ThemeManager::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
@@ -62,6 +62,12 @@ fn render_settings_view(
             "工作台",
             "icons/wrench.svg",
             SettingsSection::Workbench,
+        ),
+        (
+            "set-nav-community",
+            "社区",
+            "icons/users.svg",
+            SettingsSection::Community,
         ),
         (
             "set-nav-preferences",
@@ -108,6 +114,7 @@ fn render_settings_view(
     let body = match active_section {
         SettingsSection::General => render_general_section(app, cx).into_any_element(),
         SettingsSection::Workbench => render_workbench_section(app, cx).into_any_element(),
+        SettingsSection::Community => render_community_section(app, cx).into_any_element(),
         SettingsSection::Preferences => render_preferences_section(app, cx).into_any_element(),
         SettingsSection::Translation => render_translation_section(app, cx).into_any_element(),
         SettingsSection::Advanced => render_advanced_section(app, window, cx).into_any_element(),
@@ -308,6 +315,68 @@ fn render_workbench_section(
         .children(render_path_rows(app, 1, cx))
 }
 
+fn render_community_section(app: &SettingsPage, cx: &Context<SettingsPage>) -> impl IntoElement+use<> {
+    let theme = ThemeManager::current(cx);
+    let d = theme.dimensions;
+    let config = Session::config(cx);
+    div()
+        .flex()
+        .flex_col()
+        .gap(d.field_gap)
+        .child(stagger_settings_item(
+            app,
+            0,
+            settings_toggle_row(
+                "set-toggle-gb-install",
+                "社区模组下载完成后自动安装",
+                "开启后，从 GameBanana 或 AyakaMods 下载的模组导入完毕将直接安装。",
+                config.gamebanana_install_after_download,
+                cx.listener(|_, &next: &bool, _, cx| {
+                    cx.emit(SettingsEvent::Update(Box::new(AppConfigPatch {
+                        gamebanana_install_after_download: Some(next),
+                        ..Default::default()
+                    })));
+                }),
+            ),
+        ))
+        .child(stagger_settings_item(
+            app,
+            1,
+            div()
+                .debug_selector(|| "set-community-divider".into())
+                .w_full()
+                .h(d.border)
+                .bg(theme.colors.rule),
+        ))
+        .child(stagger_settings_item(
+            app,
+            2,
+            settings_field_row(
+                "GameBanana 用户名",
+                "在该用户点过赞的模组卡片右上角显示爱心。",
+                div()
+                    .debug_selector(|| "set-gb-username".into())
+                    .child(TextInput::new(&app.gamebanana_username_input)),
+            ),
+        ))
+        .child(stagger_settings_item(
+            app,
+            3,
+            settings_toggle_row(
+                "set-toggle-gb-new",
+                "显示“新”标签",
+                "在 GameBanana 中标记尚未浏览的新模组和更新。",
+                config.gamebanana_show_new,
+                cx.listener(|_, &next: &bool, _, cx| {
+                    cx.emit(SettingsEvent::Update(Box::new(AppConfigPatch {
+                        gamebanana_show_new: Some(next),
+                        ..Default::default()
+                    })));
+                }),
+            ),
+        ))
+}
+
 fn render_preferences_section(
     app: &SettingsPage,
     cx: &mut Context<SettingsPage>,
@@ -316,7 +385,6 @@ fn render_preferences_section(
     let d = theme.dimensions;
     let auto_pack = Session::config(cx).auto_use_last_packaging_path;
     let restore_cat = Session::config(cx).restore_last_category;
-    let auto_install_gb = Session::config(cx).gamebanana_install_after_download;
     let selected_count = Session::config(cx)
         .exclusive_install_exempt_groups
         .iter()
@@ -381,22 +449,6 @@ fn render_preferences_section(
         .child(stagger_settings_item(
             app,
             2,
-            settings_toggle_row(
-                "set-toggle-gb-install",
-                "社区模组下载完成后自动安装",
-                "开启后，从 GameBanana 或 AyakaMods 下载的模组导入完毕将直接安装。",
-                auto_install_gb,
-                cx.listener(|_, &next: &bool, _, cx| {
-                    cx.emit(SettingsEvent::Update(Box::new(AppConfigPatch {
-                        gamebanana_install_after_download: Some(next),
-                        ..Default::default()
-                    })));
-                }),
-            ),
-        ))
-        .child(stagger_settings_item(
-            app,
-            3,
             settings_field_row(
                 "独占安装豁免分组",
                 if groups_available {

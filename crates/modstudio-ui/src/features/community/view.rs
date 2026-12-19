@@ -27,10 +27,7 @@ impl Render for CommunityPage {
     }
 }
 /// 渲染独立 GameBanana 社区页（严格对齐原版：像素字标 ＋ 始终 4 列纵卡网格，详情弹窗与下载抽屉由统一浮层栈挂载）。
-pub fn render_gamebanana_page(
-    app: &mut CommunityPage,
-    cx: &mut Context<CommunityPage>,
-) -> impl IntoElement + use<> {
+pub fn render_gamebanana_page(app: &mut CommunityPage, cx: &mut Context<CommunityPage>) -> impl IntoElement+use<> {
     let theme = ThemeManager::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
@@ -54,6 +51,7 @@ pub fn render_gamebanana_page(
         .icon_only("icons/refresh-cw.svg", "刷新模组列表")
         .disabled(app.loading_list)
         .on_click(cx.listener(move |this, _, _, cx| {
+            this.sync_likes(true, cx);
             this.load_gamebanana_page(1, cx);
         }));
 
@@ -648,11 +646,7 @@ pub(crate) fn render_card_menu(
     }))
 }
 
-fn render_card(
-    app: &mut CommunityPage,
-    idx: usize,
-    cx: &mut Context<CommunityPage>,
-) -> impl IntoElement + use<> {
+fn render_card(app: &mut CommunityPage, idx: usize, cx: &mut Context<CommunityPage>) -> impl IntoElement+use<> {
     let theme = ThemeManager::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
@@ -665,6 +659,7 @@ fn render_card(
     let id = item.id;
     let revision = item.uploaded_at.max(item.updated_at);
     let is_new = app.is_unseen(id, revision);
+    let liked = cx.global::<Session>().gamebanana_likes.contains(id);
     let is_selected = app.detail_id() == Some(id);
     let cover = match thumb {
         Some(image) => div()
@@ -699,7 +694,11 @@ fn render_card(
     div()
         .id(("gb-card", id))
         .role(gpui::Role::Button)
-        .aria_label(item.name.clone())
+        .aria_label(if liked {
+            format!("{}，已点赞", item.name)
+        } else {
+            item.name.clone()
+        })
         .focusable()
         .tab_stop(true)
         .debug_selector(move || format!("gb-card-{id}"))
@@ -787,7 +786,7 @@ fn render_card(
                         .child(metrics),
                 ),
         )
-        .when(is_new, |card| {
+        .when(is_new && Session::config(cx).gamebanana_show_new, |card| {
             card.child(
                 div()
                     .debug_selector(move || format!("gb-new-{id}"))
@@ -802,6 +801,22 @@ fn render_card(
                     .line_height(ty.label_line)
                     .font_weight(ty.bold)
                     .child("新"),
+            )
+        })
+        .when(liked, |card| {
+            card.child(
+                div()
+                    .debug_selector(move || format!("gb-liked-{id}"))
+                    .absolute()
+                    .top(d.gap)
+                    .right(d.gap)
+                    .size(ty.label_line)
+                    .rounded_full()
+                    .bg(colors.surface.opacity(0.94))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(svg_icon("custom/liked.svg", d.icon.into(), colors.danger)),
             )
         })
 }

@@ -145,6 +145,7 @@ struct IniEditor {
 pub enum SettingsSection {
     General,
     Workbench,
+    Community,
     Preferences,
     Translation,
     Advanced,
@@ -155,6 +156,7 @@ impl SettingsSection {
         match self {
             Self::General => "通用",
             Self::Workbench => "工作台",
+            Self::Community => "社区",
             Self::Preferences => "操作偏好",
             Self::Translation => "有道翻译",
             Self::Advanced => "高级",
@@ -193,6 +195,7 @@ pub(crate) struct SettingsPage {
     group_anchor: Rc<Cell<Bounds<Pixels>>>,
     path_inputs: [(PathField, Entity<InputState>); 8],
     aes_key_input: Entity<InputState>,
+    gamebanana_username_input: Entity<InputState>,
     youdao_id_input: Entity<InputState>,
     youdao_secret_input: Entity<InputState>,
     youdao_status: YoudaoCredentialsStatus,
@@ -241,6 +244,11 @@ impl SettingsPage {
             s.set_value(config.workbench_aes_key.clone(), window, cx);
             s
         });
+        let gamebanana_username_input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx).placeholder("留空则不读取点赞记录");
+            input.set_value(config.gamebanana_username, window, cx);
+            input
+        });
         let youdao_status = if cfg!(test) {
             YoudaoCredentialsStatus::default()
         } else {
@@ -281,6 +289,7 @@ impl SettingsPage {
             .collect();
         subscriptions.extend([
             on_commit(&aes_key_input, SettingsSection::Workbench),
+            on_commit(&gamebanana_username_input, SettingsSection::Community),
             on_commit(&youdao_id_input, SettingsSection::Translation),
             on_commit(&youdao_secret_input, SettingsSection::Translation),
         ]);
@@ -324,6 +333,7 @@ impl SettingsPage {
             group_anchor: Rc::default(),
             path_inputs,
             aes_key_input,
+            gamebanana_username_input,
             youdao_id_input,
             youdao_secret_input,
             youdao_status,
@@ -451,6 +461,11 @@ impl SettingsPage {
         {
             set_input_if_changed(&self.aes_key_input, &next.workbench_aes_key, window, cx);
         }
+        if next.gamebanana_username != Session::config(cx).gamebanana_username
+            || failed.is_some_and(|p| p.gamebanana_username.is_some())
+        {
+            set_input_if_changed(&self.gamebanana_username_input, &next.gamebanana_username, window, cx);
+        }
         if self.visible && self.section == SettingsSection::Advanced {
             self.refresh_ini_text(window, cx);
         }
@@ -521,11 +536,7 @@ impl SettingsPage {
         }
     }
 
-    pub(crate) fn flush(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AppConfigPatch> {
+    pub(crate) fn flush(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AppConfigPatch> {
         let mut patch = AppConfigPatch::default();
         let mut changed = false;
         for &(field, ref input) in self.section_paths() {
@@ -559,6 +570,15 @@ impl SettingsPage {
                     set_input_if_changed(&self.aes_key_input, &aes, window, cx);
                 } else {
                     patch.workbench_aes_key = Some(aes);
+                    changed = true;
+                }
+            }
+            SettingsSection::Community => {
+                let username = self.gamebanana_username_input.read(cx).value().trim().to_owned();
+                if username == Session::config(cx).gamebanana_username {
+                    set_input_if_changed(&self.gamebanana_username_input, &username, window, cx);
+                } else {
+                    patch.gamebanana_username = Some(username);
                     changed = true;
                 }
             }

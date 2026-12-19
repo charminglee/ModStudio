@@ -2,21 +2,32 @@
 #[path = "../../tests/features/community/requests.rs"]
 mod tests;
 
-use super::{CommunityPage, DetailRequest, detail::hash_html};
-use crate::app::Session;
+use std::collections::HashSet;
+use std::rc::Rc;
+
 use gpui::{Context, point, px};
 use modstudio_community::GameBananaMod;
-use modstudio_community::gamebanana::{get_mod, get_mod_comments, get_mod_updates, list_mods};
+use modstudio_community::gamebanana::{
+    get_member_id,
+    get_mod,
+    get_mod_comments,
+    get_mod_updates,
+    list_liked_mods,
+    list_mods,
+};
 use modstudio_community::rich_html::extract_translatable_text;
 use modstudio_community::translation_cache::translate_section;
 use modstudio_community::view_marks::{load_view_marks, record_view};
 use modstudio_core::logger::AppLogger;
-use std::collections::HashSet;
-use std::rc::Rc;
+
+use super::detail::hash_html;
+use super::{CommunityPage, DetailRequest};
+use crate::app::Session;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum ReadKey {
     List,
+    Likes,
     Profile,
     Updates,
     Comments,
@@ -24,6 +35,48 @@ pub(super) enum ReadKey {
     Image(String),
     Marks,
     ViewMarks,
+}
+
+#[derive(Default)]
+pub(crate) struct GameBananaLikes {
+    username: String,
+    ids:      HashSet<u64>,
+    sync:     Option<LikesSync>,
+}
+
+#[derive(Default)]
+struct LikesSync {
+    next: Option<(u64, u32)>,
+    ids:  HashSet<u64>,
+}
+
+impl GameBananaLikes {
+    fn start(&mut self, username: &str) {
+        if self.username != username {
+            self.ids.clear();
+            username.clone_into(&mut self.username);
+        } else if let Some(sync) = self.sync.take() {
+            self.ids.extend(sync.ids);
+        }
+        self.sync = (!username.is_empty()).then(LikesSync::default);
+    }
+
+    fn append(&mut self, ids: Vec<u64>, next: Option<(u64, u32)>) {
+        let Some(sync) = &mut self.sync else {
+            return;
+        };
+        sync.ids.extend(ids);
+        sync.next = next;
+        // 刷新时立即显示新增点赞，等最后一页成功后再移除已取消的点赞。
+        if next.is_none() {
+            self.ids = std::mem::take(&mut sync.ids);
+            self.sync = None;
+        }
+    }
+
+    pub(super) fn contains(&self, id: u64) -> bool {
+        self.ids.contains(&id) || self.sync.as_ref().is_some_and(|sync| sync.ids.contains(&id))
+    }
 }
 
 pub(super) struct PendingRead {
@@ -38,12 +91,12 @@ impl Drop for PendingRead {
 }
 
 impl CommunityPage {
-    fn request<T: Send + 'static>(
+    fn request<T: Send+'static>(
         &mut self,
         key: ReadKey,
-        work: impl Future<Output = anyhow::Result<T>> + Send + 'static,
+        work: impl Future<Output=anyhow::Result<T>>+Send+'static,
         cx: &mut Context<Self>,
-        accept: impl FnOnce(&mut Self, anyhow::Result<T>) + 'static,
+        accept: impl FnOnce(&mut Self, anyhow::Result<T>, &mut Context<Self>)+'static,
     ) {
         let job = Session::runtime(cx).spawn(work);
         let worker = job.abort_handle();
@@ -63,7 +116,7 @@ impl CommunityPage {
                     return;
                 }
                 page.pending.remove(&target);
-                accept(page, result);
+                accept(page, result, cx);
                 if page.visible == Some(crate::app::AppPage::GameBanana) {
                     cx.notify();
                 }
@@ -78,6 +131,46 @@ impl CommunityPage {
         );
     }
 
+    pub(super) fn sync_likes(&mut self, refresh: bool, cx: &mut Context<Self>) {
+        let username = Session::config(cx).gamebanana_username.clone();
+        let likes = &mut cx.global_mut::<Session>().gamebanana_likes;
+        if refresh || likes.username != username {
+            self.pending.remove(&ReadKey::Likes);
+            likes.start(&username);
+        }
+        let Some(sync) = &likes.sync else {
+            return;
+        };
+        if self.pending.contains_key(&ReadKey::Likes)
+            || cfg!(test)
+            || std::env::var_os("MODSTUDIO_SMOKE_OFFLINE").is_some()
+        {
+            return;
+        }
+        let next = sync.next;
+        self.request(
+            ReadKey::Likes,
+            async move {
+                let (member, page) = match next {
+                    Some(next) => next,
+                    None => (get_member_id(&username).await?, 1),
+                };
+                let (ids, next) = list_liked_mods(member, page).await?;
+                Ok((ids, next.map(|page| (member, page))))
+            },
+            cx,
+            |page, result, cx| match result {
+                Ok((ids, next)) => {
+                    cx.global_mut::<Session>().gamebanana_likes.append(ids, next);
+                    if next.is_some() {
+                        page.sync_likes(false, cx);
+                    }
+                },
+                Err(error) => AppLogger::global().warning(format!("读取 GameBanana 点赞记录失败：{error:#}")),
+            },
+        );
+    }
+
     pub(super) fn load_marks(&mut self, cx: &mut Context<Self>) {
         if !cfg!(test) {
             let root = Session::config(cx).game.data_dir();
@@ -85,7 +178,7 @@ impl CommunityPage {
                 ReadKey::ViewMarks,
                 async move { tokio::task::spawn_blocking(move || load_view_marks(&root)).await? },
                 cx,
-                |page, result| match result {
+                |page, result, _| match result {
                     Ok(marks) => page.view_marks = marks,
                     Err(err) => AppLogger::global().warning(format!("加载 GameBanana 浏览记录失败：{err:#}")),
                 },
@@ -101,7 +194,7 @@ impl CommunityPage {
                 .await?)
             },
             cx,
-            |page, result| match result {
+            |page, result, _| match result {
                 Ok(marks) => {
                     for (id, file) in marks {
                         page.download_marks.entry(id).or_insert(file);
@@ -139,7 +232,7 @@ impl CommunityPage {
             .filter_map(|item| item.preview_url.as_deref())
             .collect();
         self.pending.retain(|key, _| match key {
-            ReadKey::List | ReadKey::Marks | ReadKey::ViewMarks => true,
+            ReadKey::List | ReadKey::Likes | ReadKey::Marks | ReadKey::ViewMarks => true,
             ReadKey::Image(url) => covers.contains(url.as_str()),
             _ => false,
         });
@@ -162,7 +255,7 @@ impl CommunityPage {
                 Ok(tokio::task::spawn_blocking(move || super::decode_render_image(&path)).await?)
             },
             cx,
-            move |page, result| {
+            move |page, result, _| {
                 page.images.insert(target, result.ok().flatten());
             },
         );
@@ -185,7 +278,7 @@ impl CommunityPage {
             ReadKey::List,
             list_mods(game_id, target_page),
             cx,
-            move |page, result| page.finish_list(target_page, result),
+            move |page, result, _| page.finish_list(target_page, result),
         );
     }
 
@@ -274,7 +367,7 @@ impl CommunityPage {
         };
         self.detail_profile = DetailRequest::Loading;
         cx.notify();
-        self.request(ReadKey::Profile, get_mod(mod_id), cx, |page, result| {
+        self.request(ReadKey::Profile, get_mod(mod_id), cx, |page, result, _| {
             page.detail_profile = match result {
                 Ok(detail) => DetailRequest::Ready(Rc::new(detail)),
                 Err(error) => {
@@ -295,7 +388,7 @@ impl CommunityPage {
             ReadKey::Updates,
             get_mod_updates(mod_id),
             cx,
-            |page, result| {
+            |page, result, _| {
                 page.detail_updates = match result {
                     Ok(updates) => DetailRequest::Ready(Rc::new(updates)),
                     Err(error) => {
@@ -324,7 +417,7 @@ impl CommunityPage {
             ReadKey::Comments,
             get_mod_comments(mod_id, next),
             cx,
-            move |page, result| {
+            move |page, result, _| {
                 page.detail_comments_loading = false;
                 match result {
                     Ok(comments) => {
@@ -420,7 +513,7 @@ impl CommunityPage {
                 .then_some(translated))
             },
             cx,
-            move |page, result| {
+            move |page, result, _| {
                 let Some(entry) = page.detail_translations.get_mut(&section_key) else {
                     return;
                 };

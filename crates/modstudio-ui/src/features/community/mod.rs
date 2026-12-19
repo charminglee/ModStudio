@@ -6,34 +6,30 @@ mod requests;
 mod rich_text;
 mod view;
 
-pub(crate) use detail::{render_gamebanana_detail_overlay, render_gamebanana_lightbox_overlay};
-pub(crate) use downloads::{DownloadFile, render_download_drawer};
-pub(crate) use view::{render_ayakamods_page, render_card_menu};
-
-use crate::app::AppPage;
-use crate::assets::BrandImages;
-use crate::integrations::webview::InterceptedDownload;
-use gpui::{
-    AppContext as _, Context, Entity, EventEmitter, RenderImage, ScrollHandle, Subscription, Window,
-};
-use image::{Frame, RgbaImage};
-use modstudio_community::rich_html::RichBlock;
-use modstudio_community::{
-    CommunityDownloadTask, GameBananaComment, GameBananaMod, GameBananaUpdate,
-};
-use modstudio_ui_kit::form::{InputEvent, InputState};
-use modstudio_ui_kit::motion::{
-    InteractionMotionBank, InteractionSample, PresenceTransition, ScalarTransition,
-};
-use modstudio_ui_kit::theme::ThemeManager;
-use requests::{PendingRead, ReadKey};
-use smallvec::smallvec;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
+
+pub(crate) use detail::{render_gamebanana_detail_overlay, render_gamebanana_lightbox_overlay};
+pub(crate) use downloads::{DownloadFile, render_download_drawer};
+use gpui::{AppContext as _, Context, Entity, EventEmitter, RenderImage, ScrollHandle, Subscription, Window};
+use image::{Frame, RgbaImage};
+use modstudio_community::rich_html::RichBlock;
+use modstudio_community::{CommunityDownloadTask, GameBananaComment, GameBananaMod, GameBananaUpdate};
+use modstudio_ui_kit::form::{InputEvent, InputState};
+use modstudio_ui_kit::motion::{InteractionMotionBank, InteractionSample, PresenceTransition, ScalarTransition};
+use modstudio_ui_kit::theme::ThemeManager;
+pub(crate) use requests::GameBananaLikes;
+use requests::{PendingRead, ReadKey};
+use smallvec::smallvec;
 use tokio::sync::mpsc;
+pub(crate) use view::{render_ayakamods_page, render_card_menu};
+
+use crate::app::AppPage;
+use crate::assets::BrandImages;
+use crate::integrations::webview::InterceptedDownload;
 
 pub(crate) enum CommunityEvent {
     PendingDownload,
@@ -225,12 +221,12 @@ impl CommunityPage {
 
     pub(crate) fn show(&mut self, route: AppPage, cx: &mut Context<Self>) {
         self.visible = Some(route);
-        if route == AppPage::GameBanana
-            && !self.loaded_once
-            && !cfg!(test)
-            && std::env::var_os("MODSTUDIO_SMOKE_OFFLINE").is_none()
-        {
-            self.load_gamebanana_page(1, cx);
+        if route == AppPage::GameBanana {
+            self.sync_likes(false, cx);
+            if !self.loaded_once && !cfg!(test) && std::env::var_os("MODSTUDIO_SMOKE_OFFLINE").is_none() {
+                self.load_gamebanana_page(1, cx);
+            }
+            cx.notify();
         }
     }
 
@@ -250,7 +246,7 @@ impl CommunityPage {
         }
         self.visible = None;
         self.pending
-            .retain(|key, _| !matches!(key, ReadKey::Image(_)));
+            .retain(|key, _| !matches!(key, ReadKey::Image(_) | ReadKey::Likes));
         self.interactions = InteractionMotionBank::default();
     }
 
