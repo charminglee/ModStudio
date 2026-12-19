@@ -77,11 +77,11 @@ pub(crate) fn render_mod_context_menu_overlay(
     let installed = item.installed;
     let invalid = item.invalid;
 
+    let (_, random_enabled) = app.random_group_state(&item.name, cx);
+
     let n_detail = item.name.clone();
     let n_select = item.name.clone();
     let n_rename = item.name.clone();
-    let n_toggle = item.name.clone();
-    let n_reins = item.name.clone();
     let n_repack = item.name.clone();
     let n_add = item.name.clone();
     let n_rep = item.name.clone();
@@ -164,46 +164,63 @@ pub(crate) fn render_mod_context_menu_overlay(
                 ));
             }),
             cx,
-        ))
-        .child(popup_menu_separator(&colors))
-        .child(render_menu_item(
+        ));
+
+    if !random_enabled {
+
+        let name = item.name.clone();
+
+        menu_items = menu_items.child(popup_menu_separator(&colors)).child(render_menu_item(
             "ctx-install",
             "icons/package-open.svg",
             if installed {
+
                 "卸载"
             } else if invalid {
+
                 "仍要安装"
             } else {
+
                 "安装"
             },
             false,
             interactive,
             app.interaction_sample("ctx-install"),
             cx.listener(move |this, _, _, cx| {
+
                 this.close_context_menu(cx.background_executor().now());
+
                 if installed {
-                    cx.emit(LibraryEvent::Uninstall(n_toggle.clone()));
+
+                    cx.emit(LibraryEvent::Uninstall(name.clone()));
                 } else {
-                    cx.emit(LibraryEvent::Install(n_toggle.clone()));
+
+                    cx.emit(LibraryEvent::Install(name.clone()));
                 }
             }),
             cx,
         ));
 
-    if installed {
-        menu_items = menu_items.child(render_menu_item(
-            "ctx-reinstall",
-            "icons/refresh-cw.svg",
-            "重新安装",
-            false,
-            interactive,
-            app.interaction_sample("ctx-reinstall"),
-            cx.listener(move |this, _, _, cx| {
-                this.close_context_menu(cx.background_executor().now());
-                cx.emit(LibraryEvent::Reinstall(n_reins.clone()));
-            }),
-            cx,
-        ));
+        if installed {
+
+            let name = item.name.clone();
+
+            menu_items = menu_items.child(render_menu_item(
+                "ctx-reinstall",
+                "icons/refresh-cw.svg",
+                "重新安装",
+                false,
+                interactive,
+                app.interaction_sample("ctx-reinstall"),
+                cx.listener(move |this, _, _, cx| {
+
+                    this.close_context_menu(cx.background_executor().now());
+
+                    cx.emit(LibraryEvent::Reinstall(name.clone()));
+                }),
+                cx,
+            ));
+        }
     }
 
     menu_items = menu_items

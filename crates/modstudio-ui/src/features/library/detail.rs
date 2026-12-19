@@ -287,11 +287,12 @@ fn render_mod_detail_drawer(
         .child(drawer_meta_row(theme, "源目录", item.source_path.clone()));
 
     let n_repack = item.name.clone();
-    let n_reins = item.name.clone();
     let n_add = item.name.clone();
     let src_open = item.source_path.clone();
     let ins_open = Session::config(cx).mods_directory.clone();
     let installed = item.installed;
+
+    let (_, random_enabled) = app.random_group_state(&item.name, cx);
 
     let b_repack = Button::new("d-act-repack")
         .icon("icons/package.svg")
@@ -300,17 +301,25 @@ fn render_mod_detail_drawer(
         .on_click(
             cx.listener(move |_, _, _, cx| cx.emit(LibraryEvent::Repackage(n_repack.clone()))),
         );
-    let b_reins = Button::new("d-act-reins")
-        .icon("icons/refresh-cw.svg")
-        .label(if item.installation == Some(Installation::NeedsRepair) {
-            "修复安装"
-        } else {
-            "重新安装"
-        })
-        .disabled(busy || !installed || !interactive)
-        .on_click(
-            cx.listener(move |_, _, _, cx| cx.emit(LibraryEvent::Reinstall(n_reins.clone()))),
-        );
+
+    let b_reins = (!random_enabled).then(|| {
+
+        let name = item.name.clone();
+
+        Button::new("d-act-reins")
+            .icon("icons/refresh-cw.svg")
+            .label(
+                if item.installation == Some(Installation::NeedsRepair) {
+
+                    "修复安装"
+                } else {
+
+                    "重新安装"
+                },
+            )
+            .disabled(busy || !installed || !interactive)
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(LibraryEvent::Reinstall(name.clone()))))
+    });
     let b_add = Button::new("d-act-add")
         .icon("icons/folder-input.svg")
         .label("添加")
@@ -340,23 +349,34 @@ fn render_mod_detail_drawer(
         }));
 
     let more_anchor = app.more_anchor.clone();
-    let n_primary = item.name.clone();
-    let primary_btn = Button::new("d-act-primary")
-        .icon("icons/package-open.svg")
-        .label(if installed { "卸载" } else { "安装" })
-        .variant(if installed {
-            ButtonVariant::Secondary
-        } else {
-            ButtonVariant::Primary
-        })
-        .disabled(busy || !interactive)
-        .on_click(cx.listener(move |_, _, _, cx| {
-            if installed {
-                cx.emit(LibraryEvent::Uninstall(n_primary.clone()));
-            } else {
-                cx.emit(LibraryEvent::Install(n_primary.clone()));
-            }
-        }));
+
+    let primary_btn = (!random_enabled).then(|| {
+
+        let name = item.name.clone();
+
+        Button::new("d-act-primary")
+            .icon("icons/package-open.svg")
+            .label(if installed { "卸载" } else { "安装" })
+            .variant(
+                if installed {
+
+                    ButtonVariant::Secondary
+                } else {
+
+                    ButtonVariant::Primary
+                },
+            )
+            .disabled(busy || !interactive)
+            .on_click(cx.listener(move |_, _, _, cx| {
+                if installed {
+
+                    cx.emit(LibraryEvent::Uninstall(name.clone()));
+                } else {
+
+                    cx.emit(LibraryEvent::Install(name.clone()));
+                }
+            }))
+    });
     let cell = |button| div().flex_1().min_w_0().flex().flex_col().child(button);
 
     Some(
@@ -483,7 +503,7 @@ fn render_mod_detail_drawer(
                                             .flex()
                                             .gap(d.gap)
                                             .child(cell(b_repack))
-                                            .child(cell(b_reins)),
+                                            .children(b_reins.map(cell)),
                                     )
                                     .child(
                                         div()
@@ -504,7 +524,7 @@ fn render_mod_detail_drawer(
                                     ),
                             )
                             .gap(d.gap)
-                            .child(primary_btn),
+                            .children(primary_btn),
                     ),
             ),
     )

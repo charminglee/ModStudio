@@ -29,7 +29,9 @@ fn group_random_and_mod_exclusions_save_without_opening_or_selecting_the_card(cx
             page.selected_category = modstudio_mods::logic::ALL_CATEGORY.into();
             page.backups_unavailable = false;
             page.mods = scan_for_display(&backup, &mods).unwrap().items;
-            page.mods.iter_mut().find(|m| m.name == "角色-A-白").unwrap().installed = true;
+            let installed = page.mods.iter_mut().find(|m| m.name == "角色-A-白").unwrap();
+            installed.installed = true;
+            installed.installation = Some(modstudio_mods::Installation::NeedsRepair);
             page.mods.iter_mut().find(|m| m.name == "角色-A-失效").unwrap().invalid = true;
             page.mark_filter_changed();
         });
@@ -89,6 +91,57 @@ fn group_random_and_mod_exclusions_save_without_opening_or_selecting_the_card(cx
             assert!(page.selected_batch.is_empty());
         });
     }
+
+    let check_install_actions = |id: &'static str, installed: bool, visible: bool, cx: &mut VisualTestContext| {
+
+        let center = cx.debug_bounds(id).unwrap().center();
+
+        cx.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
+
+        cx.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
+
+        window.settle(cx);
+
+        assert_eq!(cx.debug_bounds("ctx-install").is_some(), visible, "{id}");
+
+        assert_eq!(cx.debug_bounds("ctx-reinstall").is_some(), installed && visible, "{id}");
+
+        assert_eq!(cx.debug_bounds("ctx-open-ins").is_some(), installed, "{id}");
+
+        if !visible {
+
+            let gap = cx.debug_bounds("ctx-repack").unwrap().top() - cx.debug_bounds("ctx-rename").unwrap().bottom();
+
+            let other =
+                cx.debug_bounds("ctx-open-src").unwrap().top() - cx.debug_bounds("ctx-export").unwrap().bottom();
+
+            assert_eq!(gap, other);
+        }
+
+        click("ctx-detail", cx);
+
+        assert_eq!(cx.debug_bounds("d-act-primary").is_some(), visible, "{id}");
+
+        assert_eq!(cx.debug_bounds("d-act-reins").is_some(), visible, "{id}");
+
+        let repack = cx.debug_bounds("d-act-repack").unwrap();
+
+        let more = cx.debug_bounds("d-act-more").unwrap();
+
+        assert_eq!(repack.right() == more.right(), !visible, "{id}");
+
+        cx.simulate_keystrokes("escape");
+
+        window.settle(cx);
+    };
+
+    check_install_actions("mod-row-角色-A", false, false, cx);
+
+    check_install_actions("mod-row-角色-A-白", true, false, cx);
+
+    check_install_actions("mod-row-角色-A-失效", false, false, cx);
+
+    check_install_actions("mod-row-场景-A", false, true, cx);
     let lock = fs::File::options()
         .read(true)
         .share_mode(1)
@@ -102,6 +155,8 @@ fn group_random_and_mod_exclusions_save_without_opening_or_selecting_the_card(cx
     assert!(scan().random_groups.is_empty());
     assert!(cx.debug_bounds(exclude).is_none());
     assert_eq!(cx.debug_bounds("mod-act-角色-A"), Some(install));
+
+    check_install_actions("mod-row-角色-A-白", true, true, cx);
     assert!(!mods.exists());
     fs::remove_dir_all(root).unwrap();
 }

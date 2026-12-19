@@ -24,7 +24,11 @@ use index::LibraryIndex;
 use modstudio_core::config::AppConfigData;
 use modstudio_core::logger::AppLogger;
 use modstudio_mods::logic::{
-    ALL_CATEGORY, OTHER_CATEGORY, normalize_categories, secondary_name_for_mod,
+    ALL_CATEGORY,
+    OTHER_CATEGORY,
+    exclusive_group,
+    normalize_categories,
+    secondary_name_for_mod,
 };
 use modstudio_mods::repository::RandomSetting;
 use modstudio_mods::scanner::{LibraryScan, scan_for_display};
@@ -250,6 +254,23 @@ impl LibraryPage {
 }
 
 impl LibraryPage {
+    fn random_group_state(&self, name: &str, cx: &gpui::App) -> (Option<String>, bool) {
+
+        let config = Session::config(cx);
+
+        if !config.random_on_launch_enabled {
+
+            return (None, false);
+        }
+
+        let key = exclusive_group(name, &self.index.normalized, &config.exclusive_install_exempt_groups)
+            .map(|(category, group)| format!("{category}-{group}"));
+
+        let enabled = key.as_ref().is_some_and(|key| self.random_groups.contains(key));
+
+        (key, enabled)
+    }
+
     pub(crate) fn available_exempt_groups(&self, cx: &gpui::App) -> Option<Vec<String>> {
         if self.backups_unavailable {
             return None;

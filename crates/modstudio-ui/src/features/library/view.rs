@@ -14,7 +14,7 @@ use gpui::{
     px,
 };
 use modstudio_mods::BatchModAction;
-use modstudio_mods::logic::{ALL_CATEGORY, OTHER_CATEGORY, exclusive_group};
+use modstudio_mods::logic::{ALL_CATEGORY, OTHER_CATEGORY};
 use modstudio_mods::repository::RandomSetting;
 use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
 use modstudio_ui_kit::category::Ripple;
@@ -695,14 +695,8 @@ fn render_mod_row(
     let name_for_ctx = item.name.clone();
     let installed = item.installed;
     let invalid = item.invalid;
-    let config = Session::config(cx);
-    let random_group = if config.random_on_launch_enabled {
-        exclusive_group(&item.name, &app.index.normalized, &config.exclusive_install_exempt_groups)
-            .map(|(category, group)| format!("{category}-{group}"))
-    } else {
-        None
-    };
-    let random_enabled = random_group.as_ref().is_some_and(|key| app.random_groups.contains(key));
+
+    let (random_group, random_enabled) = app.random_group_state(&item.name, cx);
     let exclude_button = (random_enabled && !invalid).then(|| {
         let name = item.name.clone();
         let excluded = item.random_excluded;
