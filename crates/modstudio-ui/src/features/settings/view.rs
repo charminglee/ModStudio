@@ -53,47 +53,25 @@ fn render_settings_view(
     let defs = [
         (
             "set-nav-general",
-            "通用",
             "icons/sliders-horizontal.svg",
             SettingsSection::General,
         ),
         (
-            "set-nav-workbench",
-            "工作台",
-            "icons/wrench.svg",
-            SettingsSection::Workbench,
-        ),
-        (
-            "set-nav-community",
-            "社区",
-            "icons/users.svg",
-            SettingsSection::Community,
-        ),
-        (
             "set-nav-preferences",
-            "操作偏好",
             "icons/settings.svg",
             SettingsSection::Preferences,
         ),
-        (
-            "set-nav-translation",
-            "有道翻译",
-            "icons/globe.svg",
-            SettingsSection::Translation,
-        ),
-        (
-            "set-nav-advanced",
-            "高级",
-            "icons/wrench.svg",
-            SettingsSection::Advanced,
-        ),
+        ("set-nav-workbench", "icons/wrench.svg", SettingsSection::Workbench),
+        ("set-nav-community", "icons/users.svg", SettingsSection::Community),
+        ("set-nav-translation", "icons/globe.svg", SettingsSection::Translation),
+        ("set-nav-advanced", "icons/wrench.svg", SettingsSection::Advanced),
     ];
 
     let sidebar_items: Vec<NavigationItem> = defs
         .into_iter()
-        .map(|(id, label, icon_path, target)| {
+        .map(|(id, icon_path, target)| {
             let on_select = cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::SelectSection(target)));
-            NavigationItem::new(id, label)
+            NavigationItem::new(id, target.title())
                 .icon(NavigationIcon::Svg(icon_path))
                 .selected(active_section == target)
                 .on_select(on_select)
@@ -113,9 +91,9 @@ fn render_settings_view(
 
     let body = match active_section {
         SettingsSection::General => render_general_section(app, cx).into_any_element(),
+        SettingsSection::Preferences => render_preferences_section(app, cx).into_any_element(),
         SettingsSection::Workbench => render_workbench_section(app, cx).into_any_element(),
         SettingsSection::Community => render_community_section(app, cx).into_any_element(),
-        SettingsSection::Preferences => render_preferences_section(app, cx).into_any_element(),
         SettingsSection::Translation => render_translation_section(app, cx).into_any_element(),
         SettingsSection::Advanced => render_advanced_section(app, window, cx).into_any_element(),
     };

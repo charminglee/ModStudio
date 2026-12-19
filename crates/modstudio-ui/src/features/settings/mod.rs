@@ -144,9 +144,9 @@ struct IniEditor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsSection {
     General,
+    Preferences,
     Workbench,
     Community,
-    Preferences,
     Translation,
     Advanced,
 }
@@ -155,9 +155,9 @@ impl SettingsSection {
     fn title(self) -> &'static str {
         match self {
             Self::General => "通用",
+            Self::Preferences => "模组库",
             Self::Workbench => "工作台",
             Self::Community => "社区",
-            Self::Preferences => "操作偏好",
             Self::Translation => "有道翻译",
             Self::Advanced => "高级",
         }

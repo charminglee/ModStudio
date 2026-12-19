@@ -33,10 +33,13 @@ fn community_section_saves_account_and_switches_and_updates_cached_cards(cx: &mu
         window.settle(cx);
     };
     click("nav-set", cx);
-    let community = cx.debug_bounds("set-nav-community").unwrap();
-    assert!(cx.debug_bounds("set-nav-workbench").unwrap().bottom() <= community.top());
-    assert!(community.bottom() <= cx.debug_bounds("set-nav-preferences").unwrap().top());
+    let library = cx.debug_bounds("set-nav-preferences").unwrap();
+    let workbench = cx.debug_bounds("set-nav-workbench").unwrap();
+    assert!(cx.debug_bounds("set-nav-general").unwrap().bottom() <= library.top());
+    assert!(library.bottom() <= workbench.top());
+    assert!(workbench.bottom() <= cx.debug_bounds("set-nav-community").unwrap().top());
     click("set-nav-preferences", cx);
+    assert!(cx.debug_bounds("set-toggle-pack").is_some());
     assert!(cx.debug_bounds("set-toggle-gb-install").is_none());
     click("set-nav-community", cx);
     let install = cx.debug_bounds("set-toggle-gb-install").unwrap();
