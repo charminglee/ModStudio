@@ -1,4 +1,4 @@
-//! GameBanana API v11 客户端：模组列表、详情、更新日志、嵌套评论与流式文件下载。
+//! GameBanana 客户端：模组列表、用户点赞、详情、更新日志、嵌套评论与流式文件下载。
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -232,6 +232,55 @@ fn parse_screenshots(value: Option<&Value>) -> Vec<GameBananaScreenshot> {
             })
         })
         .collect()
+}
+
+pub async fn get_member_id(username: &str) -> Result<u64> {
+    let username = username.trim();
+    if username.is_empty() {
+        bail!("GameBanana 用户名不能为空。");
+    }
+    let response = request_json("/Core/Member/Identify", &[("username", username.to_owned())]).await?;
+    if response.get(0) == Some(&Value::Bool(false)) {
+        bail!("未找到该 GameBanana 用户，请检查用户名。");
+    }
+    let id = as_u64(response.get(0));
+    if id == 0 {
+        bail!("GameBanana 用户编号无效。");
+    }
+    Ok(id)
+}
+
+/// 返回本页的模组编号和下一页页码。点赞列表混有工具、教程等其他投稿。
+pub async fn list_liked_mods(member_id: u64, page: u32) -> Result<(Vec<u64>, Option<u32>)> {
+    let page = page.max(1);
+    let response = request_json(
+        &format!("/Member/{member_id}/LikedSubmissions"),
+        &[("_nPage", page.to_string())],
+    )
+    .await?;
+    parse_liked_mods(&response, page)
+}
+
+fn parse_liked_mods(response: &Value, page: u32) -> Result<(Vec<u64>, Option<u32>)> {
+    let records = response
+        .get("_aRecords")
+        .and_then(Value::as_array)
+        .context("GameBanana 点赞列表格式无效。")?;
+    let meta = &response["_aMetadata"];
+    let total = as_u64(meta.get("_nRecordCount"));
+    let per_page = as_u64(meta.get("_nPerpage"));
+    let complete = records.is_empty()
+        || meta["_bIsComplete"]
+            .as_bool()
+            .context("GameBanana 点赞分页信息无效。")?
+        || (total > 0 && per_page > 0 && u64::from(page) >= total.div_ceil(per_page));
+    let ids = records
+        .iter()
+        .filter(|row| row["_sModelName"] == "Mod")
+        .map(|row| as_u64(row.get("_idRow")))
+        .filter(|&id| id != 0)
+        .collect();
+    Ok((ids, if complete { None } else { page.checked_add(1) }))
 }
 
 /// 获取指定游戏的模组列表（默认每页约 15 条，自动并发拉取摘要）。

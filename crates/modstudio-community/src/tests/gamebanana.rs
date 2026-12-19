@@ -1,4 +1,32 @@
+use serde_json::json;
+
 use super::*;
+
+#[test]
+fn liked_submissions_page_by_all_types_and_only_return_valid_mod_ids() {
+    let mut data = json!({
+        "_aMetadata": { "_nRecordCount": 317, "_nPerpage": 15, "_bIsComplete": false },
+        "_aRecords": [{ "_sModelName": "Tool", "_idRow": 1 }]
+    });
+    assert_eq!(parse_liked_mods(&data, 20).unwrap(), (vec![], Some(21)));
+    data["_aRecords"] = json!([
+        { "_sModelName": "Mod", "_idRow": 18 },
+        { "_sModelName": "Tutorial", "_idRow": 19 },
+        { "_sModelName": "Mod", "_idRow": "23" },
+        { "_sModelName": "Mod", "_idRow": 0 },
+        { "_sModelName": "Mod" }
+    ]);
+    assert_eq!(parse_liked_mods(&data, 21).unwrap(), (vec![18, 23], Some(22)));
+    assert_eq!(parse_liked_mods(&data, 22).unwrap(), (vec![18, 23], None));
+    data["_aMetadata"]["_bIsComplete"] = json!(true);
+    assert_eq!(parse_liked_mods(&data, 1).unwrap().1, None);
+    assert_eq!(
+        parse_liked_mods(&json!({ "_aRecords": [] }), 1).unwrap(),
+        (vec![], None)
+    );
+    assert!(parse_liked_mods(&json!({ "_sError": "failed" }), 1).is_err());
+    assert!(parse_liked_mods(&json!({ "_aRecords": [{}] }), 1).is_err());
+}
 
 #[test]
 fn parts_cover_the_archive_once_including_the_tail() {
