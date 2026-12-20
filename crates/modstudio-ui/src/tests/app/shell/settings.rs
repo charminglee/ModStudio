@@ -310,7 +310,7 @@ fn settings_are_created_on_demand_and_restore_the_same_section(cx: &mut gpui::Te
 }
 
 #[gpui::test]
-fn general_settings_save_minimize_after_launch(cx: &mut gpui::TestAppContext) {
+fn general_settings_save_launch_preferences_independently(cx: &mut gpui::TestAppContext) {
     use std::fs;
     use std::path::PathBuf;
 
@@ -327,13 +327,22 @@ fn general_settings_save_minimize_after_launch(cx: &mut gpui::TestAppContext) {
     window.edit(cx, |app, w, c| {
         c.global_mut::<Session>().config = AppConfigData::load(&path, &games).unwrap();
         assert!(Session::config(c).minimize_after_game_launch);
+        assert!(Session::config(c).verify_mods_on_launch);
         app.switch_page(AppPage::Settings, w, c);
     });
     window.settle(cx);
     let toggle = cx.debug_bounds("set-toggle-minimize-after-launch").unwrap();
-    assert!(toggle.top() > cx.debug_bounds("set-browse-bg-exe").unwrap().bottom());
+    let verify = cx.debug_bounds("set-toggle-verify-mods-on-launch").unwrap();
+    assert!(verify.top() > cx.debug_bounds("set-browse-bg-exe").unwrap().bottom());
+    assert!(toggle.top() > verify.bottom());
     assert!(toggle.bottom() < cx.debug_bounds("set-clear-cache").unwrap().top());
     for expected in [false, true] {
+        cx.simulate_click(verify.center(), Modifiers::default());
+        window.settle(cx);
+        let saved = AppConfigData::load(&path, &games).unwrap();
+        assert_eq!(saved.verify_mods_on_launch, expected);
+        assert_ne!(saved.minimize_after_game_launch, expected);
+        cx.update(|_, c| assert_eq!(Session::config(c).verify_mods_on_launch, expected));
         cx.simulate_click(toggle.center(), Modifiers::default());
         window.settle(cx);
         assert_eq!(AppConfigData::load(&path, &games).unwrap().minimize_after_game_launch, expected);
