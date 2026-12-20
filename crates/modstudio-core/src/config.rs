@@ -46,6 +46,7 @@ pub struct AppConfigData {
     pub last_category: String,
     pub restore_last_category: bool,
     pub random_on_launch_enabled: bool,
+    pub verify_mods_on_launch: bool,
     pub minimize_after_game_launch: bool,
     pub fps_counter_enabled: bool,
     #[serde(default)]
@@ -74,6 +75,7 @@ pub struct AppConfigPatch {
     pub exclusive_install_exempt_groups: Option<Vec<String>>,
     pub restore_last_category: Option<bool>,
     pub random_on_launch_enabled: Option<bool>,
+    pub verify_mods_on_launch: Option<bool>,
     pub minimize_after_game_launch: Option<bool>,
     pub fps_counter_enabled: Option<bool>,
     pub split_layout: Option<LayoutChange>,
@@ -175,6 +177,7 @@ fn default_ini() -> IniFile {
     ini.set("Preferences", "gamebanana_show_new", "1");
     ini.set("Preferences", "restore_last_category", "0");
     ini.set("Preferences", "random_on_launch_enabled", "1");
+    ini.set("Preferences", "verify_mods_on_launch", "1");
     ini.set("Preferences", "minimize_after_game_launch", "1");
     ini.set("Debug", "fps_counter", "0");
     SplitLayout::default().write(&mut ini);
@@ -455,6 +458,7 @@ fn build_config_from_ini(ini: &IniFile, local: &IniFile, path: PathBuf, game: Ar
             .unwrap_or_default(),
         restore_last_category: get_bool(ini, "Preferences", "restore_last_category", false),
         random_on_launch_enabled: get_bool(ini, "Preferences", "random_on_launch_enabled", true),
+        verify_mods_on_launch: get_bool(ini, "Preferences", "verify_mods_on_launch", true),
         minimize_after_game_launch: get_bool(ini, "Preferences", "minimize_after_game_launch", true),
         fps_counter_enabled: get_bool(ini, "Debug", "fps_counter", false) || fps_forced,
         split_layout: SplitLayout::read(ini),
@@ -533,6 +537,9 @@ pub fn update_config(current: &AppConfigData, patch: AppConfigPatch) -> Result<A
     }
     if let Some(enabled) = patch.random_on_launch_enabled {
         ini.set("Preferences", "random_on_launch_enabled", if enabled { "1" } else { "0" });
+    }
+    if let Some(enabled) = patch.verify_mods_on_launch {
+        ini.set("Preferences", "verify_mods_on_launch", if enabled { "1" } else { "0" });
     }
     if let Some(enabled) = patch.minimize_after_game_launch {
         ini.set("Preferences", "minimize_after_game_launch", if enabled { "1" } else { "0" });

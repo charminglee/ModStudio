@@ -14,8 +14,8 @@ use crate::logic::{ALL_CATEGORY, category_for_mod, exclusive_group, normalize_ca
 use crate::manifest::{last_packaging_path, load_manifest, set_last_packaging_path};
 use crate::packager::run_native_packager;
 use crate::repository::{self, RepoPaths};
-use crate::scanner::scan_mod_library;
-use crate::{BatchModAction, ModInfo, OperationResult};
+use crate::scanner::{scan_library, scan_mod_library};
+use crate::{BatchModAction, Installation, ModInfo, OperationResult};
 
 /// 检测游戏主体进程是否正在运行（若运行中返回命中的进程名，提醒用户避免 `.pak` 占用冲突）。
 pub fn detect_running_game_process(game: &GameRules) -> Option<String> {
@@ -428,6 +428,84 @@ pub fn execute_install(
             ..OperationResult::err(message)
         }
     })
+}
+
+pub fn prepare_mods_for_launch(config: &AppConfigData, mut report: impl FnMut(&str, u8)) -> OperationResult {
+    let _write = crate::LIBRARY_WRITE.lock();
+    let request = BatchInstall {
+        scope:     InstallScope::RandomOnLaunch,
+        conflicts: Vec::new(),
+    };
+    let mut random = execute_install(config, request, &mut report)
+        .unwrap_or_else(|_| OperationResult::err("存在未解决的模组冲突。"));
+    if random.blocking_game.is_some() {
+        return random;
+    }
+    if !random.success {
+        random.message = format!("随机切换失败，{}", random.message);
+    }
+    if !config.verify_mods_on_launch {
+        return random;
+    }
+    let mut verification = verify_installed_mods(config, report);
+    if verification.blocking_game.is_some() {
+        return verification;
+    }
+    if verification.success {
+        return if random.message.is_empty() {
+            verification
+        } else {
+            random
+        };
+    }
+    verification.message = format!("模组校验或同步失败，{}", verification.message);
+    if !random.success {
+        verification.message = format!("{}\n{}", random.message, verification.message);
+        verification.failed_names.extend(random.failed_names);
+    }
+    verification
+}
+
+fn verify_installed_mods(config: &AppConfigData, mut report: impl FnMut(&str, u8)) -> OperationResult {
+    let paths = RepoPaths::from_config(config);
+    let logger = AppLogger::global();
+    logger.info("正在校验已安装模组。");
+    report("正在校验已安装模组……", 0);
+    let scan = try_operation!(scan_library(&paths.backups_dir, &paths.mods_dir, true));
+    let mut failures = scan.warnings;
+    let mut failed_names = Vec::new();
+    let repairs: Vec<_> = scan
+        .items
+        .iter()
+        .filter(|item| item.installation == Some(Installation::NeedsRepair))
+        .collect();
+    let total = repairs.len();
+    for (index, item) in repairs.into_iter().enumerate() {
+        if let Some(process) = RunningGame::detect(&config.game) {
+            return OperationResult::blocked(format!("游戏进程「{process}」正在运行，已取消同步模组。"), process);
+        }
+        let message = format!("正在同步「{}」（{}／{total}）……", item.name, index + 1);
+        logger.info(&message);
+        let install = repository::install(&paths, item, |pct| {
+            report(&message, ((index * 100 + pct as usize) / total) as u8)
+        });
+        if !install.success {
+            failures.push(format!("「{}」：{}", item.name, install.message));
+            failed_names.push(item.name.clone());
+        }
+    }
+    let synced = total - failed_names.len();
+    let summary = format!("已校验 {} 个模组，已同步 {synced} 个模组。", scan.items.len());
+    logger.info(&summary);
+    report(&summary, 100);
+    if failures.is_empty() {
+        OperationResult::ok(if synced > 0 { summary } else { String::new() })
+    } else {
+        OperationResult {
+            failed_names,
+            ..OperationResult::err(failures.join("\n"))
+        }
+    }
 }
 
 /// 对选中的多个模组批量执行同一写操作。

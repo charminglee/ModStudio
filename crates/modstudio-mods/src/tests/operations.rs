@@ -539,3 +539,141 @@ fn random_launch_rechecks_for_a_running_game_before_writing() {
     assert!(result.blocking_game.is_some());
     assert!(!paths.mods_dir.join(name).exists());
 }
+
+#[test]
+fn launch_verifies_only_installed_files_even_without_random_switching() {
+    let name = "独立";
+    let (_root, mut config, paths) = random_library(&[name, "未安装"]);
+    config.random_on_launch_enabled = false;
+    let src = paths.backups_dir.join(name);
+    let dst = paths.mods_dir.join(name);
+    fs::create_dir(src.join("子目录")).unwrap();
+    fs::write(src.join("子目录/M.sig"), "old").unwrap();
+    fs::write(src.join("说明.txt"), "说明").unwrap();
+    assert!(install_mod_exclusively(&config, name, |_, _| {}).success);
+    fs::write(src.join("子目录/M.sig"), "new").unwrap();
+    config.verify_mods_on_launch = false;
+    assert!(prepare_mods_for_launch(&config, |_, _| panic!()).success);
+    assert_eq!(fs::read(dst.join("子目录/M.sig")).unwrap(), b"old");
+
+    config.verify_mods_on_launch = true;
+    let launch = || prepare_mods_for_launch(&config, |_, _| {});
+    assert!(launch().success);
+    assert_eq!(fs::read(dst.join("子目录/M.sig")).unwrap(), b"new");
+    fs::remove_file(dst.join("M_P.ucas")).unwrap();
+    assert!(launch().success);
+    assert!(same_file::is_same_file(src.join("M_P.ucas"), dst.join("M_P.ucas")).unwrap());
+    fs::write(dst.join("过期.sig"), "old").unwrap();
+    assert!(launch().success);
+    assert!(!dst.join("过期.sig").exists());
+    assert!(!dst.join("说明.txt").exists());
+    assert!(!paths.mods_dir.join("未安装").exists());
+    let before = load_manifest(&paths.backups_dir).unwrap().mods[name].history.len();
+    let unchanged = launch();
+    assert!(unchanged.success && unchanged.message.is_empty());
+    assert_eq!(
+        load_manifest(&paths.backups_dir).unwrap().mods[name].history.len(),
+        before
+    );
+}
+
+#[test]
+fn launch_keeps_the_install_when_a_file_is_unreadable() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let name = "占用";
+    let (_root, config, paths) = random_library(&[name]);
+    let src = paths.backups_dir.join(name).join("M_P.pak");
+    let dst = paths.mods_dir.join(name).join("M_P.pak");
+    assert!(install_mod_exclusively(&config, name, |_, _| {}).success);
+    fs::remove_file(&src).unwrap();
+    fs::write(&src, "new").unwrap();
+    let lock = fs::File::options().read(true).share_mode(0).open(&src).unwrap();
+    let result = prepare_mods_for_launch(&config, |_, _| {});
+    assert!(!result.success && result.message.contains(name), "{}", result.message);
+    assert_eq!(fs::read_to_string(&dst).unwrap(), name);
+    drop(lock);
+    assert!(prepare_mods_for_launch(&config, |_, _| {}).success);
+    assert_eq!(fs::read_to_string(dst).unwrap(), "new");
+}
+
+#[test]
+fn launch_compares_copied_packages_beyond_the_first_buffer() {
+    let name = "复制安装";
+    let (_root, config, paths) = random_library(&[name]);
+    let src = paths.backups_dir.join(name);
+    let dst = paths.mods_dir.join(name);
+    fs::create_dir(&dst).unwrap();
+    let mut bytes = vec![1; 300_001];
+    fs::write(src.join("M_P.ucas"), &bytes).unwrap();
+    for ext in ["pak", "ucas", "utoc"] {
+        let file = format!("M_P.{ext}");
+        fs::copy(src.join(&file), dst.join(&file)).unwrap();
+    }
+    let mut manifest = load_manifest(&paths.backups_dir).unwrap();
+    manifest.mods.entry(name.into()).or_default().copied_packages = true;
+    assert!(crate::manifest::save_manifest(&paths.backups_dir, &manifest).success);
+    let launch = || prepare_mods_for_launch(&config, |_, _| {});
+    assert!(launch().message.is_empty());
+    *bytes.last_mut().unwrap() = 2;
+    fs::write(src.join("M_P.ucas"), &bytes).unwrap();
+    assert!(launch().success);
+    assert_eq!(fs::read(dst.join("M_P.ucas")).unwrap(), bytes);
+}
+
+#[test]
+fn launch_verifies_the_final_random_selection_and_preserves_broken_backups() {
+    let old = "黑羽-A-白";
+    let new = "黑羽-A-黑";
+    let broken = "损坏";
+    let (_root, config, paths) = random_library(&[old, new, broken]);
+    for name in [old, broken] {
+        assert!(install_mod_exclusively(&config, name, |_, _| {}).success);
+    }
+    assert!(set_random_on_launch(&paths, &RandomSetting::Group("黑羽-A".into()), true).success);
+    assert!(set_random_on_launch(&paths, &RandomSetting::ExcludeMod(old.into()), true).success);
+    fs::remove_file(paths.backups_dir.join(old).join("M_P.pak")).unwrap();
+    let launch = || prepare_mods_for_launch(&config, |_, _| {});
+    let first = launch();
+    assert!(first.success, "{}", first.message);
+    assert!(!paths.mods_dir.join(old).exists());
+    let dst = paths.mods_dir.join(new).join("M_P.pak");
+    fs::remove_file(&dst).unwrap();
+    fs::write(&dst, "old").unwrap();
+    fs::remove_file(paths.backups_dir.join(broken).join("M_P.pak")).unwrap();
+    let next = launch();
+    assert!(!next.success && next.message.contains(broken));
+    assert_eq!(fs::read_to_string(dst).unwrap(), new);
+    assert_eq!(
+        fs::read_to_string(paths.mods_dir.join(broken).join("M_P.pak")).unwrap(),
+        broken
+    );
+}
+
+#[test]
+fn launch_sync_respects_disabled_children_and_running_game() {
+    let name = "整合包";
+    let (_root, mut config, paths) = random_library(&[name]);
+    let src = paths.backups_dir.join(name);
+    let dst = paths.mods_dir.join(name);
+    for child in ["启用", "停用"] {
+        fs::create_dir(src.join(child)).unwrap();
+        for ext in ["pak", "ucas", "utoc"] {
+            fs::write(src.join(child).join(format!("A_P.{ext}")), child).unwrap();
+        }
+    }
+    let item = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap().remove(0);
+    assert!(repository::set_sub_mod_enabled(&paths, &item, "停用", false).success);
+    assert!(install_mod_exclusively(&config, name, |_, _| {}).success);
+    fs::remove_file(dst.join("启用/A_P.utoc")).unwrap();
+    let exe = std::env::current_exe().unwrap();
+    std::sync::Arc::make_mut(&mut config.game).processes =
+        vec![exe.file_name().unwrap().to_string_lossy().into_owned()];
+    assert!(prepare_mods_for_launch(&config, |_, _| {}).blocking_game.is_some());
+    assert!(!dst.join("启用/A_P.utoc").exists());
+    std::sync::Arc::make_mut(&mut config.game).processes.clear();
+    assert!(prepare_mods_for_launch(&config, |_, _| {}).success);
+    assert!(dst.join("启用/A_P.utoc").is_file());
+    assert!(!dst.join("停用").exists());
+    assert!(prepare_mods_for_launch(&config, |_, _| {}).message.is_empty());
+}

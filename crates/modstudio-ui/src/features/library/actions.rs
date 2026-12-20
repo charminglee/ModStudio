@@ -19,6 +19,7 @@ use modstudio_mods::operations::{
     RunningGame,
     execute_install,
     install_mod_exclusively,
+    prepare_mods_for_launch,
     repackage_mod,
     resolve_reusable_packaging_source,
     run_batch_mod_action,
@@ -1310,24 +1311,19 @@ impl ModStudioApp {
             cx.notify();
             return;
         }
-        if !config.random_on_launch_enabled || !config.library_ready() {
+        if !config.library_ready() || (!config.random_on_launch_enabled && !config.verify_mods_on_launch) {
             self.start_launcher(launcher, None, window, cx);
             return;
         }
         let config = config.clone();
-        let request = BatchInstall {
-            scope:     InstallScope::RandomOnLaunch,
-            conflicts: Vec::new(),
-        };
         let job = self.spawn_mod_job(
-            "正在检查随机切换的模组……",
-            move |report| execute_install(&config, request, |msg, pct| report(msg, Some(pct))),
+            "正在准备游戏模组……",
+            move |report| prepare_mods_for_launch(&config, |msg, pct| report(msg, Some(pct))),
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
             let result = match job.await {
-                Ok(Ok(result)) => result,
-                Ok(Err(_)) => OperationResult::err("随机切换存在未解决的模组冲突。"),
+                Ok(result) => result,
                 Err(error) => OperationResult::err(format!("模组任务异常：{error}")),
             };
             let _ = this.update_in(cx, |app, window, cx| {
@@ -1342,14 +1338,13 @@ impl ModStudioApp {
                     return;
                 }
                 let warning = (!result.success).then(|| {
-                    AppLogger::global().warning(format!("随机切换模组失败：{}", result.message));
-                    let names = &result.failed_names;
-                    let detail = if names.len() > 1 {
-                        format!("「{}」等 {} 个模组安装失败，详情见日志。", names[0], names.len())
+                    AppLogger::global().warning(&result.message);
+                    let detail = if let Some((first, _)) = result.message.split_once('\n') {
+                        format!("{first}，其余详情见日志。")
                     } else {
                         result.message
                     };
-                    let warning = format!("随机切换失败，继续启动游戏。{detail}");
+                    let warning = format!("{detail}\n继续启动游戏。");
                     app.show_toast(false, &warning, cx);
                     warning
                 });

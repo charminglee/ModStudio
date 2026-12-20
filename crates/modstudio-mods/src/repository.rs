@@ -327,9 +327,9 @@ fn merge_directory(source: &Path, target: &Path) -> OperationResult {
 
 #[derive(Default)]
 pub(crate) struct InstallPlan {
-    dirs: Vec<PathBuf>,
+    dirs:         Vec<PathBuf>,
     pub packages: Vec<PathBuf>,
-    files: Vec<PathBuf>,
+    pub files:    Vec<PathBuf>,
 }
 
 impl InstallPlan {

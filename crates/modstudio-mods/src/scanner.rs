@@ -1,9 +1,11 @@
 //! 只读模组仓库扫描与 .nte-mod-manager.json 状态清单解析。
 
-use anyhow::{Context, Result};
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Read;
 use std::path::Path;
+
+use anyhow::{Context, Result};
 
 use crate::logic::bundle_children;
 use crate::manifest::{format_system_time_iso8601, load_manifest};
@@ -72,6 +74,84 @@ pub fn scan_mod_library(backups_dir: &Path, mods_dir: &Path) -> Result<Vec<ModIn
 }
 
 pub fn scan_for_display(backups_dir: &Path, mods_dir: &Path) -> Result<LibraryScan> {
+    scan_library(backups_dir, mods_dir, false)
+}
+
+fn same_contents(source: &Path, target: &Path) -> std::io::Result<bool> {
+    let mut source = fs::File::open(source)?;
+    let mut target = fs::File::open(target)?;
+    let mut remaining = source.metadata()?.len();
+    if remaining != target.metadata()?.len() {
+        return Ok(false);
+    }
+    let mut left = vec![0; remaining.min(128 * 1024) as usize];
+    let mut right = vec![0; left.len()];
+    while remaining > 0 {
+        let len = remaining.min(left.len() as u64) as usize;
+        source.read_exact(&mut left[..len])?;
+        target.read_exact(&mut right[..len])?;
+        if left[..len] != right[..len] {
+            return Ok(false);
+        }
+        remaining -= len as u64;
+    }
+    Ok(true)
+}
+
+fn check_installation(
+    source: &Path,
+    target: &Path,
+    plan: &InstallPlan,
+    copied: bool,
+    verify: bool,
+) -> Result<Installation> {
+    let (files, _) = read_directory_entries(target)?;
+    let Ok(installed) = InstallPlan::from_entries(&files, &[]) else {
+        return Ok(Installation::NeedsRepair);
+    };
+    if plan.packages.len() != installed.packages.len()
+        || (verify && (plan.packages != installed.packages || plan.files != installed.files))
+    {
+        return Ok(Installation::NeedsRepair);
+    }
+    let matches_copy = |path: &Path| {
+        same_contents(&source.join(path), &target.join(path)).with_context(|| format!("无法校验「{}」", path.display()))
+    };
+    for path in &plan.packages {
+        let src = source.join(path);
+        let dst = target.join(path);
+        let matches = if !copied {
+            match same_file::is_same_file(src, dst) {
+                Ok(same) => same,
+                Err(error) if verify => {
+                    return Err(error).with_context(|| format!("无法检查硬链接「{}」", path.display()));
+                },
+                Err(_) => false,
+            }
+        } else if verify {
+            matches_copy(path)?
+        } else {
+            dst.is_file() && fs::metadata(src).map(|m| m.len()).ok() == fs::metadata(dst).map(|m| m.len()).ok()
+        };
+        if !matches {
+            return Ok(Installation::NeedsRepair);
+        }
+    }
+    if verify {
+        for path in &plan.files {
+            if !matches_copy(path)? {
+                return Ok(Installation::NeedsRepair);
+            }
+        }
+    }
+    Ok(if copied || plan.packages.is_empty() {
+        Installation::Copy
+    } else {
+        Installation::HardLink
+    })
+}
+
+pub(crate) fn scan_library(backups_dir: &Path, mods_dir: &Path, verify_installed: bool) -> Result<LibraryScan> {
     let mut warnings = Vec::new();
     let _snapshot = crate::LIBRARY_WRITE.lock();
     let entries = fs::read_dir(backups_dir)
@@ -101,6 +181,18 @@ pub fn scan_for_display(backups_dir: &Path, mods_dir: &Path) -> Result<LibrarySc
 
     let mut mods = Vec::with_capacity(names.len());
     for name in names {
+        let install_path = mods_dir.join(&name);
+        let installed = match fs::metadata(&install_path) {
+            Ok(meta) => meta.is_dir(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => {
+                warnings.push(format!("无法读取「{name}」安装状态：{e}"));
+                continue;
+            },
+        };
+        if verify_installed && !installed {
+            continue;
+        }
         let source_path = backups_dir.join(&name);
         let (files, size_bytes) = match read_directory_entries(&source_path) {
             Ok(data) => data,
@@ -112,53 +204,26 @@ pub fn scan_for_display(backups_dir: &Path, mods_dir: &Path) -> Result<LibrarySc
         let meta = manifest.mods.get(&name);
         let disabled = meta.map(|m| m.disabled_sub_mods.as_slice()).unwrap_or(&[]);
         let subs = bundle_children(&files, disabled);
-        let install_path = mods_dir.join(&name);
-        let installed = match fs::metadata(&install_path) {
-            Ok(meta) => meta.is_dir(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-            Err(e) => {
-                warnings.push(format!("无法读取「{name}」安装状态：{e}"));
-                continue;
-            }
-        };
-        let installation = installed.then(|| {
-            let Ok(plan) = InstallPlan::from_entries(&files, disabled) else {
-                return Installation::NeedsRepair;
-            };
-            let (installed_files, _) = match read_directory_entries(&install_path) {
-                Ok(data) => data,
-                Err(e) => {
-                    warnings.push(format!("无法读取「{name}」安装文件：{e}"));
-                    return Installation::NeedsRepair;
-                }
-            };
-            let Ok(installed_plan) = InstallPlan::from_entries(&installed_files, &[]) else {
-                return Installation::NeedsRepair;
-            };
-            if plan.packages.len() != installed_plan.packages.len() {
-                return Installation::NeedsRepair;
-            }
+        let installation = if installed {
             let copied = meta.is_some_and(|entry| entry.copied_packages);
-            for path in &plan.packages {
-                let src = source_path.join(path);
-                let dst = install_path.join(path);
-                if copied {
-                    if !dst.is_file()
-                        || fs::metadata(src).map(|m| m.len()).ok()
-                            != fs::metadata(dst).map(|m| m.len()).ok()
-                    {
-                        return Installation::NeedsRepair;
+            let state = match InstallPlan::from_entries(&files, disabled) {
+                Ok(plan) => check_installation(&source_path, &install_path, &plan, copied, verify_installed),
+                Err(error) if verify_installed => Err(error),
+                Err(_) => Ok(Installation::NeedsRepair),
+            };
+            Some(match state {
+                Ok(state) => state,
+                Err(e) => {
+                    warnings.push(format!("无法检查「{name}」安装文件：{e:#}"));
+                    if verify_installed {
+                        continue;
                     }
-                } else if !same_file::is_same_file(src, dst).unwrap_or(false) {
-                    return Installation::NeedsRepair;
-                }
-            }
-            if copied || plan.packages.is_empty() {
-                Installation::Copy
-            } else {
-                Installation::HardLink
-            }
-        });
+                    Installation::NeedsRepair
+                },
+            })
+        } else {
+            None
+        };
         let imported_at = meta
             .and_then(|m| m.imported_at.clone())
             .filter(|s| !s.is_empty())
