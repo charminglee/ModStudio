@@ -28,6 +28,10 @@ pub struct ManifestMod {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gamebanana: Option<modstudio_core::release::GameBananaRelease>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_installed_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_uninstalled_at: Option<String>,

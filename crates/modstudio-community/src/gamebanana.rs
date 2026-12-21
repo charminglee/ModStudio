@@ -400,6 +400,7 @@ pub async fn get_mod_summary(id: u64) -> Result<GameBananaMod> {
             ..Default::default()
         },
         authors,
+        game_id: 0,
         game_name: as_string(obj.get("Game().name")),
         downloads: as_u64(obj.get("downloads")),
         likes: as_u64(obj.get("likes")),
@@ -485,6 +486,7 @@ pub async fn get_mod(id: u64) -> Result<GameBananaMod> {
         },
         authors,
         author,
+        game_id: as_u64(obj.get("_aGame").and_then(|game| game.get("_idRow"))),
         game_name: String::new(),
         downloads: as_u64(obj.get("_nDownloadCount")),
         likes: as_u64(obj.get("_nLikeCount")),

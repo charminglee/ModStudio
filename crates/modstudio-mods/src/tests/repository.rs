@@ -109,6 +109,7 @@ fn concurrent_imports_return_actual_paths() {
                     },
                     "M",
                     (idx == 0).then(|| "https://gamebanana.com/mods/123".into()),
+                    None,
                 )
                 .unwrap()
             }));
@@ -126,7 +127,7 @@ fn concurrent_imports_return_actual_paths() {
     });
 }
 
-fn setup_repo() -> (tempfile::TempDir, RepoPaths) {
+pub(super) fn setup_repo() -> (tempfile::TempDir, RepoPaths) {
     let tmp = tempfile::tempdir().unwrap();
     let backups = tmp.path().join("Backups");
     let mods = tmp.path().join("Paks").join("~mods");
@@ -141,7 +142,7 @@ fn setup_repo() -> (tempfile::TempDir, RepoPaths) {
     )
 }
 
-fn write_triplet(dir: &Path, stem: &str, content: &str) {
+pub(super) fn write_triplet(dir: &Path, stem: &str, content: &str) {
     fs::create_dir_all(dir).unwrap();
     for ext in PACKAGE_EXTENSIONS {
         fs::write(dir.join(format!("{stem}.{ext}")), content).unwrap();

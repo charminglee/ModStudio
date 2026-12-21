@@ -1,0 +1,98 @@
+use super::*;
+use crate::repository::tests::{setup_repo, write_triplet};
+use crate::repository::{install, set_sub_mod_enabled};
+use crate::scanner::scan_mod_library;
+
+fn release(id: &str) -> GameBananaRelease {
+    GameBananaRelease {
+        mod_id: 1,
+        file_id: id.into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn update_preserves_identity_install_state_and_disabled_children_without_history() {
+    for installed in [false, true] {
+        let (_tmp, paths) = setup_repo();
+        let src = paths.backups_dir.join("自定义名称");
+        let dst = paths.mods_dir.join("自定义名称");
+        let next = paths.backups_dir.join(".next");
+        for (dir, content) in [(&src, "before"), (&next, "after")] {
+            for variant in ["A", "B"] {
+                write_triplet(&dir.join(variant), "M", content);
+            }
+        }
+        let scan = || scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap().remove(0);
+        set_association(&paths, &scan(), Some(release("a"))).unwrap();
+        assert!(set_sub_mod_enabled(&paths, &scan(), "B", false).success);
+        if installed {
+            assert!(install(&paths, &scan(), |_| {}).success);
+        }
+        let item = scan();
+        let initial = item.gamebanana.as_ref().unwrap().source_hash.clone();
+        publish_update(&paths, &item, &next, release("b")).unwrap();
+        assert_ne!(initial, source_hash(&src).unwrap());
+        assert_eq!(scan().installed, installed);
+        assert_eq!(scan().gamebanana.unwrap().file_id, "b");
+        assert!(!scan().sub_mods.unwrap()[1].enabled);
+        assert!(!dst.join("B").exists());
+        if installed {
+            assert!(same_file::is_same_file(src.join("A/M.pak"), dst.join("A/M.pak")).unwrap());
+            assert_eq!(fs::read(dst.join("A/M.pak")).unwrap(), b"after");
+        }
+        assert_eq!(fs::read_dir(&paths.backups_dir).unwrap().count(), 2);
+        assert_eq!(fs::read_dir(&paths.mods_dir).unwrap().count(), usize::from(installed));
+        assert!(ignore_release(&paths, &item, Some("stale".into())).is_err());
+    }
+}
+
+#[test]
+fn interrupted_update_restores_both_directories_unless_manifest_was_committed() {
+    for committed in [false, true] {
+        let (_tmp, paths) = setup_repo();
+        let id = Uuid::new_v4().to_string();
+        let name = format!("{PREFIX}{id}");
+        for root in [&paths.backups_dir, &paths.mods_dir] {
+            write_triplet(&root.join(&name).join("old"), "M", "before");
+            write_triplet(&root.join("M"), "M", "after");
+        }
+        let stage = paths.backups_dir.join(&name);
+        let journal = Journal {
+            name:        "M".into(),
+            mods_dir:    Some(paths.mods_dir.clone()),
+            previous_id: None,
+        };
+        fs::write(stage.join("transaction.json"), serde_json::to_vec(&journal).unwrap()).unwrap();
+        if committed {
+            let mut manifest = Manifest::default();
+            manifest.mods.entry("M".into()).or_default().update_id = Some(id);
+            check(save_manifest(&paths.backups_dir, &manifest)).unwrap();
+        }
+        recover_updates(&paths).unwrap();
+        recover_updates(&paths).unwrap();
+        for root in [&paths.backups_dir, &paths.mods_dir] {
+            assert!(!root.join(&name).exists());
+            assert_eq!(
+                fs::read_to_string(root.join("M/M.pak")).unwrap(),
+                if committed { "after" } else { "before" }
+            );
+        }
+    }
+}
+
+#[test]
+fn malformed_package_and_stale_target_leave_original_untouched() {
+    let (_tmp, paths) = setup_repo();
+    let src = paths.backups_dir.join("M");
+    let next = paths.backups_dir.join(".next");
+    write_triplet(&src, "M", "before");
+    write_triplet(&next, "M", "after");
+    let item = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap().remove(0);
+    fs::remove_file(next.join("M.ucas")).unwrap();
+    assert!(publish_update(&paths, &item, &next, release("1")).is_err());
+    fs::write(next.join("M.ucas"), b"after").unwrap();
+    set_association(&paths, &item, Some(release("2"))).unwrap();
+    assert!(publish_update(&paths, &item, &next, release("1")).is_err());
+    assert_eq!(fs::read(src.join("M.pak")).unwrap(), b"before");
+}

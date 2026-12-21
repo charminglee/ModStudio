@@ -6,4 +6,5 @@ pub mod config;
 pub mod ini;
 pub mod logger;
 pub mod paths;
+pub mod release;
 pub mod window_state;

@@ -53,6 +53,8 @@ pub struct ModInfo {
     pub imported_at:      String,
     #[serde(default)]
     pub source_url:       Option<String>,
+    #[serde(default)]
+    pub gamebanana:       Option<modstudio_core::release::GameBananaRelease>,
     pub installed:        bool,
     pub installation:     Option<Installation>,
     pub invalid:          bool,

@@ -5,6 +5,7 @@ pub mod gamebanana;
 pub mod image_cache;
 pub mod rich_html;
 pub mod translation_cache;
+pub mod updates;
 pub mod view_marks;
 pub mod youdao;
 
@@ -43,6 +44,8 @@ pub struct GameBananaFile {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameBananaMod {
+    #[serde(default)]
+    pub game_id: u64,
     pub id: u64,
     pub name: String,
     pub authors: String,

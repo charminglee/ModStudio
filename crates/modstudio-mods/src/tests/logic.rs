@@ -7,6 +7,7 @@ fn dummy_mod(name: &str) -> ModInfo {
         size_bytes: 0,
         files: Vec::new(),
         source_url: None,
+        gamebanana: None,
         imported_at: String::new(),
         installed: false,
         installation: None,

@@ -60,7 +60,7 @@ impl ModStudioApp {
 
 #[derive(Debug, Clone)]
 pub(super) enum DownloadRequest {
-    GameBanana(String),
+    GameBanana(Box<GameBananaFile>),
     AyakaMods(InterceptedDownload),
 }
 
@@ -77,7 +77,7 @@ impl DownloadFile {
     pub(super) fn gamebanana(item: &GameBananaMod, file: &GameBananaFile) -> Self {
         Self {
             source_url: Some(item.profile_url.clone()),
-            request: DownloadRequest::GameBanana(file.download_url.clone()),
+            request: DownloadRequest::GameBanana(Box::new(file.clone())),
             gamebanana_mark: Some((item.id, file.id.clone())),
             name: file.name.clone(),
             size: Some(file.size_bytes),
@@ -129,8 +129,8 @@ impl DownloadFile {
                 last = Instant::now();
             }
         };
-        match self.request {
-            DownloadRequest::GameBanana(url) => download_file_streaming(&url, &path, report).await,
+        match self.request.clone() {
+            DownloadRequest::GameBanana(file) => download_file_streaming(&file.download_url, &path, report).await,
             DownloadRequest::AyakaMods(download) => download.save(&path, report).await,
         }
         .map_err(|err| anyhow::anyhow!("下载失败：{err:#}"))?;
@@ -142,8 +142,13 @@ impl DownloadFile {
         });
         let marks_dir = config.game.data_dir();
         let archive = path.clone();
+        let mod_id = self.gamebanana_mark.as_ref().map(|(id, _)| *id);
         let (item, install) = tokio::task::spawn_blocking(move || {
-            import_download(&config, &archive, &mod_name, self.source_url, auto_install, || {
+            let release = match (mod_id, self.request) {
+                (Some(id), DownloadRequest::GameBanana(file)) => Some(file.verify_archive(id, &archive)?),
+                _ => None,
+            };
+            import_download(&config, &archive, &mod_name, self.source_url, release, auto_install, || {
                 progress.send_modify(|task| {
                     task.status = DownloadTaskStatus::Installing;
                     task.message = "正在自动安装……".into();

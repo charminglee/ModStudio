@@ -1,5 +1,7 @@
 //! 模组原子仓库操作：安装／卸载／删除／重命名／整合包子模组／三件套联动改名／导入导出与回滚保障。
 
+pub mod updates;
+
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,6 +9,7 @@ use std::time::Duration;
 
 use modstudio_core::config::AppConfigData;
 use modstudio_core::logger::AppLogger;
+use modstudio_core::release::GameBananaRelease;
 use uuid::Uuid;
 
 use crate::archive::{
@@ -1176,6 +1179,7 @@ fn publish_import(
     staging: StagingExtract,
     preferred: &str,
     source_url: Option<String>,
+    release: Option<GameBananaRelease>,
 ) -> AnyResult<ImportedMod> {
     let _write = crate::LIBRARY_WRITE.lock();
     let result = (|| {
@@ -1188,6 +1192,7 @@ fn publish_import(
         }
         let entry = manifest.mods.entry(name.clone()).or_default();
         entry.source_url = source_url;
+        entry.gamebanana = release;
         entry.record("imported");
         let saved = save_manifest(&paths.backups_dir, &manifest);
         if !saved.success {
@@ -1230,7 +1235,7 @@ pub fn import_archive(
         .filter(|s| !s.trim().is_empty())
         .or_else(|| archive.file_stem()?.to_str())
         .unwrap_or("Imported Mod");
-    let mut imported = publish_import(paths, staging, name, None)?;
+    let mut imported = publish_import(paths, staging, name, None, None)?;
     if !keep {
         cleanup_archive(&mut imported, archive);
     }
@@ -1251,6 +1256,7 @@ pub fn import_download(
     archive: &Path,
     preferred: &str,
     source_url: Option<String>,
+    release: Option<GameBananaRelease>,
     auto_install: bool,
     on_install: impl FnOnce(),
 ) -> AnyResult<(ImportedMod, Option<OperationResult>)> {
@@ -1271,6 +1277,16 @@ pub fn import_download(
         fs::copy(archive, &local).context("复制下载文件失败")?;
         let staging =
             extract_to_staging(&paths, &local, "import").map_err(|e| anyhow::anyhow!(e.message))?;
+        let mut release = release.clone();
+        if let Some(file) = &mut release {
+            match updates::source_hash(&staging.extracted_root) {
+                Ok(hash) => file.source_hash = hash,
+                Err(error) => {
+                    let _ = remove_dir_with_retry(&staging.staging_path);
+                    return Err(error);
+                }
+            }
+        }
         let _write = crate::LIBRARY_WRITE.lock();
         let latest = source.reload();
         if !latest.as_ref().is_ok_and(|cfg| {
@@ -1280,7 +1296,7 @@ pub fn import_download(
             latest?;
             continue;
         }
-        let mut imported = publish_import(&paths, staging, preferred, source_url)?;
+        let mut imported = publish_import(&paths, staging, preferred, source_url, release)?;
         cleanup_archive(&mut imported, archive);
         let config = latest?;
         let install = auto_install.then(|| {

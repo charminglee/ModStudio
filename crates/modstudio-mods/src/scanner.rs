@@ -98,7 +98,7 @@ fn same_contents(source: &Path, target: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
-fn check_installation(
+pub(crate) fn check_installation(
     source: &Path,
     target: &Path,
     plan: &InstallPlan,
@@ -241,6 +241,7 @@ pub(crate) fn scan_library(backups_dir: &Path, mods_dir: &Path, verify_installed
             files,
             imported_at,
             source_url: meta.and_then(|m| m.source_url.clone()),
+            gamebanana: meta.and_then(|m| m.gamebanana.clone()),
             installed,
             installation,
             invalid: meta.is_some_and(|m| m.invalid),
