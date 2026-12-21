@@ -227,7 +227,7 @@ impl ModStudioApp {
                                     .child("打包"),
                                 ),
                         )
-                        .child(toolbar_divider(colors.rule)),
+                        .child(toolbar_divider(colors.rule).debug_selector(|| "hdr-actions-divider".into())),
                 )
         });
 
@@ -352,13 +352,13 @@ impl ModStudioApp {
                     .flex_shrink_0()
                     .ml_auto()
                     .items_center()
-                    .gap(d.block_gap)
+                    .gap(d.control_gap)
                     .when_some(mod_actions_group, |r, g| r.child(g))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(d.small_gap)
+                            .gap(d.control_gap)
                             .child(selector)
                             .child(launch_btn)
                             .on_children_prepainted(move |bounds, _, _| anchor.set(bounds[0])),
@@ -497,7 +497,7 @@ impl ModStudioApp {
     }
 }
 
-fn toolbar_divider(rule: gpui::Hsla) -> impl IntoElement + use<> {
+fn toolbar_divider(rule: gpui::Hsla) -> gpui::Div {
     div()
         .w(px(1.0))
         .h(px(38.0))
