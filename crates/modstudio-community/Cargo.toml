@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
+bytes = "1"
 ego-tree = "0.10"
 md-5 = "0.10"
 modstudio-core = { path = "../modstudio-core" }

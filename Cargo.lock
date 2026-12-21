@@ -5102,6 +5102,7 @@ name = "modstudio-community"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytes",
  "ego-tree",
  "http",
  "md-5",

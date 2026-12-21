@@ -7,8 +7,7 @@ mod rich_text;
 mod view;
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs::File;
-use std::io::{BufRead, BufReader, Seek};
+use std::io::Cursor;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -79,6 +78,7 @@ pub struct CachedCommunityImage {
     pub image: Arc<RenderImage>,
     pub width: u32,
     pub height: u32,
+    is_gif: bool,
 }
 
 pub(crate) struct CardMenu {
@@ -436,9 +436,6 @@ impl CommunityPage {
 }
 
 fn decode_render_image(path: &Path) -> Option<CachedCommunityImage> {
-    if path.extension().is_some_and(|ext| ext == "gif") {
-        return decode_gif(BufReader::new(File::open(path).ok()?));
-    }
     let decoded = image::open(path).ok()?.to_rgba8();
     let (w, h) = (decoded.width(), decoded.height());
     let mut bgra = decoded.into_raw();
@@ -450,20 +447,20 @@ fn decode_render_image(path: &Path) -> Option<CachedCommunityImage> {
         image: Arc::new(RenderImage::new(smallvec![Frame::new(buf)])),
         width: w,
         height: h,
+        is_gif: false,
     })
 }
 
 const ARTICLE_IMAGE_HEIGHT: u32 = 460;
 
-fn decode_gif(reader: impl BufRead+Seek) -> Option<CachedCommunityImage> {
-    let decoder = GifDecoder::new(reader).ok()?;
+fn decode_gif(bytes: &[u8], cancelled: impl Fn() -> bool) -> Option<CachedCommunityImage> {
+    let decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
     let (width, height) = decoder.dimensions();
-    if decoder.total_bytes() > 64 * 1024 * 1024 {
-        return None;
-    }
     let mut frames = SmallVec::<[Frame; 1]>::new();
-    let mut remaining = 128 * 1024 * 1024;
     for frame in decoder.into_frames() {
+        if cancelled() {
+            return None;
+        }
         let frame = frame.ok()?;
         let delay = frame.delay();
         let mut pixels = frame.into_buffer();
@@ -472,11 +469,6 @@ fn decode_gif(reader: impl BufRead+Seek) -> Option<CachedCommunityImage> {
                 .thumbnail(ARTICLE_IMAGE_HEIGHT * 2, ARTICLE_IMAGE_HEIGHT)
                 .into_rgba8();
         }
-        if pixels.len() > remaining || frames.len() >= 1000 {
-            frames.truncate(1);
-            break;
-        }
-        remaining -= pixels.len();
         for pixel in pixels.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
         }
@@ -489,6 +481,7 @@ fn decode_gif(reader: impl BufRead+Seek) -> Option<CachedCommunityImage> {
         image: Arc::new(RenderImage::new(frames)),
         width,
         height,
+        is_gif: true,
     })
 }
 

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use bytes::Bytes;
 use modstudio_core::paths::cache_dir;
 use reqwest::redirect::Policy;
 use sha2::{Digest as _, Sha256};
@@ -70,27 +71,30 @@ fn extension_from_content_type(ct: &str) -> &'static str {
     }
 }
 
-/// 获取指定 GameBanana 图片的本地缓存文件路径；未命中时从远端拉取并原子写入磁盘缓存。
-pub async fn fetch_cached_image(raw_url: &str) -> Result<PathBuf> {
+pub enum CommunityImage {
+    Cached(PathBuf),
+    Gif(Bytes),
+}
+
+/// 静态图复用磁盘缓存，GIF 直接交给当前页面解码。
+pub async fn fetch_image(raw_url: &str) -> Result<CommunityImage> {
     let url = parse_gamebanana_image_url(raw_url)
         .ok_or_else(|| anyhow::anyhow!("不受允许的 GameBanana 图片地址：{raw_url}"))?;
 
     let dir = image_cache_dir();
     let hash = cache_key_hex(&url);
 
-    // 优先命中本地磁盘缓存。
-    for ext in ["jpg", "png", "webp", "gif"] {
-        let candidate = dir.join(format!("{hash}.{ext}"));
-        if candidate.is_file() {
-            return Ok(candidate);
+    let gif_url = url.path().to_ascii_lowercase().ends_with(".gif");
+    if !gif_url {
+        for ext in ["jpg", "png", "webp"] {
+            let candidate = dir.join(format!("{hash}.{ext}"));
+            if candidate.is_file() {
+                return Ok(CommunityImage::Cached(candidate));
+            }
         }
     }
 
-    let timeout_secs = if url.host_str() == Some("htmlhoster.com") {
-        120
-    } else {
-        20
-    };
+    let timeout_secs = if gif_url { 120 } else { 20 };
     let client = reqwest::Client::builder()
         .redirect(Policy::none())
         .connect_timeout(Duration::from_secs(10))
@@ -121,6 +125,10 @@ pub async fn fetch_cached_image(raw_url: &str) -> Result<PathBuf> {
         bail!("预览图响应内容为空");
     }
 
+    if ext == "gif" || bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Ok(CommunityImage::Gif(bytes));
+    }
+
     fs::create_dir_all(&dir).context("创建图片缓存目录失败")?;
     let target = dir.join(format!("{hash}.{ext}"));
     let tmp = dir.join(format!("{hash}.{}.tmp", Uuid::new_v4()));
@@ -128,11 +136,11 @@ pub async fn fetch_cached_image(raw_url: &str) -> Result<PathBuf> {
     if let Err(error) = fs::rename(&tmp, &target) {
         let _ = fs::remove_file(&tmp);
         if target.is_file() {
-            return Ok(target);
+            return Ok(CommunityImage::Cached(target));
         }
         bail!("保存预览图缓存失败：{error}");
     }
-    Ok(target)
+    Ok(CommunityImage::Cached(target))
 }
 
 #[cfg(test)]

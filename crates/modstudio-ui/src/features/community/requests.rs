@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use gpui::{Context, point, px};
 use modstudio_community::gamebanana::{get_mod, get_mod_comments, get_mod_updates, list_liked_mods, list_mods};
+use modstudio_community::image_cache::{CommunityImage, fetch_image};
 use modstudio_community::rich_html::extract_translatable_text;
 use modstudio_community::translation_cache::translate_section;
 use modstudio_community::view_marks::{load_view_marks, record_view};
@@ -282,6 +283,18 @@ impl CommunityPage {
         }
     }
 
+    fn release_gifs(&mut self, cx: &mut Context<Self>) {
+        self.images.retain(|_, cached| {
+            if let Some(info) = cached
+                && info.is_gif
+            {
+                cx.drop_image(info.image.clone(), None);
+                return false;
+            }
+            true
+        });
+    }
+
     fn release_detail(&mut self, keep_images: bool) {
         let covers: HashSet<_> = self
             .mods
@@ -308,8 +321,20 @@ impl CommunityPage {
         self.request(
             key,
             async move {
-                let path = modstudio_community::image_cache::fetch_cached_image(&url).await?;
-                Ok(tokio::task::spawn_blocking(move || super::decode_render_image(&path)).await?)
+                match fetch_image(&url).await? {
+                    CommunityImage::Cached(path) => {
+                        Ok(tokio::task::spawn_blocking(move || super::decode_render_image(&path)).await?)
+                    },
+                    CommunityImage::Gif(bytes) => {
+                        // 取消请求会丢弃接收端，让阻塞线程及时停止解码并释放已生成的帧。
+                        let (tx, rx) = tokio::sync::oneshot::channel();
+                        tokio::task::spawn_blocking(move || {
+                            let image = super::decode_gif(&bytes, || tx.is_closed());
+                            let _ = tx.send(image);
+                        });
+                        Ok(rx.await?)
+                    },
+                }
             },
             cx,
             move |page, result, _| {
@@ -377,6 +402,7 @@ impl CommunityPage {
         cx: &mut Context<Self>,
     ) {
         let now = cx.background_executor().now();
+        self.release_gifs(cx);
         self.reset_detail_content();
         self.detail_comments_next_page = Some(1);
         self.lightbox_presence.dismiss();
@@ -410,6 +436,7 @@ impl CommunityPage {
         self.lightbox_original_size = false;
         self.lightbox_presence.close(now);
         self.detail_dialog_presence.close(now);
+        self.release_gifs(cx);
         if self.is_detail_mounted() {
             self.release_detail(true);
         } else {
