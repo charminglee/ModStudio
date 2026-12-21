@@ -35,7 +35,7 @@ fn side_buttons_follow_settings_and_workbench_sidebars(cx: &mut gpui::TestAppCon
             assert_eq!(app.pages.workbench.as_ref().unwrap().read(c).tab, expected);
         });
     };
-    for id in ["set-nav-workbench", "set-nav-preferences", "set-nav-translation", "set-nav-advanced"] {
+    for id in ["set-nav-workbench", "set-nav-preferences", "set-nav-community", "set-nav-advanced"] {
         click(cx, id);
     }
     settings(cx, SettingsSection::Advanced);
@@ -58,7 +58,7 @@ fn side_buttons_follow_settings_and_workbench_sidebars(cx: &mut gpui::TestAppCon
     navigate(cx, Back);
     for section in [
         SettingsSection::Advanced,
-        SettingsSection::Translation,
+        SettingsSection::Community,
         SettingsSection::Preferences,
         SettingsSection::Workbench,
         SettingsSection::General,

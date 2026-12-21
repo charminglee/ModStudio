@@ -44,7 +44,10 @@ fn community_section_saves_account_and_switches_and_updates_cached_cards(cx: &mu
     let workbench = cx.debug_bounds("set-nav-workbench").unwrap();
     assert!(cx.debug_bounds("set-nav-general").unwrap().bottom() <= library.top());
     assert!(library.bottom() <= workbench.top());
-    assert!(workbench.bottom() <= cx.debug_bounds("set-nav-community").unwrap().top());
+    let community = cx.debug_bounds("set-nav-community").unwrap();
+    assert!(workbench.bottom() <= community.top());
+    assert!(community.bottom() <= cx.debug_bounds("set-nav-advanced").unwrap().top());
+    assert!(cx.debug_bounds("set-nav-translation").is_none());
     click("set-nav-preferences", cx);
     assert!(cx.debug_bounds("set-toggle-pack").is_some());
     assert!(cx.debug_bounds("set-toggle-gb-install").is_none());
@@ -58,10 +61,11 @@ fn community_section_saves_account_and_switches_and_updates_cached_cards(cx: &mu
     assert!(cx.debug_bounds("set-gb-login-icon").is_some());
     assert_eq!(login.right(), install.right());
     assert_eq!(login.right(), show_new.right());
-    assert!(show_new.bottom() < cx.debug_bounds("set-toggle-mod-updates").unwrap().top());
-    assert!(AppConfigData::load(&path, &games).unwrap().check_mod_updates);
-    click("set-toggle-mod-updates", cx);
-    assert!(!AppConfigData::load(&path, &games).unwrap().check_mod_updates);
+    assert!(cx.debug_bounds("set-toggle-mod-updates").is_none());
+    let youdao = cx.debug_bounds("set-youdao-divider").unwrap();
+    assert_eq!(youdao.size, divider.size);
+    assert!(show_new.bottom() < youdao.top());
+    assert!(youdao.bottom() < cx.debug_bounds("set-youdao-clear").unwrap().top());
     click("set-toggle-gb-install", cx);
     click("set-gb-login", cx);
     assert!(cx.debug_bounds("set-gb-login-icon").is_none());
@@ -314,7 +318,7 @@ fn settings_are_created_on_demand_and_restore_the_same_section(cx: &mut gpui::Te
 }
 
 #[gpui::test]
-fn general_settings_save_preferences_independently(cx: &mut gpui::TestAppContext) {
+fn general_and_library_settings_save_preferences_independently(cx: &mut gpui::TestAppContext) {
     use std::fs;
     use std::path::PathBuf;
 
@@ -337,11 +341,10 @@ fn general_settings_save_preferences_independently(cx: &mut gpui::TestAppContext
     });
     window.settle(cx);
     let toggle = cx.debug_bounds("set-toggle-minimize-after-launch").unwrap();
-    let verify = cx.debug_bounds("set-toggle-verify-mods-on-launch").unwrap();
+    assert!(cx.debug_bounds("set-toggle-verify-mods-on-launch").is_none());
     let follow = cx.debug_bounds("set-toggle-background-follow-mouse").unwrap();
     assert!(follow.top() > cx.debug_bounds("set-browse-bg-exe").unwrap().bottom());
-    assert!(verify.top() > follow.bottom());
-    assert!(toggle.top() > verify.bottom());
+    assert!(toggle.top() > follow.bottom());
     assert!(toggle.bottom() < cx.debug_bounds("set-clear-cache").unwrap().top());
     for expected in [false, true] {
         cx.simulate_click(follow.center(), Modifiers::default());
@@ -351,16 +354,34 @@ fn general_settings_save_preferences_independently(cx: &mut gpui::TestAppContext
             expected
         );
         cx.update(|_, c| assert_eq!(Session::config(c).background_follow_mouse, expected));
-        cx.simulate_click(verify.center(), Modifiers::default());
-        window.settle(cx);
-        let saved = AppConfigData::load(&path, &games).unwrap();
-        assert_eq!(saved.verify_mods_on_launch, expected);
-        assert_ne!(saved.minimize_after_game_launch, expected);
-        cx.update(|_, c| assert_eq!(Session::config(c).verify_mods_on_launch, expected));
         cx.simulate_click(toggle.center(), Modifiers::default());
         window.settle(cx);
         assert_eq!(AppConfigData::load(&path, &games).unwrap().minimize_after_game_launch, expected);
         cx.update(|_, c| assert_eq!(Session::config(c).minimize_after_game_launch, expected));
+    }
+    let library = cx.debug_bounds("set-nav-preferences").unwrap();
+    cx.simulate_click(library.center(), Modifiers::default());
+    window.settle(cx);
+    let updates = cx.debug_bounds("set-toggle-mod-updates").unwrap();
+    let verify = cx.debug_bounds("set-toggle-verify-mods-on-launch").unwrap();
+    assert!(updates.bottom() < verify.top());
+    assert!(cx.debug_bounds("set-exempt-groups-trigger").unwrap().bottom() < updates.top());
+    assert!(AppConfigData::load(&path, &games).unwrap().check_mod_updates);
+    for expected in [false, true] {
+        cx.simulate_click(updates.center(), Modifiers::default());
+        window.settle(cx);
+        let saved = AppConfigData::load(&path, &games).unwrap();
+        assert_eq!(saved.check_mod_updates, expected);
+        assert_ne!(saved.verify_mods_on_launch, expected);
+        cx.simulate_click(verify.center(), Modifiers::default());
+        window.settle(cx);
+        let saved = AppConfigData::load(&path, &games).unwrap();
+        assert_eq!(saved.verify_mods_on_launch, expected);
+        assert_eq!(saved.check_mod_updates, expected);
+        cx.update(|_, c| {
+            assert_eq!(Session::config(c).verify_mods_on_launch, expected);
+            assert_eq!(Session::config(c).check_mod_updates, expected);
+        });
     }
     fs::remove_dir_all(root).unwrap();
 }

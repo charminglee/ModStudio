@@ -227,7 +227,7 @@ pub async fn translate_youdao_html(html: &str) -> Result<String> {
         bail!("原文 HTML 超过有道大模型翻译的单次上限（{MAX_HTML_LENGTH} 字符）。");
     }
     let Some(creds) = read_credentials()? else {
-        bail!("请先在设置中的「有道翻译」填写已开通大模型翻译服务的应用 ID 和应用密钥。");
+        bail!("请先在「设置」的「社区」中填写有道翻译的应用 ID 和应用密钥。");
     };
 
     let salt = Uuid::new_v4().to_string();

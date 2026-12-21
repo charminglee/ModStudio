@@ -148,7 +148,6 @@ pub enum SettingsSection {
     Preferences,
     Workbench,
     Community,
-    Translation,
     Advanced,
 }
 
@@ -159,7 +158,6 @@ impl SettingsSection {
             Self::Preferences => "模组库",
             Self::Workbench => "工作台",
             Self::Community => "社区",
-            Self::Translation => "有道翻译",
             Self::Advanced => "高级",
         }
     }
@@ -284,8 +282,8 @@ impl SettingsPage {
             .collect();
         subscriptions.extend([
             on_commit(&aes_key_input, SettingsSection::Workbench),
-            on_commit(&youdao_id_input, SettingsSection::Translation),
-            on_commit(&youdao_secret_input, SettingsSection::Translation),
+            on_commit(&youdao_id_input, SettingsSection::Community),
+            on_commit(&youdao_secret_input, SettingsSection::Community),
         ]);
         let ini_editors = [IniTarget::Global, IniTarget::Game].map(|target| IniEditor {
             target,
@@ -551,7 +549,7 @@ impl SettingsPage {
             }
         }
         match self.section {
-            SettingsSection::General | SettingsSection::Preferences | SettingsSection::Community => {}
+            SettingsSection::General | SettingsSection::Preferences => {}
             SettingsSection::Workbench => {
                 let aes = self.aes_key_input.read(cx).value().trim().to_string();
                 if aes == Session::config(cx).workbench_aes_key {
@@ -562,7 +560,7 @@ impl SettingsPage {
                 }
             }
             SettingsSection::Advanced => self.commit_ini_files(cx),
-            SettingsSection::Translation => self.commit_youdao_credentials(window, cx),
+            SettingsSection::Community => self.commit_youdao_credentials(window, cx),
         }
         changed.then_some(patch)
     }
