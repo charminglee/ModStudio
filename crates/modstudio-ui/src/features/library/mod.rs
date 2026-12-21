@@ -61,6 +61,7 @@ pub(crate) enum LibraryEvent {
     AddArchive(String),
     ReplaceArchive(String),
     ExportZip(String),
+    CopyToClipboard(String, &'static str),
     ToggleInvalid(String, bool),
     ToggleRandomOnLaunch(RandomSetting, bool),
     ToggleSubMod(String, String, bool),

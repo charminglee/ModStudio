@@ -89,6 +89,8 @@ pub(crate) fn render_mod_context_menu_overlay(
     let src_open = item.source_path.clone();
     let ins_open = mod_install_path(&Session::config(cx).mods_directory, &item.name);
     let n_inv = item.name.clone();
+    let n_copy_name = item.name.clone();
+    let p_copy_path = item.source_path.clone();
     let n_del = item.name.clone();
 
     let mut menu_items = div()
@@ -326,6 +328,41 @@ pub(crate) fn render_mod_context_menu_overlay(
             cx.listener(move |this, _, _, cx| {
                 this.close_context_menu(cx.background_executor().now());
                 cx.emit(LibraryEvent::ToggleInvalid(n_inv.clone(), !invalid));
+            }),
+            cx,
+        ))
+        .child(popup_menu_separator(&colors))
+        .child(render_menu_item(
+            "ctx-copy-name",
+            "icons/copy.svg",
+            "复制名称",
+            false,
+            interactive,
+            app.interaction_sample("ctx-copy-name"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_context_menu(cx.background_executor().now());
+                cx.emit(LibraryEvent::CopyToClipboard(
+                    n_copy_name.clone(),
+                    "已复制模组名称。",
+                ));
+                cx.notify();
+            }),
+            cx,
+        ))
+        .child(render_menu_item(
+            "ctx-copy-path",
+            "icons/copy.svg",
+            "复制路径",
+            false,
+            interactive,
+            app.interaction_sample("ctx-copy-path"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_context_menu(cx.background_executor().now());
+                cx.emit(LibraryEvent::CopyToClipboard(
+                    p_copy_path.clone(),
+                    "已复制模组路径。",
+                ));
+                cx.notify();
             }),
             cx,
         ))

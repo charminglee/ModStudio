@@ -754,3 +754,63 @@ fn cancelling_after_install_choices_preserves_selection(cx: &mut gpui::TestAppCo
         assert_eq!(a.pages.library.read(c).selected_batch.len(), 7);
     });
 }
+
+#[gpui::test]
+fn context_menu_copies_mod_name_and_path_in_separate_group_above_delete(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (window, cx) = TestWindow::open(cx);
+    populate_library(&window, cx);
+    let expected_path = r"D:\Backups\角色-组000-A";
+    window.edit(cx, |a, _, c| {
+        a.pages.library.update(c, |page, _| {
+            page.mods[0].source_path = expected_path.into();
+        })
+    });
+    let open_menu = |cx: &mut VisualTestContext| {
+        window.edit(cx, |a, _, c| {
+            a.pages.library.update(c, |page, c| {
+                page.open_context_menu(
+                    "角色-组000-A".into(),
+                    200.,
+                    160.,
+                    c.background_executor().now(),
+                )
+            })
+        });
+        window.settle(cx);
+    };
+
+    open_menu(cx);
+    let invalid = cx.debug_bounds("ctx-invalid").unwrap();
+    let copy_name = cx.debug_bounds("ctx-copy-name").unwrap();
+    let copy_path = cx.debug_bounds("ctx-copy-path").unwrap();
+    let delete = cx.debug_bounds("ctx-delete").unwrap();
+    assert!(invalid.bottom() < copy_name.top());
+    assert!(copy_name.bottom() <= copy_path.top());
+    assert!(copy_path.bottom() < delete.top());
+    assert!(copy_name.top() - invalid.bottom() > copy_path.top() - copy_name.bottom());
+    assert!(delete.top() - copy_path.bottom() > copy_path.top() - copy_name.bottom());
+
+    cx.simulate_click(copy_name.center(), Modifiers::default());
+    window.settle(cx);
+    cx.update(|_, c| {
+        assert!(!window.app.read(c).pages.library.read(c).is_context_menu_open());
+        assert_eq!(
+            c.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some("角色-组000-A")
+        );
+    });
+
+    open_menu(cx);
+    let copy_path = cx.debug_bounds("ctx-copy-path").unwrap();
+    cx.simulate_click(copy_path.center(), Modifiers::default());
+    window.settle(cx);
+    cx.update(|_, c| {
+        assert!(!window.app.read(c).pages.library.read(c).is_context_menu_open());
+        assert_eq!(
+            c.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some(expected_path)
+        );
+    });
+}

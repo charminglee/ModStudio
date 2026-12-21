@@ -183,6 +183,10 @@ impl ModStudioApp {
                 self.start_replace_from_archive(name.clone(), window, cx)
             }
             LibraryEvent::ExportZip(name) => self.start_export_zip(name.clone(), window, cx),
+            LibraryEvent::CopyToClipboard(text, message) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                self.show_toast(true, *message, cx);
+            }
             LibraryEvent::ToggleInvalid(name, invalid) => {
                 self.start_toggle_invalid(name.clone(), *invalid, cx)
             }
