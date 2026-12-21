@@ -813,4 +813,49 @@ fn context_menu_copies_mod_name_and_path_in_separate_group_above_delete(
             Some(expected_path)
         );
     });
+
+    window.edit(cx, |a, _, c| {
+        a.pages.library.update(c, |page, c| {
+            let now = c.background_executor().now();
+            page.open_detail("角色-组000-A".into(), now, c);
+            page.toggle_detail_more(now);
+        })
+    });
+    window.settle(cx);
+    let invalid = cx.debug_bounds("d-more-invalid").unwrap();
+    let copy_name = cx.debug_bounds("d-more-copy-name").unwrap();
+    let copy_path = cx.debug_bounds("d-more-copy-path").unwrap();
+    let delete = cx.debug_bounds("d-more-delete").unwrap();
+    assert!(invalid.bottom() < copy_name.top());
+    assert!(copy_name.bottom() <= copy_path.top());
+    assert!(copy_path.bottom() < delete.top());
+    assert!(copy_name.top() - invalid.bottom() > copy_path.top() - copy_name.bottom());
+    assert!(delete.top() - copy_path.bottom() > copy_path.top() - copy_name.bottom());
+
+    cx.simulate_click(copy_name.center(), Modifiers::default());
+    window.settle(cx);
+    cx.update(|_, c| {
+        assert!(!window.app.read(c).pages.library.read(c).is_detail_more_open());
+        assert_eq!(
+            c.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some("角色-组000-A")
+        );
+    });
+
+    window.edit(cx, |a, _, c| {
+        a.pages.library.update(c, |page, c| {
+            page.toggle_detail_more(c.background_executor().now());
+        })
+    });
+    window.settle(cx);
+    let copy_path = cx.debug_bounds("d-more-copy-path").unwrap();
+    cx.simulate_click(copy_path.center(), Modifiers::default());
+    window.settle(cx);
+    cx.update(|_, c| {
+        assert!(!window.app.read(c).pages.library.read(c).is_detail_more_open());
+        assert_eq!(
+            c.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some(expected_path)
+        );
+    });
 }

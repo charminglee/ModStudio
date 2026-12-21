@@ -469,6 +469,8 @@ pub(crate) fn render_more_menu_overlay(
     let n_rep = item.name.clone();
     let n_exp = item.name.clone();
     let n_inv = item.name.clone();
+    let n_copy_name = item.name.clone();
+    let p_copy_path = item.source_path.clone();
     let n_del = item.name.clone();
     let menu_list = div()
         .flex()
@@ -531,6 +533,41 @@ pub(crate) fn render_more_menu_overlay(
             cx.listener(move |this, _, _, cx| {
                 this.close_detail_more(cx.background_executor().now());
                 cx.emit(LibraryEvent::ToggleInvalid(n_inv.clone(), !invalid));
+            }),
+            cx,
+        ))
+        .child(popup_menu_separator(&colors))
+        .child(render_menu_item(
+            "d-more-copy-name",
+            "icons/copy.svg",
+            "复制名称",
+            false,
+            interactive,
+            app.interaction_sample("d-more-copy-name"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_detail_more(cx.background_executor().now());
+                cx.emit(LibraryEvent::CopyToClipboard(
+                    n_copy_name.clone(),
+                    "已复制模组名称。",
+                ));
+                cx.notify();
+            }),
+            cx,
+        ))
+        .child(render_menu_item(
+            "d-more-copy-path",
+            "icons/copy.svg",
+            "复制路径",
+            false,
+            interactive,
+            app.interaction_sample("d-more-copy-path"),
+            cx.listener(move |this, _, _, cx| {
+                this.close_detail_more(cx.background_executor().now());
+                cx.emit(LibraryEvent::CopyToClipboard(
+                    p_copy_path.clone(),
+                    "已复制模组路径。",
+                ));
+                cx.notify();
             }),
             cx,
         ))
