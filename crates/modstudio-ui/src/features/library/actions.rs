@@ -166,7 +166,11 @@ impl ModStudioApp {
         cx: &mut Context<Self>,
     ) {
         match event {
-            LibraryEvent::Scanned => self.sync_settings_groups(cx),
+            LibraryEvent::Scanned => {
+                self.sync_settings_groups(cx);
+                self.sync_update_states(cx);
+            }
+            LibraryEvent::Updates(action) => self.handle_update_action(action, window, cx),
             LibraryEvent::SelectCategory(name) => {
                 if self.pages.library.read(cx).selected_category != *name {
                     self.record_navigation(cx);

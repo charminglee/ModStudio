@@ -1,11 +1,17 @@
-use super::{CommunityEvent, CommunityPage};
-use crate::ModStudioApp;
-use crate::app::{Session, modals::ActiveModal};
-use crate::integrations::webview::InterceptedDownload;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Context,
+    InteractiveElement as _,
+    IntoElement,
+    ParentElement as _,
+    StatefulInteractiveElement as _,
+    Styled as _,
+    Window,
+    div,
+    px,
 };
 use modstudio_community::download_marks::record_download_mark;
 use modstudio_community::gamebanana::download_file_streaming;
@@ -13,24 +19,38 @@ use modstudio_community::{CommunityDownloadTask, DownloadSource, DownloadTaskSta
 use modstudio_core::cache::format_bytes;
 use modstudio_core::logger::AppLogger;
 use modstudio_core::paths::community_download_dir;
+use modstudio_mods::ModInfo;
+use modstudio_mods::repository::updates::{UpdateChoice, update_baseline, update_download};
 use modstudio_mods::repository::{import_download, sanitize_directory_name};
+use modstudio_ui_kit::button::{Button, ButtonSize};
 use modstudio_ui_kit::motion::fade;
 use modstudio_ui_kit::progress::ProgressBar;
-use modstudio_ui_kit::{
-    button::{Button, ButtonSize},
-    theme::ThemeManager,
-};
-use std::path::Path;
-use std::time::{Duration, Instant};
+use modstudio_ui_kit::theme::ThemeManager;
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use super::{CommunityEvent, CommunityPage};
+use crate::ModStudioApp;
+use crate::app::Session;
+use crate::app::modals::ActiveModal;
+use crate::app::updates::{Review, VersionDialog};
+use crate::integrations::webview::InterceptedDownload;
+
 impl ModStudioApp {
-    pub(crate) fn prompt_next_download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.modal.is_mounted()
-            && !self.drag_overlay.is_mounted()
-            && let Some(page) = &self.pages.community
-            && !page.read(cx).pending_ayaka_downloads.is_empty()
+    pub(crate) fn prompt_next_download(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.modal.is_mounted() || self.drag_overlay.is_mounted() {
+            return false;
+        }
+        let Some(page) = &self.pages.community else {
+            return false;
+        };
+        if !page.read(cx).pending_reviews.is_empty()
+            && let Some(review) = page.update(cx, |page, _| page.pending_reviews.pop_front())
+        {
+            self.open_modal(ActiveModal::Versions(Box::new(VersionDialog::Review(review))), cx);
+            return true;
+        }
+        if !page.read(cx).pending_ayaka_downloads.is_empty()
             && let Some(mut dl) = page.update(cx, |page, _| page.pending_ayaka_downloads.pop_front())
         {
             let stem = Path::new(&dl.suggested_file_name)
@@ -42,11 +62,11 @@ impl ModStudioApp {
             self.open_modal_with_text(
                 ActiveModal::CommunityDownload {
                     file: DownloadFile {
-                        source_url: dl.source_url.take(),
+                        source_url:      dl.source_url.take(),
                         gamebanana_mark: None,
-                        name: dl.suggested_file_name.clone(),
-                        size: dl.size,
-                        request: DownloadRequest::AyakaMods(dl),
+                        name:            dl.suggested_file_name.clone(),
+                        size:            dl.size,
+                        request:         DownloadRequest::AyakaMods(dl),
                     },
                     auto_install,
                 },
@@ -54,7 +74,9 @@ impl ModStudioApp {
                 window,
                 cx,
             );
+            return true;
         }
+        false
     }
 }
 
@@ -66,21 +88,33 @@ pub(super) enum DownloadRequest {
 
 #[derive(Debug, Clone)]
 pub(crate) struct DownloadFile {
-    pub(super) source_url: Option<String>,
-    pub(super) request: DownloadRequest,
+    pub(super) source_url:      Option<String>,
+    pub(super) request:         DownloadRequest,
     pub(crate) gamebanana_mark: Option<(u64, String)>,
-    pub(crate) name: String,
-    pub(crate) size: Option<u64>,
+    pub(crate) name:            String,
+    pub(crate) size:            Option<u64>,
+}
+
+enum DownloadAction {
+    Import(bool),
+    Update(std::sync::Arc<ModInfo>, Option<tokio::sync::oneshot::Sender<Review>>),
 }
 
 impl DownloadFile {
-    pub(super) fn gamebanana(item: &GameBananaMod, file: &GameBananaFile) -> Self {
+    pub(crate) fn version(&self) -> Option<&str> {
+        match &self.request {
+            DownloadRequest::GameBanana(file) => Some(file.version.trim()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn gamebanana(item: &GameBananaMod, file: &GameBananaFile) -> Self {
         Self {
-            source_url: Some(item.profile_url.clone()),
-            request: DownloadRequest::GameBanana(Box::new(file.clone())),
+            source_url:      Some(item.profile_url.clone()),
+            request:         DownloadRequest::GameBanana(Box::new(file.clone())),
             gamebanana_mark: Some((item.id, file.id.clone())),
-            name: file.name.clone(),
-            size: Some(file.size_bytes),
+            name:            file.name.clone(),
+            size:            Some(file.size_bytes),
         }
     }
 
@@ -96,9 +130,31 @@ impl DownloadFile {
         config: modstudio_core::config::AppConfigData,
         task_id: String,
         mod_name: String,
-        auto_install: bool,
+        action: DownloadAction,
         progress: watch::Sender<CommunityDownloadTask>,
     ) -> anyhow::Result<(DownloadTaskStatus, String)> {
+        static DOWNLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+        let updating = matches!(action, DownloadAction::Update(..));
+        let _slot = if updating {
+            Some(DOWNLOADS.acquire().await?)
+        } else {
+            None
+        };
+        let baseline = if let DownloadAction::Update(item, review) = &action {
+            progress.send_modify(|task| task.message = "正在检查本地文件……".into());
+            let target = item.clone();
+            let source = config.clone();
+            let hash = tokio::task::spawn_blocking(move || update_baseline(&source, &target)).await??;
+            if review.is_none() && item.gamebanana.as_ref().is_none_or(|file| file.source_hash != hash) {
+                return Ok((
+                    DownloadTaskStatus::Skipped,
+                    "已跳过，本地源文件有修改，请单独更新。".into(),
+                ));
+            }
+            Some(hash)
+        } else {
+            None
+        };
         let ext = Path::new(&self.name)
             .extension()
             .and_then(|e| e.to_str())
@@ -107,10 +163,7 @@ impl DownloadFile {
             .unwrap_or_else(|| "zip".to_string());
         let path = community_download_dir().join(format!("{task_id}.{ext}"));
         let logger = AppLogger::global();
-        logger.info(format!(
-            "开始从 {} 下载模组「{mod_name}」。",
-            self.source().label()
-        ));
+        logger.info(format!("开始从 {} 下载模组「{mod_name}」。", self.source().label()));
         progress.send_modify(|task| {
             task.status = DownloadTaskStatus::Downloading;
             task.message = "正在下载压缩包……".into();
@@ -129,60 +182,117 @@ impl DownloadFile {
                 last = Instant::now();
             }
         };
-        match self.request.clone() {
-            DownloadRequest::GameBanana(file) => download_file_streaming(&file.download_url, &path, report).await,
-            DownloadRequest::AyakaMods(download) => download.save(&path, report).await,
+        let downloaded = match self.request {
+            DownloadRequest::GameBanana(file) => download_file_streaming(&file.download_url, &path, report)
+                .await
+                .map(|_| Some(file)),
+            DownloadRequest::AyakaMods(download) => download.save(&path, report).await.map(|_| None),
         }
         .map_err(|err| anyhow::anyhow!("下载失败：{err:#}"))?;
         progress.send_modify(|task| {
             task.status = DownloadTaskStatus::Importing;
-            task.message = "下载完成，正在解压并导入模组库……".into();
+            task.message = if updating {
+                "正在校验文件并准备更新……"
+            } else {
+                "下载完成，正在解压并导入模组库……"
+            }
+            .into();
             task.downloaded_bytes = received;
             task.total_bytes = total;
         });
         let marks_dir = config.game.data_dir();
         let archive = path.clone();
         let mod_id = self.gamebanana_mark.as_ref().map(|(id, _)| *id);
-        let (item, install) = tokio::task::spawn_blocking(move || {
-            let release = match (mod_id, self.request) {
-                (Some(id), DownloadRequest::GameBanana(file)) => Some(file.verify_archive(id, &archive)?),
-                _ => None,
+        let (mut status, mut message) = tokio::task::spawn_blocking(move || {
+            let verify = || {
+                mod_id
+                    .zip(downloaded)
+                    .map(|(id, file)| file.verify_archive(id, &archive))
+                    .transpose()
             };
-            import_download(&config, &archive, &mod_name, self.source_url, release, auto_install, || {
-                progress.send_modify(|task| {
-                    task.status = DownloadTaskStatus::Installing;
-                    task.message = "正在自动安装……".into();
-                });
-            })
-        })
-        .await
-        .map_err(anyhow::Error::from)
-        .and_then(|r| r)
-        .map_err(|err| anyhow::anyhow!("导入失败：{err:#}，下载文件保留在 {}", path.display()))?;
-        let mut message = format!("已导入 {}", item.name);
-        let mut status = DownloadTaskStatus::Completed;
-        if let Some(warning) = item.warning {
-            message.push_str(&format!("，{warning}"));
-            status = DownloadTaskStatus::Partial;
-        }
-        if let Some(result) = install {
-            if result.success {
-                message.push_str("，已自动安装");
-            } else {
+            let auto_install = match action {
+                DownloadAction::Import(install) => install,
+                DownloadAction::Update(item, review) => {
+                    let mut skipped = "已取消更新。".to_owned();
+                    let result = verify().and_then(|release| {
+                        let release = release.ok_or_else(|| anyhow::anyhow!("缺少 GameBanana 文件信息。"))?;
+                        let before = baseline
+                            .as_deref()
+                            .ok_or_else(|| anyhow::anyhow!("缺少本地文件校验记录。"))?;
+                        update_download(&config, &item, &archive, before, release, |warning| {
+                            let Some(review) = review else {
+                                skipped = format!("已跳过，请单独更新。{warning}");
+                                return UpdateChoice::Skip;
+                            };
+                            progress.send_modify(|task| task.message = "等待确认本地修改……".into());
+                            let (result, choice) = std::sync::mpsc::channel();
+                            if review
+                                .send(Review {
+                                    name: item.name.clone(),
+                                    warning,
+                                    result,
+                                })
+                                .is_err()
+                            {
+                                return UpdateChoice::Skip;
+                            }
+                            choice.recv().unwrap_or(UpdateChoice::Skip)
+                        })
+                    });
+                    if let Err(err) = std::fs::remove_file(&archive) {
+                        AppLogger::global().warning(format!("清理更新压缩包失败：{}，{err}", archive.display()));
+                    }
+                    return match result? {
+                        Some(message) => Ok((DownloadTaskStatus::Completed, message)),
+                        None => Ok((DownloadTaskStatus::Skipped, skipped)),
+                    };
+                },
+            };
+            let release = verify()?;
+            let (item, install) = import_download(
+                &config,
+                &archive,
+                &mod_name,
+                self.source_url,
+                release,
+                auto_install,
+                || {
+                    progress.send_modify(|task| {
+                        task.status = DownloadTaskStatus::Installing;
+                        task.message = "正在自动安装……".into();
+                    });
+                },
+            )?;
+            let mut message = format!("已导入 {}", item.name);
+            let mut status = DownloadTaskStatus::Completed;
+            if let Some(warning) = item.warning {
+                message.push_str(&format!("，{warning}"));
                 status = DownloadTaskStatus::Partial;
-                message.push_str(&format!(
-                    "，自动安装失败：{}。可在模组库重试安装。",
-                    result.message
-                ));
             }
-        }
+            if let Some(result) = install {
+                if result.success {
+                    message.push_str("，已自动安装");
+                } else {
+                    status = DownloadTaskStatus::Partial;
+                    message.push_str(&format!("，自动安装失败：{}。可在模组库重试安装。", result.message));
+                }
+            }
+            Ok::<_, anyhow::Error>((status, message))
+        })
+        .await?
+        .map_err(|err| {
+            if updating {
+                anyhow::anyhow!("更新失败：{err:#}")
+            } else {
+                anyhow::anyhow!("导入失败：{err:#}，下载文件保留在 {}", path.display())
+            }
+        })?;
         if status == DownloadTaskStatus::Completed
             && let Some((id, file)) = self.gamebanana_mark
-            && let Err(error) =
-                tokio::task::spawn_blocking(move || record_download_mark(&marks_dir, id, &file))
-                    .await
-                    .map_err(anyhow::Error::from)
-                    .and_then(|r| r)
+            && let Err(error) = tokio::task::spawn_blocking(move || record_download_mark(&marks_dir, id, &file))
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|r| r)
         {
             status = DownloadTaskStatus::Partial;
             message.push_str(&format!("，保存下载标记失败：{error:#}"));
@@ -197,6 +307,52 @@ impl CommunityPage {
         file: DownloadFile,
         mod_name: String,
         auto_install: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.enqueue_download(file, mod_name, DownloadAction::Import(auto_install), cx);
+    }
+
+    pub(crate) fn start_mod_update(&mut self, item: ModInfo, file: DownloadFile, batch: bool, cx: &mut Context<Self>) {
+        if self.download_tasks.iter().any(|task| {
+            task.mod_name == item.name
+                && matches!(
+                    task.status,
+                    DownloadTaskStatus::Queued
+                        | DownloadTaskStatus::Downloading
+                        | DownloadTaskStatus::Importing
+                        | DownloadTaskStatus::Installing
+                )
+        }) {
+            self.open_drawer(cx.background_executor().now());
+            cx.notify();
+            return;
+        }
+        let review = (!batch).then(|| {
+            let (send, receive) = tokio::sync::oneshot::channel();
+            cx.spawn(async move |page, cx| {
+                if let Ok(review) = receive.await {
+                    let _ = page.update(cx, |page, cx| {
+                        page.pending_reviews.push_back(review);
+                        cx.emit(CommunityEvent::PendingDownload);
+                    });
+                }
+            })
+            .detach();
+            send
+        });
+        self.enqueue_download(
+            file,
+            item.name.clone(),
+            DownloadAction::Update(std::sync::Arc::new(item), review),
+            cx,
+        );
+    }
+
+    fn enqueue_download(
+        &mut self,
+        file: DownloadFile,
+        mod_name: String,
+        action: DownloadAction,
         cx: &mut Context<Self>,
     ) {
         let config = Session::config(cx).clone();
@@ -221,21 +377,16 @@ impl CommunityPage {
         self.open_drawer(cx.background_executor().now());
         cx.notify();
 
+        let retry = matches!(action, DownloadAction::Update(..)).then(|| file.clone());
         let mark = file.gamebanana_mark.clone();
-        let work = Session::runtime(cx).spawn(file.download_and_import(
-            config,
-            id.clone(),
-            mod_name,
-            auto_install,
-            progress,
-        ));
+        let work = Session::runtime(cx).spawn(file.download_and_import(config, id.clone(), mod_name, action, progress));
         cx.spawn(async move |page, cx| {
             while updates.changed().await.is_ok() {
                 let snapshot = updates.borrow_and_update().clone();
                 let _ = page.update(cx, |page, cx| {
                     if let Some(task) = page.download_tasks.iter_mut().find(|task| task.id == id) {
                         *task = snapshot;
-                        if page.visible.is_some() && page.is_drawer_mounted() {
+                        if page.is_drawer_mounted() {
                             cx.notify();
                         }
                     }
@@ -262,10 +413,14 @@ impl CommunityPage {
                 {
                     page.download_marks.insert(id, file);
                 }
-                if status != DownloadTaskStatus::Failed {
+                if matches!(status, DownloadTaskStatus::Failed | DownloadTaskStatus::Skipped) {
+                    if let Some(file) = retry {
+                        page.retry_updates.insert(id, file);
+                    }
+                } else {
                     cx.emit(CommunityEvent::Imported);
                 }
-                if page.visible.is_some() {
+                if page.visible.is_some() || page.is_drawer_mounted() {
                     cx.notify();
                 }
             });
@@ -295,6 +450,7 @@ pub fn render_download_drawer(
             t.status,
             DownloadTaskStatus::Completed
                 | DownloadTaskStatus::Partial
+                | DownloadTaskStatus::Skipped
                 | DownloadTaskStatus::Failed
         )
     };
@@ -304,6 +460,7 @@ pub fn render_download_drawer(
         .disabled(!interactive || !tasks.iter().any(is_finished))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.download_tasks.retain(|t| !is_finished(t));
+            this.retry_updates.clear();
             cx.notify();
         }));
     let close_drawer = Button::new("drawer-close")
@@ -393,7 +550,23 @@ pub fn render_download_drawer(
                                     .flex_shrink_0()
                                     .text_color(badge_color)
                                     .child(task.status.label()),
-                            ),
+                            )
+                            .when_some(app.retry_updates.get(&task.id), |row, file| {
+                                let file = file.clone();
+                                let name = task.mod_name.clone();
+                                row.child(
+                                    Button::new(format!("retry-update-{}", task.id))
+                                        .size(ButtonSize::Small)
+                                        .label("重试")
+                                        .disabled(!interactive)
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            cx.emit(CommunityEvent::Updates(crate::app::updates::UpdateAction::Retry(
+                                                name.clone(),
+                                                file.clone(),
+                                            )));
+                                        })),
+                                )
+                            }),
                     )
                     .child(
                         div()

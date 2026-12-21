@@ -227,7 +227,7 @@ impl ModStudioApp {
                         }
                         if matches!(
                             this.visible_page(),
-                            Some(AppPage::GameBanana | AppPage::AyakaMods)
+                            Some(AppPage::GameBanana | AppPage::AyakaMods | AppPage::Mods)
                         ) {
                             cx.notify();
                         }
@@ -252,6 +252,8 @@ impl ModStudioApp {
                                 };
                                 this.start_gamebanana(action, window, cx);
                             },
+                            CommunityEvent::Updates(action) => this.handle_update_action(action, window, cx),
+                            CommunityEvent::ProfileLoaded(profile) => this.accept_update_profile(profile.clone(), cx),
                             CommunityEvent::PendingDownload => cx.notify(),
                             CommunityEvent::ConfirmDownload(file, name) => {
                                 let auto_install =

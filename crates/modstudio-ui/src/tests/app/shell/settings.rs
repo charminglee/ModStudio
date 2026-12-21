@@ -58,6 +58,10 @@ fn community_section_saves_account_and_switches_and_updates_cached_cards(cx: &mu
     assert!(cx.debug_bounds("set-gb-login-icon").is_some());
     assert_eq!(login.right(), install.right());
     assert_eq!(login.right(), show_new.right());
+    assert!(show_new.bottom() < cx.debug_bounds("set-toggle-mod-updates").unwrap().top());
+    assert!(AppConfigData::load(&path, &games).unwrap().check_mod_updates);
+    click("set-toggle-mod-updates", cx);
+    assert!(!AppConfigData::load(&path, &games).unwrap().check_mod_updates);
     click("set-toggle-gb-install", cx);
     click("set-gb-login", cx);
     assert!(cx.debug_bounds("set-gb-login-icon").is_none());

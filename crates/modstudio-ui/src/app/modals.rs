@@ -29,17 +29,19 @@ use modstudio_mods::BatchModAction;
 use modstudio_mods::operations::RunningGame;
 use modstudio_ui_kit::button::{Button, ButtonVariant};
 use modstudio_ui_kit::feedback::Dialog;
-use modstudio_ui_kit::form::{ControlSurface, InputState, TextInput, Toggle, ToggleKind};
+use modstudio_ui_kit::form::{ControlSurface, InputEvent, InputState, TextInput, Toggle, ToggleKind};
 use modstudio_ui_kit::motion::{PresenceTransition, fade};
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 
 use super::Session;
+use super::updates::VersionDialog;
 use crate::ModStudioApp;
 use crate::features::community::DownloadFile;
 
 /// 当前打开的模态对话框种类。
 #[derive(Debug, Clone)]
 pub enum ActiveModal {
+    Versions(Box<VersionDialog>),
     ConfirmEndGame {
         description: String,
         process: Rc<RefCell<Option<RunningGame>>>,
@@ -86,8 +88,13 @@ pub enum ActiveModal {
 }
 
 impl ActiveModal {
+    fn is_version_link(&self) -> bool {
+        matches!(self, Self::Versions(dialog) if matches!(dialog.as_ref(), VersionDialog::Select { link: true, .. }))
+    }
+
     fn can_confirm(&self, cx: &App) -> bool {
         match self {
+            Self::Versions(dialog) => dialog.can_confirm(),
             Self::ConfirmEndGame { .. } => cx.global::<Session>().busy_activity.is_none(),
             Self::InstallChoice { selection, .. } => selection.is_some(),
             Self::CommunityDownload { .. } => Session::config(cx).library_ready(),
@@ -106,6 +113,14 @@ pub struct ModalState {
 impl ModalState {
     pub fn new(window: &mut Window, cx: &mut Context<ModStudioApp>) -> Self {
         let text_input = cx.new(|cx| InputState::new(window, cx).placeholder("请输入名称……"));
+        cx.subscribe(&text_input, |app, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change)
+                && app.modal.presence.value().is_some_and(ActiveModal::is_version_link)
+            {
+                app.load_version_files(false, cx);
+            }
+        })
+        .detach();
         let motion = ThemeManager::current(cx).motion;
         Self {
             presence: PresenceTransition::new(motion.dialog),
@@ -127,17 +142,18 @@ impl ModalState {
     }
 
     pub fn has_text_input(&self) -> bool {
-        matches!(
-            self.presence.value(),
-            Some(
-                ActiveModal::ImportItem { .. }
-                    | ActiveModal::PackageImport { .. }
-                    | ActiveModal::RenameMod { .. }
-                    | ActiveModal::RenameSubMod { .. }
-                    | ActiveModal::RenameFile { .. }
-                    | ActiveModal::CommunityDownload { .. }
+        self.presence.value().is_some_and(ActiveModal::is_version_link)
+            || matches!(
+                self.presence.value(),
+                Some(
+                    ActiveModal::ImportItem { .. }
+                        | ActiveModal::PackageImport { .. }
+                        | ActiveModal::RenameMod { .. }
+                        | ActiveModal::RenameSubMod { .. }
+                        | ActiveModal::RenameFile { .. }
+                        | ActiveModal::CommunityDownload { .. }
+                )
             )
-        )
     }
 
     pub fn is_closing_locked(&self) -> bool {
@@ -165,13 +181,23 @@ impl ModalState {
         cx: &mut Context<ModStudioApp>,
     ) {
         let text = initial_text.into();
-        self.text_input
-            .update(cx, |state, cx| state.set_value(text, window, cx));
+        let numeric = modal.is_version_link();
+        self.text_input.update(cx, |state, cx| {
+            let hint = if numeric { "请输入数字 ID" } else { "请输入名称……" };
+            state.set_placeholder(hint, window, cx);
+            state.set_validator(move |value, _| !numeric || value.bytes().all(|b| b.is_ascii_digit()), cx);
+            state.set_value(text, window, cx);
+        });
         self.presence.open(modal, now);
         self.overlay_presence.open((), now);
     }
 
     pub fn close(&mut self, now: Instant) {
+        if let Some(ActiveModal::Versions(dialog)) = self.active_mut()
+            && let VersionDialog::Review(review) = dialog.as_ref()
+        {
+            let _ = review.result.send(modstudio_mods::repository::updates::UpdateChoice::Skip);
+        }
         self.presence.close(now);
         self.overlay_presence.close(now);
     }
@@ -194,6 +220,7 @@ impl ModStudioApp {
         }
 
         match modal {
+            ActiveModal::Versions(dialog) => self.confirm_versions(*dialog, name, window, cx),
             ActiveModal::ImportItem {
                 source,
                 is_folder,
@@ -289,10 +316,18 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
     } else {
         (1.0 - progress) * 8.0
     };
-    let panel_width = if frame.exiting {
-        500.0
+    let panel_scale = if frame.exiting {
+        1.0
     } else {
-        500.0 * (0.985 + 0.015 * progress)
+        0.985 + 0.015 * progress
+    };
+    let container = match modal {
+        ActiveModal::Versions(dialog) if matches!(dialog.as_ref(), VersionDialog::Notes { plan: None, .. }) => {
+            div()
+                .min_w(px(320.0 * panel_scale))
+                .max_w(px(1220.0 * panel_scale))
+        },
+        _ => div().w(px(500.0 * panel_scale)).max_w_full(),
     };
 
     let can_dismiss = interactive && !app.modal.is_closing_locked();
@@ -313,6 +348,7 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
     };
 
     let panel = match modal {
+        ActiveModal::Versions(dialog) => dialog.render(interactive, dialog_input(), cancel_button(), cx),
         ActiveModal::ImportItem {
             source,
             is_folder,
@@ -691,10 +727,8 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                 overlay.on_click(cx.listener(|this, _, _, cx| this.close_modal(cx)))
             })
             .child(
-                div()
+                container
                     .relative()
-                    .w(px(panel_width))
-                    .max_w_full()
                     .top(px(panel_offset_y))
                     .opacity(progress)
                     .child(panel),

@@ -112,12 +112,10 @@ fn group_random_and_mod_exclusions_save_without_opening_or_selecting_the_card(cx
 
         if !visible {
 
-            let gap = cx.debug_bounds("ctx-repack").unwrap().top() - cx.debug_bounds("ctx-rename").unwrap().bottom();
-
-            let other =
-                cx.debug_bounds("ctx-open-src").unwrap().top() - cx.debug_bounds("ctx-export").unwrap().bottom();
-
-            assert_eq!(gap, other);
+            let link = cx.debug_bounds("ctx-link").unwrap();
+            let gap = cx.debug_bounds("ctx-open-src").unwrap().top() - cx.debug_bounds("ctx-export").unwrap().bottom();
+            assert_eq!(link.top() - cx.debug_bounds("ctx-rename").unwrap().bottom(), gap);
+            assert_eq!(cx.debug_bounds("ctx-repack").unwrap().top() - link.bottom(), gap);
         }
 
         click("ctx-detail", cx);

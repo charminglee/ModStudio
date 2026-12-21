@@ -424,9 +424,13 @@ impl CommunityPage {
         };
         self.detail_profile = DetailRequest::Loading;
         cx.notify();
-        self.request(ReadKey::Profile, get_mod(mod_id), cx, |page, result, _| {
+        self.request(ReadKey::Profile, get_mod(mod_id), cx, |page, result, cx| {
             page.detail_profile = match result {
-                Ok(detail) => DetailRequest::Ready(Rc::new(detail)),
+                Ok(detail) => {
+                    let detail = Rc::new(detail);
+                    cx.emit(super::CommunityEvent::ProfileLoaded(detail.clone()));
+                    DetailRequest::Ready(detail)
+                }
                 Err(error) => {
                     AppLogger::global().warning(format!("加载模组详情失败：{error:#}"));
                     DetailRequest::Error(format!("{error:#}"))

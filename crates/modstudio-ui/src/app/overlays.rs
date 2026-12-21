@@ -222,7 +222,7 @@ impl ModStudioApp {
             });
         }
         if !self.chrome_hidden
-            && matches!(self.active_page, AppPage::GameBanana | AppPage::AyakaMods)
+            && matches!(self.active_page, AppPage::GameBanana | AppPage::AyakaMods | AppPage::Mods)
             && let Some(page) = &self.pages.community
         {
             page.update(cx, |page, cx| {
@@ -237,7 +237,7 @@ impl ModStudioApp {
                     let vp = window.viewport_size();
                     let vw = f32::from(vp.width);
                     let vh = f32::from(vp.height);
-                    if let Some(detail) = render_gamebanana_detail_overlay(page, vw, vh, cx) {
+                    if let Some(detail) = render_gamebanana_detail_overlay(page, &self.pages.library, vw, vh, cx) {
                         layers.push((
                             Overlay::GameBananaDetail,
                             !page.is_detail_open(),

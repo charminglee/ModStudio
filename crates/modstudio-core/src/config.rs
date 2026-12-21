@@ -55,6 +55,7 @@ pub struct AppConfigData {
     pub gamebanana_install_after_download: bool,
     pub gamebanana_username: String,
     pub gamebanana_show_new: bool,
+    pub check_mod_updates: bool,
 }
 
 /// 设置界面增量修改补丁，未指定字段保持原值不变。
@@ -84,6 +85,7 @@ pub struct AppConfigPatch {
     pub gamebanana_install_after_download: Option<bool>,
     pub gamebanana_username: Option<String>,
     pub gamebanana_show_new: Option<bool>,
+    pub check_mod_updates: Option<bool>,
 }
 
 pub fn normalize_path_input(path: &str) -> String {
@@ -177,6 +179,7 @@ fn default_ini() -> IniFile {
     ini.set("Preferences", "gamebanana_install_after_download", "0");
     ini.set("Preferences", "gamebanana_username", "");
     ini.set("Preferences", "gamebanana_show_new", "1");
+    ini.set("Preferences", "check_mod_updates", "1");
     ini.set("Preferences", "restore_last_category", "0");
     ini.set("Preferences", "random_on_launch_enabled", "1");
     ini.set("Preferences", "background_follow_mouse", "1");
@@ -477,6 +480,7 @@ fn build_config_from_ini(ini: &IniFile, local: &IniFile, path: PathBuf, game: Ar
             .map(|value| unquote(value).trim().to_owned())
             .unwrap_or_default(),
         gamebanana_show_new: get_bool(ini, "Preferences", "gamebanana_show_new", true),
+        check_mod_updates: get_bool(ini, "Preferences", "check_mod_updates", true),
     }
 }
 
@@ -569,6 +573,9 @@ pub fn update_config(current: &AppConfigData, patch: AppConfigPatch) -> Result<A
         let username = username.trim();
         ensure!(!username.contains(['\r', '\n']), "GameBanana 用户名不能包含换行符。");
         ini.set("Preferences", "gamebanana_username", username);
+    }
+    if let Some(check) = patch.check_mod_updates {
+        ini.set("Preferences", "check_mod_updates", if check { "1" } else { "0" });
     }
     if let Some(show) = patch.gamebanana_show_new {
         ini.set("Preferences", "gamebanana_show_new", if show { "1" } else { "0" });

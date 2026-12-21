@@ -11,6 +11,7 @@ mod pages;
 mod session;
 mod shell;
 pub(crate) mod sidebar;
+pub(crate) mod updates;
 mod webviews;
 pub(crate) mod window_placement;
 pub(crate) use session::Session;
@@ -92,6 +93,7 @@ pub struct ModStudioApp {
     _subscriptions: Vec<Subscription>,
     pub(crate) brand_images: BrandImages,
     pub(crate) pages: PageCache,
+    updates: updates::UpdateCache,
     pub(crate) modal: ModalState,
     pub(crate) active_page: AppPage,
     chrome_hidden: bool,
@@ -294,6 +296,7 @@ impl ModStudioApp {
             _subscriptions: subscriptions,
             brand_images,
             pages,
+            updates: updates::UpdateCache::default(),
             modal,
             active_page: initial_page,
             chrome_hidden: false,
@@ -376,6 +379,7 @@ impl ModStudioApp {
     fn start_services(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.watch_game_process(cx);
         let initial_page = self.active_page;
+        self.check_startup_updates(cx);
         self.refresh_mod_library(None, cx);
         self.reconnect_background(cx);
         if initial_page == AppPage::AyakaMods {

@@ -5,6 +5,61 @@ use image::{Delay, Rgba, RgbaImage};
 
 use super::*;
 
+#[gpui::test]
+fn queued_review_animates_over_an_idle_download_drawer(cx: &mut gpui::TestAppContext) {
+    use std::time::Duration;
+
+    use crate::app::updates::Review;
+
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    cx.update(|cx| {
+        gpui::init(cx);
+        crate::app::Session::start(runtime.handle().clone(), cx);
+    });
+    let (app, cx) = cx.add_window_view(|window, cx| {
+        let mut app = crate::ModStudioApp::new(window, cx, Default::default());
+        app.pages.community = Some(cx.new(|cx| {
+            let mut page = CommunityPage::new(app.brand_images.clone(), window, cx);
+            page.drawer_presence.snap_present(());
+            page
+        }));
+        app
+    });
+    let advance = |cx: &mut gpui::VisualTestContext, elapsed| {
+        cx.update(|window, cx| {
+            cx.background_executor().advance_clock(elapsed);
+            window.simulate_next_frame(cx);
+        });
+        cx.run_until_parked();
+    };
+    advance(cx, Duration::from_secs(1));
+    assert!(cx.debug_bounds("drawer-close").is_some());
+    let (result, _decision) = std::sync::mpsc::channel();
+    cx.update(|_, cx| {
+        app.update(cx, |app, cx| {
+            app.pages.community.as_ref().unwrap().update(cx, |page, _| {
+                page.pending_reviews.push_back(Review {
+                    name: "示例".into(),
+                    warning: "有本地修改。".into(),
+                    result,
+                });
+            });
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    let start = cx.debug_bounds("version-review").unwrap();
+    advance(cx, Duration::from_millis(64));
+    let entering = cx.debug_bounds("version-review").unwrap();
+    advance(cx, Duration::from_secs(1));
+    let settled = cx.debug_bounds("version-review").unwrap();
+    assert!(start.size.width < entering.size.width && entering.size.width < settled.size.width);
+    assert!(start.top() > entering.top() && entering.top() > settled.top());
+    let header = cx.debug_bounds("version-review-header").unwrap();
+    let subtitle = cx.debug_bounds("version-review-subtitle").unwrap();
+    assert!(header.top() < subtitle.top() && subtitle.bottom() < header.bottom());
+}
+
 #[test]
 fn gif_preserves_frames_delays_and_bgra_colors() {
     let mut data = Vec::new();

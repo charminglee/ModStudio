@@ -428,6 +428,22 @@ fn render_community_section(app: &SettingsPage, cx: &Context<SettingsPage>) -> i
                 }),
             ),
         ))
+        .child(stagger_settings_item(
+            app,
+            4,
+            settings_toggle_row(
+                "set-toggle-mod-updates",
+                "自动检查模组更新",
+                "启动软件时，检查所有游戏中已关联 GameBanana 的模组。只检查，不自动下载。",
+                config.check_mod_updates,
+                cx.listener(|_, &next: &bool, _, cx| {
+                    cx.emit(SettingsEvent::Update(Box::new(AppConfigPatch {
+                        check_mod_updates: Some(next),
+                        ..Default::default()
+                    })));
+                }),
+            ),
+        ))
 }
 
 fn render_preferences_section(

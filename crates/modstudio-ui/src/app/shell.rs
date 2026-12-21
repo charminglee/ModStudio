@@ -222,10 +222,13 @@ impl ModStudioApp {
         active |= self.drag_overlay.advance(now);
         active |= self.modal.advance_motion(now);
         active |= match self.visible_page() {
-            Some(AppPage::Mods) => self
-                .pages
-                .library
-                .update(cx, |page, _| page.advance_motion(now)),
+            Some(AppPage::Mods) => {
+                let library = self.pages.library.update(cx, |page, _| page.advance_motion(now));
+                let drawer = self.pages.community.as_ref().is_some_and(|page| {
+                    page.read(cx).is_drawer_mounted() && page.update(cx, |page, _| page.advance_motion(now, 1.))
+                });
+                library || drawer
+            }
             Some(AppPage::GameBanana | AppPage::AyakaMods) => {
                 let entry_progress = self.page_enter_progress();
                 self.pages.community.as_ref().is_some_and(|page| {
@@ -253,7 +256,7 @@ impl Render for ModStudioApp {
 
         // 推进本帧全部短期／交互过渡动画，并在动画完成时释放退场快照。
         let mut need_fast_frame = self.advance_fast_motion(now, cx);
-        self.prompt_next_download(window, cx);
+        need_fast_frame |= self.prompt_next_download(window, cx);
         self.sync_webview_airspace(cx);
         self.ensure_active_webview(window, cx);
 
@@ -515,13 +518,13 @@ impl Render for ModStudioApp {
         need_fast_frame |= self.header_mod_actions_width.is_active(now);
         need_fast_frame |= self.titlebar_tooltip.is_animating(now);
         need_fast_frame |= match self.visible_page() {
-            Some(AppPage::GameBanana | AppPage::AyakaMods) => {
+            Some(AppPage::Mods | AppPage::GameBanana | AppPage::AyakaMods) => {
                 self.pages.community.as_ref().is_some_and(|page| {
                     page.read(cx)
                         .has_pending_motion(now, self.active_page == AppPage::GameBanana)
                 })
             }
-            Some(AppPage::Mods | AppPage::Logs | AppPage::Settings | AppPage::Workbench) | None => {
+            Some(AppPage::Logs | AppPage::Settings | AppPage::Workbench) | None => {
                 false
             }
         };

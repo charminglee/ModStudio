@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-pub(crate) use detail::{render_gamebanana_detail_overlay, render_gamebanana_lightbox_overlay};
+pub(crate) use detail::{format_unix_timestamp, render_gamebanana_detail_overlay, render_gamebanana_lightbox_overlay};
 pub(crate) use downloads::{DownloadFile, render_download_drawer};
 use gpui::{AppContext as _, Context, Entity, EventEmitter, RenderImage, ScrollHandle, Subscription, Window};
 use image::codecs::gif::GifDecoder;
@@ -26,6 +26,7 @@ use modstudio_ui_kit::motion::{InteractionMotionBank, InteractionSample, Presenc
 use modstudio_ui_kit::theme::ThemeManager;
 pub(crate) use requests::GameBananaAccount;
 use requests::{PendingRead, ReadKey};
+pub(crate) use rich_text::render_rich_blocks;
 use smallvec::{SmallVec, smallvec};
 use tokio::sync::mpsc;
 pub(crate) use view::{render_ayakamods_page, render_card_menu};
@@ -37,6 +38,8 @@ use crate::integrations::webview::InterceptedDownload;
 pub(crate) enum CommunityEvent {
     Like(u64),
     PendingDownload,
+    Updates(crate::app::updates::UpdateAction),
+    ProfileLoaded(Rc<GameBananaMod>),
     ConfirmDownload(DownloadFile, String),
     Imported,
 }
@@ -118,7 +121,9 @@ pub(crate) struct CommunityPage {
     matches: Vec<usize>,
     pub(crate) ayaka_download_tx: mpsc::UnboundedSender<InterceptedDownload>,
     pending_ayaka_downloads: VecDeque<InterceptedDownload>,
+    pending_reviews: VecDeque<crate::app::updates::Review>,
     pub download_tasks: Vec<CommunityDownloadTask>,
+    retry_updates: HashMap<String, DownloadFile>,
     pub(crate) card_menu: PresenceTransition<CardMenu>,
     drawer_presence: PresenceTransition<()>,
     pub detail_dialog_presence: PresenceTransition<GameBananaMod>,
@@ -186,7 +191,9 @@ impl CommunityPage {
             matches: Vec::new(),
             ayaka_download_tx,
             pending_ayaka_downloads: VecDeque::new(),
+            pending_reviews: VecDeque::new(),
             download_tasks: Vec::new(),
+            retry_updates: HashMap::new(),
             card_menu: PresenceTransition::new(motion.popover),
             drawer_presence: PresenceTransition::new(motion.drawer),
             detail_dialog_presence: PresenceTransition::new(motion.dialog),

@@ -1,0 +1,429 @@
+use std::rc::Rc;
+
+use modstudio_community::{GameBananaFile, GameBananaMod};
+
+use super::*;
+use crate::app::updates::{UpdateAction, VersionDialog, VersionState};
+use crate::features::community::DetailRequest;
+
+fn setup(window: &TestWindow, cx: &mut VisualTestContext) -> Rc<GameBananaMod> {
+    populate_library(window, cx);
+    let file = |n: u64, variant: &str| GameBananaFile {
+        id: n.to_string(),
+        name: format!("sample_{variant}_v{n}.zip"),
+        version: n.to_string(),
+        uploaded_at: n,
+        download_url: format!("http://127.0.0.1:1/{n}"),
+        ..Default::default()
+    };
+    let profile = Rc::new(GameBananaMod {
+        id: 42,
+        name: "示例".into(),
+        files: vec![file(3, "full"), file(4, "lite")],
+        archived_files: vec![GameBananaFile {
+            archived: true,
+            ..file(1, "full")
+        }],
+        ..Default::default()
+    });
+    window.edit(cx, |app, _, c| {
+        app.pages.library.update(c, |page, _| {
+            page.mods.truncate(3);
+            page.mods[0].gamebanana = Some(profile.archived_files[0].release(42));
+            page.mods[0].source_url = Some("https://gamebanana.com/mods/42".into());
+            page.mods[1].gamebanana = Some(profile.files[1].release(42));
+            page.mods[1].installed = true;
+            page.mods[2].source_url = Some("https://gamebanana.com/mods/42".into());
+        });
+        app.accept_update_profile(profile.clone(), c);
+    });
+    window.settle(cx);
+    profile
+}
+
+fn click(window: &TestWindow, cx: &mut VisualTestContext, id: &'static str) {
+    let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("找不到控件：{id}"));
+    cx.simulate_click(bounds.center(), Modifiers::default());
+    window.settle(cx);
+}
+
+#[gpui::test]
+fn library_batch_only_includes_unambiguous_updates_and_opens_shared_drawer(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(940.), px(680.)));
+    setup(&window, cx);
+    window.edit(cx, |app, _, c| {
+        let page = app.pages.library.read(c);
+        assert!(page.versions["角色-组000-A"].available());
+        assert_eq!(page.versions["角色-组001-A"], VersionState::Current);
+        assert_eq!(page.versions["角色-组002-A"], VersionState::Unknown);
+    });
+    let check = cx.debug_bounds("mod-check-updates").unwrap();
+    let all = cx.debug_bounds("mod-update-all").unwrap();
+    let install = cx.debug_bounds("mod-install-all").unwrap();
+    assert!(check.right() <= all.left() && all.right() <= install.left());
+    assert_eq!(check.top(), install.top());
+    assert_eq!(all.bottom(), install.bottom());
+    assert!(cx.debug_bounds("mod-rescan").unwrap().right() <= px(940.));
+    click(&window, cx, "mod-update-all");
+    assert!(cx.debug_bounds("version-batch").is_some());
+    window.edit(cx, |app, _, _| {
+        let Some(ActiveModal::Versions(dialog)) = app.modal.active_mut() else {
+            panic!()
+        };
+        let VersionDialog::Batch(plans) = dialog.as_ref() else {
+            panic!()
+        };
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].0.name, "角色-组000-A");
+        assert_eq!(plans[0].1.gamebanana_mark, Some((42, "3".into())));
+    });
+    click(&window, cx, "version-confirm");
+    assert!(cx.debug_bounds("drawer-close").is_some());
+    window.edit(cx, |app, _, c| {
+        assert!(app.top_overlay == Some(Overlay::Downloads));
+        assert_eq!(app.pages.community.as_ref().unwrap().read(c).download_tasks.len(), 1);
+    });
+    click(&window, cx, "drawer-close");
+    assert!(cx.debug_bounds("drawer-close").is_none());
+}
+
+#[gpui::test]
+fn context_menu_skips_empty_update_group_for_other_sources(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    populate_library(&window, cx);
+    window.edit(cx, |app, _, c| {
+        app.pages.library.update(c, |page, c| {
+            page.mods[0].source_url = Some("https://ayakamods.com/mods/42".into());
+            page.open_context_menu("角色-组000-A".into(), 300., 235., c.background_executor().now());
+        });
+    });
+    window.settle(cx);
+    assert!(cx.debug_bounds("ctx-link").is_none());
+    assert!(cx.debug_bounds("ctx-check-updates").is_none());
+    let install = cx.debug_bounds("ctx-install").unwrap();
+    let gap = install.top() - cx.debug_bounds("ctx-rename").unwrap().bottom();
+    assert_eq!(gap, cx.debug_bounds("ctx-repack").unwrap().top() - install.bottom());
+}
+
+#[gpui::test]
+fn context_menu_switches_to_archived_file_with_one_confirmation(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(940.), px(680.)));
+    let mut profile = setup(&window, cx);
+    Rc::make_mut(&mut profile).name = "社区模组名称较长时仍能选择归档文件".repeat(3);
+    window.edit(cx, |app, _, c| {
+        app.accept_update_profile(profile, c);
+        app.pages.library.update(c, |page, c| {
+            page.open_context_menu("角色-组000-A".into(), 300., 235., c.background_executor().now())
+        });
+    });
+    window.settle(cx);
+    let actions = [
+        "ctx-check-updates",
+        "ctx-update",
+        "ctx-switch",
+        "ctx-changes",
+        "ctx-ignore",
+        "ctx-link",
+    ]
+    .map(|id| cx.debug_bounds(id).unwrap_or_else(|| panic!("找不到菜单项：{id}")));
+    let rename = cx.debug_bounds("ctx-rename").unwrap();
+    let install = cx.debug_bounds("ctx-install").unwrap();
+    assert!(rename.bottom() < actions[0].top());
+    for pair in actions.windows(2) {
+        assert_eq!(pair[0].bottom(), pair[1].top());
+    }
+    assert!(actions.last().unwrap().bottom() < install.top());
+    click(&window, cx, "ctx-switch");
+    let panel = cx.debug_bounds("version-select").unwrap();
+    let header = cx.debug_bounds("version-select-header").unwrap();
+    let subtitle = cx.debug_bounds("version-select-subtitle").unwrap();
+    let first = cx.debug_bounds("version-file-0").unwrap();
+    let last = cx.debug_bounds("version-file-2").unwrap();
+    let confirm = cx.debug_bounds("version-confirm").unwrap();
+    assert!(header.top() < subtitle.top() && subtitle.bottom() < header.bottom());
+    assert!(header.bottom() < first.top());
+    assert_eq!(subtitle.left(), first.left());
+    assert!(subtitle.right() <= panel.right());
+    assert!(last.bottom() < confirm.top() && confirm.bottom() < panel.bottom());
+    click(&window, cx, "version-confirm");
+    assert!(cx.debug_bounds("version-select").is_some());
+    click(&window, cx, "version-file-2");
+    assert!(cx.debug_bounds("drawer-close").is_none());
+    click(&window, cx, "version-confirm");
+    assert!(cx.debug_bounds("version-update").is_none());
+    assert!(cx.debug_bounds("version-select").is_none());
+    cx.update(|_, c| {
+        let app = window.app.read(c);
+        assert!(!app.modal.is_open());
+        assert!(app.top_overlay == Some(Overlay::Downloads));
+        let tasks = &app.pages.community.as_ref().unwrap().read(c).download_tasks;
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].mod_name, "角色-组000-A");
+        assert_eq!(tasks[0].file_name, "sample_full_v1.zip");
+    });
+}
+
+#[gpui::test]
+fn installed_version_switch_blocks_running_game_and_allows_cancel(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    setup(&window, cx);
+    window.edit(cx, |app, w, c| {
+        app.handle_update_action(&UpdateAction::Switch("角色-组001-A".into()), w, c);
+    });
+    window.settle(cx);
+    click(&window, cx, "version-file-0");
+    window.edit(cx, |app, _, _| app.game_running = true);
+    click(&window, cx, "version-confirm");
+    assert!(cx.debug_bounds("version-select").is_some());
+    assert!(cx.debug_bounds("version-update").is_none());
+    click(&window, cx, "modal-cancel");
+    cx.update(|_, c| {
+        let app = window.app.read(c);
+        assert!(!app.modal.is_open());
+        assert!(app.pages.community.is_none());
+    });
+}
+
+#[gpui::test]
+fn community_link_clears_file_selection_when_id_changes(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    setup(&window, cx);
+    window.edit(cx, |app, w, c| {
+        assert!(app.pages.community.is_none());
+        app.handle_update_action(&UpdateAction::Manage("角色-组002-A".into()), w, c);
+    });
+    window.settle(cx);
+    assert!(cx.debug_bounds("version-link").is_some());
+    let cancel = cx.debug_bounds("modal-cancel").unwrap();
+    let unlink = cx.debug_bounds("version-unlink").unwrap();
+    let confirm = cx.debug_bounds("version-confirm").unwrap();
+    assert!(cancel.right() < unlink.left() && unlink.right() < confirm.left());
+    assert!(cx.debug_bounds("version-select").is_none());
+    let field = cx.update(|_, c| window.app.read(c).modal.text_input.clone());
+    assert_eq!(cx.update(|_, c| field.read(c).value()).as_ref(), "42");
+    let id = format!("text-input-{}", field.entity_id()).leak();
+    let input = cx.debug_bounds(id).unwrap();
+    assert!(input.bottom() < cx.debug_bounds("version-file-0").unwrap().top());
+    click(&window, cx, "version-file-2");
+    window.edit(cx, |app, _, _| {
+        let Some(ActiveModal::Versions(dialog)) = app.modal.active_mut() else { panic!() };
+        assert!(dialog.can_confirm());
+    });
+    cx.simulate_click(input.center(), Modifiers::default());
+    cx.simulate_keystrokes("ctrl-a backspace");
+    window.settle(cx);
+    assert!(cx.debug_bounds("version-file-0").is_none());
+    assert!(cx.debug_bounds("version-unlink").is_some());
+    cx.simulate_input("42");
+    window.settle(cx);
+    assert!(cx.debug_bounds("version-file-0").is_some());
+    window.edit(cx, |app, _, _| {
+        let Some(ActiveModal::Versions(dialog)) = app.modal.active_mut() else { panic!() };
+        assert!(!dialog.can_confirm());
+    });
+    click(&window, cx, "modal-cancel");
+}
+
+#[gpui::test]
+fn community_link_accepts_only_numeric_ids_and_restores_name_input(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    setup(&window, cx);
+    window.edit(cx, |app, w, c| {
+        app.pages.library.update(c, |page, _| page.mods[2].source_url = None);
+        app.accept_update_profile(Rc::new(GameBananaMod { id: 41, ..Default::default() }), c);
+        app.handle_update_action(&UpdateAction::Manage("角色-组002-A".into()), w, c);
+    });
+    window.settle(cx);
+    assert!(cx.debug_bounds("version-link").is_some());
+    assert!(cx.debug_bounds("version-unlink").is_none());
+    let value = |cx: &mut VisualTestContext| cx.update(|_, c| window.app.read(c).modal.text_input.read(c).value());
+    cx.simulate_input("https://gamebanana.com/mods/");
+    assert!(value(cx).is_empty());
+    cx.simulate_input("0");
+    window.settle(cx);
+    cx.simulate_keystrokes("enter");
+    assert!(cx.debug_bounds("version-link").is_some());
+    assert!(cx.debug_bounds("version-file-0").is_none());
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("41");
+    window.settle(cx);
+    assert!(cx.debug_bounds("version-retry").is_some());
+    assert!(cx.debug_bounds("version-file-0").is_none());
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("42");
+    window.settle(cx);
+    assert_eq!(value(cx).as_ref(), "42");
+    assert!(cx.debug_bounds("version-retry").is_none());
+    assert!(cx.debug_bounds("version-file-2").is_some());
+    click(&window, cx, "modal-cancel");
+    window.edit(cx, |app, w, c| {
+        assert!(app.pages.library.read(c).mods[2].source_url.is_none());
+        app.open_modal_with_text(ActiveModal::RenameMod { mod_name: "示例".into() }, "示例", w, c);
+    });
+    window.settle(cx);
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("测试名称");
+    assert_eq!(value(cx).as_ref(), "测试名称");
+}
+
+#[gpui::test]
+fn community_files_toggle_local_and_archived_groups_independently(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(1050.), px(1000.)));
+    let profile = setup(&window, cx);
+    window.edit(cx, |app, w, c| {
+        app.switch_page(AppPage::GameBanana, w, c);
+        app.community_page(w, c).update(c, |page, _| {
+            page.mods.push((*profile).clone());
+            page.detail_dialog_presence.snap_present((*profile).clone());
+            page.detail_profile = DetailRequest::Ready(profile);
+            page.detail_updates = DetailRequest::Ready(Vec::new().into());
+        });
+    });
+    window.settle(cx);
+    let files = cx.debug_bounds("gb-files-content").unwrap();
+    let local = cx.debug_bounds("gb-collapse-local-versions").unwrap();
+    let archived = cx.debug_bounds("gb-collapse-archived-files").unwrap();
+    assert!(files.top() <= local.top() && archived.bottom() <= files.bottom());
+    assert_eq!(local.left(), archived.left());
+    assert_eq!(local.size, archived.size);
+    assert!(cx.debug_bounds("gb-local-info-0").is_some());
+    assert!(cx.debug_bounds("gb-local-switch-1").is_some());
+    assert!(cx.debug_bounds("gb-dl-archived-1").is_none());
+    click(&window, cx, "gb-collapse-local-versions");
+    assert!(cx.debug_bounds("gb-local-info-0").is_none());
+    assert!(cx.debug_bounds("gb-local-switch-1").is_none());
+    assert!(cx.debug_bounds("gb-dl-active-3").is_some());
+    assert!(cx.debug_bounds("gb-dl-archived-1").is_none());
+    click(&window, cx, "gb-collapse-local-versions");
+    let info = cx.debug_bounds("gb-local-info-0").unwrap();
+    let first = cx.debug_bounds("gb-local-update-0").unwrap();
+    let second = cx.debug_bounds("gb-local-switch-1").unwrap();
+    let third = cx.debug_bounds("gb-local-link-2").unwrap();
+    let source = cx.debug_bounds("gb-detail-source-btn").unwrap();
+    for button in [first, second, third, cx.debug_bounds("gb-local-ignore-0").unwrap()] {
+        assert_eq!(button.size.height, source.size.height);
+    }
+    assert!(local.bottom() < info.top() && info.right() < first.left());
+    assert_eq!(info.top(), first.top());
+    assert!(first.bottom() < second.top() && second.bottom() < third.top());
+    assert!(cx.debug_bounds("gb-local-update-1").is_none());
+    assert!(third.bottom() < cx.debug_bounds("gb-dl-active-3").unwrap().top());
+    click(&window, cx, "gb-local-update-0");
+    let header = cx.debug_bounds("version-update-header").unwrap();
+    let subtitle = cx.debug_bounds("version-update-subtitle").unwrap();
+    assert!(header.top() < subtitle.top() && subtitle.bottom() < header.bottom());
+    click(&window, cx, "modal-cancel");
+    click(&window, cx, "gb-local-switch-1");
+    click(&window, cx, "version-file-0");
+    click(&window, cx, "version-confirm");
+    assert!(cx.debug_bounds("version-update").is_none());
+    assert!(cx.debug_bounds("drawer-close").is_some());
+    cx.update(|_, c| {
+        let tasks = &window.app.read(c).pages.community.as_ref().unwrap().read(c).download_tasks;
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].mod_name, "角色-组001-A");
+        assert_eq!(tasks[0].file_name, "sample_full_v3.zip");
+    });
+    click(&window, cx, "drawer-close");
+    window.edit(cx, |app, w, c| {
+        app.community_page(w, c).read(c).detail_scroll.set_offset(point(px(0.), px(-5000.)));
+    });
+    window.settle(cx);
+    click(&window, cx, "gb-collapse-archived-files");
+    assert!(cx.debug_bounds("gb-dl-archived-1").is_some());
+    assert!(cx.debug_bounds("gb-local-switch-0").is_some());
+    click(&window, cx, "gb-collapse-archived-files");
+    assert!(cx.debug_bounds("gb-dl-archived-1").is_none());
+    assert!(cx.debug_bounds("gb-local-switch-0").is_some());
+}
+
+#[gpui::test]
+fn community_files_keep_local_actions_in_narrow_view_when_downloads_are_gone(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(640.), px(880.)));
+    let mut profile = setup(&window, cx);
+    let detail = Rc::make_mut(&mut profile);
+    detail.files.clear();
+    detail.archived_files.clear();
+    window.edit(cx, |app, w, c| {
+        app.switch_page(AppPage::GameBanana, w, c);
+        app.community_page(w, c).update(c, |page, _| {
+            page.detail_dialog_presence.snap_present((*profile).clone());
+            page.detail_profile = DetailRequest::Ready(profile);
+            page.detail_updates = DetailRequest::Ready(Vec::new().into());
+        });
+    });
+    window.settle(cx);
+    let files = cx.debug_bounds("gb-files-content").unwrap();
+    let info = cx.debug_bounds("gb-local-info-2").unwrap();
+    let link = cx.debug_bounds("gb-local-link-2").unwrap();
+    assert!(files.top() < info.top() && info.bottom() < link.top());
+    assert!(link.right() < files.right() && link.bottom() < files.bottom());
+    assert!(cx.debug_bounds("gb-collapse-archived-files").is_none());
+    window.edit(cx, |app, _, c| app.pages.library.update(c, |page, _| page.mods.clear()));
+    window.settle(cx);
+    assert!(cx.debug_bounds("gb-collapse-local-versions").is_none());
+    assert!(cx.debug_bounds("gb-files-content").is_some());
+}
+
+#[gpui::test]
+fn community_keeps_search_next_to_downloads_and_only_shows_feed_cards(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(940.), px(660.)));
+    setup(&window, cx);
+    window.edit(cx, |app, w, c| {
+        app.switch_page(AppPage::GameBanana, w, c);
+        app.community_page(w, c).update(c, |page, _| {
+            page.mods.push(GameBananaMod {
+                id: 55,
+                name: "未下载".into(),
+                ..Default::default()
+            });
+        });
+    });
+    window.settle(cx);
+    assert!(cx.debug_bounds("gb-card-55").is_some());
+    assert!(cx.debug_bounds("gb-card-42").is_none());
+    assert!(cx.debug_bounds("gb-filter").is_none());
+    let input = cx.update(|_, c| {
+        let page = window.app.read(c).pages.community.as_ref().unwrap().read(c);
+        page.search_input.entity_id()
+    });
+    let search = cx.debug_bounds(format!("text-input-{input}").leak()).unwrap();
+    let drawer = cx.debug_bounds("gb-open-drawer").unwrap();
+    let reload = cx.debug_bounds("btn-reload-gb").unwrap();
+    assert_eq!(drawer.left() - search.right(), reload.left() - drawer.right());
+    click(&window, cx, "gb-open-drawer");
+    assert!(cx.debug_bounds("drawer-close").is_some());
+}
+
+#[gpui::test]
+fn review_cancel_and_copy_release_waiting_task(cx: &mut gpui::TestAppContext) {
+    use modstudio_mods::repository::updates::UpdateChoice;
+
+    use crate::app::updates::Review;
+    let (window, cx) = TestWindow::open(cx);
+    for (button, choice) in [
+        ("version-copy", UpdateChoice::ImportCopy),
+        ("version-confirm", UpdateChoice::Replace),
+        ("modal-cancel", UpdateChoice::Skip),
+    ] {
+        let (result, decision) = std::sync::mpsc::channel();
+        window.edit(cx, |app, _, c| {
+            app.open_modal(
+                ActiveModal::Versions(Box::new(VersionDialog::Review(Review {
+                    name: "示例".into(),
+                    warning: "有本地修改。".into(),
+                    result,
+                }))),
+                c,
+            );
+        });
+        window.settle(cx);
+        click(&window, cx, button);
+        assert_eq!(decision.try_recv().unwrap(), choice);
+    }
+}

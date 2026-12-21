@@ -106,6 +106,8 @@ fn index_matches_category_search_status_and_grouping_rules(cx: &mut TestAppConte
                 sub_mods: None,
             })
             .collect();
+            let updated = page.mods[0].name.clone();
+            page.versions.insert(updated.clone(), crate::app::updates::VersionState::Ready("1 → 2".into()));
             for categories in [
                 config.categories.clone(),
                 vec![" 场景 ".into(), "场景".into()],
@@ -126,6 +128,7 @@ fn index_matches_category_search_status_and_grouping_rules(cx: &mut TestAppConte
                             StatusFilter::Installed,
                             StatusFilter::NotInstalled,
                             StatusFilter::Invalid,
+                            StatusFilter::Updates,
                         ] {
                             page.status_filter = status;
                             page.ensure_derived_cache(
@@ -140,6 +143,7 @@ fn index_matches_category_search_status_and_grouping_rules(cx: &mut TestAppConte
                             );
                             let cache = &page.cache;
                             assert_eq!(cache.count_all, searched.len());
+                            assert_eq!(cache.count_updates, searched.iter().filter(|m| m.name == updated).count());
                             assert_eq!(
                                 cache.count_installed,
                                 searched.iter().filter(|m| m.installed).count()
@@ -159,6 +163,7 @@ fn index_matches_category_search_status_and_grouping_rules(cx: &mut TestAppConte
                                 .iter()
                                 .filter(|item| match status {
                                     StatusFilter::All => true,
+                                    StatusFilter::Updates => item.name == updated,
                                     StatusFilter::Installed => item.installed,
                                     StatusFilter::Invalid => item.invalid,
                                     StatusFilter::NotInstalled => !item.invalid && !item.installed,

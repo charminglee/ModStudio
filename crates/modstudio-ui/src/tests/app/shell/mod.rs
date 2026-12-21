@@ -5,6 +5,7 @@ mod library;
 mod native;
 mod navigation;
 mod settings;
+mod updates;
 
 use super::{AppPage, ModStudioApp, Overlay};
 use crate::app::Session;

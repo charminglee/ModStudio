@@ -41,9 +41,11 @@ use modstudio_ui_kit::motion::fade;
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 use modstudio_ui_kit::tokens::ButtonOverride;
 
-use super::rich_text::render_rich_blocks;
-use super::{CommunityEvent, CommunityPage, DetailRequest, DownloadFile};
+use super::{CommunityEvent, CommunityPage, DetailRequest, DownloadFile, render_rich_blocks};
 use crate::app::Session;
+use crate::app::updates::{UpdateAction,community_id};
+use crate::features::library::LibraryPage;
+use modstudio_community::updates::{compare_release,UpdateStatus};
 use crate::assets::{spinning_loader_icon, svg_icon, svg_icon_transformed};
 use crate::open_external_url;
 
@@ -107,6 +109,7 @@ pub(crate) fn hash_html(html: &str) -> u64 {
 /// 渲染 GameBanana 模组详情居中模态弹窗（覆盖整个窗口，位于顶层窗口控制按钮与通用弹窗之下）。
 pub fn render_gamebanana_detail_overlay(
     app: &mut CommunityPage,
+    library: &gpui::Entity<LibraryPage>,
     vw: f32,
     vh: f32,
     cx: &mut Context<CommunityPage>,
@@ -314,7 +317,7 @@ pub fn render_gamebanana_detail_overlay(
                 .into_any_element()
         }
         DetailRequest::Ready(detail) => {
-            render_detail_ready_body(app, detail, narrow, interactive, cx).into_any_element()
+            render_detail_ready_body(app, library, detail, narrow, interactive, cx).into_any_element()
         }
     };
 
@@ -363,6 +366,7 @@ pub fn render_gamebanana_detail_overlay(
 
 fn render_detail_ready_body(
     app: &mut CommunityPage,
+    library: &gpui::Entity<LibraryPage>,
     detail: &GameBananaMod,
     narrow: bool,
     interactive: bool,
@@ -373,7 +377,6 @@ fn render_detail_ready_body(
     let has_updates = matches!(&updates_state, DetailRequest::Ready(list) if !list.is_empty());
     let show_updates_section =
         !matches!(&updates_state, DetailRequest::Ready(list) if list.is_empty());
-    let last_downloaded_file_id = app.download_marks.get(&detail.id).cloned();
 
     let mut scroll = div()
         .id("gb-detail-scroll")
@@ -424,14 +427,8 @@ fn render_detail_ready_body(
     // 4. 模组介绍 ＋ 可选安装说明
     scroll = scroll.child(render_description_section(app, detail, interactive, cx));
 
-    // 5. 模组文件 ＋ 可选归档文件折叠区
-    scroll = scroll.child(render_files_section(
-        app,
-        detail,
-        last_downloaded_file_id.as_deref(),
-        interactive,
-        cx,
-    ));
+    // 5. 模组文件（本地版本、下载列表与归档文件）
+    scroll = scroll.child(render_files_section(app, library, detail, narrow, interactive, cx));
 
     // 6. 用户评论（含递归嵌套回复与下滑自动加载）
     scroll = scroll.child(render_comments_section(
@@ -976,63 +973,198 @@ fn render_description_section(
     render_detail_section(colors.inverse_rule, heading, content.into_any_element())
 }
 
-fn render_files_section(
-    app: &mut CommunityPage,
+fn render_local_versions(
+    app: &CommunityPage,
+    library: &LibraryPage,
     detail: &GameBananaMod,
-    last_downloaded_file_id: Option<&str>,
+    narrow: bool,
+    interactive: bool,
+    cx: &Context<CommunityPage>,
+) -> Option<impl IntoElement + use<>> {
+    let copies = library
+        .mods
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| community_id(item) == Some(detail.id))
+        .collect::<Vec<_>>();
+    let count = copies.len();
+    if count == 0 {
+        return None;
+    }
+    let theme = ThemeManager::current(cx);
+    let colors = theme.colors;
+    let d = theme.dimensions;
+    let ty = theme.typography;
+    let mut rows = div().w_full().min_w_0().flex().flex_col();
+    for (position, (index, item)) in copies.into_iter().enumerate() {
+        let status = item.gamebanana.as_ref().map(|local| compare_release(local, detail));
+        let local = item.gamebanana.as_ref().map_or("待确认", |local| local.label());
+        let meta = match status {
+            Some(UpdateStatus::Available(file) | UpdateStatus::Ignored(file)) => format!(
+                "{local}  ·  最新版本  ·  {}  ·  更新于 {}",
+                file.release(detail.id).label(),
+                format_unix_timestamp(file.uploaded_at)
+            ),
+            Some(UpdateStatus::NewFiles) => format!("{local}  ·  有新文件，请选择对应版本。"),
+            Some(UpdateStatus::Current) => format!("{local}  ·  已是最新"),
+            Some(UpdateStatus::Unavailable) => format!("{local}  ·  暂无可用文件"),
+            None => "待确认，请关联本地对应的文件。".into(),
+        };
+        let action = |key: &str, icon: &'static str, label: &'static str, action: UpdateAction| {
+            Button::new(format!("gb-local-{key}-{index}"))
+                .variant(ButtonVariant::Inverse)
+                .icon(icon)
+                .label(label)
+                .disabled(!interactive)
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(CommunityEvent::Updates(action.clone()))))
+        };
+        let mut buttons = div().flex().flex_wrap().items_center().gap(d.gap);
+        if matches!(status, Some(UpdateStatus::Available(_))) {
+            buttons = buttons.child(action(
+                "update",
+                "icons/download.svg",
+                "立即更新",
+                UpdateAction::Update(item.name.clone()),
+            ));
+        }
+        buttons = buttons.child(action(
+            "switch",
+            "icons/arrow-right-left.svg",
+            "切换版本",
+            UpdateAction::Switch(item.name.clone()),
+        ));
+        if matches!(status, Some(UpdateStatus::Available(_) | UpdateStatus::Ignored(_))) {
+            let label = if matches!(status, Some(UpdateStatus::Ignored(_))) {
+                "取消忽略"
+            } else {
+                "忽略此版本"
+            };
+            buttons = buttons.child(action(
+                "ignore",
+                "icons/triangle-alert.svg",
+                label,
+                UpdateAction::Ignore(item.name.clone()),
+            ));
+        } else if status.is_none() {
+            buttons = buttons.child(action(
+                "link",
+                "icons/link.svg",
+                "关联版本",
+                UpdateAction::Manage(item.name.clone()),
+            ));
+        }
+        let info = div()
+            .debug_selector(|| format!("gb-local-info-{index}"))
+            .min_w_0()
+            .when(!narrow, |info| info.flex_1())
+            .flex()
+            .flex_col()
+            .gap(d.padding * 0.5)
+            .child(
+                div()
+                    .text_size(ty.body)
+                    .font_weight(ty.semibold)
+                    .text_color(colors.inverse_body)
+                    .child(item.name.clone()),
+            )
+            .child(div().text_color(colors.inverse_text_subtle).text_size(ty.hint).child(meta));
+        rows = rows.child(
+            file_list_row(theme, position, count)
+                .when(narrow, |row| row.flex_col().gap(d.gap))
+                .child(info)
+                .child(buttons),
+        );
+    }
+    let count_tag = render_tag_badge(theme, &count.to_string()).into_any_element();
+    Some(render_collapsible(
+        app,
+        "local-versions",
+        "本地版本".into(),
+        false,
+        vec![count_tag],
+        None,
+        None,
+        true,
+        interactive,
+        rows.into_any_element(),
+        cx,
+    ))
+}
+
+fn render_files_section(
+    app: &CommunityPage,
+    library: &gpui::Entity<LibraryPage>,
+    detail: &GameBananaMod,
+    narrow: bool,
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
     let theme = &ThemeManager::snapshot(cx);
-    let d = theme.dimensions;
-    let colors = theme.colors;
     let total_files = detail.files.len() + detail.archived_files.len();
     let heading = render_section_heading(theme, "模组文件", Some(total_files.to_string()), None);
+    let last_downloaded_file_id = app.download_marks.get(&detail.id).map(String::as_str);
+    let mut stack = div()
+        .debug_selector(|| "gb-files-content".into())
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(theme.dimensions.group_gap)
+        .children(render_local_versions(app, library.read(cx), detail, narrow, interactive, cx));
+    if total_files == 0 {
+        stack = stack.child(render_empty_text(theme, "暂无可下载文件。"));
+    }
+    if !detail.files.is_empty() {
+        stack = stack.child(render_file_list(
+            detail,
+            &detail.files,
+            last_downloaded_file_id,
+            "active",
+            interactive,
+            cx,
+        ));
+    }
+    if !detail.archived_files.is_empty() {
+        let archived_body = render_file_list(
+            detail,
+            &detail.archived_files,
+            last_downloaded_file_id,
+            "archived",
+            interactive,
+            cx,
+        )
+        .into_any_element();
+        let count_tag = render_tag_badge(theme, &detail.archived_files.len().to_string()).into_any_element();
+        stack = stack.child(render_collapsible(
+            app,
+            "archived-files",
+            "归档文件".to_string(),
+            false,
+            vec![count_tag],
+            None,
+            None,
+            false,
+            interactive,
+            archived_body,
+            cx,
+        ));
+    }
+    render_detail_section(theme.colors.inverse_rule, heading, stack.into_any_element())
+}
 
-    let content: AnyElement = if total_files == 0 {
-        render_empty_text(theme, "暂无可下载文件。").into_any_element()
-    } else {
-        let mut stack = div().w_full().min_w_0().flex().flex_col().gap(d.group_gap);
-        if !detail.files.is_empty() {
-            stack = stack.child(render_file_list(
-                detail,
-                &detail.files,
-                last_downloaded_file_id,
-                "active",
-                interactive,
-                cx,
-            ));
-        }
-        if !detail.archived_files.is_empty() {
-            let archived_body = render_file_list(
-                detail,
-                &detail.archived_files,
-                last_downloaded_file_id,
-                "archived",
-                interactive,
-                cx,
-            )
-            .into_any_element();
-            let count_tag = render_tag_badge(theme, &detail.archived_files.len().to_string())
-                .into_any_element();
-            stack = stack.child(render_collapsible(
-                app,
-                "archived-files",
-                "归档文件".to_string(),
-                false,
-                vec![count_tag],
-                None,
-                None,
-                false,
-                interactive,
-                archived_body,
-                cx,
-            ));
-        }
-        stack.into_any_element()
-    };
-
-    render_detail_section(colors.inverse_rule, heading, content)
+fn file_list_row(theme: &ResolvedTheme, index: usize, total: usize) -> gpui::Div {
+    let d = theme.dimensions;
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .items_start()
+        .justify_between()
+        .gap(d.section_gap)
+        .when(index > 0, |row| row.pt(px(18.0)))
+        .when(index + 1 < total, |row| {
+            row.pb(px(18.0)).border_b(d.border).border_color(theme.colors.inverse_rule)
+        })
 }
 
 fn render_file_list(
@@ -1052,8 +1184,6 @@ fn render_file_list(
     let default_mod_name = sanitize_directory_name(&detail.name);
 
     for (idx, file) in files.iter().enumerate() {
-        let is_first = idx == 0;
-        let is_last = idx + 1 == total;
         let is_last_downloaded = last_downloaded_file_id == Some(file.id.as_str());
 
         let meta_line = if file.version.trim().is_empty() {
@@ -1136,25 +1266,7 @@ fn render_file_list(
             );
         }
 
-        let mut row = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .items_start()
-            .justify_between()
-            .gap(d.section_gap)
-            .child(info)
-            .child(dl_btn);
-        if !is_first {
-            row = row.pt(px(18.0));
-        }
-        if !is_last {
-            row = row
-                .pb(px(18.0))
-                .border_b(d.border)
-                .border_color(colors.inverse_rule);
-        }
-        list = list.child(row);
+        list = list.child(file_list_row(theme, idx, total).child(info).child(dl_btn));
     }
     list
 }
@@ -1393,7 +1505,7 @@ fn render_collapsible(
     default_open: bool,
     interactive: bool,
     body: AnyElement,
-    cx: &mut Context<CommunityPage>,
+    cx: &Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
     let theme = ThemeManager::current(cx);
     let ty = theme.typography;
@@ -1410,6 +1522,7 @@ fn render_collapsible(
 
     let key_for_click = collapse_key.to_string();
     let toggle_btn = div()
+        .debug_selector(|| format!("gb-collapse-{collapse_key}"))
         .id(ElementId::from(format!("gb-collapse-{collapse_key}")))
         .role(gpui::Role::Button)
         .aria_label(title.clone())
@@ -1553,7 +1666,7 @@ fn render_translated_html_body(
     update_categories: Option<&[String]>,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
+    let theme = ThemeManager::snapshot(cx);
     let ty = theme.typography;
     let colors = theme.colors;
     let error = app
@@ -1576,11 +1689,11 @@ fn render_translated_html_body(
         );
     }
     wrap.child(render_rich_blocks(
-        app,
+        &theme,
         &blocks,
         section_key,
         update_categories,
-        cx,
+        Some((app, cx)),
     ))
 }
 

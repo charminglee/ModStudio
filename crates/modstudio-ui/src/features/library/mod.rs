@@ -52,6 +52,7 @@ use motion::{ModListFlipTracker, ModStatusKind, ModStatusTransitionTracker};
 
 pub(crate) enum LibraryEvent {
     Scanned,
+    Updates(crate::app::updates::UpdateAction),
     SelectCategory(String),
     PickArchives,
     Install(String),
@@ -95,6 +96,7 @@ enum StatusFilter {
     All,
     Installed,
     NotInstalled,
+    Updates,
     Invalid,
 }
 
@@ -120,6 +122,7 @@ struct ModLibraryDerivedCache {
     count_installed: usize,
     count_not_installed: usize,
     count_invalid: usize,
+    count_updates: usize,
     rows: Vec<CachedModRow>,
     estimated_row_height: Pixels,
 }
@@ -139,6 +142,8 @@ pub(crate) struct LibraryPage {
     pub batch_mode: bool,
     pub selected_batch: HashSet<String>,
     pub mods: Vec<ModInfo>,
+    pub(crate) versions: std::collections::HashMap<String, crate::app::updates::VersionState>,
+    pub(crate) checking_updates: bool,
     random_groups: BTreeSet<String>,
     pub backups_unavailable: bool,
     scan_warning: Option<String>,
@@ -201,6 +206,7 @@ impl LibraryPage {
                 };
                 let result = runtime
                     .spawn_blocking(move || {
+                        modstudio_mods::repository::updates::recover_updates(&paths)?;
                         let scan = scan_for_display(&paths.backups_dir, &paths.mods_dir)?;
                         let index = LibraryIndex::new(&scan.items, &categories);
                         Ok((scan, index))
@@ -348,6 +354,8 @@ impl LibraryPage {
             batch_mode: false,
             selected_batch: HashSet::new(),
             mods: Vec::new(),
+            versions: Default::default(),
+            checking_updates: false,
             random_groups: BTreeSet::new(),
             backups_unavailable: true,
             scan_warning: None,
@@ -690,6 +698,7 @@ impl LibraryPage {
         let mut count_installed = 0;
         let mut count_not_installed = 0;
         let mut count_invalid = 0;
+        let mut count_updates = 0;
         // 组序取决于筛选后第一个命中的模组，组内仍按扫描顺序排列。
         let mut order = vec![None; self.index.groups.len()];
         let mut groups: Vec<Vec<usize>> = Vec::new();
@@ -705,11 +714,14 @@ impl LibraryPage {
             count_installed += usize::from(item.installed);
             count_not_installed += usize::from(not_installed);
             count_invalid += usize::from(item.invalid);
+            let available = self.versions.get(&item.name).is_some_and(|state| state.available());
+            count_updates += usize::from(available);
             let matches = match status_filter {
                 StatusFilter::All => true,
                 StatusFilter::Installed => item.installed,
                 StatusFilter::NotInstalled => not_installed,
                 StatusFilter::Invalid => item.invalid,
+                StatusFilter::Updates => available,
             };
             if matches {
                 let group = *order[indexed.group].get_or_insert_with(|| {
@@ -799,6 +811,7 @@ impl LibraryPage {
             count_installed,
             count_not_installed,
             count_invalid,
+            count_updates,
             rows,
             estimated_row_height: px(estimate),
         };

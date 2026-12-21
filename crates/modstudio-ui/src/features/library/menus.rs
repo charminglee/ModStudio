@@ -1,4 +1,5 @@
 use super::{LibraryEvent, LibraryPage, mod_install_path};
+use crate::app::updates::{UpdateAction, VersionState, community_id};
 use crate::app::{Session, modals::ActiveModal};
 use crate::assets::svg_icon;
 use crate::graphics::{popup_menu_separator, popup_menu_surface};
@@ -166,7 +167,87 @@ pub(crate) fn render_mod_context_menu_overlay(
                 ));
             }),
             cx,
-        ));
+        ))
+        .when(Session::config(cx).game.gamebanana_id.is_some(), |mut menu| {
+            let linked = community_id(item).is_some();
+            let mut actions = Vec::new();
+            let name = &item.name;
+            if linked {
+                actions.push((
+                    "ctx-check-updates",
+                    "icons/refresh-cw.svg",
+                    "检查更新",
+                    UpdateAction::Check(name.clone()),
+                ));
+                let state = app.versions.get(name);
+                if state.is_some_and(VersionState::available) {
+                    actions.push((
+                        "ctx-update",
+                        "icons/download.svg",
+                        "更新模组",
+                        UpdateAction::Update(name.clone()),
+                    ));
+                }
+                actions.push((
+                    "ctx-switch",
+                    "icons/arrow-right-left.svg",
+                    "切换版本",
+                    UpdateAction::Switch(name.clone()),
+                ));
+                actions.push((
+                    "ctx-changes",
+                    "icons/file-clock.svg",
+                    "查看更新日志",
+                    UpdateAction::Changes(name.clone()),
+                ));
+                if matches!(state, Some(VersionState::Ready(_) | VersionState::Ignored)) {
+                    let label = if state == Some(&VersionState::Ignored) {
+                        "取消忽略"
+                    } else {
+                        "忽略此版本"
+                    };
+                    actions.push((
+                        "ctx-ignore",
+                        "icons/triangle-alert.svg",
+                        label,
+                        UpdateAction::Ignore(name.clone()),
+                    ));
+                }
+            }
+            if linked || item.source_url.is_none() {
+                let label = if linked {
+                    "管理社区关联"
+                } else {
+                    "关联社区模组"
+                };
+                actions.push((
+                    "ctx-link",
+                    "icons/link.svg",
+                    label,
+                    UpdateAction::Manage(name.clone()),
+                ));
+            }
+            if !actions.is_empty() {
+                menu = menu.child(popup_menu_separator(&colors));
+            }
+            for (id, icon, label, action) in actions {
+                menu = menu.child(render_menu_item(
+                    id,
+                    icon,
+                    label,
+                    false,
+                    interactive,
+                    app.interaction_sample(id),
+                    cx.listener(move |this, _, _, cx| {
+                        this.close_context_menu(cx.background_executor().now());
+                        cx.emit(LibraryEvent::Updates(action.clone()));
+                        cx.notify();
+                    }),
+                    cx,
+                ));
+            }
+            menu
+        });
 
     if !random_enabled {
 
@@ -395,7 +476,7 @@ pub(crate) fn render_mod_context_menu_overlay(
                 196.0,
                 frame.progress,
                 frame.exiting,
-                menu_items,
+                div().id("mod-context-scroll").max_h(px(490.)).overflow_y_scroll().child(menu_items),
             )),
     )
 }

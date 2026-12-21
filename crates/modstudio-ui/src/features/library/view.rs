@@ -27,6 +27,7 @@ use modstudio_ui_kit::tokens::Colors;
 use super::motion::ModStatusKind;
 use super::{ESTIMATED_GROUP_GAP, LibraryEvent, LibraryPage, StatusFilter};
 use crate::app::Session;
+use crate::app::updates::{UpdateAction, VersionState};
 use crate::app::modals::ActiveModal;
 use crate::app::sidebar::{render_sidebar, sidebar_layout};
 use crate::assets::svg_icon;
@@ -179,6 +180,26 @@ fn render_mod_list(
     let count_installed = cache.count_installed;
     let count_not_installed = cache.count_not_installed;
     let count_invalid = cache.count_invalid;
+    let supports_updates = Session::config(cx).game.gamebanana_id.is_some();
+    let check_updates = Button::new("mod-check-updates")
+        .label(
+            if app.checking_updates {
+                "检查中…"
+            } else {
+                "检查更新"
+            },
+        )
+        .disabled(app.checking_updates || app.scanning)
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(LibraryEvent::Updates(UpdateAction::CheckAll))));
+    let update_all = Button::new("mod-update-all")
+        .label("全部更新")
+        .disabled(
+            cx.global::<Session>().busy_activity.is_some()
+                || app.checking_updates
+                || app.scanning
+                || !app.versions.values().any(VersionState::available),
+        )
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(LibraryEvent::Updates(UpdateAction::UpdateAll))));
 
     let header_p = app.header_enter.sample(now);
     let header_opacity = fade(header_p);
@@ -207,6 +228,7 @@ fn render_mod_list(
         .items_center()
         .gap(d.gap)
         .child(TextInput::new(&app.search_input).leading_icon("icons/search.svg"))
+        .when(supports_updates, |row| row.child(check_updates).child(update_all))
         .child(install_all_btn)
         .child(uninstall_all_btn)
         .child(refresh_btn);
@@ -296,6 +318,14 @@ fn render_mod_list(
         count_not_installed,
         StatusFilter::NotInstalled,
         app.interaction_sample("f-un"),
+        cx,
+    );
+    let f_updates = filter_pill(
+        "f-updates",
+        "有更新",
+        cache.count_updates,
+        StatusFilter::Updates,
+        app.interaction_sample("f-updates"),
         cx,
     );
     let f_inv = filter_pill(
@@ -618,7 +648,8 @@ fn render_mod_list(
                         .child(f_all)
                         .child(f_ins)
                         .child(f_un)
-                        .child(f_inv),
+                        .child(f_inv)
+                        .when(supports_updates, |row| row.child(f_updates)),
                 ),
         )
         .child(scroll)
@@ -871,18 +902,28 @@ fn render_mod_row(
                     div()
                         .flex()
                         .items_center()
-                        .gap(d.gap)
                         .text_size(ty.badge)
                         .text_color(colors.text_muted)
                         .when_some(indexed.bundle_badge.clone(), |meta, badge| {
                             meta.child(
                                 div()
+                                    .mr(d.gap)
                                     .font_weight(ty.extrabold)
                                     .text_color(colors.accent)
                                     .child(badge),
                             )
                         })
-                        .child(indexed.meta_line.clone()),
+                        .when_some(app.versions.get(&item.name), |meta, state| {
+                            meta.child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(if state.available() { colors.accent } else { colors.text_muted })
+                                    .child(state.label().to_owned()),
+                            )
+                            .child("  ·  ")
+                        })
+                        .child(div().min_w_0().truncate().child(indexed.meta_line.clone())),
                 ),
         )
         .child(
@@ -898,6 +939,24 @@ fn render_mod_row(
                 .child(svg_icon(status_icon, 14.0, status_color))
                 .child(status_text),
         )
+        .when_some(app.versions.get(&item.name), |row, state| {
+            let action = match state {
+                VersionState::Ready(_) => UpdateAction::Update(item.name.clone()),
+                VersionState::Choose => UpdateAction::Switch(item.name.clone()),
+                VersionState::Unknown => UpdateAction::Manage(item.name.clone()),
+                _ => return row,
+            };
+            row.child(
+                Button::new(gpui::SharedString::from(format!("mod-update-{}", item.name)))
+                    .size(ButtonSize::Small)
+                    .label(if state.available() { "更新" } else { "选择版本" })
+                    .disabled(busy || app.checking_updates)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.emit(LibraryEvent::Updates(action.clone()));
+                    })),
+            )
+        })
         .when_some(exclude_button, |row, button| row.child(button))
         .when_some(install_button, |row, button| {
             row.child(div().flex().flex_col().flex_shrink_0().w(px(72.)).child(button))

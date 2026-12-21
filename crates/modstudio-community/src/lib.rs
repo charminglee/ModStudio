@@ -133,6 +133,7 @@ pub enum DownloadTaskStatus {
     Importing,
     Installing,
     Partial,
+    Skipped,
     Completed,
     Failed,
 }
@@ -145,6 +146,7 @@ impl DownloadTaskStatus {
             Self::Importing => "导入中",
             Self::Installing => "安装中",
             Self::Partial => "部分完成",
+            Self::Skipped => "已跳过",
             Self::Completed => "已完成",
             Self::Failed => "失败",
         }

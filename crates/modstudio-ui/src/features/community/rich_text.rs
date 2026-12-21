@@ -13,17 +13,16 @@ use modstudio_community::rich_html::{RichBlock, RichInline};
 use super::CommunityPage;
 use crate::assets::svg_icon;
 use crate::open_external_url;
-use modstudio_ui_kit::{theme::ThemeManager, tokens::Colors};
+use modstudio_ui_kit::{theme::ResolvedTheme, tokens::Colors};
 
 /// 将安全 HTML AST 块列表渲染为对齐原版 `gamebanana-html.tsx` 的暗色纵向文档流。
-pub fn render_rich_blocks(
-    app: &mut CommunityPage,
+pub(crate) fn render_rich_blocks(
+    theme: &ResolvedTheme,
     blocks: &[RichBlock],
     scope_prefix: &str,
     update_categories: Option<&[String]>,
-    cx: &mut Context<CommunityPage>,
+    mut detail: Option<(&mut CommunityPage, &mut Context<CommunityPage>)>,
 ) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
     let d = theme.dimensions;
     let mut col = div()
         .w_full()
@@ -35,7 +34,7 @@ pub fn render_rich_blocks(
     for (idx, block) in blocks.iter().enumerate() {
         let is_change = matches!(block, RichBlock::UpdateChange { .. });
         let key = format!("{scope_prefix}-{idx}");
-        let rendered = render_block(app, block, &key, update_categories, false, cx);
+        let rendered = render_block(theme, block, &key, update_categories, false, &mut detail);
         if is_change && prev_was_change {
             col = col.child(div().w_full().min_w_0().mt(px(2.0)).child(rendered));
         } else {
@@ -47,14 +46,13 @@ pub fn render_rich_blocks(
 }
 
 fn render_block(
-    app: &mut CommunityPage,
+    theme: &ResolvedTheme,
     block: &RichBlock,
     key: &str,
     update_categories: Option<&[String]>,
     in_quote: bool,
-    cx: &mut Context<CommunityPage>,
+    detail: &mut Option<(&mut CommunityPage, &mut Context<CommunityPage>)>,
 ) -> AnyElement {
-    let theme = ThemeManager::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -104,12 +102,12 @@ fn render_block(
                 .gap(d.gap);
             for (i, child) in children.iter().enumerate() {
                 inner = inner.child(render_block(
-                    app,
+                    theme,
                     child,
                     &format!("{key}-q{i}"),
                     update_categories,
                     true,
-                    cx,
+                    detail,
                 ));
             }
             inner.into_any_element()
@@ -231,6 +229,17 @@ fn render_block(
             table.into_any_element()
         }
         RichBlock::Image { url, alt } => {
+            let Some((app, cx)) = detail.as_mut() else {
+                let url = url.clone();
+                return div()
+                    .id(ElementId::from(format!("gb-image-{key}")))
+                    .cursor_pointer()
+                    .text_color(colors.inverse_link)
+                    .underline()
+                    .on_click(move |_, _, _| open_external_url(&url))
+                    .child(if alt.is_empty() { "查看图片".to_owned() } else { alt.clone() })
+                    .into_any_element();
+            };
             let cached = app.request_image(url, cx);
             match cached {
                 Some(image) => div()
@@ -337,11 +346,31 @@ fn render_block(
                 .into_any_element()
         }
         RichBlock::Spoiler { summary, body } => {
-            let spoiler_key = key.to_string();
-            let revealed = app.revealed_spoilers.contains(&spoiler_key);
-            let toggle_key = spoiler_key.clone();
-            let btn_id = ElementId::from(format!("spoiler-{key}"));
-
+            let mut heading = div()
+                .id(ElementId::from(format!("spoiler-{key}")))
+                .px(d.block_gap)
+                .py(px(7.0))
+                .text_size(ty.caption)
+                .font_weight(ty.semibold)
+                .text_color(colors.inverse_heading);
+            let revealed = if let Some((app, cx)) = detail.as_mut() {
+                let revealed = app.revealed_spoilers.contains(key);
+                let toggle_key = key.to_owned();
+                heading = heading
+                    .cursor_pointer()
+                    .hover(|s| s.bg(colors.surface.opacity(0.06)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.revealed_spoilers.remove(&toggle_key) {
+                            this.revealed_spoilers.insert(toggle_key.clone());
+                        }
+                        cx.notify();
+                    }))
+                    .child(format!("{} {summary}", if revealed { "▾" } else { "▸" }));
+                revealed
+            } else {
+                heading = heading.child(summary.clone());
+                true
+            };
             let mut container = div()
                 .w_full()
                 .min_w_0()
@@ -356,24 +385,7 @@ fn render_block(
                 .overflow_hidden()
                 .flex()
                 .flex_col()
-                .child(
-                    div()
-                        .id(btn_id)
-                        .px(d.block_gap)
-                        .py(px(7.0))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(colors.surface.opacity(0.06)))
-                        .text_size(ty.caption)
-                        .font_weight(ty.semibold)
-                        .text_color(colors.inverse_heading)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !this.revealed_spoilers.remove(&toggle_key) {
-                                this.revealed_spoilers.insert(toggle_key.clone());
-                            }
-                            cx.notify();
-                        }))
-                        .child(format!("{} {summary}", if revealed { "▾" } else { "▸" })),
-                );
+                .child(heading);
             if revealed {
                 let mut inner = div()
                     .w_full()
@@ -386,12 +398,12 @@ fn render_block(
                     .gap(d.gap);
                 for (i, sub) in body.iter().enumerate() {
                     inner = inner.child(render_block(
-                        app,
+                        theme,
                         sub,
                         &format!("{key}-sp{i}"),
                         update_categories,
                         in_quote,
-                        cx,
+                        detail,
                     ));
                 }
                 container = container.child(inner);
@@ -420,12 +432,12 @@ fn render_block(
             }
             for (i, sub) in body.iter().enumerate() {
                 wrap = wrap.child(render_block(
-                    app,
+                    theme,
                     sub,
                     &format!("{key}-chg{i}"),
                     update_categories,
                     in_quote,
-                    cx,
+                    detail,
                 ));
             }
             wrap.into_any_element()
