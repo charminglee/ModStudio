@@ -40,12 +40,11 @@ fn community_section_saves_account_and_switches_and_updates_cached_cards(cx: &mu
         window.settle(cx);
     };
     click("nav-set", cx);
-    let library = cx.debug_bounds("set-nav-preferences").unwrap();
-    let workbench = cx.debug_bounds("set-nav-workbench").unwrap();
-    assert!(cx.debug_bounds("set-nav-general").unwrap().bottom() <= library.top());
-    assert!(library.bottom() <= workbench.top());
+    let preferences = cx.debug_bounds("set-nav-preferences").unwrap();
+    assert!(cx.debug_bounds("set-nav-workbench").is_none());
+    assert!(cx.debug_bounds("set-nav-general").unwrap().bottom() <= preferences.top());
     let community = cx.debug_bounds("set-nav-community").unwrap();
-    assert!(workbench.bottom() <= community.top());
+    assert!(preferences.bottom() <= community.top());
     assert!(community.bottom() <= cx.debug_bounds("set-nav-advanced").unwrap().top());
     assert!(cx.debug_bounds("set-nav-translation").is_none());
     click("set-nav-preferences", cx);
@@ -294,10 +293,10 @@ fn settings_section_moves_as_one_page(cx: &mut gpui::TestAppContext) {
     let positions = |cx: &mut VisualTestContext| {
         [
             "settings-heading",
-            "打包与浏览",
+            "模组库",
             "set-toggle-pack",
-            "更新与校验",
-            "set-toggle-mod-updates",
+            "工作台",
+            "set-browse-mapping",
         ]
         .map(|id| cx.debug_bounds(id).unwrap().top())
     };
@@ -347,11 +346,16 @@ fn settings_are_created_on_demand_and_restore_the_same_section(cx: &mut gpui::Te
     assert!(cx.debug_bounds("set-browse-mapping").is_none());
     assert!(cx.debug_bounds("set-browse-exports").is_none());
     assert!(cx.debug_bounds("set-browse-last-asset-export").is_none());
-    click("set-nav-workbench", cx);
+    click("set-nav-preferences", cx);
     window.settle(cx);
+    let library = cx.debug_bounds("模组库").unwrap();
+    let workbench = cx.debug_bounds("工作台").unwrap();
     let mapping = cx.debug_bounds("set-browse-mapping").unwrap();
     let exports = cx.debug_bounds("set-browse-exports").unwrap();
-    assert!(mapping.bottom() <= exports.top());
+    assert_eq!(library.left(), workbench.left());
+    assert!(library.bottom() < cx.debug_bounds("set-toggle-pack").unwrap().top());
+    assert!(cx.debug_bounds("set-toggle-verify-mods-on-launch").unwrap().bottom() < workbench.top());
+    assert!(workbench.bottom() < mapping.top() && mapping.bottom() <= exports.top());
     assert!(cx.debug_bounds("reset-workbench-layout").is_none());
     assert!(cx.debug_bounds("set-browse-last-asset-export").is_none());
     assert!(cx.debug_bounds("set-browse-game").is_none());
@@ -365,14 +369,14 @@ fn settings_are_created_on_demand_and_restore_the_same_section(cx: &mut gpui::Te
                 app.pages.settings.as_ref().unwrap().entity_id(),
                 settings.entity_id()
             );
-            assert_eq!(settings.read(c).section, SettingsSection::Workbench);
+            assert_eq!(settings.read(c).section, SettingsSection::Preferences);
             assert_eq!(app._subscriptions.len(), count);
         });
     }
 }
 
 #[gpui::test]
-fn general_and_library_settings_save_preferences_independently(cx: &mut gpui::TestAppContext) {
+fn general_and_merged_settings_save_preferences_independently(cx: &mut gpui::TestAppContext) {
     use std::fs;
     use std::path::PathBuf;
 
@@ -437,6 +441,28 @@ fn general_and_library_settings_save_preferences_independently(cx: &mut gpui::Te
             assert_eq!(Session::config(c).check_mod_updates, expected);
         });
     }
+
+    cx.simulate_resize(size(px(940.), px(660.)));
+    window.settle(cx);
+    let position = cx.debug_bounds("模组库").unwrap().center();
+    cx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Lines(point(0., -38.)),
+        ..Default::default()
+    });
+    window.settle(cx);
+    let browse = cx.debug_bounds("set-browse-exports").unwrap();
+    assert!(browse.bottom() < px(660.));
+    let input = point(browse.left() - px(40.), browse.center().y);
+    cx.simulate_click(input, Modifiers::default());
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input(r"F:\Exports");
+    let general = cx.debug_bounds("set-nav-general").unwrap();
+    cx.simulate_click(general.center(), Modifiers::default());
+    window.settle(cx);
+    let saved = AppConfigData::load(&path, &games).unwrap();
+    assert_eq!(saved.workbench_exports, r"F:\Exports");
+    assert!(saved.check_mod_updates && saved.verify_mods_on_launch);
     fs::remove_dir_all(root).unwrap();
 }
 

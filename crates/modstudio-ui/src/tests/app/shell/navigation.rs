@@ -35,7 +35,7 @@ fn side_buttons_follow_settings_and_workbench_sidebars(cx: &mut gpui::TestAppCon
             assert_eq!(app.pages.workbench.as_ref().unwrap().read(c).tab, expected);
         });
     };
-    for id in ["set-nav-workbench", "set-nav-preferences", "set-nav-community", "set-nav-advanced"] {
+    for id in ["set-nav-preferences", "set-nav-community", "set-nav-advanced"] {
         click(cx, id);
     }
     settings(cx, SettingsSection::Advanced);
@@ -60,22 +60,21 @@ fn side_buttons_follow_settings_and_workbench_sidebars(cx: &mut gpui::TestAppCon
         SettingsSection::Advanced,
         SettingsSection::Community,
         SettingsSection::Preferences,
-        SettingsSection::Workbench,
         SettingsSection::General,
     ] {
         navigate(cx, Back);
         settings(cx, section);
     }
     navigate(cx, Forward);
-    settings(cx, SettingsSection::Workbench);
-    click(cx, "set-nav-workbench");
-    navigate(cx, Forward);
     settings(cx, SettingsSection::Preferences);
+    click(cx, "set-nav-preferences");
+    navigate(cx, Forward);
+    settings(cx, SettingsSection::Community);
     click(cx, "set-nav-general");
     navigate(cx, Forward);
     settings(cx, SettingsSection::General);
     navigate(cx, Back);
-    settings(cx, SettingsSection::Preferences);
+    settings(cx, SettingsSection::Community);
 }
 
 #[gpui::test]
@@ -297,7 +296,7 @@ fn sidebar_width_is_shared_and_saved_only_on_release(cx: &mut gpui::TestAppConte
     window.edit(cx, |a, w, c| {
         a.active_page = AppPage::Settings;
         a.settings_page(w, c)
-            .update(c, |page, _| page.section = SettingsSection::Workbench);
+            .update(c, |page, _| page.section = SettingsSection::Preferences);
     });
     window.settle(cx);
     assert_eq!(sidebar(cx).size.width, px(350.));
@@ -362,7 +361,7 @@ fn workbench_split_restores_preferred_width_after_resize_and_navigation(
     window.edit(cx, |a, w, c| {
         a.active_page = AppPage::Settings;
         a.settings_page(w, c)
-            .update(c, |page, _| page.section = SettingsSection::Workbench);
+            .update(c, |page, _| page.section = SettingsSection::Preferences);
     });
     assert!(cx.debug_bounds("set-browse-exports").is_some());
     cx.simulate_resize(size(px(1440.), px(800.)));

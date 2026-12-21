@@ -61,7 +61,6 @@ fn render_settings_view(
             "icons/package.svg",
             SettingsSection::Preferences,
         ),
-        ("set-nav-workbench", "icons/wrench.svg", SettingsSection::Workbench),
         ("set-nav-community", "icons/users.svg", SettingsSection::Community),
         ("set-nav-advanced", "icons/square-terminal.svg", SettingsSection::Advanced),
     ];
@@ -91,7 +90,6 @@ fn render_settings_view(
     let body = match active_section {
         SettingsSection::General => render_general_section(app, cx).into_any_element(),
         SettingsSection::Preferences => render_preferences_section(app, cx).into_any_element(),
-        SettingsSection::Workbench => render_workbench_section(app, cx).into_any_element(),
         SettingsSection::Community => render_community_section(app, cx).into_any_element(),
         SettingsSection::Advanced => render_advanced_section(app, window, cx).into_any_element(),
     };
@@ -315,21 +313,6 @@ fn render_general_section(
         .child(settings_group("存储空间", cache, cx))
 }
 
-fn render_workbench_section(
-    app: &SettingsPage,
-    cx: &mut Context<SettingsPage>,
-) -> impl IntoElement + use<> {
-    let resources = settings_card(cx)
-        .child(settings_field_row(
-            "AES 密钥",
-            "用于读取游戏的加密容器。",
-            TextInput::new(&app.aes_key_input),
-        ))
-        .children(render_path_rows(app, cx));
-
-    settings_group("游戏资源", resources, cx)
-}
-
 fn render_community_section(app: &SettingsPage, cx: &Context<SettingsPage>) -> impl IntoElement+use<> {
     let theme = ThemeManager::current(cx);
     let d = theme.dimensions;
@@ -458,8 +441,7 @@ fn render_preferences_section(
                     ..Default::default()
                 })));
             }),
-        ));
-    let install = settings_card(cx)
+        ))
         .child(settings_toggle_row(
             "set-toggle-random-on-launch",
             "模组随机切换",
@@ -484,8 +466,7 @@ fn render_preferences_section(
                 .justify_end()
                 .child(group_picker)
                 .on_children_prepainted(move |bounds, _, _| anchor.set(bounds[0])),
-        ));
-    let checks = settings_card(cx)
+        ))
         .child(settings_toggle_row(
             "set-toggle-mod-updates",
             "自动检查模组更新",
@@ -511,13 +492,20 @@ fn render_preferences_section(
             }),
         ));
 
+    let workbench = settings_card(cx)
+        .child(settings_field_row(
+            "AES 密钥",
+            "用于读取游戏的加密容器。",
+            TextInput::new(&app.aes_key_input),
+        ))
+        .children(render_path_rows(app, cx));
+
     div()
         .flex()
         .flex_col()
         .gap(d.group_gap)
-        .child(settings_group("打包与浏览", library, cx))
-        .child(settings_group("切换与安装", install, cx))
-        .child(settings_group("更新与校验", checks, cx))
+        .child(settings_group("模组库", library, cx))
+        .child(settings_group("工作台", workbench, cx))
 }
 
 pub(crate) fn render_group_picker(

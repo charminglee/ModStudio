@@ -47,7 +47,7 @@ pub(crate) enum PathField {
 impl PathField {
     fn section(self) -> SettingsSection {
         match self {
-            Self::Mapping | Self::Exports => SettingsSection::Workbench,
+            Self::Mapping | Self::Exports => SettingsSection::Preferences,
             _ => SettingsSection::General,
         }
     }
@@ -146,7 +146,6 @@ struct IniEditor {
 pub enum SettingsSection {
     General,
     Preferences,
-    Workbench,
     Community,
     Advanced,
 }
@@ -155,8 +154,7 @@ impl SettingsSection {
     fn title(self) -> &'static str {
         match self {
             Self::General => "常规",
-            Self::Preferences => "模组库",
-            Self::Workbench => "工作台",
+            Self::Preferences => "模组",
             Self::Community => "社区",
             Self::Advanced => "高级",
         }
@@ -278,7 +276,7 @@ impl SettingsPage {
             .map(|(field, input)| on_commit(input, field.section()))
             .collect();
         subscriptions.extend([
-            on_commit(&aes_key_input, SettingsSection::Workbench),
+            on_commit(&aes_key_input, SettingsSection::Preferences),
             on_commit(&youdao_id_input, SettingsSection::Community),
             on_commit(&youdao_secret_input, SettingsSection::Community),
         ]);
@@ -536,8 +534,8 @@ impl SettingsPage {
             }
         }
         match self.section {
-            SettingsSection::General | SettingsSection::Preferences => {}
-            SettingsSection::Workbench => {
+            SettingsSection::General => {}
+            SettingsSection::Preferences => {
                 let aes = self.aes_key_input.read(cx).value().trim().to_string();
                 if aes == Session::config(cx).workbench_aes_key {
                     set_input_if_changed(&self.aes_key_input, &aes, window, cx);

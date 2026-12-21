@@ -50,8 +50,9 @@ fn settings_flush_only_active_section_and_reset_only_failed_edits(cx: &mut TestA
             next.fps_counter_enabled = !next.fps_counter_enabled;
             page.sync_from_config(&next, None, window, cx);
             assert_eq!(page.aes_key_input.read(cx).value().as_ref(), "  pending  ");
-            page.section = SettingsSection::Workbench;
+            page.section = SettingsSection::Preferences;
             let patch = page.flush(window, cx).unwrap();
+            assert_eq!(patch.workbench_aes_key.as_deref(), Some("pending"));
             assert_eq!(patch.workbench_mapping.as_deref(), Some(r"C:\Data\local.usmap"));
             assert_eq!(patch.workbench_exports.as_deref(), Some(r"F:\Exports"));
             assert!(patch.last_asset_export_directory.is_none());
