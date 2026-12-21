@@ -186,3 +186,21 @@ fn index_matches_category_search_status_and_grouping_rules(cx: &mut TestAppConte
         });
     });
 }
+
+#[test]
+fn mod_install_path_targets_mod_directory() {
+    assert_eq!(
+        mod_install_path(r"D:\SpLocalContent\Content\Paks\WindowsClient", "可交互地图"),
+        PathBuf::from(r"D:\SpLocalContent\Content\Paks\WindowsClient\可交互地图"),
+    );
+    assert_eq!(
+        mod_install_path(r"D:\SpLocalContent\Content\Paks\WindowsClient\", "可交互地图"),
+        PathBuf::from(r"D:\SpLocalContent\Content\Paks\WindowsClient\可交互地图"),
+    );
+    assert!(mod_install_path("", "可交互地图").as_os_str().is_empty());
+    assert!(
+        mod_install_path(r"D:\SpLocalContent\Content\Paks\WindowsClient", "")
+            .as_os_str()
+            .is_empty()
+    );
+}

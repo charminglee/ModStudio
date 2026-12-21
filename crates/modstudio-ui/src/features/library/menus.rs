@@ -1,4 +1,4 @@
-use super::{LibraryEvent, LibraryPage};
+use super::{LibraryEvent, LibraryPage, mod_install_path};
 use crate::app::{Session, modals::ActiveModal};
 use crate::assets::svg_icon;
 use crate::graphics::{popup_menu_separator, popup_menu_surface};
@@ -87,7 +87,7 @@ pub(crate) fn render_mod_context_menu_overlay(
     let n_rep = item.name.clone();
     let n_exp = item.name.clone();
     let src_open = item.source_path.clone();
-    let ins_open = Session::config(cx).mods_directory.clone();
+    let ins_open = mod_install_path(&Session::config(cx).mods_directory, &item.name);
     let n_inv = item.name.clone();
     let n_del = item.name.clone();
 

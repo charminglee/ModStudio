@@ -38,6 +38,7 @@ use modstudio_ui_kit::form::{InputEvent, InputState};
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -816,4 +817,11 @@ fn format_imported_at(raw: &str) -> String {
     } else {
         trimmed.to_string()
     }
+}
+
+fn mod_install_path(mods_directory: &str, mod_name: &str) -> PathBuf {
+    if mods_directory.is_empty() || mod_name.is_empty() {
+        return PathBuf::new();
+    }
+    Path::new(mods_directory).join(mod_name)
 }

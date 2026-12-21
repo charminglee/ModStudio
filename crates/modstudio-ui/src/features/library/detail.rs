@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
 use std::time::Instant;
 
-use super::{LibraryEvent, LibraryPage, format_imported_at};
+use super::{LibraryEvent, LibraryPage, format_imported_at, mod_install_path};
 use crate::app::{Session, modals::ActiveModal};
 use crate::assets::{svg_icon, svg_icon_transformed};
 use gpui::base::motion::MotionReveal;
@@ -289,7 +289,7 @@ fn render_mod_detail_drawer(
     let n_repack = item.name.clone();
     let n_add = item.name.clone();
     let src_open = item.source_path.clone();
-    let ins_open = Session::config(cx).mods_directory.clone();
+    let ins_open = mod_install_path(&Session::config(cx).mods_directory, &item.name);
     let installed = item.installed;
 
     let (_, random_enabled) = app.random_group_state(&item.name, cx);
