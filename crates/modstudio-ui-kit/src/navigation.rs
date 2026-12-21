@@ -4,9 +4,10 @@ use crate::theme::ThemeManager;
 use crate::tokens::CategoryPaint;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, Bounds, ClickEvent, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Pixels, Point, RenderImage, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Transformation, Window, canvas, div, img, size, svg,
+    App, Bounds, ClickEvent, InteractiveElement as _, IntoElement, MouseButton, ObjectFit,
+    ParentElement as _, Pixels, Point, RenderImage, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Transformation, Window, canvas,
+    div, img, size, svg,
 };
 use std::cell::Cell;
 use std::sync::Arc;
@@ -151,11 +152,13 @@ impl RenderOnce for NavigationItem {
         if let Some(icon) = self.icon {
             let slot = div().flex_shrink_0().flex().items_center().justify_center();
             content = content.child(match icon {
-                NavigationIcon::Avatar(image) => slot
-                    .size(d.avatar)
-                    .rounded_full()
-                    .overflow_hidden()
-                    .child(img(image).size(d.avatar * scale)),
+                NavigationIcon::Avatar(image) => slot.size(d.avatar).child(
+                    img(image)
+                        .flex_shrink_0()
+                        .size(d.avatar * scale)
+                        .rounded_full()
+                        .object_fit(ObjectFit::Cover),
+                ),
                 NavigationIcon::Svg(path) => slot.size(d.avatar).child(
                     svg()
                         .path(path)
