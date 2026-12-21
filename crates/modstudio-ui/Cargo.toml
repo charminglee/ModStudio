@@ -8,7 +8,7 @@ license.workspace = true
 anyhow = { workspace = true }
 gpui-kit = { workspace = true }
 gpui-webview = { workspace = true }
-image = { workspace = true }
+image = { workspace = true, features = ["gif"] }
 modstudio-community = { path = "../modstudio-community" }
 modstudio-core = { path = "../modstudio-core" }
 modstudio-ui-kit = { workspace = true }

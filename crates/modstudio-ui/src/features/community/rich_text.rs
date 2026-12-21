@@ -239,8 +239,9 @@ fn render_block(
                     .overflow_hidden()
                     .child(
                         img(image)
+                            .id(ElementId::from(format!("gb-image-{key}-{url}")))
                             .max_w_full()
-                            .max_h(px(460.0))
+                            .max_h(px(super::ARTICLE_IMAGE_HEIGHT as f32))
                             .object_fit(ObjectFit::Contain),
                     )
                     .into_any_element(),

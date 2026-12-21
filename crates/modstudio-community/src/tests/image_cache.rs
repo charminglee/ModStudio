@@ -26,3 +26,19 @@ fn accepts_only_the_expected_patreon_post_origin_and_path() {
     }
     assert!(parse_gamebanana_image_url("https://c10.patreonusercontent.com/other.png").is_none());
 }
+
+#[test]
+fn allows_only_htmlhoster_post_gifs() {
+    let url = "https://htmlhoster.com/p/8R1A7ZST/SnowShot_Video_2026-12-21_21-14-14.gif";
+    assert_eq!(parse_gamebanana_image_url(url).unwrap().as_str(), url);
+    for invalid in [
+        "http://htmlhoster.com/p/id/a.gif",
+        "https://htmlhoster.com.example.org/p/id/a.gif",
+        "https://htmlhoster.com:8443/p/id/a.gif",
+        "https://user@htmlhoster.com/p/id/a.gif",
+        "https://htmlhoster.com/other/a.gif",
+        "https://htmlhoster.com/p/id/a.html?name=a.gif",
+    ] {
+        assert!(parse_gamebanana_image_url(invalid).is_none());
+    }
+}

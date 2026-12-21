@@ -28,6 +28,13 @@ pub fn parse_gamebanana_image_url(raw: &str) -> Option<Url> {
     if host.eq_ignore_ascii_case("gamebanana.com") && url.path().starts_with("/img/") {
         return Some(url);
     }
+    if host == "htmlhoster.com"
+        && url.port().is_none()
+        && url.path().starts_with("/p/")
+        && url.path().to_ascii_lowercase().ends_with(".gif")
+    {
+        return Some(url);
+    }
     if host == "c10.patreonusercontent.com"
         && url.port().is_none()
         && url.path().starts_with("/4/patreon-media/p/post/")
@@ -79,10 +86,15 @@ pub async fn fetch_cached_image(raw_url: &str) -> Result<PathBuf> {
         }
     }
 
+    let timeout_secs = if url.host_str() == Some("htmlhoster.com") {
+        120
+    } else {
+        20
+    };
     let client = reqwest::Client::builder()
         .redirect(Policy::none())
         .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(timeout_secs))
         .build()
         .context("创建图片缓存 HTTP 客户端失败")?;
 

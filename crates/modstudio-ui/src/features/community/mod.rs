@@ -7,6 +7,8 @@ mod rich_text;
 mod view;
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs::File;
+use std::io::{BufRead, BufReader, Seek};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -15,7 +17,8 @@ use std::time::Instant;
 pub(crate) use detail::{render_gamebanana_detail_overlay, render_gamebanana_lightbox_overlay};
 pub(crate) use downloads::{DownloadFile, render_download_drawer};
 use gpui::{AppContext as _, Context, Entity, EventEmitter, RenderImage, ScrollHandle, Subscription, Window};
-use image::{Frame, RgbaImage};
+use image::codecs::gif::GifDecoder;
+use image::{AnimationDecoder, DynamicImage, Frame, ImageDecoder, RgbaImage};
 use modstudio_community::rich_html::RichBlock;
 use modstudio_community::{CommunityDownloadTask, GameBananaComment, GameBananaMod, GameBananaUpdate};
 use modstudio_ui_kit::form::{InputEvent, InputState};
@@ -23,7 +26,7 @@ use modstudio_ui_kit::motion::{InteractionMotionBank, InteractionSample, Presenc
 use modstudio_ui_kit::theme::ThemeManager;
 pub(crate) use requests::GameBananaAccount;
 use requests::{PendingRead, ReadKey};
-use smallvec::smallvec;
+use smallvec::{SmallVec, smallvec};
 use tokio::sync::mpsc;
 pub(crate) use view::{render_ayakamods_page, render_card_menu};
 
@@ -426,6 +429,9 @@ impl CommunityPage {
 }
 
 fn decode_render_image(path: &Path) -> Option<CachedCommunityImage> {
+    if path.extension().is_some_and(|ext| ext == "gif") {
+        return decode_gif(BufReader::new(File::open(path).ok()?));
+    }
     let decoded = image::open(path).ok()?.to_rgba8();
     let (w, h) = (decoded.width(), decoded.height());
     let mut bgra = decoded.into_raw();
@@ -439,3 +445,46 @@ fn decode_render_image(path: &Path) -> Option<CachedCommunityImage> {
         height: h,
     })
 }
+
+const ARTICLE_IMAGE_HEIGHT: u32 = 460;
+
+fn decode_gif(reader: impl BufRead+Seek) -> Option<CachedCommunityImage> {
+    let decoder = GifDecoder::new(reader).ok()?;
+    let (width, height) = decoder.dimensions();
+    if decoder.total_bytes() > 64 * 1024 * 1024 {
+        return None;
+    }
+    let mut frames = SmallVec::<[Frame; 1]>::new();
+    let mut remaining = 128 * 1024 * 1024;
+    for frame in decoder.into_frames() {
+        let frame = frame.ok()?;
+        let delay = frame.delay();
+        let mut pixels = frame.into_buffer();
+        if width > ARTICLE_IMAGE_HEIGHT * 2 || height > ARTICLE_IMAGE_HEIGHT {
+            pixels = DynamicImage::ImageRgba8(pixels)
+                .thumbnail(ARTICLE_IMAGE_HEIGHT * 2, ARTICLE_IMAGE_HEIGHT)
+                .into_rgba8();
+        }
+        if pixels.len() > remaining || frames.len() >= 1000 {
+            frames.truncate(1);
+            break;
+        }
+        remaining -= pixels.len();
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        frames.push(Frame::from_parts(pixels, 0, 0, delay));
+    }
+    if frames.is_empty() {
+        return None;
+    }
+    Some(CachedCommunityImage {
+        image: Arc::new(RenderImage::new(frames)),
+        width,
+        height,
+    })
+}
+
+#[cfg(test)]
+#[path = "../../tests/features/community/mod.rs"]
+mod tests;
