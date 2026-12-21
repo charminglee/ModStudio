@@ -126,7 +126,6 @@ const PREFIX: &str = ".community-update-";
 /// 清单中的提交标识是唯一提交点。中断时按原路径恢复两个目录，跨卷时也只在各自卷内改名。
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-
 struct Journal {
     name:        String,
     mods_dir:    Option<PathBuf>,
@@ -232,10 +231,18 @@ fn check_config(config: &AppConfigData, installed: bool) -> Result<()> {
     Ok(())
 }
 
+pub fn update_baseline(config: &AppConfigData, item: &ModInfo) -> Result<String> {
+    check_config(config, item.installed)?;
+    let paths = RepoPaths::from_config(config);
+    checked_manifest(&paths, item)?;
+    source_hash(Path::new(&item.source_path))
+}
+
 pub fn update_download(
     config: &AppConfigData,
     item: &ModInfo,
     archive: &Path,
+    before: &str,
     mut release: GameBananaRelease,
     review: impl FnOnce(String) -> UpdateChoice,
 ) -> Result<Option<String>> {
@@ -247,7 +254,6 @@ pub fn update_download(
         release.source_hash = source_hash(&staging.extracted_root)?;
         let (files, _) = read_directory_entries(&staging.extracted_root)?;
         let source = Path::new(&item.source_path);
-        let before = source_hash(source)?;
         let mut warnings = Vec::new();
         if item.gamebanana.as_ref().is_none_or(|old| old.source_hash != before) {
             warnings.push("本地源文件已修改，或缺少原始文件的校验记录。");
@@ -351,6 +357,9 @@ fn publish_update(paths: &RepoPaths, item: &ModInfo, next: &Path, release: GameB
     let mut prepared = false;
     let mut install_created = false;
     let result = (|| -> Result<()> {
+        let record = stage.join("transaction.tmp");
+        fs::write(&record, serde_json::to_vec(&journal)?)?;
+        fs::rename(record, stage.join("transaction.json"))?;
         check(move_directory_with_retry(next, &stage.join("new")))?;
         if item.installed {
             fs::create_dir(&install_stage)?;
@@ -359,9 +368,6 @@ fn publish_update(paths: &RepoPaths, item: &ModInfo, next: &Path, release: GameB
             entry.copied_packages = plan.stage(&stage.join("new"), &install_stage.join("new"), |_| {})?;
             entry.record("installed");
         }
-        let record = stage.join("transaction.tmp");
-        fs::write(&record, serde_json::to_vec(&journal)?)?;
-        fs::rename(record, stage.join("transaction.json"))?;
         prepared = true;
         check(move_directory_with_retry(&source, &stage.join("old")))?;
         check(move_directory_with_retry(&stage.join("new"), &source))?;
@@ -371,28 +377,23 @@ fn publish_update(paths: &RepoPaths, item: &ModInfo, next: &Path, release: GameB
         }
         check(save_manifest(&paths.backups_dir, &manifest))
     })();
-    if let Err(error) = result {
-        if prepared {
-            if let Err(rollback) = (|| -> Result<()> {
-                if item.installed {
-                    restore(&target, &install_stage)?;
-                }
-                restore(&source, &stage)
-            })() {
-                bail!("{error:#}，恢复失败：{rollback:#}，原文件保留在 {}", stage.display());
-            }
+    if let Err(error) = &result
+        && prepared
+    {
+        let restored = if item.installed {
+            restore(&target, &install_stage)
+        } else {
+            Ok(())
+        };
+        if let Err(rollback) = restored.and_then(|_| restore(&source, &stage)) {
+            bail!("{error:#}，恢复失败：{rollback:#}，原文件保留在 {}", stage.display());
         }
-        if install_created {
-            cleanup(&install_stage);
-        }
-        cleanup(&stage);
-        return Err(error);
     }
-    if item.installed {
+    if install_created {
         cleanup(&install_stage);
     }
     cleanup(&stage);
-    Ok(())
+    result
 }
 
 #[cfg(test)]

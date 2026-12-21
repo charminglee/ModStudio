@@ -96,3 +96,98 @@ fn malformed_package_and_stale_target_leave_original_untouched() {
     assert!(publish_update(&paths, &item, &next, release("1")).is_err());
     assert_eq!(fs::read(src.join("M.pak")).unwrap(), b"before");
 }
+
+#[test]
+fn archive_update_detects_same_length_edits_and_can_skip_copy_or_replace() {
+    use modstudio_core::config::{AppConfigPatch, GameRules, update_config};
+
+    use crate::archive::{create_zip_archive, find_7zip_executable};
+    use crate::repository::import_download;
+
+    let Some(zip) = find_7zip_executable() else { return };
+    let (root, paths) = setup_repo();
+    let games = GameRules::discover(root.path()).unwrap();
+    let config = AppConfigData::load(&root.path().join("config.ini"), &games).unwrap();
+    let config = update_config(
+        &config,
+        AppConfigPatch {
+            backups_directory: Some(paths.backups_dir.display().to_string()),
+            mods_directory: Some(paths.mods_dir.display().to_string()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let source = root.path().join("source");
+    let archive = root.path().join("download.zip");
+    let scan = || {
+        scan_mod_library(&paths.backups_dir, &paths.mods_dir)
+            .unwrap()
+            .into_iter()
+            .find(|m| m.name == "M")
+            .unwrap()
+    };
+    write_triplet(&source, "M", "old");
+    create_zip_archive(&zip, &source, &archive, |_| {}).unwrap();
+    let (_, install) = import_download(
+        &config,
+        &archive,
+        "M",
+        Some("https://gamebanana.com/mods/1".into()),
+        Some(release("1")),
+        false,
+        || panic!(),
+    )
+    .unwrap();
+    assert!(install.is_none() && !archive.exists());
+    let item = scan();
+    let local = paths.backups_dir.join("M/M.pak");
+    assert_eq!(
+        item.gamebanana.as_ref().unwrap().source_hash,
+        source_hash(&source).unwrap()
+    );
+    fs::write(&local, "mod").unwrap();
+    write_triplet(&source, "M", "new");
+    create_zip_archive(&zip, &source, &archive, |_| {}).unwrap();
+    for choice in [UpdateChoice::Skip, UpdateChoice::ImportCopy, UpdateChoice::Replace] {
+        let before = update_baseline(&config, &item).unwrap();
+        let result = update_download(&config, &item, &archive, &before, release("2"), |warning| {
+            assert!(warning.contains("本地源文件已修改"));
+            choice
+        })
+        .unwrap();
+        assert_eq!(result.is_some(), choice != UpdateChoice::Skip);
+        let replaced = choice == UpdateChoice::Replace;
+        assert_eq!(
+            fs::read_to_string(&local).unwrap(),
+            if replaced { "new" } else { "mod" }
+        );
+        assert_eq!(scan().gamebanana.unwrap().file_id, if replaced { "2" } else { "1" });
+        assert!(!scan().installed);
+    }
+    assert_eq!(fs::read(paths.backups_dir.join("M (2)/M.pak")).unwrap(), b"new");
+    assert_eq!(fs::read_dir(&paths.backups_dir).unwrap().count(), 3);
+}
+
+#[test]
+fn manifest_locked_after_staging_restores_source_and_installed_hardlinks() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (_root, paths) = setup_repo();
+    let source = paths.backups_dir.join("M");
+    let installed = paths.mods_dir.join("M");
+    let next = paths.backups_dir.join(".next");
+    write_triplet(&source, "M", "original");
+    write_triplet(&next, "M", "replacement");
+    let scan = || scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap().remove(0);
+    set_association(&paths, &scan(), Some(release("1"))).unwrap();
+    assert!(install(&paths, &scan(), |_| {}).success);
+    let item = scan();
+    let manifest = paths.backups_dir.join(crate::logic::MANIFEST_FILE_NAME);
+    let _lock = fs::OpenOptions::new().read(true).share_mode(1).open(manifest).unwrap();
+    let error = publish_update(&paths, &item, &next, release("2")).unwrap_err();
+    assert!(error.to_string().contains("替换状态清单失败"), "{error:#}");
+    assert_eq!(scan(), item);
+    assert_eq!(fs::read(source.join("M.pak")).unwrap(), b"original");
+    assert!(same_file::is_same_file(source.join("M.pak"), installed.join("M.pak")).unwrap());
+    assert_eq!(fs::read_dir(&paths.backups_dir).unwrap().count(), 2);
+    assert_eq!(fs::read_dir(&paths.mods_dir).unwrap().count(), 1);
+}
