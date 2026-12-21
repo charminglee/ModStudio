@@ -89,7 +89,7 @@ fn parallax_preserves_focus_and_reaches_both_edges_without_gaps() {
 }
 
 #[test]
-fn parallax_tracks_only_cropped_axes_and_returns_to_focus_on_exit() {
+fn parallax_tracks_only_cropped_axes_and_holds_position_on_exit() {
     let mut layer = BackgroundLayerState::default();
     let frame = |generation, width, height| DecodedBackgroundFrame {
         path: PathBuf::from("背景.png"),
@@ -116,19 +116,18 @@ fn parallax_tracks_only_cropped_axes_and_returns_to_focus_on_exit() {
     assert!(!layer.track_pointer([400., 200.], corner, motion, now));
     assert!(layer.track_pointer(square, corner, motion, now));
     assert_eq!(layer.pan.unwrap().map(|axis| axis.value(at(50))), [0.5, 0.]);
-    assert!(!layer.track_pointer(square, corner, motion, at(100)));
-    assert!(layer.track_pointer(square, None, motion, at(110)));
-    assert!(layer.track_pointer(square, None, motion, at(150)));
-    assert!(!layer.track_pointer(square, corner, motion, at(180)));
-    assert_eq!(layer.pan.unwrap().map(|axis| axis.value(at(180))), [1., 0.]);
+    assert!(!layer.track_pointer(square, None, motion, at(50)));
+    assert!(!layer.track_pointer(square, None, motion, at(600)));
+    assert_eq!(layer.pan.unwrap().map(|axis| axis.value(at(600))), [0.5, 0.]);
+    assert!(layer.track_pointer(square, corner, motion, at(600)));
+    assert_eq!(layer.pan.unwrap().map(|axis| axis.value(at(700))), [1., 0.]);
 
-    layer.apply_frame(frame(2, 2, 4), None, at(200), motion);
-    assert!(layer.track_pointer(square, corner, motion, at(200)));
-    assert_eq!(layer.pan.unwrap().map(|axis| axis.value(at(250))), [1., -0.5]);
-    assert!(!layer.tick_fade(at(300)));
-    assert!(layer.track_pointer(square, None, motion, at(300)));
-    assert!(layer.track_pointer(square, None, motion, at(400)));
-    assert_eq!(layer.pan.unwrap().map(|axis| axis.value(at(450))), [0., -0.5]);
-    assert!(!layer.track_pointer(square, None, motion, at(500)));
-    assert_eq!(layer.pan.unwrap().map(|axis| axis.value(at(500))), [0., 0.]);
+    layer.apply_frame(frame(2, 2, 4), None, at(700), motion);
+    assert!(layer.track_pointer(square, corner, motion, at(700)));
+    assert_eq!(layer.pan.unwrap().map(|axis| axis.value(at(750))), [1., -0.5]);
+    assert!(!layer.tick_fade(at(800)));
+    assert!(!layer.track_pointer(square, None, motion, at(800)));
+    assert_eq!(layer.pan.unwrap().map(|axis| axis.value(at(1200))), [0., -1.]);
+    assert!(layer.track_pointer(square, Some([100., 100.]), motion, at(1200)));
+    assert_eq!(layer.pan.unwrap().map(|axis| axis.value(at(1300))), [0., 0.]);
 }

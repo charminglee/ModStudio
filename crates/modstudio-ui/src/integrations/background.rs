@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{IntoElement, ParentElement as _, RenderImage, Styled as _, div, img, px};
 use image::{Frame, RgbaImage};
@@ -11,8 +11,6 @@ use modstudio_core::logger::AppLogger;
 use modstudio_ui_kit::motion::{Motion, ScalarTransition};
 use smallvec::smallvec;
 use smart_background_protocol::BackgroundRect;
-
-const POINTER_EXIT_DELAY: Duration = Duration::from_millis(100);
 
 struct BackgroundSlot {
     generation: u64,
@@ -30,7 +28,6 @@ pub(crate) struct BackgroundLayerState {
     current: Option<BackgroundSlot>,
     fade: Option<(Instant, Motion)>,
     pan: Option<[ScalarTransition; 2]>,
-    pointer_left_at: Option<Instant>,
 }
 
 impl BackgroundLayerState {
@@ -129,27 +126,18 @@ impl BackgroundLayerState {
         }
 
         let pan = self.pan.get_or_insert_with(|| [ScalarTransition::new(0.); 2]);
-        // 贴边时短暂丢失悬停，继续原来的移动，避免先回中再折返。
-        let pending_exit = if pointer.is_some() {
-            self.pointer_left_at = None;
-            false
-        } else {
-            now.saturating_duration_since(*self.pointer_left_at.get_or_insert(now)) < POINTER_EXIT_DELAY
-        };
         let mut active = false;
         for (axis, transition) in pan.iter_mut().enumerate() {
             if !movable[axis] {
                 transition.snap(0.);
                 continue;
             }
-            if pending_exit && transition.target() != 0. {
-                active = true;
+            let Some(pos) = pointer else {
+                transition.snap(transition.value(now));
                 continue;
-            }
-            let target = pointer.map_or(0., |pos| {
-                let half = viewport[axis] * 0.5;
-                ((pos[axis] - half) / (half - 1.).max(1.)).clamp(-1., 1.)
-            });
+            };
+            let half = viewport[axis] * 0.5;
+            let target = ((pos[axis] - half) / (half - 1.).max(1.)).clamp(-1., 1.);
             transition.set_target(target, motion, now);
             active |= transition.advance(now);
         }
