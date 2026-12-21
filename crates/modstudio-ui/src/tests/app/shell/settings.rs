@@ -53,17 +53,22 @@ fn community_section_saves_account_and_switches_and_updates_cached_cards(cx: &mu
     assert!(cx.debug_bounds("set-toggle-gb-install").is_none());
     click("set-nav-community", cx);
     let install = cx.debug_bounds("set-toggle-gb-install").unwrap();
-    let divider = cx.debug_bounds("set-community-divider").unwrap();
+    let heading = cx.debug_bounds("settings-heading").unwrap();
+    let download = cx.debug_bounds("下载与安装").unwrap();
+    let account = cx.debug_bounds("GameBanana").unwrap();
+    assert_eq!(heading.left(), download.left());
+    assert!(heading.bottom() < download.top() && download.bottom() < install.top());
     let login = cx.debug_bounds("set-gb-login").unwrap();
     let show_new = cx.debug_bounds("set-toggle-gb-new").unwrap();
-    assert!(install.bottom() < divider.top() && divider.bottom() < login.top());
+    assert!(install.bottom() < account.top() && account.bottom() < login.top());
     assert!(login.bottom() < show_new.top());
     assert!(cx.debug_bounds("set-gb-login-icon").is_some());
     assert_eq!(login.right(), install.right());
     assert_eq!(login.right(), show_new.right());
     assert!(cx.debug_bounds("set-toggle-mod-updates").is_none());
-    let youdao = cx.debug_bounds("set-youdao-divider").unwrap();
-    assert_eq!(youdao.size, divider.size);
+    let youdao = cx.debug_bounds("有道翻译").unwrap();
+    assert_eq!(download.left(), account.left());
+    assert_eq!(account.left(), youdao.left());
     assert!(show_new.bottom() < youdao.top());
     assert!(youdao.bottom() < cx.debug_bounds("set-youdao-clear").unwrap().top());
     click("set-toggle-gb-install", cx);
@@ -158,7 +163,20 @@ fn advanced_editors_save_independently_and_preserve_conflicting_game_edits(
     window.settle(cx);
     let first = cx.debug_bounds("set-ini-panel").unwrap();
     let second = cx.debug_bounds("set-game-ini-panel").unwrap();
-    assert_eq!(second.top() - first.bottom(), px(18.));
+    let heading = cx.debug_bounds("settings-heading").unwrap();
+    let title = cx.debug_bounds("配置文件").unwrap();
+    let files = cx.debug_bounds("set-config-files").unwrap();
+    let global_title = cx.debug_bounds("全局配置").unwrap();
+    let game_title = cx.debug_bounds("当前游戏配置").unwrap();
+    assert_eq!(heading.left(), title.left());
+    assert_eq!(title.left(), files.left());
+    assert!(title.bottom() < files.top() && files.top() < global_title.top());
+    assert!(files.left() < first.left() && second.right() < files.right());
+    assert!(second.bottom() < files.bottom());
+    assert_eq!(global_title.left(), first.left());
+    assert_eq!(game_title.left(), second.left());
+    assert!(global_title.bottom() < first.top());
+    assert!(first.bottom() < game_title.top() && game_title.bottom() < second.top());
     assert_eq!(first.size, second.size);
     assert!(first.size.height > px(384.));
     click("set-ini-panel", cx);
@@ -257,6 +275,42 @@ fn asset_export_updates_only_the_current_game_and_refreshes_settings(
     assert_eq!(fs::read_to_string(global).unwrap(), original);
     assert_eq!(fs::read_to_string(other).unwrap(), unchanged);
     fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
+fn settings_section_moves_as_one_page(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(1280.), px(800.)));
+    window.edit(cx, |app, w, c| app.switch_page(AppPage::Settings, w, c));
+    window.settle(cx);
+    let background = cx.debug_bounds("settings-background").unwrap();
+    let nav = cx.debug_bounds("set-nav-preferences").unwrap();
+    cx.simulate_click(nav.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|_, c| c.background_executor().clone())
+        .advance_clock(Duration::from_millis(48));
+    window.edit(cx, |_, _, _| {});
+
+    let positions = |cx: &mut VisualTestContext| {
+        [
+            "settings-heading",
+            "打包与浏览",
+            "set-toggle-pack",
+            "更新与校验",
+            "set-toggle-mod-updates",
+        ]
+        .map(|id| cx.debug_bounds(id).unwrap().top())
+    };
+    let moving = positions(cx);
+    assert_eq!(cx.debug_bounds("settings-background").unwrap(), background);
+    window.settle(cx);
+    let settled = positions(cx);
+    let shift = moving[0] - settled[0];
+    assert!(shift > px(0.));
+    for (before, after) in moving.into_iter().zip(settled) {
+        assert!((before - after - shift).abs() < px(0.01));
+    }
+    assert_eq!(cx.debug_bounds("set-nav-preferences").unwrap(), nav);
 }
 
 #[gpui::test]

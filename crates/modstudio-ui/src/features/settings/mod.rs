@@ -202,12 +202,10 @@ pub(crate) struct SettingsPage {
     cache_query: Option<Task<()>>,
     visible: bool,
     groups: Option<Vec<String>>,
-    frame_now: Instant,
     _subscriptions: Vec<Subscription>,
     sidebar_motion: SidebarMotionState,
     sidebar_enter: OneShotTransition,
-    heading_enter: OneShotTransition,
-    items_enter: OneShotTransition,
+    section_enter: OneShotTransition,
 }
 
 impl SettingsPage {
@@ -262,7 +260,6 @@ impl SettingsPage {
                 .masked(true)
         });
 
-        let now = cx.background_executor().now();
         let mut on_commit = |input: &Entity<InputState>, section| {
             cx.subscribe_in(
                 input,
@@ -333,26 +330,17 @@ impl SettingsPage {
             cache_query: None,
             visible: false,
             groups: None,
-            frame_now: now,
             _subscriptions: subscriptions,
             sidebar_motion: SidebarMotionState::new(),
             sidebar_enter: OneShotTransition::settled(),
-            heading_enter: OneShotTransition::settled(),
-            items_enter: OneShotTransition::settled(),
+            section_enter: OneShotTransition::settled(),
         }
     }
 
     fn trigger_entry_motion(&mut self, cx: &gpui::App) {
         let motion = &ThemeManager::current(cx).motion;
         let now = cx.background_executor().now();
-        self.heading_enter = OneShotTransition::start(now, motion.enter);
-        self.items_enter = OneShotTransition::staggered(
-            now,
-            modstudio_ui_kit::motion::Stagger {
-                limit: usize::MAX,
-                ..motion.stagger
-            },
-        );
+        self.section_enter = OneShotTransition::start(now, motion.enter);
     }
 
     fn has_pending_motion(&self, now: Instant) -> bool {
@@ -363,8 +351,7 @@ impl SettingsPage {
         let mut active = false;
         active |= self.sidebar_motion.advance(now);
         active |= self.sidebar_enter.advance(now);
-        active |= self.heading_enter.advance(now);
-        active |= self.items_enter.advance(now);
+        active |= self.section_enter.advance(now);
         active |= self.group_picker.advance(now);
         if let Some(items) = self.group_picker.value_mut() {
             active |= items.advance(now);
@@ -375,7 +362,7 @@ impl SettingsPage {
     pub(crate) fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.visible = true;
         self.trigger_entry_motion(cx);
-        self.sidebar_enter = self.heading_enter;
+        self.sidebar_enter = self.section_enter;
         self.refresh_section(window, cx);
     }
 
