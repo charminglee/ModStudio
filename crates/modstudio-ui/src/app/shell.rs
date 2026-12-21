@@ -266,16 +266,16 @@ impl Render for ModStudioApp {
         let vp = window.viewport_size();
         let vw = f32::from(vp.width);
         let vh = f32::from(vp.height);
-        let pointer = window.is_window_hovered().then(|| {
-            let pos = window.mouse_position();
-            [f32::from(pos.x), f32::from(pos.y)]
-        });
-        let pan_motion = if pointer.is_some() {
-            theme.motion.hover
+        let follow_mouse = Session::config(cx).background_follow_mouse;
+        let pointer = if follow_mouse {
+            window.is_window_hovered().then(|| {
+                let pos = window.mouse_position();
+                [f32::from(pos.x), f32::from(pos.y)]
+            })
         } else {
-            theme.motion.mask
+            Some([vw * 0.5, vh * 0.5])
         };
-        need_fast_frame |= self.bg_layer.track_pointer([vw, vh], pointer, pan_motion, now);
+        need_fast_frame |= self.bg_layer.track_pointer([vw, vh], pointer, theme.motion.hover, now);
         let bg_element = self.bg_layer.render(vw, vh, now);
         let mask_opacity = self.mask_visibility.value(now);
         let shell_enter_alpha = self.shell_enter.sample(now);
@@ -567,7 +567,7 @@ impl Render for ModStudioApp {
             .when(top.is_none(), |root| {
                 root.on_key_down(cx.listener(Self::handle_key_down))
             })
-            .when(self.bg_layer.current_path().is_some(), |root| {
+            .when(follow_mouse && self.bg_layer.current_path().is_some(), |root| {
                 root.on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
             })
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release_presses))
