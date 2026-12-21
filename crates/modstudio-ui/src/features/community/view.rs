@@ -14,7 +14,7 @@ use gpui::{
 };
 use modstudio_mods::repository::sanitize_directory_name;
 use modstudio_ui_kit::button::{Button, ButtonSize};
-use modstudio_ui_kit::dropdown::{MENU_ICON_SIZE, popup_menu_separator, popup_menu_surface};
+use modstudio_ui_kit::dropdown::{ContextMenu, MENU_ICON_SIZE, popup_menu_separator, popup_menu_surface};
 use modstudio_ui_kit::form::TextInput;
 use modstudio_ui_kit::motion::{InteractionHost as _, content_in_offset_y, fade, mix_color};
 use modstudio_ui_kit::theme::ThemeManager;
@@ -613,10 +613,7 @@ pub(crate) fn render_card_menu(
             items.child(row)
         };
     }
-    let main = gpui::anchored()
-        .position(menu.position)
-        .snap_to_window()
-        .child(popup_menu_surface(theme, 160.0, frame.progress, frame.exiting, items));
+    let main = ContextMenu::new("gb-card-menu", menu.position, 160., items).transition(&frame);
     Some(div().child(main).when_some(menu.files_anchor, |layer, bounds| {
         let mut list = div()
             .id("gb-download-files")

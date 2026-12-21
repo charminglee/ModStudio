@@ -843,16 +843,16 @@ fn render_mod_row(
         })
         .on_mouse_down(
             MouseButton::Right,
-            cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
+            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                 if busy {
                     return;
                 }
-                let vp = window.viewport_size();
-                let max_x = (f32::from(vp.width) - 210.0).max(8.0);
-                let max_y = (f32::from(vp.height) - 390.0).max(40.0);
-                let x = f32::from(ev.position.x).clamp(8.0, max_x);
-                let y = f32::from(ev.position.y).clamp(40.0, max_y);
-                this.open_context_menu(name_for_ctx.clone(), x, y, cx.background_executor().now());
+                this.open_context_menu(
+                    name_for_ctx.clone(),
+                    ev.position.x.into(),
+                    ev.position.y.into(),
+                    cx.background_executor().now(),
+                );
                 cx.notify();
             }),
         )

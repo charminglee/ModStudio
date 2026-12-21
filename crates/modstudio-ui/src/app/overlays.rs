@@ -212,7 +212,7 @@ impl ModStudioApp {
                         menu.into_any_element(),
                     ));
                 }
-                if let Some(menu) = render_mod_context_menu_overlay(page, window, cx) {
+                if let Some(menu) = render_mod_context_menu_overlay(page, cx) {
                     layers.push((
                         Overlay::ContextMenu,
                         !page.is_context_menu_open(),
