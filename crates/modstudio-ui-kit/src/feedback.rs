@@ -82,6 +82,7 @@ impl RenderOnce for InlineNotice {
 pub struct Dialog {
     id: ElementId,
     title: SharedString,
+    subtitle: Option<SharedString>,
     description: Option<SharedString>,
     notice: Option<SharedString>,
     content: Vec<AnyElement>,
@@ -93,11 +94,17 @@ impl Dialog {
         Self {
             id: id.into(),
             title: title.into(),
+            subtitle: None,
             description: None,
             notice: None,
             content: Vec::new(),
             actions: Vec::new(),
         }
+    }
+
+    pub fn subtitle(mut self, subtitle: impl Into<SharedString>) -> Self {
+        self.subtitle = Some(subtitle.into());
+        self
     }
 
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
@@ -129,6 +136,7 @@ impl RenderOnce for Dialog {
         let ty = theme.typography;
         let inner_radius = (d.dialog_radius - d.border * 2.0).max(gpui::px(0.0));
         let header = div()
+            .debug_selector(|| format!("{}-header", self.id))
             .rounded_t(inner_radius)
             .px(d.dialog_padding)
             .pt(d.gap * 3.0 - d.border)
@@ -138,7 +146,18 @@ impl RenderOnce for Dialog {
             .border_color(c.inverse_rule)
             .text_size(ty.dialog_heading)
             .font_weight(ty.semibold)
-            .child(self.title.clone());
+            .child(self.title.clone())
+            .when_some(self.subtitle, |header, text| {
+                header.flex().flex_col().gap(d.small_gap).child(
+                    div()
+                        .debug_selector(|| format!("{}-subtitle", self.id))
+                        .text_size(ty.subtitle)
+                        .line_height(ty.subheading_line)
+                        .font_weight(ty.medium)
+                        .text_color(c.inverse_body)
+                        .child(text),
+                )
+            });
 
         let body = div()
             .px(d.dialog_padding)
