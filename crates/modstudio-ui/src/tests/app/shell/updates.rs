@@ -107,6 +107,31 @@ fn context_menu_skips_empty_update_group_for_other_sources(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn context_menu_fits_content_until_window_height_runs_out(cx: &mut gpui::TestAppContext) {
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(1280.), px(1000.)));
+    setup(&window, cx);
+    window.edit(cx, |app, _, c| {
+        app.pages.library.update(c, |page, c| {
+            page.open_context_menu("角色-组000-A".into(), 300., 950., c.background_executor().now())
+        });
+    });
+    window.settle(cx);
+    let full = cx.debug_bounds("mod-context-scroll").unwrap();
+    assert!(full.size.height > px(490.));
+    assert!(full.bottom() < px(1000.));
+    assert_eq!(full.top(), cx.debug_bounds("ctx-detail").unwrap().top());
+    assert_eq!(full.bottom(), cx.debug_bounds("ctx-delete").unwrap().bottom());
+
+    cx.simulate_resize(size(px(1280.), px(540.)));
+    window.settle(cx);
+    let limited = cx.debug_bounds("mod-context-scroll").unwrap();
+    assert!(limited.top() > px(0.) && limited.bottom() < px(540.));
+    assert!(limited.size.height > px(490.));
+    assert!(limited.bottom() < cx.debug_bounds("ctx-delete").unwrap().bottom());
+}
+
+#[gpui::test]
 fn context_menu_switches_to_archived_file_with_one_confirmation(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
     cx.simulate_resize(size(px(940.), px(680.)));

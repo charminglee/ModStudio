@@ -44,6 +44,8 @@ Dropdown::new(Button::new("sort-trigger").label(["名称", "修改时间"][self.
     .menu(menu, theme)
 ```
 
+右键菜单使用 `ContextMenu::new(id, position, min_width, content)`，传入稳定标识、点击位置、最小宽度和菜单内容。有进退场动效时调用 `transition(&frame)`。组件按内容展开，窗口空间不足时自动移位并限制高度，超出部分可滚动。Gallery 的“下拉框”页面可右键试用。
+
 常规下拉框通过 `menu` 自动管理开关和焦点。已有统一浮层管理的页面可拆开渲染，用 `trigger(expanded)` 构建按钮，在浮层中调用 `DropdownMenu::overlay`。宿主保存触发器位置和 `PresenceTransition<DropdownMenuState>`，负责外部点击、退出键和焦点恢复。游戏切换按钮通过 `with_content` 放入徽标，菜单在游戏名称左侧显示图标。
 
 ## 图标按钮

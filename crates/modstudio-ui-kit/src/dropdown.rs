@@ -6,9 +6,9 @@ use gpui::assets::IconName;
 use gpui::base::Popover;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Anchor, App, Axis, Bounds, Context, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Pixels,
-    RenderImage, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    Window, anchored, div, img, point, px, svg,
+    Anchor, AnyElement, App, Axis, Bounds, Context, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _,
+    Pixels, Point, RenderImage, RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Window, anchored, div, img, point, px, svg,
 };
 use std::rc::Rc;
 use std::sync::Arc;
@@ -489,6 +489,53 @@ impl<T: Clone + PartialEq + 'static> DropdownMenu<T> {
             })
             .child(options);
         popup_menu_surface(theme, self.width.into(), progress, exiting, content).into_any_element()
+    }
+}
+
+#[derive(IntoElement)]
+pub struct ContextMenu {
+    id: &'static str,
+    position: Point<Pixels>,
+    min_width: f32,
+    progress: f32,
+    exiting: bool,
+    content: AnyElement,
+}
+
+impl ContextMenu {
+    pub fn new(id: &'static str, position: Point<Pixels>, min_width: f32, content: impl IntoElement) -> Self {
+        Self {
+            id,
+            position,
+            min_width,
+            progress: 1.,
+            exiting: false,
+            content: content.into_any_element(),
+        }
+    }
+
+    pub fn transition<T>(mut self, frame: &PresenceFrame<'_, T>) -> Self {
+        self.progress = frame.progress;
+        self.exiting = frame.exiting;
+        self
+    }
+}
+
+impl RenderOnce for ContextMenu {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = ThemeManager::current(cx);
+        let d = theme.dimensions;
+        let max_height = window.viewport_size().height - (d.gap + d.compact_gap + d.border) * 2.;
+        let content = div()
+            .debug_selector(|| self.id.to_string())
+            .id(self.id)
+            .max_h(max_height.max(px(0.)))
+            .overflow_y_scroll()
+            .child(self.content);
+        anchored()
+            .position(self.position)
+            .snap_to_window_with_margin(d.gap)
+            .child(popup_menu_surface(theme, self.min_width, self.progress, self.exiting, content))
     }
 }
 

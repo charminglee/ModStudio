@@ -233,5 +233,8 @@ impl Render for Gallery {
                             .child(body),
                     ),
             )
+            .when(self.story == Story::Dropdown, |root| {
+                root.children(self.dropdown.context_menu(theme, cx))
+            })
     }
 }

@@ -35,3 +35,40 @@ fn dropdown_story_updates_both_previews(cx: &mut TestAppContext) {
         assert_eq!(story.fields, [0, 2]);
     });
 }
+
+#[gpui::test]
+fn context_menu_scrolls_to_last_item_in_short_window(cx: &mut TestAppContext) {
+    use gpui::{ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, point, px, size};
+
+    cx.update(|cx| {
+        gpui::init(cx);
+        ThemeManager::install(crate::themes::registry(), crate::themes::DEFAULT_THEME, cx).unwrap();
+    });
+    let (view, cx) = cx.add_window_view(|_, _| Gallery::default());
+    cx.run_until_parked();
+    let nav = cx.debug_bounds("nav-7").unwrap().center();
+    cx.simulate_click(nav, Default::default());
+    cx.run_until_parked();
+    cx.simulate_resize(size(px(1280.), px(540.)));
+    cx.run_until_parked();
+    let target = cx.debug_bounds("preview-target").unwrap().center();
+    cx.simulate_mouse_down(target, MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(target, MouseButton::Right, Default::default());
+    cx.run_until_parked();
+    let menu = cx.debug_bounds("preview-menu").unwrap();
+    assert!(cx.debug_bounds("preview-item-24").unwrap().bottom() > menu.bottom());
+    cx.simulate_event(ScrollEvent {
+        position: menu.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-1200.))),
+        modifiers: Default::default(),
+        touch_phase: TouchPhase::Moved,
+        source: ScrollSource::Pointer,
+    });
+    cx.run_until_parked();
+    let last = cx.debug_bounds("preview-item-24").unwrap();
+    assert!(last.bottom() <= menu.bottom());
+    cx.simulate_click(last.center(), Default::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("preview-menu").is_none());
+    cx.update(|_, cx| assert_eq!(view.read(cx).dropdown.selected, Some(24)));
+}

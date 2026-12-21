@@ -66,6 +66,7 @@ where
 /// 顶层渲染模组行右键上下文菜单（1:1 复刻原版 `ModCardMenu` 与 `.menu-surface` 200ms 弹出／120ms 退场动效）。
 pub(crate) fn render_mod_context_menu_overlay(
     app: &LibraryPage,
+    window: &Window,
     cx: &mut Context<LibraryPage>,
 ) -> Option<impl IntoElement + use<>> {
     let now = app.frame_now;
@@ -467,16 +468,24 @@ pub(crate) fn render_mod_context_menu_overlay(
             cx,
         ));
 
+    let theme = ThemeManager::current(cx);
+    let d = theme.dimensions;
+    let max_height = window.viewport_size().height - (d.gap + d.compact_gap + d.border) * 2.;
     Some(
         anchored()
             .position(point(px(ctx.x), px(ctx.y)))
-            .snap_to_window()
+            .snap_to_window_with_margin(d.gap)
             .child(popup_menu_surface(
-                ThemeManager::current(cx),
+                theme,
                 196.0,
                 frame.progress,
                 frame.exiting,
-                div().id("mod-context-scroll").max_h(px(490.)).overflow_y_scroll().child(menu_items),
+                div()
+                    .debug_selector(|| "mod-context-scroll".to_string())
+                    .id("mod-context-scroll")
+                    .max_h(max_height.max(px(0.)))
+                    .overflow_y_scroll()
+                    .child(menu_items),
             )),
     )
 }

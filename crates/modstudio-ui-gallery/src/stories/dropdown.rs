@@ -4,18 +4,50 @@ mod tests;
 
 use super::panel;
 use crate::app::Gallery;
-use gpui::{Context, IntoElement, ParentElement as _, Styled as _, div};
+use gpui::{
+    Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point,
+    StatefulInteractiveElement as _, Styled as _, div,
+};
 use modstudio_ui_kit::button::Button;
-use modstudio_ui_kit::dropdown::{Dropdown, DropdownMenu};
+use modstudio_ui_kit::dropdown::{ContextMenu, Dropdown, DropdownMenu};
 use modstudio_ui_kit::theme::ResolvedTheme;
 
 #[derive(Default)]
 pub struct DropdownStory {
     sort: usize,
     fields: Vec<usize>,
+    position: Option<Point<Pixels>>,
+    selected: Option<usize>,
 }
 
 impl DropdownStory {
+    pub fn context_menu(&self, theme: &ResolvedTheme, cx: &Context<Gallery>) -> Option<ContextMenu> {
+        let position = self.position?;
+        let d = theme.dimensions;
+        let colors = theme.colors;
+        let items = div()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.dropdown.position = None;
+                cx.notify();
+            }))
+            .children((1..=24).map(|index| {
+                div()
+                    .id(("preview-item", index))
+                    .debug_selector(move || format!("preview-item-{index}"))
+                    .px(d.padding)
+                    .py(d.small_gap)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(colors.highlight).text_color(colors.on_highlight))
+                    .child(format!("第 {index} 项"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.dropdown.selected = Some(index);
+                        this.dropdown.position = None;
+                        cx.notify();
+                    }))
+            }));
+        Some(ContextMenu::new("preview-menu", position, 160., items))
+    }
+
     pub fn render(&self, theme: &ResolvedTheme, cx: &Context<Gallery>) -> impl IntoElement + use<> {
         let sorts = [
             ("名称", "icons/arrow-down-a-z.svg"),
@@ -86,6 +118,20 @@ impl DropdownStory {
                     } else {
                         format!("显示{summary}")
                     }),
+            )
+            .child(
+                panel(theme, "右键菜单")
+                    .debug_selector(|| "preview-target".to_string())
+                    .flex_1()
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                            this.dropdown.position = Some(event.position);
+                            cx.notify();
+                        }),
+                    )
+                    .child("在这里单击右键，缩小窗口可试用滚动。")
+                    .child(self.selected.map_or_else(|| "尚未选择".into(), |i| format!("已选第 {i} 项"))),
             )
     }
 }
