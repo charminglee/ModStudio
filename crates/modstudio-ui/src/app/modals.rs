@@ -420,7 +420,7 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
             let desc = if *is_package_file {
                 let suffix = &Session::config(cx).game.rename_suffix;
                 let mut message = format!(
-                    "文件：{rel_path}\n将自动联动重命名同目录的 .pak、.ucas 和 .utoc 文件。"
+                    "文件：{rel_path}\n若同目录存在同名的 .pak、.ucas 和 .utoc 文件，将自动联动重命名。"
                 );
                 if !suffix.is_empty() {
                     message.push_str(&format!("文件主名须以「{suffix}」结尾。"));

@@ -355,7 +355,8 @@ impl InstallPlan {
             groups.entry(group).or_insert_with(HashSet::new).insert(ext);
         }
         for (stem, present) in groups {
-            if present.len() != PACKAGE_EXTENSIONS.len() {
+            let is_single_pak = present.len() == 1 && present.contains("pak");
+            if !is_single_pak && present.len() != PACKAGE_EXTENSIONS.len() {
                 bail!("三件套不完整：{stem}，需要同名的 .pak、.ucas 和 .utoc 文件。");
             }
         }
@@ -994,16 +995,28 @@ pub fn rename_mod_file(
         };
 
         let mut rel_renames: Vec<(String, String)> = Vec::new();
+        let mut is_single_pak = false;
         if is_pkg {
             let old_stem = stem_of(old_file_name);
-            for ext in PACKAGE_EXTENSIONS {
-                let from = join_rel(format!("{old_stem}.{ext}"));
-                if !source_root.join(&from).is_file() {
-                    return OperationResult::err(
-                        "文件组不完整，必须同时存在同名的 .pak、.ucas 和 .utoc 文件。",
-                    );
+            let present: Vec<&str> = PACKAGE_EXTENSIONS
+                .into_iter()
+                .filter(|ext| source_root.join(join_rel(format!("{old_stem}.{ext}"))).is_file())
+                .collect();
+            if present == ["pak"] {
+                if !entered_ext.is_empty() && entered_ext != "pak" {
+                    return OperationResult::err("单独的 .pak 文件只能保留 .pak 后缀。");
                 }
-                rel_renames.push((from, join_rel(format!("{target_stem}.{ext}"))));
+                is_single_pak = true;
+                rel_renames.push((clean_rel.clone(), join_rel(target_name.clone())));
+            } else if present.len() == PACKAGE_EXTENSIONS.len() {
+                for ext in PACKAGE_EXTENSIONS {
+                    let from = join_rel(format!("{old_stem}.{ext}"));
+                    rel_renames.push((from, join_rel(format!("{target_stem}.{ext}"))));
+                }
+            } else {
+                return OperationResult::err(
+                    "文件组不完整，必须同时存在同名的 .pak、.ucas 和 .utoc 文件。",
+                );
             }
         } else {
             rel_renames.push((clean_rel.clone(), join_rel(target_name.clone())));
@@ -1071,7 +1084,7 @@ pub fn rename_mod_file(
             completed.push((old_p, new_p));
         }
 
-        let new_display = if is_pkg {
+        let new_display = if is_pkg && !is_single_pak {
             format!("{target_stem}.{old_ext}")
         } else {
             target_name

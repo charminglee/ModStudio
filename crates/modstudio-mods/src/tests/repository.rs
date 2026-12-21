@@ -301,3 +301,95 @@ fn rename_mod_and_remove_mod_sync_manifest_and_installed() {
     assert!(!paths.mods_dir.join("薄荷-新名").exists());
     assert!(load_manifest(&paths.backups_dir).unwrap().mods.is_empty());
 }
+
+#[test]
+fn single_pak_mod_supports_install_rename_and_rejects_partial_triplet() {
+    let (_tmp, paths) = setup_repo();
+    let mod_dir = paths.backups_dir.join("可交互地图");
+    fs::create_dir_all(&mod_dir).unwrap();
+    fs::write(mod_dir.join("mod.json"), r#"{"name":"map"}"#).unwrap();
+    fs::write(mod_dir.join("SPInteractiveMap_99_P.pak"), "pak-data").unwrap();
+
+    let scan = || {
+        scan_mod_library(&paths.backups_dir, &paths.mods_dir)
+            .unwrap()
+            .into_iter()
+            .find(|item| item.name == "可交互地图")
+            .unwrap()
+    };
+
+    let installed = install(&paths, &scan(), |_| {});
+    assert!(installed.success, "{}", installed.message);
+    assert_eq!(scan().installation, Some(Installation::HardLink));
+    let dst = paths.mods_dir.join("可交互地图");
+    assert!(same_file::is_same_file(
+        mod_dir.join("SPInteractiveMap_99_P.pak"),
+        dst.join("SPInteractiveMap_99_P.pak"),
+    )
+    .unwrap());
+    assert!(!dst.join("mod.json").exists());
+
+    // 单独的 .pak 重命名拒绝改用 .ucas 或缺少游戏后缀
+    assert!(!rename_mod_file("_P", &paths, &scan(), "SPInteractiveMap_99_P.pak", "Map_P.ucas").success);
+    assert!(!rename_mod_file("_P", &paths, &scan(), "SPInteractiveMap_99_P.pak", "Map.pak").success);
+
+    let renamed = rename_mod_file("_P", &paths, &scan(), "SPInteractiveMap_99_P.pak", "Map_P");
+    assert!(renamed.success, "{}", renamed.message);
+    assert!(mod_dir.join("Map_P.pak").is_file());
+    assert!(dst.join("Map_P.pak").is_file());
+    assert!(!mod_dir.join("SPInteractiveMap_99_P.pak").exists());
+    assert!(!dst.join("SPInteractiveMap_99_P.pak").exists());
+
+    // 混入残缺三件套（仅加 .ucas，缺 .utoc）时仍拒绝安装和重命名
+    fs::write(mod_dir.join("Map_P.ucas"), "partial").unwrap();
+    assert_eq!(scan().installation, Some(Installation::NeedsRepair));
+    assert!(!install(&paths, &scan(), |_| {}).success);
+    assert!(!rename_mod_file("_P", &paths, &scan(), "Map_P.pak", "Broken_P").success);
+
+    // 移除残缺的 .ucas 后恢复正常并可卸载
+    fs::remove_file(mod_dir.join("Map_P.ucas")).unwrap();
+    assert_eq!(scan().installation, Some(Installation::HardLink));
+    assert!(uninstall(&paths, &scan()).success);
+    assert!(!dst.exists());
+
+    // 仅有 .ucas 或 .utoc 的残缺组仍拒绝安装
+    for ext in ["ucas", "utoc"] {
+        let broken_dir = paths.backups_dir.join(format!("残缺-{ext}"));
+        fs::create_dir_all(&broken_dir).unwrap();
+        fs::write(broken_dir.join(format!("Only_P.{ext}")), "data").unwrap();
+        let item = scan_mod_library(&paths.backups_dir, &paths.mods_dir)
+            .unwrap()
+            .into_iter()
+            .find(|m| m.name == format!("残缺-{ext}"))
+            .unwrap();
+        assert!(!install(&paths, &item, |_| {}).success);
+    }
+}
+
+#[test]
+fn single_pak_bundle_and_mixed_triplet_mod_install_cleanly() {
+    let (_tmp, paths) = setup_repo();
+    let mod_dir = paths.backups_dir.join("整合单包");
+    fs::create_dir_all(mod_dir.join("子包A")).unwrap();
+    fs::create_dir_all(mod_dir.join("子包B")).unwrap();
+    fs::write(mod_dir.join("子包A/OnlyA_P.pak"), "a").unwrap();
+    write_triplet(&mod_dir.join("子包A"), "Triplet_P", "t");
+    fs::write(mod_dir.join("子包B/OnlyB_P.pak"), "b").unwrap();
+
+    let scan = || {
+        scan_mod_library(&paths.backups_dir, &paths.mods_dir)
+            .unwrap()
+            .remove(0)
+    };
+    let item = scan();
+    assert_eq!(item.sub_mods.as_ref().map(Vec::len), Some(2));
+    assert!(set_sub_mod_enabled(&paths, &item, "子包B", false).success);
+
+    let res = install(&paths, &scan(), |_| {});
+    assert!(res.success, "{}", res.message);
+    assert_eq!(scan().installation, Some(Installation::HardLink));
+    let dst = paths.mods_dir.join("整合单包");
+    assert!(dst.join("子包A/OnlyA_P.pak").is_file());
+    assert!(dst.join("子包A/Triplet_P.utoc").is_file());
+    assert!(!dst.join("子包B").exists());
+}
