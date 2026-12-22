@@ -4,8 +4,8 @@ use image::{Delay, Rgba, RgbaImage};
 use super::*;
 
 #[gpui::test]
-fn community_cards_wrap_all_three_sections_and_size_independently(cx: &mut gpui::TestAppContext) {
-    use gpui::{px, size};
+fn community_card_info_wraps_upward_over_a_fixed_height_cover(cx: &mut gpui::TestAppContext) {
+    use gpui::{ScrollDelta, ScrollEvent, point, px, size};
 
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     cx.update(|cx| {
@@ -22,44 +22,82 @@ fn community_cards_wrap_all_three_sections_and_size_independently(cx: &mut gpui:
                 ..Default::default()
             })
             .collect();
-        page.mods[0].name = "全命座插图解锁 / ConstellationIllustrationUnlockExtendedEdition".into();
-        page.mods[0].authors = "charminggg、ChatGPT、蓝色工作室、测试作者、合作作者".into();
+        page.mods[0].name = "全命座插图解锁 / Constellation Unlock".into();
+        page.mods[0].authors = "charminggg、ChatGPT、蓝色工作室".into();
         page.mods[0].downloads = 12_345_678;
         page.mods[0].likes = 123_456;
         page.mods[0].views = 123_456_789;
         page.mods[0].comments = 12_345;
+        page.mods[1].authors = "作者、工作室、合作伙伴、".repeat(20);
         page
     });
     cx.simulate_resize(size(px(735.), px(960.)));
     cx.run_until_parked();
     let card = cx.debug_bounds("gb-card-1").unwrap();
+    let cover = cx.debug_bounds("gb-card-cover-1").unwrap();
+    let info = cx.debug_bounds("gb-card-info-1").unwrap();
     let title = cx.debug_bounds("gb-card-title-1").unwrap();
     let authors = cx.debug_bounds("gb-card-authors-1").unwrap();
     let metrics = cx.debug_bounds("gb-card-metrics-1").unwrap();
     let short = cx.debug_bounds("gb-card-4").unwrap();
+    let short_info = cx.debug_bounds("gb-card-info-4").unwrap();
     let short_metrics = cx.debug_bounds("gb-card-metrics-4").unwrap();
     let next = cx.debug_bounds("gb-card-5").unwrap();
-    let ty = cx.read(|cx| ThemeManager::current(cx).typography);
+    let (ty, d) = cx.read(|cx| {
+        let theme = ThemeManager::current(cx);
+        (theme.typography, theme.dimensions)
+    });
+    assert_eq!(card.size.height, px(242.));
+    assert_eq!(cover, card.inset(d.border * 2.));
+    assert_eq!(info.bottom(), cover.bottom());
+    assert_eq!(info.left(), cover.left());
+    assert_eq!(info.right(), cover.right());
+    assert!(cover.top() < info.top() && info.top() < short_info.top());
+    assert_eq!(info.bottom(), short_info.bottom());
     assert!(title.size.height > ty.subheading_line);
     assert!(authors.size.height > ty.caption_line);
     assert!(metrics.size.height > ty.hint_line);
     assert!(title.bottom() < authors.top() && authors.bottom() < metrics.top());
-    assert!(metrics.bottom() < card.bottom());
+    assert_eq!(info.top() + d.gap, title.top());
+    assert_eq!(metrics.bottom() + d.block_gap, info.bottom());
     assert_eq!(short.top(), card.top());
-    assert!(short.bottom() < card.bottom());
-    assert_eq!(
-        short.bottom() - short_metrics.bottom(),
-        card.bottom() - metrics.bottom()
-    );
-    assert!(card.bottom() < next.top() && next.size.height < card.size.height);
+    assert_eq!(short.bottom(), card.bottom());
+    assert_eq!(short_metrics.bottom(), metrics.bottom());
+    assert!(card.bottom() < next.top());
+    assert_eq!(next.size.height, card.size.height);
     assert!(cx.debug_bounds("gb-list-end").unwrap().top() >= next.bottom());
 
     cx.simulate_resize(size(px(1920.), px(960.)));
     cx.run_until_parked();
     let wide = cx.debug_bounds("gb-card-1").unwrap();
-    assert!(wide.size.height < card.size.height);
-    assert!(cx.debug_bounds("gb-card-metrics-1").unwrap().bottom() < wide.bottom());
+    let wide_info = cx.debug_bounds("gb-card-info-1").unwrap();
+    assert_eq!(wide.size.height, card.size.height);
+    assert!(wide_info.top() > info.top());
+    assert_eq!(wide_info.bottom(), info.bottom());
+    assert_eq!(cx.debug_bounds("gb-card-metrics-1").unwrap().bottom(), metrics.bottom());
     assert!(cx.debug_bounds("gb-card-5").unwrap().top() > wide.bottom());
+
+    cx.simulate_resize(size(px(735.), px(440.)));
+    cx.run_until_parked();
+    let overflow = cx.debug_bounds("gb-card-info-2").unwrap();
+    assert!(cx.debug_bounds("gb-new-2").unwrap().bottom() < overflow.top());
+    assert_eq!(overflow.bottom(), info.bottom());
+    let scroll = |position, lines| ScrollEvent {
+        position,
+        delta: ScrollDelta::Lines(point(0., lines)),
+        ..Default::default()
+    };
+    cx.simulate_event(scroll(overflow.center(), -100.));
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("gb-card-1").unwrap(), card);
+    assert_eq!(cx.debug_bounds("gb-card-metrics-2").unwrap().bottom(), metrics.bottom());
+    cx.simulate_event(scroll(overflow.center(), -100.));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("gb-card-5").unwrap().top() < next.top());
+    let next_info = cx.debug_bounds("gb-card-info-5").unwrap();
+    cx.simulate_event(scroll(next_info.center(), 100.));
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("gb-card-1").unwrap(), card);
 }
 
 #[gpui::test]

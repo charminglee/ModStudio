@@ -19,6 +19,7 @@ use modstudio_ui_kit::motion::{InteractionHost as _, content_in_offset_y, fade, 
 use modstudio_ui_kit::theme::ThemeManager;
 
 const COMMUNITY_TITLE_HEIGHT: f32 = 32.0;
+const COMMUNITY_CARD_HEIGHT: f32 = 242.0;
 
 impl Render for CommunityPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -402,59 +403,51 @@ fn render_gamebanana_list(
         const COLS: usize = 4;
         let rows = app.matches.len().div_ceil(COLS);
         let end_height = px(32.0);
-        let state = app.list_state.clone();
-        let previous_rows = state.item_count();
-        let previous_width = state.viewport_bounds().size.width;
-        if rows > previous_rows {
-            state.splice(previous_rows..previous_rows, rows - previous_rows);
-        }
-        let grid = gpui::list(
-            state.clone(),
-            cx.processor(move |app, row: usize, _, cx| {
-                let last = row + 1 == rows;
-                if last
-                    && !searching
-                    && !failed
-                    && let Some(next) = app.next_page
-                {
-                    app.load_gamebanana_page(next, cx);
-                }
-                let mut cards = div().w_full().pb(px(14.)).flex().items_start().gap(d.padding);
-                for col in 0..COLS {
-                    cards = match app.matches.get(row * COLS + col) {
-                        Some(&idx) => cards.child(render_card(app, idx, cx)),
-                        None => cards.child(div().flex_1().min_w_0()),
-                    };
-                }
-                cards
-                    .when(last && complete, |cards| {
-                        cards.relative().child(
-                            div()
-                                .id("gb-list-end")
-                                .debug_selector(|| "gb-list-end".to_string())
-                                .absolute()
-                                .bottom(-end_height)
-                                .w_full()
-                                .h(end_height)
-                                .flex()
-                                .justify_center()
-                                .text_size(ty.caption)
-                                .text_color(colors.text_muted)
-                                .child("已加载全部模组"),
-                        )
-                    })
-                    .into_any_element()
-            }),
-        )
-        .when(complete, |list| list.pb(end_height));
-        scroll = scroll.child(grid.size_full()).on_children_prepainted(move |_, _, _| {
-            // 首次布局、改宽和翻页后，按可见行估算未测行的滚动范围。
-            if (rows != previous_rows || state.viewport_bounds().size.width != previous_width)
-                && let Some(row) = state.bounds_for_item(state.logical_scroll_top().item_ix)
-            {
-                state.clone().with_uniform_item_height(row.size.height);
-            }
-        });
+        scroll = scroll.child(
+            gpui::uniform_list(
+                "gb-mod-list-scroll",
+                rows,
+                cx.processor(move |app, range: std::ops::Range<usize>, window, cx| {
+                    if !searching
+                        && !failed
+                        && range.end == rows
+                        && let Some(next) = app.next_page
+                    {
+                        app.load_gamebanana_page(next, cx);
+                    }
+                    range
+                        .map(|row| {
+                            let mut cards = div().w_full().pb(px(14.)).flex().gap(d.padding);
+                            for col in 0..COLS {
+                                cards = match app.matches.get(row * COLS + col) {
+                                    Some(&idx) => cards.child(render_card(app, idx, window, cx)),
+                                    None => cards.child(div().flex_1().min_w_0()),
+                                };
+                            }
+                            cards.when(complete && row + 1 == rows, |row| {
+                                row.relative().child(
+                                    div()
+                                        .id("gb-list-end")
+                                        .debug_selector(|| "gb-list-end".to_string())
+                                        .absolute()
+                                        .bottom(-end_height)
+                                        .w_full()
+                                        .h(end_height)
+                                        .flex()
+                                        .justify_center()
+                                        .text_size(ty.caption)
+                                        .text_color(colors.text_muted)
+                                        .child("已加载全部模组"),
+                                )
+                            })
+                        })
+                        .collect()
+                }),
+            )
+            .when(complete, |list| list.pb(end_height))
+            .track_scroll(&app.list_scroll)
+            .size_full(),
+        );
     }
 
     div()
@@ -684,7 +677,12 @@ pub(crate) fn render_card_menu(app: &CommunityPage, cx: &mut Context<CommunityPa
     }))
 }
 
-fn render_card(app: &mut CommunityPage, idx: usize, cx: &mut Context<CommunityPage>) -> impl IntoElement+use<> {
+fn render_card(
+    app: &mut CommunityPage,
+    idx: usize,
+    window: &mut Window,
+    cx: &mut Context<CommunityPage>,
+) -> impl IntoElement+use<> {
     let theme = ThemeManager::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
@@ -713,37 +711,35 @@ fn render_card(app: &mut CommunityPage, idx: usize, cx: &mut Context<CommunityPa
         label.push_str("，已点赞");
     }
     let is_selected = app.detail_id() == Some(id);
-    let cover = match thumb {
-        Some(image) => div()
-            .w_full()
-            .h(px(154.0))
-            .flex_shrink_0()
-            .bg(colors.inverse_header)
-            .overflow_hidden()
-            .child(img(image).size_full().object_fit(ObjectFit::Cover)),
-        None => div()
-            .w_full()
-            .h(px(154.0))
-            .flex_shrink_0()
-            .bg(colors.inverse_header)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(svg_icon(
-                "icons/package.svg",
-                26.0,
-                colors.inverse_text_muted,
-            )),
+    let has_cover = thumb.is_some();
+    let cover = div()
+        .debug_selector(move || format!("gb-card-cover-{id}"))
+        .absolute()
+        .inset_0()
+        .bg(colors.inverse_header)
+        .when_some(thumb, |cover, image| {
+            cover.child(img(image).size_full().object_fit(ObjectFit::Cover))
+        });
+    let info_bg = if is_selected {
+        colors.row_selected
+    } else {
+        colors.surface
     };
-
+    let secondary_text = mix_color(colors.text_muted, colors.text, 0.5);
     let metrics = [
         ("下载", item.downloads),
         ("喜欢", account.like_count(item)),
         ("浏览", item.views),
         ("评论", item.comments),
     ];
+    let info_scroll = window
+        .use_keyed_state(("gb-card-info-scroll", id), cx, |_, _| gpui::ScrollHandle::new())
+        .read(cx)
+        .clone();
+    let info_offset = Cell::new(info_scroll.offset().y);
     div()
         .id(("gb-card", id))
+        .group("gb-card")
         .role(gpui::Role::Button)
         .aria_label(label)
         .focusable()
@@ -752,21 +748,13 @@ fn render_card(app: &mut CommunityPage, idx: usize, cx: &mut Context<CommunityPa
         .relative()
         .flex_1()
         .min_w_0()
+        .h(px(COMMUNITY_CARD_HEIGHT))
         .rounded(d.panel_radius)
         .overflow_hidden()
         .cursor_pointer()
-        .bg(if is_selected {
-            colors.row_selected
-        } else {
-            colors.row
-        })
         .border(d.border * 2.)
-        .border_color(if is_selected {
-            colors.accent
-        } else {
-            colors.card_border
-        })
-        .hover(|s| s.border_color(colors.accent).bg(colors.row_hover))
+        .border_color(if is_selected { colors.accent } else { colors.card_border })
+        .hover(|s| s.border_color(colors.accent))
         .flex()
         .flex_col()
         .when(is_new, |card| {
@@ -796,57 +784,6 @@ fn render_card(app: &mut CommunityPage, idx: usize, cx: &mut Context<CommunityPa
             }
         }))
         .child(cover)
-        .child(
-            div()
-                .w_full()
-                .flex_shrink_0()
-                .px(d.block_gap)
-                .pt(d.gap)
-                .pb(d.block_gap)
-                .flex()
-                .flex_col()
-                .gap(d.small_gap * 0.5)
-                .child(
-                    div()
-                        .debug_selector(move || format!("gb-card-title-{id}"))
-                        .w_full()
-                        .line_height(ty.subheading_line)
-                        .text_size(ty.emphasis)
-                        .font_weight(ty.bold)
-                        .text_color(colors.text)
-                        .child(item.name.clone()),
-                )
-                .child(
-                    div()
-                        .debug_selector(move || format!("gb-card-authors-{id}"))
-                        .w_full()
-                        .line_height(ty.caption_line)
-                        .text_size(ty.caption)
-                        .text_color(colors.text_muted)
-                        .child(item.authors.clone()),
-                )
-                .child(
-                    div()
-                        .debug_selector(move || format!("gb-card-metrics-{id}"))
-                        .w_full()
-                        .flex()
-                        .flex_wrap()
-                        .gap_x(d.padding)
-                        .overflow_hidden()
-                        .line_height(ty.hint_line)
-                        .text_size(ty.hint)
-                        .text_color(colors.text_muted)
-                        .children(metrics.into_iter().map(|(label, count)| {
-                            // 分隔符放在左侧间距内，换行后由容器裁掉行首的分隔符。
-                            div()
-                                .relative()
-                                .min_w_0()
-                                .max_w_full()
-                                .child(div().absolute().left(-d.padding).w(d.padding).text_center().child("－"))
-                                .child(format!("{label} {}", super::detail::format_number_zh(count)))
-                        })),
-                ),
-        )
         .when(show_new || owned || downloaded || liked, |card| {
             let badge = || {
                 div()
@@ -879,10 +816,8 @@ fn render_card(app: &mut CommunityPage, idx: usize, cx: &mut Context<CommunityPa
                 });
             card.child(
                 div()
-                    .absolute()
-                    .top(d.gap)
-                    .left(d.gap)
-                    .right(d.gap)
+                    .flex_shrink_0()
+                    .m(d.gap)
                     .flex()
                     .items_start()
                     .gap(d.small_gap)
@@ -897,4 +832,79 @@ fn render_card(app: &mut CommunityPage, idx: usize, cx: &mut Context<CommunityPa
                     }),
             )
         })
+        .child(div().flex_1().min_h_0().overflow_hidden().when(!has_cover, |area| {
+            area.flex().items_center().justify_center().child(svg_icon(
+                "icons/package.svg",
+                26.0,
+                colors.inverse_text_muted,
+            ))
+        }))
+        .child(
+            div()
+                .id(("gb-card-info", id))
+                .debug_selector(move || format!("gb-card-info-{id}"))
+                .w_full()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&info_scroll)
+                .on_scroll(move |_, _, cx| {
+                    // GPUI 在下一次布局时才限制偏移量，仅在内容实际滚动时拦截滚轮。
+                    let min_y = -info_scroll.max_offset().y;
+                    let offset = info_scroll.offset().y.clamp(min_y, px(0.));
+                    if info_offset.replace(offset).clamp(min_y, px(0.)) != offset {
+                        cx.stop_propagation();
+                    }
+                })
+                .bg(info_bg.alpha(0.64))
+                .group_hover("gb-card", |s| s.bg(colors.row_hover.alpha(0.70)))
+                .px(d.block_gap)
+                .pt(d.gap)
+                .pb(d.block_gap)
+                .flex()
+                .flex_col()
+                .gap(d.small_gap * 0.5)
+                .child(
+                    div()
+                        .debug_selector(move || format!("gb-card-title-{id}"))
+                        .w_full()
+                        .flex_shrink_0()
+                        .line_height(ty.subheading_line)
+                        .text_size(ty.emphasis)
+                        .font_weight(ty.bold)
+                        .text_color(colors.text)
+                        .child(item.name.clone()),
+                )
+                .child(
+                    div()
+                        .debug_selector(move || format!("gb-card-authors-{id}"))
+                        .w_full()
+                        .flex_shrink_0()
+                        .line_height(ty.caption_line)
+                        .text_size(ty.caption)
+                        .text_color(secondary_text)
+                        .child(item.authors.clone()),
+                )
+                .child(
+                    div()
+                        .debug_selector(move || format!("gb-card-metrics-{id}"))
+                        .w_full()
+                        .flex_shrink_0()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x(d.padding)
+                        .overflow_hidden()
+                        .line_height(ty.hint_line)
+                        .text_size(ty.hint)
+                        .text_color(secondary_text)
+                        .children(metrics.into_iter().map(|(label, count)| {
+                            // 分隔符放在左侧间距内，换行后由容器裁掉行首的分隔符。
+                            div()
+                                .relative()
+                                .min_w_0()
+                                .max_w_full()
+                                .child(div().absolute().left(-d.padding).w(d.padding).text_center().child("－"))
+                                .child(format!("{label} {}", super::detail::format_number_zh(count)))
+                        })),
+                ),
+        )
 }
