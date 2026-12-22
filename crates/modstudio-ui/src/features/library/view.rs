@@ -220,6 +220,7 @@ fn render_mod_list(
         .spin_icon(app.is_rescan_spinning(now))
         .on_click(cx.listener(|this, _, _, cx| {
             this.trigger_rescan_spin(cx.background_executor().now(), cx);
+            this.force_package_check = true;
             this.refresh_mod_library(None, cx);
             cx.notify();
         }));
@@ -656,6 +657,19 @@ fn render_mod_list(
         .when_some(batch_bar, |root, bar| root.child(bar))
 }
 
+pub(super) fn modified_dot(id: String, size: Pixels, color: gpui::Hsla) -> impl IntoElement {
+
+    div()
+        .debug_selector(|| id.clone())
+        .id(gpui::SharedString::from(id))
+        .role(gpui::Role::Image)
+        .aria_label("已修改")
+        .size(size * 0.5)
+        .flex_shrink_0()
+        .rounded_full()
+        .bg(color)
+}
+
 fn render_mod_row(
     app: &LibraryPage,
     index: usize,
@@ -892,11 +906,24 @@ fn render_mod_row(
                 .gap(d.compact_gap)
                 .child(
                     div()
-                        .text_size(ty.emphasis)
-                        .font_weight(ty.bold)
-                        .text_color(colors.text)
-                        .truncate()
-                        .child(display_name.to_owned()),
+                        .flex()
+                        .items_center()
+                        .gap(d.small_gap)
+                        .when(app.modified.contains(&item.name), |title| {
+                            title.child(
+                                modified_dot(format!("mod-modified-{}", item.name), d.check_size, colors.warning),
+                            )
+                        })
+                        .child(
+                            div()
+                                .debug_selector(|| format!("mod-name-{}", item.name))
+                                .min_w_0()
+                                .truncate()
+                                .text_size(ty.emphasis)
+                                .font_weight(ty.bold)
+                                .text_color(colors.text)
+                                .child(display_name.to_owned()),
+                        ),
                 )
                 .child(
                     div()

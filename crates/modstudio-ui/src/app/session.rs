@@ -4,6 +4,9 @@ use gpui::{App, Context, Global, Window};
 use modstudio_core::config::{AppConfigData, GameRules};
 use modstudio_core::logger::AppLogger;
 use modstudio_core::paths::{config_file_path, config_root};
+use modstudio_mods::repository::RepoPaths;
+use modstudio_mods::repository::packages::PackageCache;
+use modstudio_mods::repository::updates::recover_updates;
 use modstudio_ui_kit::theme::{ThemeId, ThemeManager};
 use tokio::runtime::Handle;
 
@@ -22,6 +25,7 @@ pub(crate) struct Session {
     pub(super) game: usize,
     pub(super) config: AppConfigData,
     pub(crate) gamebanana_account: GameBananaAccount,
+    pub(crate) package_cache: Arc<PackageCache>,
     pub(crate) bg_connected: bool,
     pub(crate) busy_activity: Option<BusyActivity>,
     pub(super) file_dialog_open: bool,
@@ -98,12 +102,52 @@ impl Session {
             game,
             config,
             gamebanana_account: GameBananaAccount::default(),
+            package_cache: Arc::default(),
             bg_connected: false,
             busy_activity: None,
             file_dialog_open: false,
             runtime,
         };
         ThemeManager::install(registry, session.games[game].theme, cx).expect("无法应用游戏主题");
+
+        if !cfg!(test) {
+
+            for other in &session.games {
+
+                if other.rules.id == session.config.game.id || !other.rules.supports_library() {
+
+                    continue;
+                }
+
+                let mut config = session.config.clone();
+
+                config.game = other.rules.clone();
+
+                let cache = session.package_cache.clone();
+
+                session.runtime.spawn_blocking(move || {
+
+                    let result = config.reload().and_then(|config| {
+
+                        if config.library_ready() {
+
+                            let paths = RepoPaths::from_config(&config);
+
+                            recover_updates(&paths)?;
+
+                            cache.scan(&paths.backups_dir, false)?;
+                        }
+
+                        Ok(())
+                    });
+
+                    if let Err(error) = result {
+
+                        AppLogger::global().warning(format!("校验「{}」的模组三件套失败：{error:#}", config.game.name));
+                    }
+                });
+            }
+        }
         cx.set_global(session);
     }
 

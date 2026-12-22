@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
 use std::time::Instant;
 
+use super::view::modified_dot;
 use super::{LibraryEvent, LibraryPage, format_imported_at, mod_install_path};
 use crate::app::{Session, modals::ActiveModal};
 use crate::assets::{svg_icon, svg_icon_transformed};
@@ -161,6 +162,15 @@ fn render_mod_detail_drawer(
                                         colors.inverse_text_muted
                                     },
                                 ))
+                                .when(app.modified.contains_child(&item.name, &sub.name), |row| {
+                                    row.child(
+                                        modified_dot(
+                                            format!("drawer-modified-{}", sub.name),
+                                            d.check_size,
+                                            colors.inverse_warning,
+                                        ),
+                                    )
+                                })
                                 .child(
                                     div()
                                         .flex_1()
@@ -432,6 +442,11 @@ fn render_mod_detail_drawer(
                                     .flex()
                                     .items_center()
                                     .gap(d.gap)
+                                    .when(app.modified.contains(&item.name), |header| {
+                                        header.child(
+                                            modified_dot("drawer-modified".into(), d.check_size, colors.inverse_warning),
+                                        )
+                                    })
                                     .child(
                                         div()
                                             .min_w_0()

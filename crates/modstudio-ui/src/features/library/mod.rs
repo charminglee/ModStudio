@@ -31,6 +31,7 @@ use modstudio_mods::logic::{
     secondary_name_for_mod,
 };
 use modstudio_mods::repository::RandomSetting;
+use modstudio_mods::repository::packages::ModifiedMods;
 use modstudio_mods::scanner::{LibraryScan, scan_for_display};
 use modstudio_mods::{BatchModAction, ModInfo};
 use modstudio_ui_kit::category::Ripple;
@@ -142,6 +143,8 @@ pub(crate) struct LibraryPage {
     pub batch_mode: bool,
     pub selected_batch: HashSet<String>,
     pub mods: Vec<ModInfo>,
+    modified: ModifiedMods,
+    force_package_check: bool,
     pub(crate) versions: std::collections::HashMap<String, crate::app::updates::VersionState>,
     pub(crate) checking_updates: bool,
     random_groups: BTreeSet<String>,
@@ -225,6 +228,9 @@ impl LibraryPage {
                         }
                         view.scanning = false;
                         view.apply_scan(Session::config(cx), result, cx);
+                        if !view.backups_unavailable {
+                            view.check_packages(cx);
+                        }
                         view.open_first_on_scan = false;
                         view.pending_selection = None;
                         cx.emit(LibraryEvent::Scanned);
@@ -241,8 +247,47 @@ impl LibraryPage {
         cx.notify();
     }
 
+    fn check_packages(&mut self, cx: &mut Context<Self>) {
+
+        let generation = self.scan_generation;
+
+        let backups = PathBuf::from(&Session::config(cx).backups_directory);
+
+        let cache = cx.global::<Session>().package_cache.clone();
+
+        let force = std::mem::take(&mut self.force_package_check);
+
+        let task = Session::runtime(cx).spawn_blocking(move || cache.scan(&backups, force));
+
+        cx.spawn(async move |this, cx| {
+
+            let result = task.await.map_err(anyhow::Error::from).and_then(|r| r);
+
+            let _ = this.update(cx, |page, cx| {
+
+                if page.scan_generation != generation {
+
+                    return;
+                }
+
+                match result {
+                    Ok(modified) => {
+
+                        page.modified = modified;
+
+                        cx.notify();
+                    },
+                    Err(error) => AppLogger::global().warning(format!("校验模组三件套失败：{error:#}")),
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(crate) fn reset_mod_library(&mut self, cx: &mut Context<Self>) {
         self.mods.clear();
+
+        self.modified = ModifiedMods::default();
         self.random_groups.clear();
         self.index = LibraryIndex::default();
         self.backups_unavailable = true;
@@ -354,6 +399,8 @@ impl LibraryPage {
             batch_mode: false,
             selected_batch: HashSet::new(),
             mods: Vec::new(),
+            modified: ModifiedMods::default(),
+            force_package_check: false,
             versions: Default::default(),
             checking_updates: false,
             random_groups: BTreeSet::new(),

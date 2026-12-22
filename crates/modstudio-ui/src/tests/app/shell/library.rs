@@ -1,6 +1,125 @@
 use super::*;
 
 #[gpui::test]
+
+fn package_changes_mark_the_title_and_only_the_edited_child_until_restored(cx: &mut gpui::TestAppContext) {
+
+    use std::fs;
+    use std::path::PathBuf;
+
+    use modstudio_mods::repository::{RepoPaths, import_folder};
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp")
+        .join(format!("package-dots-{}", uuid::Uuid::new_v4()));
+
+    let source = root.join("整合包");
+
+    let paths = RepoPaths {
+        backups_dir: root.join("备份"),
+        mods_dir:    root.join("安装"),
+    };
+
+    for child in ["甲", "乙"] {
+
+        let dir = source.join(child);
+
+        fs::create_dir_all(&dir).unwrap();
+
+        for ext in ["pak", "ucas", "utoc"] {
+
+            fs::write(dir.join(format!("M.{ext}")), "abc").unwrap();
+        }
+    }
+
+    assert!(import_folder(&paths, &source, None).success);
+
+    let file = paths.backups_dir.join("整合包/乙/M.pak");
+
+    fs::write(&file, "xyz").unwrap();
+
+    fs::create_dir_all(paths.backups_dir.join("旧模组")).unwrap();
+
+    let (window, cx) = TestWindow::open(cx);
+
+    cx.simulate_resize(size(px(980.), px(720.)));
+
+    cx.update(|_, c| c.background_executor().allow_parking());
+
+    window.edit(cx, |app, _, c| {
+
+        let config = &mut c.global_mut::<Session>().config;
+
+        config.backups_directory = paths.backups_dir.display().to_string();
+
+        config.mods_directory = paths.mods_dir.display().to_string();
+
+        config.check_mod_updates = false;
+
+        app.refresh_mod_library(None, c);
+    });
+
+    let wait_for_dot = |cx: &mut VisualTestContext, visible| {
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+
+        loop {
+
+            window.settle(cx);
+
+            if cx.debug_bounds("mod-name-整合包").is_some()
+                && cx.debug_bounds("mod-modified-整合包").is_some() == visible
+            {
+
+                break;
+            }
+
+            assert!(std::time::Instant::now() < deadline, "修改标记未刷新");
+
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+
+    wait_for_dot(cx, true);
+
+    let dot = cx.debug_bounds("mod-modified-整合包").unwrap();
+
+    let label = cx.debug_bounds("mod-name-整合包").unwrap();
+
+    assert!(dot.size.width > px(0.) && dot.size.width == dot.size.height);
+
+    assert!(dot.right() < label.left() && (dot.center().y - label.center().y).abs() <= px(1.));
+
+    assert!(cx.debug_bounds("mod-name-旧模组").is_some());
+
+    assert!(cx.debug_bounds("mod-modified-旧模组").is_none());
+
+    cx.simulate_click(label.center(), Modifiers::default());
+
+    window.settle(cx);
+
+    assert!(cx.debug_bounds("drawer-modified").is_some());
+
+    assert!(cx.debug_bounds("drawer-modified-甲").is_none());
+
+    assert!(cx.debug_bounds("drawer-modified-乙").is_some());
+
+    cx.simulate_keystrokes("escape");
+
+    window.settle(cx);
+
+    fs::write(&file, "abc").unwrap();
+
+    let refresh = cx.debug_bounds("mod-rescan").unwrap();
+
+    cx.simulate_click(refresh.center(), Modifiers::default());
+
+    wait_for_dot(cx, false);
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
 fn group_random_and_mod_exclusions_save_without_opening_or_selecting_the_card(cx: &mut gpui::TestAppContext) {
     use std::fs;
     use std::os::windows::fs::OpenOptionsExt;
