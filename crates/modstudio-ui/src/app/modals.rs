@@ -395,10 +395,6 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                     "重命名模组"
                 }
             );
-            let desc = format!(
-                "来源：{}\n模组名称需符合「角色名-二级名称」格式才能自动归类到对应分类。",
-                source.display()
-            );
 
             let switch_row = (!is_folder).then(|| {
                 dialog_switch_row(
@@ -432,74 +428,79 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
             let confirm = confirm_button("modal-import-confirm", "确认导入", ButtonVariant::Primary);
 
             Dialog::new("modal-import", title)
-                .description(desc)
+                .subtitle(format!("来源：{}", source.display()))
+                .description("模组名称需符合「角色名-二级名称」格式才能自动归类到对应分类。")
                 .body(dialog_input())
                 .when_some(switch_row, Dialog::body)
                 .when_some(busy_notice, Dialog::notice)
                 .action(skip_btn)
                 .action(confirm)
-        }
+        },
         ActiveModal::PackageImport { source_dir } => {
-            let desc = format!(
-                "源目录：{}\n将依次执行 Morph Target 修复、repak V11 压包与 retoc UE5.6 IO Store 封包。",
-                source_dir.display()
-            );
+
             let confirm = confirm_button("modal-pkg-confirm", "开始打包并导入", ButtonVariant::Primary);
+
             Dialog::new("modal-package", "原生打包并导入模组")
-                .description(desc)
+                .subtitle(format!("源目录：{}", source_dir.display()))
+                .description("将依次执行 Morph Target 修复、repak V11 压包与 retoc UE5.6 IO Store 封包。")
                 .body(dialog_input())
                 .when_some(busy_notice, Dialog::notice)
                 .action(cancel_button())
                 .action(confirm)
-        }
+        },
         ActiveModal::RenameMod { mod_name } => {
-            let desc = format!("原名称：{mod_name}");
+
             let confirm = confirm_button("modal-rename-mod-confirm", "确定", ButtonVariant::Primary);
+
             Dialog::new("modal-rename-mod", "重命名模组")
-                .description(desc)
+                .subtitle(format!("原名称：{mod_name}"))
                 .body(dialog_input())
                 .when_some(busy_notice, Dialog::notice)
                 .action(cancel_button())
                 .action(confirm)
-        }
-        ActiveModal::RenameSubMod {
-            mod_name,
-            child_name,
-        } => {
-            let desc = format!("所属整合包：{mod_name}\n原名称：{child_name}");
+        },
+        ActiveModal::RenameSubMod { mod_name, child_name } => {
+
             let confirm = confirm_button("modal-rename-sub-confirm", "确定", ButtonVariant::Primary);
+
             Dialog::new("modal-rename-sub", "重命名子模组")
-                .description(desc)
+                .subtitle(format!("所属整合包：{mod_name}\n原名称：{child_name}"))
                 .body(dialog_input())
                 .when_some(busy_notice, Dialog::notice)
                 .action(cancel_button())
                 .action(confirm)
-        }
+        },
         ActiveModal::RenameFile {
             rel_path,
             is_package_file,
             ..
         } => {
-            let desc = if *is_package_file {
+
+            let desc = is_package_file.then(|| {
+
                 let suffix = &Session::config(cx).game.rename_suffix;
-                let mut message = format!(
-                    "文件：{rel_path}\n若同目录存在同名的 .pak、.ucas 和 .utoc 文件，将自动联动重命名。"
-                );
-                if !suffix.is_empty() {
-                    message.push_str(&format!("文件主名须以「{suffix}」结尾。"));
+
+                let hint = "若同目录存在同名的 .pak、.ucas 和 .utoc 文件，将自动联动重命名。";
+
+                if suffix.is_empty() {
+
+                    hint.to_owned()
+                } else {
+
+                    format!("{hint}文件主名须以「{suffix}」结尾。")
                 }
-                message
-            } else {
-                format!("文件：{rel_path}")
-            };
+            });
+
             let confirm = confirm_button("modal-rename-file-confirm", "确定", ButtonVariant::Primary);
+
             Dialog::new("modal-rename-file", "重命名文件")
-                .description(desc)
+                .subtitle(format!("文件：{rel_path}"))
+                .when_some(desc, Dialog::description)
                 .body(dialog_input())
                 .when_some(busy_notice, Dialog::notice)
                 .action(cancel_button())
                 .action(confirm)
-        }
+        },
         ActiveModal::ConfirmEndGame { description, .. } => {
             let confirm = confirm_button("modal-end-game-confirm", "结束进程", ButtonVariant::Danger);
             Dialog::new("modal-end-game", "结束游戏进程")
@@ -609,17 +610,22 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                 .action(confirm)
         }
         ActiveModal::CommunityDownload { file, auto_install } => {
+
             let source = file.source();
-            let file_name = &file.name;
-            let size_hint = file
-                .size
-                .map(|s| format!("（{}）", format_bytes(s)))
-                .unwrap_or_default();
-            let desc = if can_confirm {
-                format!("即将下载 {file_name}{size_hint}，请输入保存到模组库的名称。")
-            } else {
-                "当前游戏尚未配置模组库，请先补全游戏规则和模组目录。".to_owned()
+
+            let subtitle = match file.size {
+                Some(size) => format!("{}（{}）", file.name, format_bytes(size)),
+                None => file.name.clone(),
             };
+
+            let desc = if can_confirm {
+
+                "请输入保存到模组库的名称。"
+            } else {
+
+                "当前游戏尚未配置模组库，请先补全游戏规则和模组目录。"
+            };
+
             let switch_row = dialog_switch_row(
                 theme,
                 "modal-community-auto-install",
@@ -644,14 +650,16 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                 }),
             );
             let confirm = confirm_button("modal-community-dl-confirm", "开始下载", ButtonVariant::Primary);
+
             Dialog::new("modal-download", format!("下载 {} 模组", source.label()))
+                .subtitle(subtitle)
                 .description(desc)
                 .body(dialog_input())
                 .body(switch_row)
                 .when_some(busy_notice, Dialog::notice)
                 .action(cancel_button())
                 .action(confirm)
-        }
+        },
         ActiveModal::ClearCache {
             selection,
             clearing,
