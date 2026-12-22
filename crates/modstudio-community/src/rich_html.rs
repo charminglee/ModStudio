@@ -1,5 +1,7 @@
 //! 基于 scraper（html5ever）的安全 HTML 白名单富文本 AST（替代 iframe 与 DOMPurify）。
 
+use std::borrow::Cow;
+
 use ego_tree::NodeRef;
 use scraper::{Html, Node};
 use url::Url;
@@ -531,6 +533,14 @@ fn collect_table_rows(
             }
         }
     }
+}
+
+pub(crate) fn extract_plain_text(html: &str) -> Cow<'_, str> {
+    if !html.contains(['<', '&']) {
+        return Cow::Borrowed(html);
+    }
+    let fragment = Html::parse_fragment(html);
+    Cow::Owned(collect_plain_text(*fragment.root_element()))
 }
 
 fn collect_plain_text(node: NodeRef<'_, Node>) -> String {

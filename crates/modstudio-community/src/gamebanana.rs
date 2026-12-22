@@ -1,5 +1,6 @@
 //! GameBanana 客户端：模组列表、用户点赞、详情、更新日志、嵌套评论与流式文件下载。
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::{Seek, SeekFrom, Write};
@@ -15,6 +16,7 @@ use serde_json::Value;
 use tempfile::NamedTempFile;
 use url::Url;
 
+use crate::rich_html::extract_plain_text;
 use crate::{
     GameBananaAuthor, GameBananaChangeItem, GameBananaComment, GameBananaCommentsPage,
     GameBananaFile, GameBananaMod, GameBananaScreenshot, GameBananaUpdate,
@@ -101,21 +103,29 @@ fn as_bool(value: Option<&Value>) -> bool {
     }
 }
 
-fn parse_author_entries(value: &Value) -> impl Iterator<Item=&str> {
+fn parse_author_entries(value: &Value) -> impl Iterator<Item=Cow<'_, str>> {
     value
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|entry| entry.as_array()?.first()?.as_str())
+        .map(extract_plain_text)
 }
 
-fn join_unique_authors<'a>(names: impl Iterator<Item=&'a str>) -> Option<String> {
+fn join_unique_authors(names: impl Iterator<Item=impl AsRef<str>>) -> Option<String> {
     let mut seen = HashSet::new();
-    let names: Vec<_> = names
-        .map(str::trim)
-        .filter(|name| !name.is_empty() && seen.insert(name.to_lowercase()))
-        .collect();
-    (!names.is_empty()).then(|| names.join("、"))
+    let mut authors = String::new();
+    for name in names {
+        let name = name.as_ref().trim();
+        if name.is_empty() || !seen.insert(name.to_lowercase()) {
+            continue;
+        }
+        if !authors.is_empty() {
+            authors.push('、');
+        }
+        authors.push_str(name);
+    }
+    (!authors.is_empty()).then_some(authors)
 }
 
 fn parse_authors(
@@ -126,7 +136,8 @@ fn parse_authors(
     if let Some(names) = join_unique_authors(author_entries.into_iter().flat_map(parse_author_entries)) {
         return names;
     }
-    let parse_text = |text: &str| join_unique_authors(text.split(['、', '，', ',', '；', ';', '\n']));
+    let parse_text =
+        |text: &str| join_unique_authors(extract_plain_text(text).split(['、', '，', ',', '；', ';', '\n']));
     if let Some(names) = author_names.and_then(Value::as_str).and_then(parse_text) {
         return names;
     }
@@ -529,9 +540,10 @@ pub async fn get_mod(id: u64) -> Result<GameBananaMod> {
         .flatten()
         .filter_map(|group| group.get("_aAuthors")?.as_array())
         .flatten()
-        .filter_map(|entry| entry.get("_sName")?.as_str());
+        .filter_map(|entry| entry.get("_sName")?.as_str())
+        .map(extract_plain_text);
     let author = parse_author(obj.get("_aSubmitter"));
-    let authors = join_unique_authors(credits).unwrap_or_else(|| author.name.clone());
+    let authors = join_unique_authors(credits).unwrap_or_else(|| extract_plain_text(&author.name).trim().to_owned());
     let name = as_string(obj.get("_sName"));
     let profile_url = as_string(obj.get("_sProfileUrl"));
 

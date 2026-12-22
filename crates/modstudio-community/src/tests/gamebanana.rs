@@ -21,6 +21,38 @@ fn author_names_keep_the_first_spelling_and_order_across_credit_groups() {
 }
 
 #[test]
+fn author_names_are_plain_text_before_deduplication() {
+    let font = r#"<font dir="auto" style="vertical-align: inherit;">"#;
+    let entries = json!([
+        [format!("{font}{font}warren123qwe</font></font>"), "", 4325715, ""],
+        ["<b>Blue</b> &amp; Red"],
+        [" WARREN123QWE "],
+        ["<a>Li, Jr.</a>"],
+        ["Blue & Red"],
+        ["<style>ignored</style><i>&nbsp;</i>"],
+    ]);
+    assert_eq!(
+        parse_authors(Some(&entries), None, None),
+        "warren123qwe、Blue & Red、Li, Jr."
+    );
+}
+
+#[test]
+fn author_text_is_decoded_before_splitting_names() {
+    let empty = json!([["<span> </span>"]]);
+    let text = json!(r#"<font style="vertical-align: inherit;">A &amp; B</font>;小明、a &amp; b；&lt;Team&gt;"#);
+    assert_eq!(parse_authors(Some(&empty), Some(&text), None), "A & B、小明、<Team>");
+    assert_eq!(parse_authors(None, None, Some(&text)), "A & B、小明、<Team>");
+    assert_eq!(parse_authors(Some(&empty), None, None), "未知作者");
+}
+
+#[test]
+fn legacy_author_groups_keep_their_input_order() {
+    let groups = json!(r#"{"Z":[["<b>乙</b>"],["Alice"]],"A":[["甲"],["乙"],["<i>alice</i>"]]}"#);
+    assert_eq!(parse_authors(None, None, Some(&groups)), "乙、Alice、甲");
+}
+
+#[test]
 fn submitters_and_posters_keep_their_member_ids() {
     for id in [json!("5957090"), json!(5957090)] {
         let author = parse_author(Some(&json!({ "_idRow": id, "_sName": "Example" })));
