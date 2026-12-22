@@ -504,7 +504,7 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
         ActiveModal::ConfirmEndGame { description, .. } => {
             let confirm = confirm_button("modal-end-game-confirm", "结束进程", ButtonVariant::Danger);
             Dialog::new("modal-end-game", "结束游戏进程")
-                .body(div().text_size(ty.body).child(description.clone()))
+                .description(description.clone())
                 .when_some(busy_notice, Dialog::notice)
                 .action(cancel_button())
                 .action(confirm)
@@ -514,7 +514,7 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                 format!("将永久删除“{mod_name}”的备份文件及已安装的模组文件。此操作无法撤销。");
             let confirm = confirm_button("modal-delete-confirm", "删除", ButtonVariant::Danger);
             Dialog::new("modal-delete", "删除模组")
-                .body(div().text_size(ty.body).child(desc))
+                .description(desc)
                 .when_some(busy_notice, Dialog::notice)
                 .action(cancel_button())
                 .action(confirm)
@@ -524,6 +524,7 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
             let count = request.conflicts.len();
             let mut options = div()
                 .id(("install-candidates", index))
+                .text_size(ty.base)
                 .max_h(px(230.))
                 .overflow_y_scroll()
                 .flex()
@@ -604,7 +605,7 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
             );
             let confirm = confirm_button("modal-batch-delete-confirm", "删除", ButtonVariant::Danger);
             Dialog::new("modal-batch-delete", "删除模组")
-                .body(div().text_size(ty.body).child(desc))
+                .description(desc)
                 .when_some(busy_notice, Dialog::notice)
                 .action(cancel_button())
                 .action(confirm)
@@ -783,7 +784,6 @@ where
     F: Fn(&bool, &mut Window, &mut gpui_kit::App) + 'static,
 {
     let colors = &theme.colors;
-    let ty = theme.typography;
     let d = theme.dimensions;
     div()
         .pt(px(12.0))
@@ -793,12 +793,7 @@ where
         .items_center()
         .justify_between()
         .gap(d.block_gap)
-        .child(
-            div()
-                .text_size(ty.body)
-                .text_color(colors.canvas)
-                .child(label),
-        )
+        .child(div().text_color(colors.canvas).child(label))
         .child(
             Toggle::new(id, ToggleKind::Switch, label)
                 .surface(ControlSurface::Inverse)

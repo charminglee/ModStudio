@@ -301,7 +301,7 @@ pub fn render_gamebanana_detail_overlay(
                 .child(
                     div()
                         .max_w(px(600.0))
-                        .text_size(ty.label)
+                        .text_size(ty.body)
                         .line_height(ty.label_line)
                         .text_center()
                         .text_color(colors.inverse_body)
@@ -372,7 +372,7 @@ fn render_detail_ready_body(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement + use<> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
     let updates_state = app.detail_updates.clone();
     let has_updates = matches!(&updates_state, DetailRequest::Ready(list) if !list.is_empty());
     let show_updates_section =
@@ -385,7 +385,8 @@ fn render_detail_ready_body(
         .min_h_0()
         .w_full()
         .overflow_y_scroll()
-        .bg(colors.inverse_panel)
+        .bg(theme.colors.inverse_panel)
+        .text_size(theme.typography.body)
         .px(if narrow { px(18.0) } else { px(30.0) })
         .pt(if narrow { px(20.0) } else { px(26.0) })
         .pb(if narrow { px(30.0) } else { px(38.0) })
@@ -817,7 +818,8 @@ fn render_updates_section(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(d.control_gap);
+                .gap(d.control_gap)
+                .text_size(theme.typography.label);
             for (index, update) in updates.iter().enumerate() {
                 let collapse_key = format!("update:{}", update.id);
                 let default_open = index == 0;
@@ -1826,7 +1828,6 @@ fn render_empty_text(theme: &ResolvedTheme, text: &str) -> impl IntoElement + us
     div()
         .w_full()
         .min_w_0()
-        .text_size(ty.label)
         .line_height(ty.empty_line)
         .text_color(colors.inverse_text_muted)
         .child(text.to_string())
@@ -1953,7 +1954,7 @@ pub fn render_gamebanana_lightbox_overlay(
             .items_center()
             .justify_center()
             .gap(d.control_gap)
-            .text_size(ty.label)
+            .text_size(ty.body)
             .text_color(colors.inverse_text_muted)
             .child(spinning_loader_icon(24.0, colors.inverse_text_muted, cx))
             .child("正在加载高清截图……")

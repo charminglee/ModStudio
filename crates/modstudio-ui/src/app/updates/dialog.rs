@@ -278,11 +278,7 @@ impl VersionDialog {
                     FileChoices::Invalid => {
                         return dialog.notice("请输入有效的正整数 ID。").action(submit);
                     },
-                    FileChoices::Loading(_) => {
-                        return dialog
-                            .body(div().text_size(ty.label).child("正在读取社区文件……"))
-                            .action(submit);
-                    },
+                    FileChoices::Loading(_) => return dialog.body("正在读取社区文件……").action(submit),
                     FileChoices::Failed(message) => {
                         return dialog.notice(message.clone()).action(
                             Button::new("version-retry")
@@ -295,12 +291,7 @@ impl VersionDialog {
                 };
                 if let VersionTarget::Manage { search, .. } = target {
                     if search.is_none() {
-                        dialog = dialog.body(
-                            div()
-                                .text_size(ty.body)
-                                .font_weight(ty.semibold)
-                                .child(profile.name.clone()),
-                        );
+                        dialog = dialog.body(div().font_weight(ty.semibold).child(profile.name.clone()));
                     }
                 } else if matches!(target, VersionTarget::Switch(_)) {
                     dialog = dialog
@@ -309,7 +300,6 @@ impl VersionDialog {
                 } else {
                     dialog = dialog.body(
                         div()
-                            .text_size(ty.label)
                             .text_color(colors.inverse_body)
                             .child("选择对应的社区文件。确认后只保存关联，不下载文件。"),
                     );
@@ -398,7 +388,6 @@ impl VersionDialog {
                 let content = div()
                     .id("version-notes")
                     .when(plan.is_some(), |el| el.max_h(px(172.)).overflow_y_scroll())
-                    .text_size(ty.label)
                     .text_color(colors.inverse_body);
                 let notes = match notes {
                     DetailRequest::Loading => content.child("正在读取更新日志……"),
@@ -411,6 +400,7 @@ impl VersionDialog {
                             .flex()
                             .flex_col()
                             .gap(d.block_gap)
+                            .text_size(ty.label)
                             .children(entries.iter().enumerate().map(|(index, entry)| entry.render(index, theme))),
                     ),
                 };
@@ -424,12 +414,8 @@ impl VersionDialog {
                 let size = file.size.map(format_bytes).unwrap_or_else(|| "未知".into());
                 Dialog::new("version-update", "更新模组")
                     .subtitle(item.name.clone())
-                    .body(
-                        div()
-                            .text_size(ty.body)
-                            .child(format!("{old} → {next}\n{}\n下载大小　{size}", file.name)),
-                    )
-                    .body(div().text_size(ty.label).font_weight(ty.bold).child("更新日志"))
+                    .body(format!("{old} → {next}\n{}\n下载大小　{size}", file.name))
+                    .body(div().font_weight(ty.bold).child("更新日志"))
                     .body(notes)
                     .action(cancel)
                     .action(confirm("确认更新"))
@@ -469,12 +455,7 @@ impl VersionDialog {
                 Dialog::new("version-review", "确认替换模组")
                     .subtitle(name)
                     .description(warning)
-                    .body(
-                        div()
-                            .text_size(ty.body)
-                            .text_color(colors.inverse_warning)
-                            .child("继续替换将覆盖当前模组的源文件。"),
-                    )
+                    .notice("继续替换将覆盖当前模组的源文件。")
                     .action(cancel)
                     .action(
                         Button::new("version-copy")

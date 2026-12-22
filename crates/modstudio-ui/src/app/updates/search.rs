@@ -62,7 +62,7 @@ impl ModSearch {
 
         let page = self.page;
 
-        let body = div().text_size(ty.label).text_color(colors.inverse_body);
+        let body = div().text_color(colors.inverse_body);
 
         let go_to = |id: &'static str, label: &'static str, target: u32| {
 
@@ -166,6 +166,7 @@ impl ModSearch {
         body.flex()
             .flex_col()
             .gap(d.gap)
+            .text_size(ty.label)
             .child(list)
             .when(page > 1 || next.is_some(), |body| {
 

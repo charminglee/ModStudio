@@ -56,6 +56,52 @@ impl Render for Fixture {
 }
 
 #[gpui::test]
+
+fn dialog_body_text_uses_theme_size_and_respects_list_overrides(cx: &mut TestAppContext) {
+
+    struct Sample;
+
+    impl Render for Sample {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+
+            let ty = ThemeManager::current(cx).typography;
+
+            let text = "第一行\n第二行";
+
+            div()
+                .text_size(ty.base)
+                .child(Dialog::new("reference", "标题").body(div().text_size(ty.body).child(text)))
+                .child(Dialog::new("description", "标题").description(text))
+                .child(Dialog::new("content", "标题").body(text))
+                .child(Dialog::new("notice", "标题").notice(text))
+                .child(Dialog::new("list", "标题").body(div().text_size(ty.label).child(text)))
+        }
+    }
+
+    cx.update(|cx| {
+
+        gpui::init(cx);
+
+        ThemeManager::install(fixture::registry(), fixture::BASE, cx).unwrap();
+    });
+
+    let (_, cx) = cx.add_window_view(|_, _| Sample);
+
+    cx.simulate_resize(size(px(420.), px(1000.)));
+
+    cx.run_until_parked();
+
+    let reference = cx.debug_bounds("reference").unwrap().size.height;
+
+    for id in ["description", "content", "notice"] {
+
+        assert_eq!(cx.debug_bounds(id).unwrap().size.height, reference, "{id}");
+    }
+
+    assert!(cx.debug_bounds("list").unwrap().size.height < reference);
+}
+
+#[gpui::test]
 fn long_dialog_keeps_actions_visible_and_toast_respects_host_dismissal(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui::init(cx);

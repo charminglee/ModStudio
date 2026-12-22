@@ -165,17 +165,11 @@ impl RenderOnce for Dialog {
             .flex()
             .flex_col()
             .gap(d.gap * 2.0)
-            .when_some(self.description, |el, text| {
-                el.child(div().text_size(ty.body).child(text))
-            })
+            .text_size(ty.body)
+            .when_some(self.description, |el, text| el.child(text))
             .children(self.content)
             .when_some(self.notice, |el, message| {
-                el.child(
-                    div()
-                        .text_size(ty.caption)
-                        .text_color(c.inverse_warning)
-                        .child(message),
-                )
+                el.child(div().text_color(c.inverse_warning).child(message))
             });
         div()
             .debug_selector(|| self.id.to_string())
