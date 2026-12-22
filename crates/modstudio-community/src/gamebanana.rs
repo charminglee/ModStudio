@@ -1,6 +1,6 @@
 //! GameBanana 客户端：模组列表、用户点赞、详情、更新日志、嵌套评论与流式文件下载。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
@@ -101,17 +101,21 @@ fn as_bool(value: Option<&Value>) -> bool {
     }
 }
 
-fn parse_author_entries(value: Option<&Value>) -> Vec<String> {
-    let Some(Value::Array(items)) = value else {
-        return Vec::new();
-    };
-    items
-        .iter()
+fn parse_author_entries(value: &Value) -> impl Iterator<Item=&str> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter_map(|entry| entry.as_array()?.first()?.as_str())
+}
+
+fn join_unique_authors<'a>(names: impl Iterator<Item=&'a str>) -> Option<String> {
+    let mut seen = HashSet::new();
+    let names: Vec<_> = names
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect()
+        .filter(|name| !name.is_empty() && seen.insert(name.to_lowercase()))
+        .collect();
+    (!names.is_empty()).then(|| names.join("、"))
 }
 
 fn parse_authors(
@@ -119,29 +123,20 @@ fn parse_authors(
     author_names: Option<&Value>,
     legacy_authors: Option<&Value>,
 ) -> String {
-    let names = parse_author_entries(author_entries);
-    if !names.is_empty() {
-        return names.join("、");
+    if let Some(names) = join_unique_authors(author_entries.into_iter().flat_map(parse_author_entries)) {
+        return names;
     }
-    if let Some(Value::String(text)) = author_names {
-        let trimmed = text.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_string();
-        }
+    let parse_text = |text: &str| join_unique_authors(text.split(['、', '，', ',', '；', ';', '\n']));
+    if let Some(names) = author_names.and_then(Value::as_str).and_then(parse_text) {
+        return names;
     }
     if let Some(Value::String(raw)) = legacy_authors {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed) {
-                let collected: Vec<String> = map
-                    .values()
-                    .flat_map(|v| parse_author_entries(Some(v)))
-                    .collect();
-                if !collected.is_empty() {
-                    return collected.join("、");
-                }
-            }
-            return trimmed.to_string();
+        let names = match serde_json::from_str::<Value>(raw) {
+            Ok(Value::Object(groups)) => join_unique_authors(groups.values().flat_map(parse_author_entries)),
+            _ => parse_text(raw),
+        };
+        if let Some(names) = names {
+            return names;
         }
     }
     "未知作者".to_string()
@@ -527,31 +522,16 @@ pub async fn get_mod(id: u64) -> Result<GameBananaMod> {
         all_files.into_iter().filter(|f| f.archived).collect();
     let screenshots = parse_screenshots(obj.get("_aPreviewMedia"));
 
-    let credits: Vec<String> = obj
+    let credits = obj
         .get("_aCredits")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .flat_map(|group| {
-            group
-                .as_object()
-                .and_then(|g| g.get("_aAuthors"))
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|a| a.as_object()?.get("_sName")?.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        })
-        .collect();
+        .filter_map(|group| group.get("_aAuthors")?.as_array())
+        .flatten()
+        .filter_map(|entry| entry.get("_sName")?.as_str());
     let author = parse_author(obj.get("_aSubmitter"));
-    let authors = if credits.is_empty() {
-        author.name.clone()
-    } else {
-        credits.join("、")
-    };
+    let authors = join_unique_authors(credits).unwrap_or_else(|| author.name.clone());
     let name = as_string(obj.get("_sName"));
     let profile_url = as_string(obj.get("_sProfileUrl"));
 

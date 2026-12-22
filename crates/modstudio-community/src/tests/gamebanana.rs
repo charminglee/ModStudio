@@ -3,6 +3,24 @@ use serde_json::json;
 use super::*;
 
 #[test]
+fn author_names_keep_the_first_spelling_and_order_across_credit_groups() {
+    let entries = json!([[" Alice "], ["李明"], ["alice"], [" "], ["Li, Jr."], ["李明"]]);
+    let text = json!("Blue Team；李明、blue team, 李明");
+    let groups = json!({ "A": [["甲"], ["乙"]], "B": [[" 甲 "], ["丙"]] });
+    assert_eq!(parse_authors(Some(&entries), Some(&text), None), "Alice、李明、Li, Jr.");
+    assert_eq!(
+        parse_authors(Some(&json!([[" "]])), Some(&text), None),
+        "Blue Team、李明"
+    );
+    assert_eq!(
+        parse_authors(None, None, Some(&json!(groups.to_string()))),
+        "甲、乙、丙"
+    );
+    assert_eq!(parse_authors(None, None, Some(&json!("甲，乙，甲"))), "甲、乙");
+    assert_eq!(parse_authors(None, Some(&json!(" ")), None), "未知作者");
+}
+
+#[test]
 fn submitters_and_posters_keep_their_member_ids() {
     for id in [json!("5957090"), json!(5957090)] {
         let author = parse_author(Some(&json!({ "_idRow": id, "_sName": "Example" })));
