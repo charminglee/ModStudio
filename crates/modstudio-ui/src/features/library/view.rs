@@ -945,7 +945,10 @@ fn render_mod_row(
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_color(if state.available() { colors.accent } else { colors.text_muted })
+                                    .text_color(match state {
+                                        VersionState::Ready(_) | VersionState::Choose => colors.accent,
+                                        _ => colors.text_muted,
+                                    })
                                     .child(state.label().to_owned()),
                             )
                             .child("  ·  ")
