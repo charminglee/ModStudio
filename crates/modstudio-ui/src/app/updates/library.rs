@@ -20,7 +20,7 @@ use modstudio_ui_kit::feedback::Dialog;
 use modstudio_ui_kit::form::TextInput;
 use modstudio_ui_kit::theme::ThemeManager;
 
-use super::{ModStudioApp, VersionTarget, community_id};
+use super::{FileChoices, ModStudioApp, VersionTarget, community_id};
 use crate::assets::svg_icon;
 use crate::features::library::LibraryPage;
 
@@ -81,7 +81,17 @@ impl LibraryPicker {
         self.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
     }
 
-    fn select(&mut self, row: usize, item: &ModInfo) {
+    fn select(&mut self, row: usize, item: &ModInfo, files: &mut FileChoices) {
+
+        if self.selected.as_ref().is_some_and(|(current, _)| *current == row) {
+
+            return;
+        }
+
+        if self.selected.is_some() || !matches!(files, FileChoices::Ready { selected: Some(_), .. }) {
+
+            files.select_archive(item.archive_md5.as_deref());
+        }
 
         self.selected = Some((row, Rc::new(item.clone())));
 
@@ -165,11 +175,11 @@ impl LibraryPicker {
                             let library = app.pages.library.read(cx);
 
                             if let Some(item) = library.mods.get(index).filter(|m| m.name == name)
-                                && let Some(picker) = app.library_picker_mut()
+                                && let Some((picker, files)) = app.library_picker_mut()
                                 && picker.matches.get(row) == Some(&index)
                             {
 
-                                picker.select(row, item);
+                                picker.select(row, item, files);
 
                                 cx.notify();
                             }
@@ -228,14 +238,14 @@ impl LibraryPicker {
 }
 
 impl ModStudioApp {
-    fn library_picker_mut(&mut self) -> Option<&mut LibraryPicker> {
+    fn library_picker_mut(&mut self) -> Option<(&mut LibraryPicker, &mut FileChoices)> {
 
-        let (VersionTarget::Library(picker), _) = self.version_selection_mut()? else {
+        let (VersionTarget::Library(picker), files) = self.version_selection_mut()? else {
 
             return None;
         };
 
-        Some(picker)
+        Some((picker, files))
     }
 
     pub(crate) fn filter_library_targets(&mut self, cx: &mut Context<Self>) {
@@ -244,7 +254,12 @@ impl ModStudioApp {
 
         let query = self.modal.text_input.read(cx).value();
 
-        if let Some(picker) = self.library_picker_mut() {
+        if let Some((picker, files)) = self.library_picker_mut() {
+
+            if picker.selected.is_some() {
+
+                files.select_archive(None);
+            }
 
             picker.filter(library, &query);
 
@@ -261,7 +276,7 @@ impl ModStudioApp {
 
         let library = self.pages.library.read(cx);
 
-        let Some(picker) = self.library_picker_mut() else {
+        let Some((picker, files)) = self.library_picker_mut() else {
 
             return;
         };
@@ -281,7 +296,7 @@ impl ModStudioApp {
 
         if let Some(item) = library.mods.get(picker.matches[row]) {
 
-            picker.select(row, item);
+            picker.select(row, item, files);
 
             window.prevent_default();
 

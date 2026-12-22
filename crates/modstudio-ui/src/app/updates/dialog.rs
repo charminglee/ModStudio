@@ -65,7 +65,30 @@ pub(crate) enum FileChoices {
         profile:  Rc<GameBananaMod>,
         selected: Option<usize>,
         mark:     Option<String>,
+        scroll:   gpui::ScrollHandle,
     },
+}
+
+impl FileChoices {
+    pub(super) fn select_archive(&mut self, archive_md5: Option<&str>) {
+
+        if let Self::Ready {
+            profile,
+            selected,
+            scroll,
+            ..
+        } = self
+        {
+
+            *selected = profile
+                .files
+                .iter()
+                .chain(&profile.archived_files)
+                .position(|file| file.matches_archive(archive_md5));
+
+            scroll.scroll_to_item(selected.unwrap_or_default());
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -250,7 +273,7 @@ impl VersionDialog {
                 } else {
                     "确认关联"
                 });
-                let (profile, selected, mark) = match files {
+                let (profile, selected, mark, scroll) = match files {
                     FileChoices::Empty => return dialog.action(submit),
                     FileChoices::Invalid => {
                         return dialog.notice("请输入有效的正整数 ID。").action(submit);
@@ -268,7 +291,7 @@ impl VersionDialog {
                                 .on_click(cx.listener(|app, _, _, cx| app.load_version_files(true, cx))),
                         );
                     },
-                    FileChoices::Ready { profile, selected, mark } => (profile, selected, mark),
+                    FileChoices::Ready { profile, selected, mark, scroll } => (profile, selected, mark, scroll),
                 };
                 if let VersionTarget::Manage { search, .. } = target {
                     if search.is_none() {
@@ -294,6 +317,7 @@ impl VersionDialog {
                 let from_community = matches!(target, VersionTarget::Library(_));
                 let mut rows = div()
                     .id("version-list")
+                    .track_scroll(scroll)
                     .role(gpui::Role::ListBox)
                     .aria_label("社区文件")
                     .max_h(px(if from_community { 144. } else { 288. }))

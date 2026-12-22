@@ -598,13 +598,19 @@ impl ModStudioApp {
             .detach();
         }
 
-        let single =
-            matches!(target, VersionTarget::Library(_)) && profile.files.len() + profile.archived_files.len() == 1;
         *files = FileChoices::Ready {
             profile,
-            selected: single.then_some(0),
+            selected: None,
             mark,
+            scroll: gpui::ScrollHandle::new(),
         };
+
+        if !matches!(target, VersionTarget::Switch(_))
+            && let Some(item) = target.item()
+        {
+
+            files.select_archive(item.archive_md5.as_deref());
+        }
     }
 
     fn show_release_notes(&mut self, id: u64, plan: Option<(ModInfo, DownloadFile)>, cx: &mut Context<Self>) {

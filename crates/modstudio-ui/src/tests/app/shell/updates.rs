@@ -233,7 +233,7 @@ fn card_link_search_resets_scroll_and_selection_and_excludes_other_providers(cx:
 
 #[gpui::test]
 
-fn card_link_preselects_a_single_file_and_requires_a_current_result(cx: &mut gpui::TestAppContext) {
+fn card_link_requires_manual_selection_even_for_one_file_without_md5(cx: &mut gpui::TestAppContext) {
 
     use crate::features::library::LibraryEvent;
 
@@ -265,6 +265,10 @@ fn card_link_preselects_a_single_file_and_requires_a_current_result(cx: &mut gpu
 
     assert!(cx.debug_bounds("link-library-item-99").is_some());
 
+    window.edit(cx, |app, _, _| assert_eq!(app.selected_community_file(), None));
+
+    click(&window, cx, "version-file-0");
+
     window.edit(cx, |app, _, c| {
 
         let Some(ActiveModal::Versions(dialog)) = app.modal.active_mut() else {
@@ -295,6 +299,96 @@ fn card_link_preselects_a_single_file_and_requires_a_current_result(cx: &mut gpu
     click(&window, cx, "modal-cancel");
 
     assert!(cx.debug_bounds("link-library").is_none());
+}
+
+#[gpui::test]
+
+fn card_link_matches_each_local_archive_and_clears_stale_choices(cx: &mut gpui::TestAppContext) {
+
+    let (window, cx) = TestWindow::open(cx);
+
+    cx.simulate_resize(size(px(940.), px(680.)));
+
+    let mut profile = setup(&window, cx);
+
+    let info = Rc::make_mut(&mut profile);
+
+    info.files[1].md5 = Some("b".repeat(32));
+
+    info.archived_files[0].md5 = Some("a".repeat(32));
+
+    window.edit(cx, |app, _, c| {
+
+        app.pages.library.update(c, |page, _| {
+
+            page.mods[0].archive_md5 = Some("b".repeat(32));
+
+            page.mods[1].archive_md5 = Some("c".repeat(32));
+
+            page.mods[2].archive_md5 = Some("A".repeat(32));
+        });
+    });
+
+    open_library_link(&window, cx, profile);
+
+    let selected = |cx: &mut VisualTestContext, expected| {
+
+        window.edit(cx, |app, _, _| assert_eq!(app.selected_community_file(), expected));
+    };
+
+    selected(cx, None);
+
+    cx.simulate_keystrokes("down");
+
+    window.settle(cx);
+
+    selected(cx, Some(1));
+
+    cx.simulate_keystrokes("down");
+
+    window.settle(cx);
+
+    selected(cx, None);
+
+    let top = cx.debug_bounds("version-file-0").unwrap().top();
+
+    click(&window, cx, "link-library-item-2");
+
+    selected(cx, Some(2));
+
+    let archived = cx.debug_bounds("version-file-2").unwrap();
+
+    assert!(archived.top() >= top && archived.bottom() <= top + px(145.));
+
+    click(&window, cx, "version-file-1");
+
+    selected(cx, Some(1));
+
+    click(&window, cx, "link-library-item-2");
+
+    selected(cx, Some(1));
+
+    click(&window, cx, "link-library-item-1");
+
+    selected(cx, None);
+
+    let field = cx.update(|_, c| window.app.read(c).modal.text_input.clone());
+
+    let input = format!("text-input-{}", field.entity_id()).leak();
+
+    click(&window, cx, input);
+
+    cx.simulate_input("组00");
+
+    window.settle(cx);
+
+    click(&window, cx, "version-file-0");
+
+    click(&window, cx, "link-library-item-1");
+
+    selected(cx, Some(0));
+
+    click(&window, cx, "modal-cancel");
 }
 
 #[gpui::test]
@@ -601,6 +695,65 @@ fn installed_version_switch_blocks_running_game_and_allows_cancel(cx: &mut gpui:
         let app = window.app.read(c);
         assert!(!app.modal.is_open());
         assert!(app.pages.community.is_none());
+    });
+}
+
+#[gpui::test]
+
+fn association_by_id_and_search_preselects_archive_but_version_switch_stays_manual(cx: &mut gpui::TestAppContext) {
+
+    let (window, cx) = TestWindow::open(cx);
+
+    let mut profile = setup(&window, cx);
+
+    Rc::make_mut(&mut profile).archived_files[0].md5 = Some("a".repeat(32));
+
+    window.edit(cx, |app, w, c| {
+
+        app.pages.library.update(c, |page, _| {
+
+            page.mods[2].archive_md5 = Some("A".repeat(32));
+        });
+
+        app.accept_update_profile(profile, c);
+
+        app.handle_update_action(&UpdateAction::Manage("角色-组002-A".into()), w, c);
+
+        assert_eq!(app.selected_community_file(), Some(2));
+    });
+
+    window.settle(cx);
+
+    cx.simulate_keystrokes("ctrl-a");
+
+    cx.simulate_input("示例");
+
+    window.settle(cx);
+
+    window.edit(cx, |app, _, _| {
+
+        let ticket = app.pending_mod_search("示例", 1);
+
+        app.answer_mod_search(ticket, &[42], None);
+    });
+
+    click(&window, cx, "version-search-hit-42");
+
+    window.edit(cx, |app, _, _| assert_eq!(app.selected_community_file(), Some(2)));
+
+    click(&window, cx, "version-file-0");
+
+    window.edit(cx, |app, _, _| assert_eq!(app.selected_community_file(), Some(0)));
+
+    click(&window, cx, "modal-cancel");
+
+    window.edit(cx, |app, w, c| {
+
+        assert!(app.pages.library.read(c).mods[2].gamebanana.is_none());
+
+        app.handle_update_action(&UpdateAction::Switch("角色-组002-A".into()), w, c);
+
+        assert_eq!(app.selected_community_file(), None);
     });
 }
 

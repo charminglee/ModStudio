@@ -40,6 +40,13 @@ impl GameBananaFile {
         }
     }
 
+    pub fn matches_archive(&self, archive_md5: Option<&str>) -> bool {
+
+        checksum(archive_md5)
+            .zip(checksum(self.md5.as_deref()))
+            .is_some_and(|(local, remote)| local.eq_ignore_ascii_case(remote))
+    }
+
     pub fn release_key(&self) -> String {
         match checksum(self.md5.as_deref()) {
             Some(md5) => format!("{}:{}", self.id, md5.to_ascii_lowercase()),
@@ -156,10 +163,7 @@ pub fn compare_release<'a>(local: &GameBananaRelease, profile: &'a GameBananaMod
         if file.id == local.file_id {
             continue;
         }
-        if old_md5
-            .zip(checksum(file.md5.as_deref()))
-            .is_some_and(|(old, new)| old.eq_ignore_ascii_case(new))
-        {
+        if file.matches_archive(old_md5) {
             identical = true;
             continue;
         }

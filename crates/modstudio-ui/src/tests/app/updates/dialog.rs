@@ -8,6 +8,18 @@ use super::*;
 use crate::app::Session;
 use crate::app::modals::ActiveModal;
 
+impl ModStudioApp {
+    pub(in crate::app) fn selected_community_file(&mut self) -> Option<usize> {
+
+        let Some((_, FileChoices::Ready { selected, .. })) = self.version_selection_mut() else {
+
+            panic!("社区文件列表尚未加载");
+        };
+
+        *selected
+    }
+}
+
 #[test]
 
 fn release_notes_keep_bilingual_text_categories_and_inline_formatting() {

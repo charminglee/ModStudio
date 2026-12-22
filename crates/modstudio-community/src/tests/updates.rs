@@ -83,6 +83,34 @@ fn ignores_only_the_specific_revision_of_a_replaced_file() {
 }
 
 #[test]
+
+fn archive_match_requires_two_valid_md5_values() {
+
+    let mut archive = file(1, "renamed.zip", "2.0");
+
+    let md5 = "900150983cd24fb0d6963f7d28e17f72";
+
+    assert!(!archive.matches_archive(None));
+
+    assert!(!archive.matches_archive(Some(md5)));
+
+    for invalid in ["", "   ", "abc", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"] {
+
+        archive.md5 = Some(invalid.into());
+
+        assert!(!archive.matches_archive(Some(invalid)));
+    }
+
+    archive.md5 = Some(format!(" {} ", md5.to_ascii_uppercase()));
+
+    assert!(archive.matches_archive(Some(md5)));
+
+    assert!(!archive.matches_archive(None));
+
+    assert!(!archive.matches_archive(Some("900150983cd24fb0d6963f7d28e17f73")));
+}
+
+#[test]
 fn verifies_download_and_parses_only_mod_permalinks() {
     assert_eq!(mod_id_from_url("https://gamebanana.com/mods/32/?a=7"), Some(32));
     for other in [
