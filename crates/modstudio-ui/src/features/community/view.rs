@@ -511,6 +511,7 @@ pub(crate) fn render_card_menu(app: &CommunityPage, cx: &mut Context<CommunityPa
         Download,
         CopyId,
         CopyLink,
+        LinkLibrary,
     }
     for (key, icon, label, action) in [
         ("gb-menu-detail", "icons/info.svg", "查看详情", Action::Detail),
@@ -519,8 +520,9 @@ pub(crate) fn render_card_menu(app: &CommunityPage, cx: &mut Context<CommunityPa
         ("gb-menu-download", "icons/download.svg", "下载", Action::Download),
         ("gb-menu-copy-id", "icons/copy.svg", "复制 ID", Action::CopyId),
         ("gb-menu-copy-link", "icons/copy.svg", "复制链接", Action::CopyLink),
+        ("gb-menu-link-library", "icons/link.svg", "关联至模组库", Action::LinkLibrary),
     ] {
-        if matches!(action, Action::Like | Action::CopyId) {
+        if matches!(action, Action::Like | Action::CopyId | Action::LinkLibrary) {
             items = items.child(popup_menu_separator(&colors));
         }
         let submenu = matches!(action, Action::Download) && count > 1;
@@ -602,6 +604,9 @@ pub(crate) fn render_card_menu(app: &CommunityPage, cx: &mut Context<CommunityPa
                                 };
                                 cx.emit(CommunityEvent::CopyToClipboard(url, "已复制模组链接。"));
                             },
+                            Action::LinkLibrary => cx.emit(CommunityEvent::Updates(
+                                crate::app::updates::UpdateAction::LinkLibrary(id, item.name.clone()),
+                            )),
                             Action::Download => {
                                 if let Some(file) = item.files.iter().chain(&item.archived_files).next() {
                                     cx.emit(CommunityEvent::ConfirmDownload(

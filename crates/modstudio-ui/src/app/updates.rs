@@ -1,11 +1,14 @@
 mod dialog;
+mod library;
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use dialog::FileChoices;
+pub(super) use dialog::VersionTarget;
 pub(crate) use dialog::{Review, VersionDialog};
 use gpui::{App, Context, Window};
+use library::LibraryPicker;
 use modstudio_community::GameBananaMod;
 use modstudio_community::gamebanana::{get_mod, get_mod_updates};
 use modstudio_community::updates::{UpdateStatus, compare_release, mod_id_from_url};
@@ -29,6 +32,7 @@ pub(crate) enum UpdateAction {
     Retry(String, DownloadFile),
     Switch(String),
     Manage(String),
+    LinkLibrary(u64, String),
     Ignore(String),
     Changes(String),
 }
@@ -287,7 +291,17 @@ impl ModStudioApp {
 
     pub(crate) fn handle_update_action(&mut self, action: &UpdateAction, window: &mut Window, cx: &mut Context<Self>) {
         let library = self.pages.library.read(cx);
+
         let name = match action {
+            UpdateAction::LinkLibrary(id, name) => {
+                if !Session::config(cx).library_ready() {
+                    self.show_toast(false, "请先在设置中配置模组安装目录和备份目录。", cx);
+                    return;
+                }
+                let picker = LibraryPicker::new(*id, name.clone(), library);
+                self.choose_version(VersionTarget::Library(picker), window, cx);
+                return;
+            },
             UpdateAction::CheckAll => {
                 let ids = library.mods.iter().filter_map(community_id).collect();
                 self.check_profiles(ids, true, cx);
@@ -336,8 +350,9 @@ impl ModStudioApp {
             return;
         };
         let id = community_id(&item);
+
         if matches!(action, UpdateAction::Manage(_)) {
-            self.choose_version(item, true, window, cx);
+            self.choose_version(VersionTarget::Manage(Rc::new(item)), window, cx);
             return;
         }
         if let UpdateAction::Retry(_, file) = action {
@@ -359,8 +374,9 @@ impl ModStudioApp {
             self.show_release_notes(id, None, cx);
             return;
         }
+
         if matches!(action, UpdateAction::Switch(_)) {
-            self.choose_version(item, false, window, cx);
+            self.choose_version(VersionTarget::Switch(Rc::new(item)), window, cx);
             return;
         }
         let Some(Ok(profile)) = self.updates.profiles.get(&id) else {
@@ -388,7 +404,7 @@ impl ModStudioApp {
             let file = DownloadFile::gamebanana(profile, file);
             self.show_release_notes(id, Some((item, file)), cx);
         } else {
-            self.choose_version(item, false, window, cx);
+            self.choose_version(VersionTarget::Switch(Rc::new(item)), window, cx);
         }
     }
 
@@ -437,40 +453,50 @@ impl ModStudioApp {
         .detach();
     }
 
-    fn choose_version(&mut self, item: ModInfo, link: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let id = community_id(&item);
+    fn choose_version(&mut self, target: VersionTarget, window: &mut Window, cx: &mut Context<Self>) {
+
+        let input = match &target {
+            VersionTarget::Manage(item) => Some(community_id(item).map(|id| id.to_string()).unwrap_or_default()),
+            VersionTarget::Library(_) => Some(String::new()),
+            VersionTarget::Switch(_) => None,
+        };
+
         let dialog = VersionDialog::Select {
-            item: Rc::new(item),
-            link,
+            target,
             files: FileChoices::Empty,
         };
-        if link {
-            self.open_modal_with_text(
-                ActiveModal::Versions(Box::new(dialog)),
-                id.map(|id| id.to_string()).unwrap_or_default(),
-                window,
-                cx,
-            );
+
+        if let Some(input) = input {
+            self.open_modal_with_text(ActiveModal::Versions(Box::new(dialog)), input, window, cx);
         } else {
             self.open_versions(dialog, cx);
         }
         self.load_version_files(false, cx);
     }
 
-    fn version_files_mut(&mut self) -> Option<&mut FileChoices> {
+    fn version_selection_mut(&mut self) -> Option<(&mut VersionTarget, &mut FileChoices)> {
         let ActiveModal::Versions(dialog) = self.modal.active_mut()? else { return None };
-        let VersionDialog::Select { files, .. } = dialog.as_mut() else { return None };
-        Some(files)
+
+        let VersionDialog::Select { target, files } = dialog.as_mut() else {
+
+            return None;
+        };
+
+        Some((target, files))
     }
 
     pub(super) fn load_version_files(&mut self, retry: bool, cx: &mut Context<Self>) {
         let input = self.modal.text_input.read(cx).value();
-        let Some(ActiveModal::Versions(dialog)) = self.modal.active_mut() else { return };
-        let VersionDialog::Select { item, link, files } = dialog.as_mut() else { return };
-        let id = if *link {
-            input.parse::<u64>().ok().filter(|id| *id > 0)
-        } else {
-            community_id(item)
+
+        let Some((target, files)) = self.version_selection_mut() else {
+
+            return;
+        };
+
+        let id = match target {
+            VersionTarget::Manage(_) => input.parse::<u64>().ok().filter(|id| *id > 0),
+            VersionTarget::Switch(item) => community_id(item),
+            VersionTarget::Library(picker) => Some(picker.id),
         };
         cx.notify();
         let Some(id) = id else {
@@ -481,18 +507,22 @@ impl ModStudioApp {
             };
             return;
         };
-        let needs_mark = item.gamebanana.is_none();
+
+        let needs_mark = target.item().is_none_or(|item| item.gamebanana.is_none());
+
+        let ticket = uuid::Uuid::new_v4();
+
+        let debounce = matches!(target, VersionTarget::Manage(_)) && !retry;
+
+        *files = FileChoices::Loading(ticket);
         if !retry && let Some(Ok(profile)) = self.updates.profiles.get(&id) {
             self.show_file_choices(profile.clone(), needs_mark, cx);
             return;
         }
-        let ticket = uuid::Uuid::new_v4();
-        let debounce = *link && !retry;
-        *files = FileChoices::Loading(ticket);
         let runtime = Session::runtime(cx);
         cx.spawn(async move |this, cx| {
             let pending = |app: &mut Self| {
-                matches!(app.version_files_mut(), Some(FileChoices::Loading(t)) if *t == ticket)
+                matches!(app.version_selection_mut(), Some((_, FileChoices::Loading(t))) if *t == ticket)
             };
             if debounce {
                 cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
@@ -513,8 +543,13 @@ impl ModStudioApp {
                     },
                     Err(error) => {
                         AppLogger::global().warning(format!("读取 GameBanana 模组 {id} 文件失败：{error:#}"));
-                        if let Some(files) = app.version_files_mut() {
-                            *files = FileChoices::Failed("读取社区文件失败，请检查模组 ID 或重试。".into());
+                        if let Some((target, files)) = app.version_selection_mut() {
+                            let message = if matches!(target, VersionTarget::Manage(_)) {
+                                "读取社区文件失败，请检查模组 ID 或重试。"
+                            } else {
+                                "读取社区文件失败，请重试。"
+                            };
+                            *files = FileChoices::Failed(message.into());
                             cx.notify();
                         }
                     },
@@ -530,7 +565,11 @@ impl ModStudioApp {
             .community
             .as_ref()
             .and_then(|p| p.read(cx).download_marks.get(&profile.id).cloned());
-        let Some(files) = self.version_files_mut() else { return };
+
+        let Some((target, files)) = self.version_selection_mut() else {
+
+            return;
+        };
         cx.notify();
         if !matches_game(&profile, cx) || profile.files.is_empty() && profile.archived_files.is_empty() {
             *files = FileChoices::Failed("该页面没有当前游戏可用的模组文件。".into());
@@ -544,7 +583,7 @@ impl ModStudioApp {
             cx.spawn(async move |this, cx| {
                 if let Ok(Some(file)) = job.await {
                     let _ = this.update(cx, |app, cx| {
-                        if let Some(FileChoices::Ready { profile, mark, .. }) = app.version_files_mut()
+                        if let Some((_, FileChoices::Ready { profile, mark, .. })) = app.version_selection_mut()
                             && profile.id == id
                             && mark.is_none()
                         {
@@ -556,9 +595,12 @@ impl ModStudioApp {
             })
             .detach();
         }
+
+        let single =
+            matches!(target, VersionTarget::Library(_)) && profile.files.len() + profile.archived_files.len() == 1;
         *files = FileChoices::Ready {
             profile,
-            selected: None,
+            selected: single.then_some(0),
             mark,
         };
     }
@@ -627,28 +669,41 @@ impl ModStudioApp {
     ) {
         match dialog {
             VersionDialog::Select {
-                item,
-                link,
+                target,
                 files: FileChoices::Ready { profile, selected: Some(index), .. },
             } => {
-                if link && input.parse::<u64>().ok() != Some(profile.id) {
-                    return;
-                }
                 let Some(file) = profile.files.iter().chain(&profile.archived_files).nth(index) else {
                     return;
                 };
-                if link {
-                    self.close_modal(cx);
-                    let release = file.release(profile.id);
-                    self.save_version_change(
-                        (*item).clone(),
-                        "已关联社区版本。",
-                        move |paths, item| set_association(paths, item, Some(release)),
-                        cx,
-                    );
-                } else {
-                    self.start_single_update(&item, DownloadFile::gamebanana(&profile, file), window, cx);
-                }
+                let item = match target {
+                    VersionTarget::Switch(item) => {
+                        self.start_single_update(&item, DownloadFile::gamebanana(&profile, file), window, cx);
+                        return;
+                    },
+                    VersionTarget::Manage(item) if input.parse::<u64>().ok() == Some(profile.id) => item,
+                    VersionTarget::Library(picker) if picker.id == profile.id => {
+                        let Some((_, item)) = picker.selected else { return };
+                        if !self.pages.library.read(cx).mods.contains(&item) {
+                            self.filter_library_targets(cx);
+                            self.show_toast(false, "模组库已变化，请重新选择。", cx);
+                            return;
+                        }
+                        item
+                    },
+                    _ => return,
+                };
+                self.close_modal(cx);
+                let release = file.release(profile.id);
+                AppLogger::global().info(format!(
+                    "正在将「{}」关联至 GameBanana 模组 {} 的文件「{}」。",
+                    item.name, profile.id, file.name
+                ));
+                self.save_version_change(
+                    (*item).clone(),
+                    "已关联社区版本。",
+                    move |paths, item| set_association(paths, item, Some(release)),
+                    cx,
+                );
             },
             VersionDialog::Notes { plan: Some(plan), .. } => {
                 let (item, file) = plan.as_ref();

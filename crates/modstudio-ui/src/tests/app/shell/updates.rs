@@ -47,6 +47,399 @@ fn click(window: &TestWindow, cx: &mut VisualTestContext, id: &'static str) {
     window.settle(cx);
 }
 
+fn open_library_link(window: &TestWindow, cx: &mut VisualTestContext, profile: Rc<GameBananaMod>) {
+
+    window.edit(cx, |app, w, c| {
+
+        app.switch_page(AppPage::GameBanana, w, c);
+
+        app.community_page(w, c).update(c, |page, _| {
+
+            page.mods = vec![(*profile).clone()];
+        });
+
+        app.accept_update_profile(profile, c);
+    });
+
+    window.settle(cx);
+
+    let pos = cx.debug_bounds("gb-card-42").unwrap().center();
+
+    cx.simulate_mouse_down(pos, MouseButton::Right, Modifiers::default());
+
+    cx.simulate_mouse_up(pos, MouseButton::Right, Modifiers::default());
+
+    window.settle(cx);
+
+    let id = cx.debug_bounds("gb-menu-copy-id").unwrap();
+
+    let url = cx.debug_bounds("gb-menu-copy-link").unwrap();
+
+    let link = cx.debug_bounds("gb-menu-link-library").unwrap();
+
+    assert!(link.top() - url.bottom() > url.top() - id.bottom());
+
+    click(window, cx, "gb-menu-link-library");
+
+    assert!(cx.debug_bounds("gb-menu-link-library").is_none());
+
+    assert!(cx.debug_bounds("link-library").is_some());
+
+    cx.update(|w, c| {
+
+        let app = window.app.read(c);
+
+        assert!(app.modal.text_input.focus_handle(c).is_focused(w));
+
+        assert!(app.modal.text_input.read(c).value().is_empty());
+    });
+}
+
+#[gpui::test]
+
+fn card_link_search_resets_scroll_and_selection_and_excludes_other_providers(cx: &mut gpui::TestAppContext) {
+
+    let (window, cx) = TestWindow::open(cx);
+
+    cx.simulate_resize(size(px(940.), px(680.)));
+
+    let profile = setup(&window, cx);
+
+    populate_library(&window, cx);
+
+    window.edit(cx, |app, w, c| {
+
+        app.pages.library.update(c, |page, c| {
+
+            page.mods[1].source_url = Some("https://ayakamods.com/mods/42".into());
+
+            page.search_input.update(c, |input, c| input.set_value("组000", w, c));
+        });
+    });
+
+    open_library_link(&window, cx, profile);
+
+    let field = cx.update(|_, c| window.app.read(c).modal.text_input.clone());
+
+    let input = format!("text-input-{}", field.entity_id()).leak();
+
+    let first = cx.debug_bounds("link-library-item-0").unwrap();
+
+    assert!(cx.debug_bounds(input).unwrap().bottom() < first.top());
+
+    assert!(cx.debug_bounds("link-library-item-1").is_none());
+
+    assert!(cx.debug_bounds("link-library-item-2").is_some());
+
+    assert!(cx.debug_bounds("link-library-item-99").is_none());
+
+    let file = cx.debug_bounds("version-file-0").unwrap();
+
+    let confirm = cx.debug_bounds("version-confirm").unwrap();
+
+    assert!(first.bottom() < file.top() && file.bottom() < confirm.top());
+
+    assert!(confirm.bottom() <= px(680.));
+
+    cx.simulate_event(ScrollEvent {
+        position: first.center(),
+        delta: ScrollDelta::Lines(point(0., -30.)),
+        ..Default::default()
+    });
+
+    window.settle(cx);
+
+    assert!(cx.debug_bounds("link-library-item-0").is_none());
+
+    cx.simulate_input(" 组099-a ");
+
+    window.settle(cx);
+
+    let hit = cx.debug_bounds("link-library-item-99").unwrap();
+
+    assert_eq!(hit.top(), first.top());
+
+    click(&window, cx, "link-library-item-99");
+
+    click(&window, cx, "version-confirm");
+
+    assert!(cx.debug_bounds("link-library").is_some());
+
+    click(&window, cx, "version-file-0");
+
+    window.edit(cx, |app, _, _| {
+
+        let Some(ActiveModal::Versions(dialog)) = app.modal.active_mut() else {
+
+            panic!()
+        };
+
+        assert!(dialog.can_confirm());
+    });
+
+    click(&window, cx, input);
+
+    cx.simulate_keystrokes("ctrl-a");
+
+    cx.simulate_input("组001");
+
+    window.settle(cx);
+
+    assert!(cx.debug_bounds("link-library-empty").is_some());
+
+    assert!(cx.debug_bounds("link-library-item-99").is_none());
+
+    cx.simulate_keystrokes("enter");
+
+    window.settle(cx);
+
+    assert!(cx.debug_bounds("link-library").is_some());
+
+    cx.simulate_keystrokes("ctrl-a backspace");
+
+    window.settle(cx);
+
+    assert!(cx.debug_bounds("link-library-item-0").is_some());
+
+    window.edit(cx, |app, _, _| {
+
+        let Some(ActiveModal::Versions(dialog)) = app.modal.active_mut() else {
+
+            panic!()
+        };
+
+        assert!(!dialog.can_confirm());
+    });
+
+    cx.simulate_keystrokes("escape");
+
+    window.settle(cx);
+
+    cx.update(|_, c| {
+
+        let app = window.app.read(c);
+
+        assert!(!app.modal.is_open());
+
+        let library = app.pages.library.read(c);
+
+        assert_eq!(library.search_input.read(c).value().as_ref(), "组000");
+
+        assert!(library.mods[99].gamebanana.is_none());
+
+        assert!(app.pages.community.as_ref().unwrap().read(c).download_tasks.is_empty());
+    });
+}
+
+#[gpui::test]
+
+fn card_link_preselects_a_single_file_and_requires_a_current_result(cx: &mut gpui::TestAppContext) {
+
+    use crate::features::library::LibraryEvent;
+
+    let (window, cx) = TestWindow::open(cx);
+
+    cx.simulate_resize(size(px(940.), px(540.)));
+
+    let mut profile = setup(&window, cx);
+
+    Rc::make_mut(&mut profile).files.truncate(1);
+
+    Rc::make_mut(&mut profile).archived_files.clear();
+
+    populate_library(&window, cx);
+
+    open_library_link(&window, cx, profile);
+
+    cx.simulate_keystrokes("enter");
+
+    window.settle(cx);
+
+    assert!(cx.debug_bounds("link-library").is_some());
+
+    assert!(cx.debug_bounds("version-confirm").unwrap().bottom() < px(540.));
+
+    cx.simulate_keystrokes("up up down");
+
+    window.settle(cx);
+
+    assert!(cx.debug_bounds("link-library-item-99").is_some());
+
+    window.edit(cx, |app, _, c| {
+
+        let Some(ActiveModal::Versions(dialog)) = app.modal.active_mut() else {
+
+            panic!()
+        };
+
+        assert!(dialog.can_confirm());
+
+        app.pages.library.update(c, |page, c| {
+
+            page.mods.clear();
+
+            c.emit(LibraryEvent::Scanned);
+        });
+    });
+
+    window.settle(cx);
+
+    assert!(cx.debug_bounds("link-library-empty").is_some());
+
+    cx.simulate_keystrokes("enter");
+
+    window.settle(cx);
+
+    assert!(cx.debug_bounds("link-library").is_some());
+
+    click(&window, cx, "modal-cancel");
+
+    assert!(cx.debug_bounds("link-library").is_none());
+}
+
+#[gpui::test]
+
+fn card_link_saves_only_the_chosen_library_item_and_archived_file(cx: &mut gpui::TestAppContext) {
+
+    use std::fs;
+    use std::path::PathBuf;
+
+    use modstudio_core::config::{AppConfigData, AppConfigPatch, GameRules, update_config};
+    use modstudio_mods::manifest::load_manifest;
+    use modstudio_mods::scanner::scan_for_display;
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap()
+        .join(".tmp")
+        .join(format!("link-library-{}", uuid::Uuid::new_v4()));
+
+    let backups = root.join("备份");
+
+    let mods = root.join("Mods");
+
+    let games = GameRules::discover(&root).unwrap();
+
+    let config = AppConfigData::load(&root.join("config.ini"), &games).unwrap();
+
+    let config = update_config(
+        &config,
+        AppConfigPatch {
+            backups_directory: Some(backups.display().to_string()),
+            mods_directory: Some(mods.display().to_string()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    for name in ["角色-A", "角色-B"] {
+
+        fs::create_dir_all(backups.join(name)).unwrap();
+
+        fs::write(backups.join(name).join("test.pak"), name).unwrap();
+    }
+
+    let (window, cx) = TestWindow::open(cx);
+
+    cx.simulate_resize(size(px(960.), px(680.)));
+
+    cx.update(|_, cx| cx.background_executor().allow_parking());
+
+    let profile = setup(&window, cx);
+
+    window.edit(cx, |app, _, c| {
+
+        c.global_mut::<Session>().config = config;
+
+        app.pages.library.update(c, |page, _| {
+
+            page.mods = scan_for_display(&backups, &mods).unwrap().items;
+
+            page.mark_filter_changed();
+        });
+    });
+
+    open_library_link(&window, cx, profile);
+
+    click(&window, cx, "link-library-item-1");
+
+    let file = cx.debug_bounds("version-file-0").unwrap();
+
+    cx.simulate_event(ScrollEvent {
+        position: file.center(),
+        delta: ScrollDelta::Lines(point(0., -8.)),
+        ..Default::default()
+    });
+
+    window.settle(cx);
+
+    click(&window, cx, "version-file-2");
+
+    assert!(load_manifest(&backups).unwrap().mods.is_empty());
+
+    click(&window, cx, "version-confirm");
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+
+    loop {
+
+        cx.run_until_parked();
+
+        if cx.update(|_, c| {
+
+            let app = window.app.read(c);
+
+            if let Some(toast) = &app.toast {
+
+                assert!(toast.success, "{}", toast.message);
+            }
+
+            app.pages.library.read(c).mods[1].gamebanana.is_some()
+        }) {
+
+            break;
+        }
+
+        assert!(std::time::Instant::now() < deadline, "等待关联保存超时");
+
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    let manifest = load_manifest(&backups).unwrap();
+
+    assert_eq!(manifest.mods.len(), 1);
+
+    let entry = &manifest.mods["角色-B"];
+
+    assert_eq!(entry.source_url.as_deref(), Some("https://gamebanana.com/mods/42"));
+
+    let release = entry.gamebanana.as_ref().unwrap();
+
+    assert_eq!(release.mod_id, 42);
+
+    assert_eq!(release.file_id, "1");
+
+    assert_eq!(release.file_name, "sample_full_v1.zip");
+
+    assert_eq!(fs::read_to_string(backups.join("角色-B/test.pak")).unwrap(), "角色-B");
+
+    assert!(!mods.join("角色-B").exists());
+
+    cx.update(|_, c| {
+
+        let app = window.app.read(c);
+
+        assert!(!app.modal.is_open());
+
+        assert!(app.pages.library.read(c).versions["角色-B"].available());
+
+        assert!(app.pages.community.as_ref().unwrap().read(c).download_tasks.is_empty());
+    });
+
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[gpui::test]
 fn library_batch_only_includes_unambiguous_updates_and_opens_shared_drawer(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);

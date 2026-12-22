@@ -34,7 +34,7 @@ use modstudio_ui_kit::motion::{PresenceTransition, fade};
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 
 use super::Session;
-use super::updates::VersionDialog;
+use super::updates::{VersionDialog, VersionTarget};
 use crate::ModStudioApp;
 use crate::features::community::DownloadFile;
 
@@ -88,8 +88,32 @@ pub enum ActiveModal {
 }
 
 impl ActiveModal {
-    fn is_version_link(&self) -> bool {
-        matches!(self, Self::Versions(dialog) if matches!(dialog.as_ref(), VersionDialog::Select { link: true, .. }))
+    fn version_target(&self) -> Option<&VersionTarget> {
+
+        let Self::Versions(dialog) = self else {
+
+            return None;
+        };
+
+        let VersionDialog::Select { target, .. } = dialog.as_ref() else {
+
+            return None;
+        };
+
+        Some(target)
+    }
+
+    fn requires_name(&self) -> bool {
+
+        matches!(
+            self,
+            Self::ImportItem { .. }
+                | Self::PackageImport { .. }
+                | Self::RenameMod { .. }
+                | Self::RenameSubMod { .. }
+                | Self::RenameFile { .. }
+                | Self::CommunityDownload { .. }
+        )
     }
 
     fn can_confirm(&self, cx: &App) -> bool {
@@ -113,11 +137,14 @@ pub struct ModalState {
 impl ModalState {
     pub fn new(window: &mut Window, cx: &mut Context<ModStudioApp>) -> Self {
         let text_input = cx.new(|cx| InputState::new(window, cx).placeholder("请输入名称……"));
+
         cx.subscribe(&text_input, |app, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change)
-                && app.modal.presence.value().is_some_and(ActiveModal::is_version_link)
-            {
-                app.load_version_files(false, cx);
+            if matches!(event, InputEvent::Change) {
+                match app.modal.presence.value().and_then(ActiveModal::version_target) {
+                    Some(VersionTarget::Manage(_)) => app.load_version_files(false, cx),
+                    Some(VersionTarget::Library(_)) => app.filter_library_targets(cx),
+                    _ => {},
+                }
             }
         })
         .detach();
@@ -142,18 +169,15 @@ impl ModalState {
     }
 
     pub fn has_text_input(&self) -> bool {
-        self.presence.value().is_some_and(ActiveModal::is_version_link)
-            || matches!(
-                self.presence.value(),
-                Some(
-                    ActiveModal::ImportItem { .. }
-                        | ActiveModal::PackageImport { .. }
-                        | ActiveModal::RenameMod { .. }
-                        | ActiveModal::RenameSubMod { .. }
-                        | ActiveModal::RenameFile { .. }
-                        | ActiveModal::CommunityDownload { .. }
+
+        self.presence.value().is_some_and(|modal| {
+
+            modal.requires_name()
+                || matches!(
+                    modal.version_target(),
+                    Some(VersionTarget::Manage(_) | VersionTarget::Library(_))
                 )
-            )
+        })
     }
 
     pub fn is_closing_locked(&self) -> bool {
@@ -181,9 +205,13 @@ impl ModalState {
         cx: &mut Context<ModStudioApp>,
     ) {
         let text = initial_text.into();
-        let numeric = modal.is_version_link();
+
+        let (hint, numeric) = match modal.version_target() {
+            Some(VersionTarget::Manage(_)) => ("请输入数字 ID", true),
+            Some(VersionTarget::Library(_)) => ("搜索模组库中的模组名称", false),
+            _ => ("请输入名称……", false),
+        };
         self.text_input.update(cx, |state, cx| {
-            let hint = if numeric { "请输入数字 ID" } else { "请输入名称……" };
             state.set_placeholder(hint, window, cx);
             state.set_validator(move |value, _| !numeric || value.bytes().all(|b| b.is_ascii_digit()), cx);
             state.set_value(text, window, cx);
@@ -215,7 +243,8 @@ impl ModStudioApp {
             return;
         };
         let name = self.modal.text_input.read(cx).value().trim().to_owned();
-        if name.is_empty() && self.modal.has_text_input() {
+
+        if name.is_empty() && modal.requires_name() {
             return;
         }
 

@@ -22,7 +22,7 @@ use modstudio_ui_kit::form::TextInput;
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 use uuid::Uuid;
 
-use super::{DownloadFile, ModStudioApp, community_id};
+use super::{DownloadFile, LibraryPicker, ModStudioApp, community_id};
 use crate::features::community::{DetailRequest, format_unix_timestamp, render_rich_blocks};
 
 #[cfg(test)]
@@ -94,11 +94,28 @@ impl ReleaseNote {
 }
 
 #[derive(Debug, Clone)]
+
+pub(crate) enum VersionTarget {
+    Switch(Rc<ModInfo>),
+    Manage(Rc<ModInfo>),
+    Library(LibraryPicker),
+}
+
+impl VersionTarget {
+    pub(super) fn item(&self) -> Option<&ModInfo> {
+
+        match self {
+            Self::Switch(item) | Self::Manage(item) => Some(item),
+            Self::Library(picker) => picker.selected.as_ref().map(|(_, item)| item.as_ref()),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub(crate) enum VersionDialog {
     Select {
-        item:  Rc<ModInfo>,
-        link:  bool,
-        files: FileChoices,
+        target: VersionTarget,
+        files:  FileChoices,
     },
     Notes {
         ticket: Uuid,
@@ -136,8 +153,11 @@ pub(super) fn release_notes(updates: Vec<GameBananaUpdate>, version: Option<&str
 
 impl VersionDialog {
     pub(crate) fn can_confirm(&self) -> bool {
+
         match self {
-            Self::Select { files, .. } => matches!(files, FileChoices::Ready { selected: Some(_), .. }),
+            Self::Select { target, files } => {
+                target.item().is_some() && matches!(files, FileChoices::Ready { selected: Some(_), .. })
+            },
             _ => true,
         }
     }
@@ -160,9 +180,10 @@ impl VersionDialog {
                 .disabled(!interactive || !self.can_confirm())
                 .on_click(cx.listener(|app, _, window, cx| app.confirm_modal(window, cx)))
         };
+
         match self {
-            Self::Select { item, link, files } => {
-                let mut dialog = if *link {
+            Self::Select { target, files } => {
+                let mut dialog = if let VersionTarget::Manage(item) = target {
                     let linked = community_id(item).is_some();
                     let item = item.clone();
                     Dialog::new("version-link", if linked { "管理社区关联" } else { "关联社区模组" })
@@ -188,10 +209,16 @@ impl VersionDialog {
                                     })),
                             )
                         })
+                } else if let VersionTarget::Library(picker) = target {
+                    picker.render(input, interactive, cx).action(cancel)
                 } else {
                     Dialog::new("version-select", "切换版本").action(cancel)
                 };
-                let submit = confirm(if *link { "确认关联" } else { "确认切换" });
+                let submit = confirm(if matches!(target, VersionTarget::Switch(_)) {
+                    "确认切换"
+                } else {
+                    "确认关联"
+                });
                 let (profile, selected, mark) = match files {
                     FileChoices::Empty => return dialog.action(submit),
                     FileChoices::Invalid => {
@@ -212,28 +239,39 @@ impl VersionDialog {
                     },
                     FileChoices::Ready { profile, selected, mark } => (profile, selected, mark),
                 };
-                if *link {
+                if matches!(target, VersionTarget::Manage(_)) {
                     dialog = dialog.body(
                         div()
                             .text_size(ty.body)
                             .font_weight(ty.semibold)
                             .child(profile.name.clone()),
                     );
-                } else {
+                } else if matches!(target, VersionTarget::Switch(_)) {
                     dialog = dialog
                         .subtitle(profile.name.clone())
                         .description("选择要从 GameBanana 下载的文件。");
+                } else {
+                    dialog = dialog.body(
+                        div()
+                            .text_size(ty.label)
+                            .text_color(colors.inverse_body)
+                            .child("选择对应的社区文件。确认后只保存关联，不下载文件。"),
+                    );
                 }
+                let from_community = matches!(target, VersionTarget::Library(_));
                 let mut rows = div()
                     .id("version-list")
-                    .max_h(px(288.))
+                    .role(gpui::Role::ListBox)
+                    .aria_label("社区文件")
+                    .max_h(px(if from_community { 144. } else { 288. }))
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .gap(d.small_gap);
+                let local = target.item().and_then(|item| item.gamebanana.as_ref());
                 for (idx, file) in profile.files.iter().chain(&profile.archived_files).enumerate() {
                     let checked = *selected == Some(idx);
-                    let current = item.gamebanana.as_ref().is_some_and(|local| {
+                    let current = local.is_some_and(|local| {
                         local.mod_id == profile.id
                             && local.file_id == file.id
                             && local
@@ -243,6 +281,9 @@ impl VersionDialog {
                                 .is_none_or(|(a, b)| a.eq_ignore_ascii_case(b))
                     });
                     let mut meta = Vec::new();
+                    if from_community && checked {
+                        meta.push("已选文件".to_string());
+                    }
                     if current {
                         meta.push("当前版本".to_string());
                     } else if mark.as_deref() == Some(&file.id) {
@@ -260,6 +301,9 @@ impl VersionDialog {
                         div()
                             .id(("version-file", idx))
                             .debug_selector(move || format!("version-file-{idx}"))
+                            .role(gpui::Role::ListBoxOption)
+                            .aria_label(file.name.clone())
+                            .aria_selected(checked)
                             .flex_shrink_0()
                             .rounded(d.control_radius)
                             .p_2()
@@ -269,12 +313,18 @@ impl VersionDialog {
                             .bg(if checked { colors.accent } else { colors.inverse_header })
                             .text_color(if checked { colors.canvas } else { colors.inverse_body })
                             .when(interactive, |row| {
-                                row.cursor_pointer().on_click(cx.listener(move |app, _, _, cx| {
-                                    if let Some(FileChoices::Ready { selected, .. }) = app.version_files_mut() {
-                                        *selected = Some(idx);
-                                        cx.notify();
-                                    }
-                                }))
+                                row.cursor_pointer()
+                                    .focusable()
+                                    .tab_stop(true)
+                                    .focus_visible(move |style| style.shadow(d.focus_ring(colors.canvas)))
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        if let Some((_, FileChoices::Ready { selected, .. })) =
+                                            app.version_selection_mut()
+                                        {
+                                            *selected = Some(idx);
+                                            cx.notify();
+                                        }
+                                    }))
                             })
                             .child(
                                 div()
