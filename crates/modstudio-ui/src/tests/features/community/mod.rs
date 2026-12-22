@@ -4,6 +4,65 @@ use image::{Delay, Rgba, RgbaImage};
 use super::*;
 
 #[gpui::test]
+fn community_cards_wrap_all_three_sections_and_size_independently(cx: &mut gpui::TestAppContext) {
+    use gpui::{px, size};
+
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    cx.update(|cx| {
+        gpui::init(cx);
+        crate::app::Session::start(runtime.handle().clone(), cx);
+    });
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let mut page = CommunityPage::new(BrandImages::load(), window, cx);
+        page.mods = (1..=5)
+            .map(|id| GameBananaMod {
+                id,
+                name: "示例模组".into(),
+                authors: "作者".into(),
+                ..Default::default()
+            })
+            .collect();
+        page.mods[0].name = "全命座插图解锁 / ConstellationIllustrationUnlockExtendedEdition".into();
+        page.mods[0].authors = "charminggg、ChatGPT、蓝色工作室、测试作者、合作作者".into();
+        page.mods[0].downloads = 12_345_678;
+        page.mods[0].likes = 123_456;
+        page.mods[0].views = 123_456_789;
+        page.mods[0].comments = 12_345;
+        page
+    });
+    cx.simulate_resize(size(px(735.), px(960.)));
+    cx.run_until_parked();
+    let card = cx.debug_bounds("gb-card-1").unwrap();
+    let title = cx.debug_bounds("gb-card-title-1").unwrap();
+    let authors = cx.debug_bounds("gb-card-authors-1").unwrap();
+    let metrics = cx.debug_bounds("gb-card-metrics-1").unwrap();
+    let short = cx.debug_bounds("gb-card-4").unwrap();
+    let short_metrics = cx.debug_bounds("gb-card-metrics-4").unwrap();
+    let next = cx.debug_bounds("gb-card-5").unwrap();
+    let ty = cx.read(|cx| ThemeManager::current(cx).typography);
+    assert!(title.size.height > ty.subheading_line);
+    assert!(authors.size.height > ty.caption_line);
+    assert!(metrics.size.height > ty.hint_line);
+    assert!(title.bottom() < authors.top() && authors.bottom() < metrics.top());
+    assert!(metrics.bottom() < card.bottom());
+    assert_eq!(short.top(), card.top());
+    assert!(short.bottom() < card.bottom());
+    assert_eq!(
+        short.bottom() - short_metrics.bottom(),
+        card.bottom() - metrics.bottom()
+    );
+    assert!(card.bottom() < next.top() && next.size.height < card.size.height);
+    assert!(cx.debug_bounds("gb-list-end").unwrap().top() >= next.bottom());
+
+    cx.simulate_resize(size(px(1920.), px(960.)));
+    cx.run_until_parked();
+    let wide = cx.debug_bounds("gb-card-1").unwrap();
+    assert!(wide.size.height < card.size.height);
+    assert!(cx.debug_bounds("gb-card-metrics-1").unwrap().bottom() < wide.bottom());
+    assert!(cx.debug_bounds("gb-card-5").unwrap().top() > wide.bottom());
+}
+
+#[gpui::test]
 fn queued_review_animates_over_an_idle_download_drawer(cx: &mut gpui::TestAppContext) {
     use std::time::Duration;
 

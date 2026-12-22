@@ -117,7 +117,7 @@ pub(crate) struct CommunityPage {
     pub revealed_spoilers: HashSet<String>,
     images: HashMap<String, Option<CachedCommunityImage>>,
     pending: HashMap<ReadKey, PendingRead>,
-    list_scroll: gpui::UniformListScrollHandle,
+    list_state: gpui::ListState,
     query: Option<gpui::SharedString>,
     matches: Vec<usize>,
     pub(crate) ayaka_download_tx: mpsc::UnboundedSender<InterceptedDownload>,
@@ -187,7 +187,7 @@ impl CommunityPage {
             revealed_spoilers: HashSet::new(),
             images: HashMap::new(),
             pending: HashMap::new(),
-            list_scroll: gpui::UniformListScrollHandle::new(),
+            list_state: gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(0.)),
             query: None,
             matches: Vec::new(),
             ayaka_download_tx,
@@ -213,8 +213,7 @@ impl CommunityPage {
         self.query = Some(value);
         self.matches.clear();
         self.filter_from(0);
-        self.list_scroll
-            .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+        self.list_state.reset(0);
     }
 
     fn filter_from(&mut self, start: usize) {
