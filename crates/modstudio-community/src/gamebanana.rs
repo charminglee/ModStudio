@@ -289,6 +289,84 @@ fn parse_liked_mods(response: &Value, page: u32) -> Result<(Vec<u64>, Option<u32
     Ok((ids, if complete { None } else { page.checked_add(1) }))
 }
 
+#[derive(Debug, Clone)]
+
+pub struct ModSearchHit {
+    pub id:     u64,
+    pub name:   String,
+    pub author: String,
+}
+
+pub async fn search_mods(game_id: u64, name: &str, page: u32) -> Result<(Vec<ModSearchHit>, Option<u32>)> {
+
+    let name = name.trim();
+
+    // GameBanana 用逗号分隔筛选参数。用最长片段查询，再按完整名称筛选。
+    let fragment = name
+        .split(',')
+        .map(str::trim)
+        .max_by_key(|part| part.len())
+        .unwrap_or_default();
+
+    if fragment.is_empty() || game_id == 0 {
+
+        return Ok((Vec::new(), None));
+    }
+
+    let page = page.max(1);
+
+    let response = request_json(
+        "/Mod/Index",
+        &[
+            ("_aFilters[Generic_Game]", game_id.to_string()),
+            ("_aFilters[Generic_Name]", format!("contains,{fragment}")),
+            ("_nPage", page.to_string()),
+            ("_nPerpage", "15".to_string()),
+        ],
+    )
+    .await?;
+
+    parse_mod_search(&response, game_id, name, page)
+}
+
+fn parse_mod_search(
+    response: &Value,
+    game_id: u64,
+    query: &str,
+    page: u32,
+) -> Result<(Vec<ModSearchHit>, Option<u32>)> {
+
+    let records = response["_aRecords"]
+        .as_array()
+        .context("GameBanana 模组搜索结果格式无效。")?;
+
+    let complete = records.is_empty()
+        || response["_aMetadata"]["_bIsComplete"]
+            .as_bool()
+            .context("GameBanana 模组搜索分页信息无效。")?;
+
+    let query = query.to_lowercase();
+
+    let hits = records
+        .iter()
+        .filter(|row| row["_sModelName"] == "Mod" && as_u64(row["_aGame"].get("_idRow")) == game_id)
+        .filter_map(|row| {
+
+            let id = as_u64(row.get("_idRow"));
+
+            let name = row["_sName"].as_str()?.trim();
+
+            (id > 0 && name.to_lowercase().contains(&query)).then(|| ModSearchHit {
+                id,
+                name: name.to_owned(),
+                author: parse_author(row.get("_aSubmitter")).name,
+            })
+        })
+        .collect();
+
+    Ok((hits, if complete { None } else { page.checked_add(1) }))
+}
+
 /// 获取指定游戏的模组列表（默认每页约 15 条，自动并发拉取摘要）。
 pub async fn list_mods(game_id: u64, page: u32) -> Result<Vec<GameBananaMod>> {
     let page_num = page.max(1);

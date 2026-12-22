@@ -141,7 +141,7 @@ impl ModalState {
         cx.subscribe(&text_input, |app, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 match app.modal.presence.value().and_then(ActiveModal::version_target) {
-                    Some(VersionTarget::Manage(_)) => app.load_version_files(false, cx),
+                    Some(VersionTarget::Manage { .. }) => app.change_version_query(cx),
                     Some(VersionTarget::Library(_)) => app.filter_library_targets(cx),
                     _ => {},
                 }
@@ -169,13 +169,12 @@ impl ModalState {
     }
 
     pub fn has_text_input(&self) -> bool {
-
         self.presence.value().is_some_and(|modal| {
 
             modal.requires_name()
                 || matches!(
                     modal.version_target(),
-                    Some(VersionTarget::Manage(_) | VersionTarget::Library(_))
+                    Some(VersionTarget::Manage { .. } | VersionTarget::Library(_))
                 )
         })
     }
@@ -206,14 +205,13 @@ impl ModalState {
     ) {
         let text = initial_text.into();
 
-        let (hint, numeric) = match modal.version_target() {
-            Some(VersionTarget::Manage(_)) => ("请输入数字 ID", true),
-            Some(VersionTarget::Library(_)) => ("搜索模组库中的模组名称", false),
-            _ => ("请输入名称……", false),
+        let hint = match modal.version_target() {
+            Some(VersionTarget::Manage { .. }) => "搜索模组名称或输入数字 ID",
+            Some(VersionTarget::Library(_)) => "搜索模组库中的模组名称",
+            _ => "请输入名称……",
         };
         self.text_input.update(cx, |state, cx| {
             state.set_placeholder(hint, window, cx);
-            state.set_validator(move |value, _| !numeric || value.bytes().all(|b| b.is_ascii_digit()), cx);
             state.set_value(text, window, cx);
         });
         self.presence.open(modal, now);

@@ -22,6 +22,7 @@ use modstudio_ui_kit::form::TextInput;
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 use uuid::Uuid;
 
+use super::search::ModSearch;
 use super::{DownloadFile, LibraryPicker, ModStudioApp, community_id};
 use crate::features::community::{DetailRequest, format_unix_timestamp, render_rich_blocks};
 
@@ -97,7 +98,10 @@ impl ReleaseNote {
 
 pub(crate) enum VersionTarget {
     Switch(Rc<ModInfo>),
-    Manage(Rc<ModInfo>),
+    Manage {
+        item:   Rc<ModInfo>,
+        search: Option<ModSearch>,
+    },
     Library(LibraryPicker),
 }
 
@@ -105,8 +109,20 @@ impl VersionTarget {
     pub(super) fn item(&self) -> Option<&ModInfo> {
 
         match self {
-            Self::Switch(item) | Self::Manage(item) => Some(item),
+            Self::Switch(item) | Self::Manage { item, .. } => Some(item),
             Self::Library(picker) => picker.selected.as_ref().map(|(_, item)| item.as_ref()),
+        }
+    }
+
+    pub(super) fn mod_id(&self, input: &str) -> Option<u64> {
+
+        match self {
+            Self::Manage {
+                search: Some(search), ..
+            } => search.selected_id(input),
+            Self::Manage { search: None, .. } => input.trim().parse::<u64>().ok().filter(|id| *id > 0),
+            Self::Switch(item) => community_id(item),
+            Self::Library(picker) => Some(picker.id),
         }
     }
 }
@@ -183,15 +199,18 @@ impl VersionDialog {
 
         match self {
             Self::Select { target, files } => {
-                let mut dialog = if let VersionTarget::Manage(item) = target {
+                let mut dialog = if let VersionTarget::Manage { item, search } = target {
                     let linked = community_id(item).is_some();
                     let item = item.clone();
                     Dialog::new("version-link", if linked { "管理社区关联" } else { "关联社区模组" })
                         .description(format!(
-                            "为「{}」填写 GameBanana 模组 ID，选择与本地内容对应的文件。确认后只保存关联，不下载文件。",
+                            "在 GameBanana 搜索模组名称或输入 ID，为「{}」选择对应的文件。确认后只保存关联，不下载文件。",
                             item.name
                         ))
-                        .body(input.invalid(matches!(files, FileChoices::Invalid)))
+                        .body(input.leading_icon("icons/search.svg").invalid(matches!(files, FileChoices::Invalid)))
+                        .when_some(search.as_ref(), |dialog, search| {
+                            dialog.body(search.render(interactive, cx))
+                        })
                         .action(cancel)
                         .when(linked, |dialog| {
                             dialog.action(
@@ -239,13 +258,15 @@ impl VersionDialog {
                     },
                     FileChoices::Ready { profile, selected, mark } => (profile, selected, mark),
                 };
-                if matches!(target, VersionTarget::Manage(_)) {
-                    dialog = dialog.body(
-                        div()
-                            .text_size(ty.body)
-                            .font_weight(ty.semibold)
-                            .child(profile.name.clone()),
-                    );
+                if let VersionTarget::Manage { search, .. } = target {
+                    if search.is_none() {
+                        dialog = dialog.body(
+                            div()
+                                .text_size(ty.body)
+                                .font_weight(ty.semibold)
+                                .child(profile.name.clone()),
+                        );
+                    }
                 } else if matches!(target, VersionTarget::Switch(_)) {
                     dialog = dialog
                         .subtitle(profile.name.clone())

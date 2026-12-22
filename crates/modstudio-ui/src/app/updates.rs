@@ -1,5 +1,6 @@
 mod dialog;
 mod library;
+mod search;
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -352,7 +353,11 @@ impl ModStudioApp {
         let id = community_id(&item);
 
         if matches!(action, UpdateAction::Manage(_)) {
-            self.choose_version(VersionTarget::Manage(Rc::new(item)), window, cx);
+            let target = VersionTarget::Manage {
+                item:   Rc::new(item),
+                search: None,
+            };
+            self.choose_version(target, window, cx);
             return;
         }
         if let UpdateAction::Retry(_, file) = action {
@@ -456,7 +461,7 @@ impl ModStudioApp {
     fn choose_version(&mut self, target: VersionTarget, window: &mut Window, cx: &mut Context<Self>) {
 
         let input = match &target {
-            VersionTarget::Manage(item) => Some(community_id(item).map(|id| id.to_string()).unwrap_or_default()),
+            VersionTarget::Manage { item, .. } => Some(community_id(item).map(|id| id.to_string()).unwrap_or_default()),
             VersionTarget::Library(_) => Some(String::new()),
             VersionTarget::Switch(_) => None,
         };
@@ -485,7 +490,7 @@ impl ModStudioApp {
         Some((target, files))
     }
 
-    pub(super) fn load_version_files(&mut self, retry: bool, cx: &mut Context<Self>) {
+    fn load_version_files(&mut self, retry: bool, cx: &mut Context<Self>) {
         let input = self.modal.text_input.read(cx).value();
 
         let Some((target, files)) = self.version_selection_mut() else {
@@ -493,14 +498,11 @@ impl ModStudioApp {
             return;
         };
 
-        let id = match target {
-            VersionTarget::Manage(_) => input.parse::<u64>().ok().filter(|id| *id > 0),
-            VersionTarget::Switch(item) => community_id(item),
-            VersionTarget::Library(picker) => Some(picker.id),
-        };
         cx.notify();
-        let Some(id) = id else {
-            *files = if input.is_empty() {
+
+        let Some(id) = target.mod_id(&input) else {
+
+            *files = if input.trim().is_empty() {
                 FileChoices::Empty
             } else {
                 FileChoices::Invalid
@@ -512,7 +514,7 @@ impl ModStudioApp {
 
         let ticket = uuid::Uuid::new_v4();
 
-        let debounce = matches!(target, VersionTarget::Manage(_)) && !retry;
+        let debounce = matches!(target, VersionTarget::Manage { search: None, .. }) && !retry;
 
         *files = FileChoices::Loading(ticket);
         if !retry && let Some(Ok(profile)) = self.updates.profiles.get(&id) {
@@ -544,7 +546,7 @@ impl ModStudioApp {
                     Err(error) => {
                         AppLogger::global().warning(format!("读取 GameBanana 模组 {id} 文件失败：{error:#}"));
                         if let Some((target, files)) = app.version_selection_mut() {
-                            let message = if matches!(target, VersionTarget::Manage(_)) {
+                            let message = if matches!(target, VersionTarget::Manage { search: None, .. }) {
                                 "读取社区文件失败，请检查模组 ID 或重试。"
                             } else {
                                 "读取社区文件失败，请重试。"
@@ -672,6 +674,9 @@ impl ModStudioApp {
                 target,
                 files: FileChoices::Ready { profile, selected: Some(index), .. },
             } => {
+                if target.mod_id(&input) != Some(profile.id) {
+                    return;
+                }
                 let Some(file) = profile.files.iter().chain(&profile.archived_files).nth(index) else {
                     return;
                 };
@@ -680,8 +685,8 @@ impl ModStudioApp {
                         self.start_single_update(&item, DownloadFile::gamebanana(&profile, file), window, cx);
                         return;
                     },
-                    VersionTarget::Manage(item) if input.parse::<u64>().ok() == Some(profile.id) => item,
-                    VersionTarget::Library(picker) if picker.id == profile.id => {
+                    VersionTarget::Manage { item, .. } => item,
+                    VersionTarget::Library(picker) => {
                         let Some((_, item)) = picker.selected else { return };
                         if !self.pages.library.read(cx).mods.contains(&item) {
                             self.filter_library_targets(cx);
@@ -690,7 +695,6 @@ impl ModStudioApp {
                         }
                         item
                     },
-                    _ => return,
                 };
                 self.close_modal(cx);
                 let release = file.release(profile.id);

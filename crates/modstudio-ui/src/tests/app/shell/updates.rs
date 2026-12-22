@@ -645,7 +645,7 @@ fn community_link_clears_file_selection_when_id_changes(cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
-fn community_link_accepts_only_numeric_ids_and_restores_name_input(cx: &mut gpui::TestAppContext) {
+fn community_link_distinguishes_names_from_ids_and_restores_name_input(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
     setup(&window, cx);
     window.edit(cx, |app, w, c| {
@@ -657,8 +657,35 @@ fn community_link_accepts_only_numeric_ids_and_restores_name_input(cx: &mut gpui
     assert!(cx.debug_bounds("version-link").is_some());
     assert!(cx.debug_bounds("version-unlink").is_none());
     let value = |cx: &mut VisualTestContext| cx.update(|_, c| window.app.read(c).modal.text_input.read(c).value());
-    cx.simulate_input("https://gamebanana.com/mods/");
-    assert!(value(cx).is_empty());
+
+    cx.simulate_input("  2B 示例  ");
+
+    window.settle(cx);
+
+    assert_eq!(value(cx).as_ref(), "  2B 示例  ");
+
+    assert!(cx.debug_bounds("version-search-loading").is_some());
+
+    window.edit(cx, |app, _, _| {
+
+        let ticket = app.pending_mod_search("2B 示例", 1);
+
+        app.answer_mod_search(ticket, &[], None);
+    });
+
+    assert!(cx.debug_bounds("version-search-empty").is_some());
+
+    cx.simulate_keystrokes("ctrl-a");
+
+    cx.simulate_input("   ");
+
+    window.settle(cx);
+
+    assert!(cx.debug_bounds("version-search-empty").is_none());
+
+    assert!(cx.debug_bounds("version-search-loading").is_none());
+
+    cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("0");
     window.settle(cx);
     cx.simulate_keystrokes("enter");
@@ -684,6 +711,191 @@ fn community_link_accepts_only_numeric_ids_and_restores_name_input(cx: &mut gpui
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("测试名称");
     assert_eq!(value(cx).as_ref(), "测试名称");
+}
+
+#[gpui::test]
+
+fn community_name_search_pages_retries_and_requires_a_fresh_file_choice(cx: &mut gpui::TestAppContext) {
+
+    let (window, cx) = TestWindow::open(cx);
+
+    cx.simulate_resize(size(px(940.), px(680.)));
+
+    setup(&window, cx);
+
+    window.edit(cx, |app, w, c| {
+
+        app.handle_update_action(&UpdateAction::Manage("角色-组002-A".into()), w, c);
+    });
+
+    window.settle(cx);
+
+    click(&window, cx, "version-file-0");
+
+    let input = cx.update(|_, c| window.app.read(c).modal.text_input.clone());
+
+    let input_id = format!("text-input-{}", input.entity_id()).leak();
+
+    click(&window, cx, input_id);
+
+    cx.simulate_keystrokes("ctrl-a");
+
+    cx.simulate_input("示");
+
+    window.settle(cx);
+
+    assert!(cx.debug_bounds("version-file-0").is_none());
+
+    let mut old = uuid::Uuid::nil();
+
+    window.edit(cx, |app, _, _| old = app.pending_mod_search("示", 1));
+
+    cx.simulate_input("例");
+
+    window.settle(cx);
+
+    window.edit(cx, |app, _, _| {
+
+        app.assert_search_expired(old);
+
+        let ticket = app.pending_mod_search("示例", 1);
+
+        app.answer_mod_search(ticket, &(26..=40).collect::<Vec<_>>(), Some(2));
+    });
+
+    let next = cx.debug_bounds("version-search-next").unwrap();
+
+    let first = cx.debug_bounds("version-search-hit-26").unwrap();
+
+    assert!(first.bottom() < next.top() && next.bottom() < cx.debug_bounds("version-confirm").unwrap().top());
+
+    assert!(cx.debug_bounds("version-search-hit-40").unwrap().top() > next.top());
+
+    cx.simulate_event(ScrollEvent {
+        position: first.center(),
+        delta: ScrollDelta::Lines(point(0., -100.)),
+        ..Default::default()
+    });
+
+    window.settle(cx);
+
+    assert_eq!(cx.debug_bounds("version-search-next"), Some(next));
+
+    assert!(cx.debug_bounds("version-search-hit-40").unwrap().bottom() < next.top());
+
+    click(&window, cx, "version-search-next");
+
+    window.edit(cx, |app, _, _| {
+
+        old = app.pending_mod_search("示例", 2);
+
+        app.reject_mod_search(old);
+    });
+
+    click(&window, cx, "version-search-retry");
+
+    window.edit(cx, |app, _, _| {
+
+        app.assert_search_expired(old);
+
+        let ticket = app.pending_mod_search("示例", 2);
+
+        app.answer_mod_search(ticket, &[41, 42], None);
+    });
+
+    assert!(cx.debug_bounds("version-search-next").is_none());
+
+    let first = cx.debug_bounds("version-search-hit-41").unwrap();
+
+    let second = cx.debug_bounds("version-search-hit-42").unwrap();
+
+    let back = cx.debug_bounds("version-search-prev").unwrap();
+
+    assert!(cx.debug_bounds(input_id).unwrap().bottom() < first.top());
+
+    assert!(first.bottom() < second.top() && second.bottom() < back.top());
+
+    assert!(back.bottom() < cx.debug_bounds("version-confirm").unwrap().top());
+
+    click(&window, cx, "version-search-hit-42");
+
+    assert!(cx.debug_bounds("version-search-back").is_none());
+
+    assert_eq!(cx.update(|_, c| input.read(c).value()).as_ref(), "示例");
+
+    assert!(cx.debug_bounds("version-file-2").is_some());
+
+    assert!(cx.debug_bounds("version-search-hit-41").is_none());
+
+    click(&window, cx, "version-file-2");
+
+    window.edit(cx, |app, w, c| {
+
+        let Some(ActiveModal::Versions(dialog)) = app.modal.active_mut() else {
+
+            panic!()
+        };
+
+        assert!(dialog.can_confirm());
+
+        input.update(c, |state, c| state.set_value("其他", w, c));
+    });
+
+    click(&window, cx, "version-confirm");
+
+    assert!(cx.debug_bounds("version-link").is_some());
+
+    click(&window, cx, input_id);
+
+    cx.simulate_keystrokes("ctrl-a");
+
+    cx.simulate_input("示例");
+
+    window.settle(cx);
+
+    window.edit(cx, |app, _, _| {
+
+        let ticket = app.pending_mod_search("示例", 1);
+
+        app.answer_mod_search(ticket, &[42], None);
+    });
+
+    assert!(cx.debug_bounds("version-file-2").is_none());
+
+    click(&window, cx, "version-search-hit-42");
+
+    window.edit(cx, |app, _, _| {
+
+        let Some(ActiveModal::Versions(dialog)) = app.modal.active_mut() else {
+
+            panic!()
+        };
+
+        assert!(!dialog.can_confirm());
+    });
+
+    click(&window, cx, "version-file-0");
+
+    click(&window, cx, input_id);
+
+    cx.simulate_keystrokes("ctrl-a");
+
+    cx.simulate_input("示例新");
+
+    window.settle(cx);
+
+    assert!(cx.debug_bounds("version-file-0").is_none());
+
+    window.edit(cx, |app, _, _| old = app.pending_mod_search("示例新", 1));
+
+    click(&window, cx, "modal-cancel");
+
+    window.edit(cx, |app, _, _| {
+
+        app.assert_search_expired(old);
+
+        assert!(app.pages.community.is_none());
+    });
 }
 
 #[gpui::test]

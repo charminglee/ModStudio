@@ -40,6 +40,58 @@ fn liked_submissions_page_by_all_types_and_only_return_valid_mod_ids() {
 }
 
 #[test]
+
+fn mod_search_keeps_distinct_ids_for_the_same_name_and_filters_by_game() {
+
+    let mut data = json!({
+        "_aMetadata": { "_bIsComplete": false },
+        "_aRecords": [
+            { "_sModelName": "Mod", "_aGame": { "_idRow": "23" }, "_idRow": 10,
+              "_sName": " 示例 ", "_aSubmitter": { "_sName": "甲" } },
+            { "_sModelName": "Mod", "_aGame": { "_idRow": 23 }, "_idRow": "11", "_sName": "示例" },
+            { "_sModelName": "Mod", "_aGame": { "_idRow": 24 }, "_idRow": 12, "_sName": "示例" },
+            { "_sModelName": "Tool", "_aGame": { "_idRow": 23 }, "_idRow": 13, "_sName": "示例" },
+            { "_sModelName": "Mod", "_aGame": { "_idRow": 23 }, "_idRow": 0, "_sName": "示例" },
+            { "_sModelName": "Mod", "_aGame": { "_idRow": 23 }, "_idRow": 14, "_sName": " " }
+        ]
+    });
+
+    let (hits, next) = parse_mod_search(&data, 23, "示例", 2).unwrap();
+
+    assert_eq!(next, Some(3));
+
+    assert_eq!(hits.len(), 2);
+
+    assert_eq!(hits[0].name, "示例");
+
+    assert_eq!(hits[0].author, "甲");
+
+    assert_eq!(hits[1].author, "未知作者");
+
+    assert_eq!((hits[0].id, hits[1].id), (10, 11));
+
+    data["_aMetadata"]["_bIsComplete"] = json!(true);
+
+    data["_aRecords"][0]["_sName"] = json!("示例,Variant A");
+
+    let (hits, next) = parse_mod_search(&data, 23, "示例,variant", 3).unwrap();
+
+    assert_eq!(hits.len(), 1);
+
+    assert_eq!(hits[0].id, 10);
+
+    assert_eq!(next, None);
+
+    let (empty, next) = parse_mod_search(&json!({ "_aRecords": [] }), 23, "示例", 1).unwrap();
+
+    assert!(empty.is_empty() && next.is_none());
+
+    assert!(parse_mod_search(&json!({ "_sError": "failed" }), 23, "示例", 1).is_err());
+
+    assert!(parse_mod_search(&json!({ "_aRecords": [{}] }), 23, "示例", 1).is_err());
+}
+
+#[test]
 fn parts_cover_the_archive_once_including_the_tail() {
     for total in [FIRST_PART + 3, FIRST_PART * 4 + 1, 40140226] {
         let mut next = FIRST_PART;
