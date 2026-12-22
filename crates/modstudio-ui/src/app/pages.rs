@@ -211,11 +211,7 @@ impl ModStudioApp {
         );
     }
 
-    pub(super) fn community_page(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<CommunityPage> {
+    pub(super) fn community_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<CommunityPage> {
         self.pages
             .community
             .get_or_insert_with(|| {
@@ -251,6 +247,10 @@ impl ModStudioApp {
                                     None => GameBananaAction::Login,
                                 };
                                 this.start_gamebanana(action, window, cx);
+                            },
+                            CommunityEvent::CopyToClipboard(text, message) => {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                                this.show_toast(true, *message, cx);
                             },
                             CommunityEvent::Updates(action) => this.handle_update_action(action, window, cx),
                             CommunityEvent::ProfileLoaded(profile) => this.accept_update_profile(profile.clone(), cx),

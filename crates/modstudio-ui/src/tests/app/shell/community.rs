@@ -47,6 +47,84 @@ fn community_card_menu_targets_clicked_mod_and_dismisses(cx: &mut gpui::TestAppC
 }
 
 #[gpui::test]
+
+fn community_card_copies_the_clicked_id_and_profile_without_opening_details(cx: &mut gpui::TestAppContext) {
+
+    use modstudio_community::GameBananaMod;
+
+    let (window, cx) = TestWindow::open(cx);
+
+    let link = "https://gamebanana.com/mods/42/";
+
+    window.edit(cx, |app, w, c| {
+
+        app.switch_page(AppPage::GameBanana, w, c);
+
+        app.community_page(w, c).update(c, |page, _| {
+
+            page.mods = vec![
+                GameBananaMod {
+                    id: 41,
+                    ..Default::default()
+                },
+                GameBananaMod {
+                    id: 42,
+                    profile_url: link.into(),
+                    ..Default::default()
+                },
+            ];
+        });
+    });
+
+    window.settle(cx);
+
+    for (card, copy_id, expected) in [
+        ("gb-card-42", true, "42"),
+        ("gb-card-42", false, link),
+        ("gb-card-41", false, "https://gamebanana.com/mods/41"),
+    ] {
+
+        let pos = cx.debug_bounds(card).unwrap().center();
+
+        cx.simulate_mouse_down(pos, MouseButton::Right, Modifiers::default());
+
+        cx.simulate_mouse_up(pos, MouseButton::Right, Modifiers::default());
+
+        window.settle(cx);
+
+        let download = cx.debug_bounds("gb-menu-download").unwrap();
+
+        let id = cx.debug_bounds("gb-menu-copy-id").unwrap();
+
+        let link = cx.debug_bounds("gb-menu-copy-link").unwrap();
+
+        assert!(id.top() - download.bottom() > link.top() - id.bottom());
+
+        assert!(link.top() >= id.bottom());
+
+        cx.simulate_click(if copy_id { id } else { link }.center(), Modifiers::default());
+
+        window.settle(cx);
+
+        cx.update(|_, c| {
+
+            let app = window.app.read(c);
+
+            let page = app.pages.community.as_ref().unwrap().read(c);
+
+            assert!(!app.modal.is_open() && !page.is_detail_open() && !page.card_menu.is_mounted());
+
+            assert!(page.download_tasks.is_empty());
+
+            assert_eq!(
+                c.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+                Some(expected)
+            );
+        });
+    }
+}
+
+#[gpui::test]
 fn community_card_menu_toggles_the_selected_mod_without_opening_details(cx: &mut gpui::TestAppContext) {
     use modstudio_community::{GameBananaAuthor, GameBananaMod};
 

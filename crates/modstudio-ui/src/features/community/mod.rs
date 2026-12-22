@@ -36,6 +36,7 @@ use crate::integrations::webview::InterceptedDownload;
 
 pub(crate) enum CommunityEvent {
     Like(u64),
+    CopyToClipboard(String, &'static str),
     PendingDownload,
     Updates(crate::app::updates::UpdateAction),
     ProfileLoaded(Rc<GameBananaMod>),

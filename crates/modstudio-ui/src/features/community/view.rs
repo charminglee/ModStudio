@@ -487,10 +487,7 @@ fn render_gamebanana_list(
         })
 }
 
-pub(crate) fn render_card_menu(
-    app: &CommunityPage,
-    cx: &mut Context<CommunityPage>,
-) -> Option<impl IntoElement + use<>> {
+pub(crate) fn render_card_menu(app: &CommunityPage, cx: &mut Context<CommunityPage>) -> Option<impl IntoElement+use<>> {
     let frame = app.card_menu.sample(app.frame_now)?;
     let menu = frame.value;
     let item = app.mods.get(menu.index).filter(|item| item.id == menu.id)?;
@@ -512,14 +509,18 @@ pub(crate) fn render_card_menu(
         Source,
         Like,
         Download,
+        CopyId,
+        CopyLink,
     }
     for (key, icon, label, action) in [
         ("gb-menu-detail", "icons/info.svg", "查看详情", Action::Detail),
         ("gb-menu-source", "icons/external-link.svg", "查看原页面", Action::Source),
         ("gb-menu-like", like_icon, like_label, Action::Like),
         ("gb-menu-download", "icons/download.svg", "下载", Action::Download),
+        ("gb-menu-copy-id", "icons/copy.svg", "复制 ID", Action::CopyId),
+        ("gb-menu-copy-link", "icons/copy.svg", "复制链接", Action::CopyLink),
     ] {
-        if matches!(action, Action::Like) {
+        if matches!(action, Action::Like | Action::CopyId) {
             items = items.child(popup_menu_separator(&colors));
         }
         let submenu = matches!(action, Action::Download) && count > 1;
@@ -541,6 +542,8 @@ pub(crate) fn render_card_menu(
         let row = div()
             .id(key)
             .debug_selector(move || key.to_owned())
+            .role(gpui::Role::MenuItem)
+            .aria_label(label)
             .mx(px(4.0))
             .px(d.gap)
             .py(d.small_gap)
@@ -568,6 +571,9 @@ pub(crate) fn render_card_menu(
             })
             .when(!frame.exiting && !disabled, |row| {
                 row.cursor_pointer()
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(move |style| style.shadow(d.focus_ring(colors.focus)))
                     .on_hover(CommunityPage::bind_hover(cx, key))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -585,6 +591,17 @@ pub(crate) fn render_card_menu(
                         };
                         match action {
                             Action::Like => cx.emit(CommunityEvent::Like(id)),
+                            Action::CopyId => cx.emit(CommunityEvent::CopyToClipboard(
+                                id.to_string(),
+                                "已复制模组 ID。",
+                            )),
+                            Action::CopyLink => {
+                                let url = match item.profile_url.trim() {
+                                    "" => format!("https://gamebanana.com/mods/{id}"),
+                                    url => url.to_owned(),
+                                };
+                                cx.emit(CommunityEvent::CopyToClipboard(url, "已复制模组链接。"));
+                            },
                             Action::Download => {
                                 if let Some(file) = item.files.iter().chain(&item.archived_files).next() {
                                     cx.emit(CommunityEvent::ConfirmDownload(
