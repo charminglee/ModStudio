@@ -85,6 +85,10 @@ fn open_library_link(window: &TestWindow, cx: &mut VisualTestContext, profile: R
 
     assert!(cx.debug_bounds("link-library").is_some());
 
+    assert!(cx.debug_bounds("link-library-item-0").is_none());
+
+    assert!(cx.debug_bounds("link-library-empty").is_none());
+
     cx.update(|w, c| {
 
         let app = window.app.read(c);
@@ -123,6 +127,24 @@ fn card_link_search_resets_scroll_and_selection_and_excludes_other_providers(cx:
 
     let input = format!("text-input-{}", field.entity_id()).leak();
 
+    let collapsed = cx.debug_bounds("link-library").unwrap().size.height;
+
+    cx.simulate_input("   ");
+
+    window.settle(cx);
+
+    assert!(cx.debug_bounds("link-library-item-0").is_none());
+
+    assert!(cx.debug_bounds("link-library-empty").is_none());
+
+    cx.simulate_keystrokes("ctrl-a");
+
+    cx.simulate_input("角色");
+
+    window.settle(cx);
+
+    assert!(cx.debug_bounds("link-library").unwrap().size.height > collapsed);
+
     let first = cx.debug_bounds("link-library-item-0").unwrap();
 
     assert!(cx.debug_bounds(input).unwrap().bottom() < first.top());
@@ -150,6 +172,8 @@ fn card_link_search_resets_scroll_and_selection_and_excludes_other_providers(cx:
     window.settle(cx);
 
     assert!(cx.debug_bounds("link-library-item-0").is_none());
+
+    cx.simulate_keystrokes("ctrl-a");
 
     cx.simulate_input(" 组099-a ");
 
@@ -199,7 +223,11 @@ fn card_link_search_resets_scroll_and_selection_and_excludes_other_providers(cx:
 
     window.settle(cx);
 
-    assert!(cx.debug_bounds("link-library-item-0").is_some());
+    assert!(cx.debug_bounds("link-library-item-0").is_none());
+
+    assert!(cx.debug_bounds("link-library-empty").is_none());
+
+    assert_eq!(cx.debug_bounds("link-library").unwrap().size.height, collapsed);
 
     window.edit(cx, |app, _, _| {
 
@@ -258,6 +286,10 @@ fn card_link_requires_manual_selection_even_for_one_file_without_md5(cx: &mut gp
     assert!(cx.debug_bounds("link-library").is_some());
 
     assert!(cx.debug_bounds("version-confirm").unwrap().bottom() < px(540.));
+
+    cx.simulate_input("组");
+
+    window.settle(cx);
 
     cx.simulate_keystrokes("up up down");
 
@@ -336,7 +368,15 @@ fn card_link_matches_each_local_archive_and_clears_stale_choices(cx: &mut gpui::
         window.edit(cx, |app, _, _| assert_eq!(app.selected_community_file(), expected));
     };
 
+    cx.simulate_keystrokes("down");
+
+    window.settle(cx);
+
     selected(cx, None);
+
+    cx.simulate_input("角色-");
+
+    window.settle(cx);
 
     cx.simulate_keystrokes("down");
 
@@ -387,6 +427,14 @@ fn card_link_matches_each_local_archive_and_clears_stale_choices(cx: &mut gpui::
     click(&window, cx, "link-library-item-1");
 
     selected(cx, Some(0));
+
+    click(&window, cx, input);
+
+    cx.simulate_keystrokes("ctrl-a backspace down");
+
+    window.settle(cx);
+
+    selected(cx, None);
 
     click(&window, cx, "modal-cancel");
 }
@@ -455,6 +503,10 @@ fn card_link_saves_only_the_chosen_library_item_and_archived_file(cx: &mut gpui:
     });
 
     open_library_link(&window, cx, profile);
+
+    cx.simulate_input("角色-B");
+
+    window.settle(cx);
 
     click(&window, cx, "link-library-item-1");
 

@@ -30,37 +30,46 @@ pub(crate) struct LibraryPicker {
     pub(super) id: u64,
     pub(super) selected: Option<(usize, Rc<ModInfo>)>,
     name: String,
-    matches: Rc<[usize]>,
+    matches: Option<Rc<[usize]>>,
     scroll: UniformListScrollHandle,
     empty: &'static str,
 }
 
 impl LibraryPicker {
-    pub(super) fn new(id: u64, name: String, library: &LibraryPage) -> Self {
+    pub(super) fn new(id: u64, name: String) -> Self {
 
-        let mut picker = Self {
+        Self {
             id,
             name,
             ..Self::default()
-        };
-
-        picker.filter(library, "");
-
-        picker
+        }
     }
 
     fn filter(&mut self, library: &LibraryPage, query: &str) {
 
         let query = query.trim().to_lowercase();
 
-        self.matches = library
-            .mods
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| query.is_empty() || item.name.to_lowercase().contains(&query))
-            .filter(|(_, item)| item.source_url.is_none() || community_id(item).is_some())
-            .map(|(index, _)| index)
-            .collect();
+        self.selected = None;
+
+        self.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
+
+        if query.is_empty() {
+
+            self.matches = None;
+
+            return;
+        }
+
+        self.matches = Some(
+            library
+                .mods
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| item.name.to_lowercase().contains(&query))
+                .filter(|(_, item)| item.source_url.is_none() || community_id(item).is_some())
+                .map(|(index, _)| index)
+                .collect(),
+        );
 
         self.empty = if library.backups_unavailable {
 
@@ -68,17 +77,10 @@ impl LibraryPicker {
         } else if library.mods.is_empty() {
 
             "模组库中还没有模组。"
-        } else if query.is_empty() {
-
-            "模组库中没有可关联的模组。"
         } else {
 
             "没有匹配的模组，请尝试其他名称。"
         };
-
-        self.selected = None;
-
-        self.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
     }
 
     fn select(&mut self, row: usize, item: &ModInfo, files: &mut FileChoices) {
@@ -108,27 +110,30 @@ impl LibraryPicker {
 
         let ty = theme.typography;
 
-        let search = div()
-            .flex()
-            .items_center()
-            .gap(d.gap)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .capture_key_down(cx.listener(ModStudioApp::navigate_library_results))
-                    .child(input.leading_icon("icons/search.svg")),
-            )
-            .child(
+        let search = div().flex().items_center().gap(d.gap).child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .capture_key_down(cx.listener(ModStudioApp::navigate_library_results))
+                .child(input.leading_icon("icons/search.svg")),
+        );
+
+        let mut dialog =
+            Dialog::new("link-library", "关联至模组库").subtitle(format!("{}　·　ID {}", self.name, self.id));
+
+        let Some(matches) = self.matches.clone() else {
+
+            return dialog.body(search);
+        };
+
+        dialog = dialog.body(
+            search.child(
                 div()
                     .text_size(ty.caption)
                     .text_color(colors.inverse_text_muted)
-                    .child(format!("{} 项", self.matches.len())),
-            );
-
-        let mut dialog = Dialog::new("link-library", "关联至模组库")
-            .subtitle(format!("{}　·　ID {}", self.name, self.id))
-            .body(search);
+                    .child(format!("{} 项", matches.len())),
+            ),
+        );
 
         let row_height = d.control_height + d.small_gap;
 
@@ -141,12 +146,10 @@ impl LibraryPicker {
             .text_size(ty.label)
             .text_color(colors.inverse_body);
 
-        if self.matches.is_empty() {
+        if matches.is_empty() {
 
             return dialog.body(list.debug_selector(|| "link-library-empty".into()).child(self.empty));
         }
-
-        let matches = self.matches.clone();
 
         let selected = self.selected.as_ref().map(|(row, _)| *row);
 
@@ -176,7 +179,7 @@ impl LibraryPicker {
 
                             if let Some(item) = library.mods.get(index).filter(|m| m.name == name)
                                 && let Some((picker, files)) = app.library_picker_mut()
-                                && picker.matches.get(row) == Some(&index)
+                                && picker.matches.as_ref().and_then(|rows| rows.get(row)) == Some(&index)
                             {
 
                                 picker.select(row, item, files);
@@ -281,7 +284,9 @@ impl ModStudioApp {
             return;
         };
 
-        let Some(last) = picker.matches.len().checked_sub(1) else {
+        let matches = picker.matches.as_deref().unwrap_or_default();
+
+        let Some(last) = matches.len().checked_sub(1) else {
 
             return;
         };
@@ -294,7 +299,7 @@ impl ModStudioApp {
             _ => return,
         };
 
-        if let Some(item) = library.mods.get(picker.matches[row]) {
+        if let Some(item) = library.mods.get(matches[row]) {
 
             picker.select(row, item, files);
 

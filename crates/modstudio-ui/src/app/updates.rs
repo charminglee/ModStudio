@@ -299,7 +299,7 @@ impl ModStudioApp {
                     self.show_toast(false, "请先在设置中配置模组安装目录和备份目录。", cx);
                     return;
                 }
-                let picker = LibraryPicker::new(*id, name.clone(), library);
+                let picker = LibraryPicker::new(*id, name.clone());
                 self.choose_version(VersionTarget::Library(picker), window, cx);
                 return;
             },
