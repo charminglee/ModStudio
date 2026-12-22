@@ -181,7 +181,7 @@ fn card_link_search_resets_scroll_and_selection_and_excludes_other_providers(cx:
 
     let hit = cx.debug_bounds("link-library-item-99").unwrap();
 
-    assert_eq!(hit.top(), first.top());
+    assert_eq!(hit.top(), cx.debug_bounds("link-library-list").unwrap().top());
 
     click(&window, cx, "link-library-item-99");
 
@@ -209,7 +209,7 @@ fn card_link_search_resets_scroll_and_selection_and_excludes_other_providers(cx:
 
     window.settle(cx);
 
-    assert!(cx.debug_bounds("link-library-empty").is_some());
+    assert!(cx.debug_bounds("link-library-empty").unwrap().size.height <= hit.size.height);
 
     assert!(cx.debug_bounds("link-library-item-99").is_none());
 
@@ -261,6 +261,64 @@ fn card_link_search_resets_scroll_and_selection_and_excludes_other_providers(cx:
 
 #[gpui::test]
 
+fn card_link_results_fit_up_to_five_rows_before_scrolling(cx: &mut gpui::TestAppContext) {
+
+    use crate::features::library::LibraryEvent;
+
+    let (window, cx) = TestWindow::open(cx);
+
+    cx.simulate_resize(size(px(940.), px(820.)));
+
+    let profile = setup(&window, cx);
+
+    populate_library(&window, cx);
+
+    open_library_link(&window, cx, profile);
+
+    cx.simulate_input("组");
+
+    let d = cx.update(|_, c| modstudio_ui_kit::theme::ThemeManager::current(c).dimensions);
+
+    for (count, rows) in [(6, 5.), (5, 5.), (2, 2.), (1, 1.)] {
+
+        window.edit(cx, |app, _, c| {
+
+            app.pages.library.update(c, |page, c| {
+
+                page.mods.truncate(count);
+
+                c.emit(LibraryEvent::Scanned);
+            });
+        });
+
+        window.settle(cx);
+
+        let list = cx.debug_bounds("link-library-list").unwrap();
+
+        assert_eq!(list.size.height, (d.control_height + d.small_gap) * rows);
+
+        assert_eq!(cx.debug_bounds("link-library-item-0").unwrap().top(), list.top());
+
+        cx.simulate_event(ScrollEvent {
+            position: list.center(),
+            delta: ScrollDelta::Lines(point(0., -5.)),
+            ..Default::default()
+        });
+
+        window.settle(cx);
+
+        if count == 6 {
+
+            assert!(cx.debug_bounds("link-library-item-5").unwrap().bottom() <= list.bottom());
+        } else {
+
+            assert_eq!(cx.debug_bounds("link-library-item-0").unwrap().top(), list.top());
+        }
+    }
+}
+
+#[gpui::test]
+
 fn card_link_requires_manual_selection_even_for_one_file_without_md5(cx: &mut gpui::TestAppContext) {
 
     use crate::features::library::LibraryEvent;
@@ -298,6 +356,20 @@ fn card_link_requires_manual_selection_even_for_one_file_without_md5(cx: &mut gp
     assert!(cx.debug_bounds("link-library-item-99").is_some());
 
     window.edit(cx, |app, _, _| assert_eq!(app.selected_community_file(), None));
+
+    let header = cx.debug_bounds("link-library-header").unwrap();
+
+    cx.simulate_event(ScrollEvent {
+        position: header.center(),
+        delta: ScrollDelta::Lines(point(0., -8.)),
+        ..Default::default()
+    });
+
+    window.settle(cx);
+
+    let file = cx.debug_bounds("version-file-0").unwrap();
+
+    assert!(file.bottom() < cx.debug_bounds("version-confirm").unwrap().top());
 
     click(&window, cx, "version-file-0");
 

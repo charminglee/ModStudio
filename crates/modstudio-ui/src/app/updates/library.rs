@@ -141,7 +141,6 @@ impl LibraryPicker {
             .id("link-library-list")
             .role(Role::ListBox)
             .aria_label("模组库搜索结果")
-            .h(row_height * 3.)
             .flex_shrink_0()
             .text_size(ty.label)
             .text_color(colors.inverse_body);
@@ -150,6 +149,10 @@ impl LibraryPicker {
 
             return dialog.body(list.debug_selector(|| "link-library-empty".into()).child(self.empty));
         }
+
+        let list = list
+            .debug_selector(|| "link-library-list".into())
+            .h(row_height * matches.len().min(5) as f32);
 
         let selected = self.selected.as_ref().map(|(row, _)| *row);
 
