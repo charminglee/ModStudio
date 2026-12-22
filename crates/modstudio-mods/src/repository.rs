@@ -18,7 +18,7 @@ use crate::archive::{
 };
 use crate::logic::bundle_children;
 use crate::manifest::{PackageMd5, load_manifest, record_action, remove_entry, rename_entry, save_manifest};
-use crate::repository::packages::package_md5;
+use crate::repository::packages::{file_md5, package_md5};
 use crate::scanner::read_directory_entries;
 use crate::{ModFileEntry, ModInfo, OperationResult};
 use anyhow::{Context, Result as AnyResult, bail};
@@ -1234,17 +1234,33 @@ pub struct ImportedMod {
     pub warning: Option<String>,
 }
 
+fn archive_md5(archive: &Path, release: Option<&GameBananaRelease>) -> AnyResult<String> {
+
+    // 下载校验同时生成 SHA-256 和 MD5，手动关联的远程记录没有本地校验值。
+    if let Some(md5) = release
+        .filter(|file| file.archive_hash.is_some())
+        .and_then(|file| file.md5.as_ref())
+    {
+
+        return Ok(md5.clone());
+    }
+
+    file_md5(archive).with_context(|| format!("无法计算压缩包的 MD5：{}", archive.display()))
+}
+
 struct ImportSource<'a> {
-    root:   &'a Path,
-    hashes: PackageMd5,
+    root:        &'a Path,
+    hashes:      PackageMd5,
+    archive_md5: Option<String>,
 }
 
 impl<'a> ImportSource<'a> {
-    fn prepare(root: &'a Path) -> AnyResult<Self> {
+    fn prepare(root: &'a Path, archive_md5: Option<String>) -> AnyResult<Self> {
 
         Ok(Self {
             root,
             hashes: package_md5(root)?,
+            archive_md5,
         })
     }
 }
@@ -1278,6 +1294,8 @@ fn publish_import(
     entry.gamebanana = release;
 
     entry.package_md5 = Some(source.hashes);
+
+    entry.archive_md5 = source.archive_md5;
 
     entry.record("imported");
 
@@ -1324,7 +1342,7 @@ pub fn import_archive(
         .or_else(|| archive.file_stem()?.to_str())
         .unwrap_or("Imported Mod");
 
-    let source = ImportSource::prepare(&staging.extracted_root)?;
+    let source = ImportSource::prepare(&staging.extracted_root, Some(archive_md5(archive, None)?))?;
 
     let mut imported = publish_import(paths, source, name, None, None)?;
     if !keep {
@@ -1369,7 +1387,9 @@ pub fn import_download(
         let staging =
             extract_to_staging(&paths, &local, "import").map_err(|e| anyhow::anyhow!(e.message))?;
 
-        let prepared = ImportSource::prepare(&staging.extracted_root)?;
+        let md5 = archive_md5(&local, release.as_ref())?;
+
+        let prepared = ImportSource::prepare(&staging.extracted_root, Some(md5))?;
         let _write = crate::LIBRARY_WRITE.lock();
         let latest = source.reload();
         if !latest.as_ref().is_ok_and(|cfg| {
@@ -1407,7 +1427,7 @@ fn publish_local_import(
         bail!("{}", prepared.message);
     }
 
-    publish_import(paths, ImportSource::prepare(stage.path())?, preferred, None, None)
+    publish_import(paths, ImportSource::prepare(stage.path(), None)?, preferred, None, None)
 }
 
 /// 从本地文件夹导入模组。

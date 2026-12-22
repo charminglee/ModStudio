@@ -103,7 +103,7 @@ fn concurrent_imports_return_actual_paths() {
             jobs.push(scope.spawn(move || {
                 publish_import(
                     paths,
-                    ImportSource::prepare(&stage).unwrap(),
+                    ImportSource::prepare(&stage, None).unwrap(),
                     "M",
                     (idx == 0).then(|| "https://gamebanana.com/mods/123".into()),
                     None,

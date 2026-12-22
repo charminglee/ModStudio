@@ -13,6 +13,7 @@ use super::{
     ImportSource,
     InstallPlan,
     RepoPaths,
+    archive_md5,
     extract_to_staging,
     move_directory_with_retry,
     publish_import,
@@ -43,6 +44,7 @@ fn checked_manifest(paths: &RepoPaths, item: &ModInfo) -> Result<Manifest> {
     let entry = manifest.mods.get(&item.name);
     ensure!(
         entry.and_then(|m| m.source_url.as_ref()) == item.source_url.as_ref()
+            && entry.and_then(|m| m.archive_md5.as_ref()) == item.archive_md5.as_ref()
             && entry.and_then(|m| m.gamebanana.as_ref()) == item.gamebanana.as_ref()
             && entry
                 .and_then(|m| m.imported_at.as_ref())
@@ -232,6 +234,8 @@ pub fn update_archive(
 
     let (files, _) = read_directory_entries(&staging.extracted_root)?;
 
+    let md5 = archive_md5(archive, release.as_ref())?;
+
     let source = Path::new(&item.source_path);
 
     let mut warnings = Vec::new();
@@ -283,31 +287,37 @@ pub fn update_archive(
         }
     }
 
-    if !warnings.is_empty() {
+    let choice = if warnings.is_empty() {
 
-        match review(warnings.join("\n")) {
-            UpdateChoice::Skip => return Ok(None),
-            UpdateChoice::ImportCopy => {
+        UpdateChoice::Replace
+    } else {
 
-                let prepared = ImportSource::prepare(&staging.extracted_root)?;
+        review(warnings.join("\n"))
+    };
 
-                let _write = crate::LIBRARY_WRITE.lock();
+    if choice == UpdateChoice::Skip {
 
-                check_config(config, false)?;
-
-                let url = release
-                    .as_ref()
-                    .map(|file| format!("https://gamebanana.com/mods/{}", file.mod_id));
-
-                let copy = publish_import(&paths, prepared, &item.name, url, release)?;
-
-                return Ok(Some(format!("已另存为「{}」。", copy.name)));
-            },
-            UpdateChoice::Replace => {},
-        }
+        return Ok(None);
     }
 
-    publish_update(config, item, &staging.extracted_root, before, release)?;
+    let prepared = ImportSource::prepare(&staging.extracted_root, Some(md5))?;
+
+    if choice == UpdateChoice::ImportCopy {
+
+        let _write = crate::LIBRARY_WRITE.lock();
+
+        check_config(config, false)?;
+
+        let url = release
+            .as_ref()
+            .map(|file| format!("https://gamebanana.com/mods/{}", file.mod_id));
+
+        let copy = publish_import(&paths, prepared, &item.name, url, release)?;
+
+        return Ok(Some(format!("已另存为「{}」。", copy.name)));
+    }
+
+    publish_update(config, item, prepared, before, release)?;
 
     Ok(Some(format!("已更新「{}」。", item.name)))
 }
@@ -315,12 +325,13 @@ pub fn update_archive(
 fn publish_update(
     config: &AppConfigData,
     item: &ModInfo,
-    next: &Path,
+    prepared: ImportSource<'_>,
     before: &UpdateBaseline,
     release: Option<GameBananaRelease>,
 ) -> Result<()> {
 
-    let hashes = package_md5(next)?;
+    let next = prepared.root;
+
     let _write = crate::LIBRARY_WRITE.lock();
 
     let paths = RepoPaths::from_config(config);
@@ -371,7 +382,9 @@ fn publish_update(
         previous_id: entry.update_id.replace(id),
     };
 
-    entry.package_md5 = Some(hashes);
+    entry.package_md5 = Some(prepared.hashes);
+
+    entry.archive_md5 = prepared.archive_md5;
 
     if let Some(release) = release {
 

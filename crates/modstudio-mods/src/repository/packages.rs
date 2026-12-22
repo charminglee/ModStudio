@@ -26,7 +26,7 @@ pub(super) fn regular_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn file_md5(path: &Path) -> io::Result<String> {
+pub(super) fn file_md5(path: &Path) -> io::Result<String> {
 
     let file = fs::File::open(path).or_else(|error| {
         if matches!(error.raw_os_error(), Some(32 | 33)) {

@@ -258,6 +258,7 @@ pub(crate) fn scan_library(backups_dir: &Path, mods_dir: &Path, verify_installed
             files,
             imported_at,
             source_url: meta.and_then(|m| m.source_url.clone()),
+            archive_md5: meta.and_then(|m| m.archive_md5.clone()),
             gamebanana: meta.and_then(|m| m.gamebanana.clone()),
             installed,
             installation,

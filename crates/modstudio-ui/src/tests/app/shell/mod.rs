@@ -142,6 +142,7 @@ fn populate_library(window: &TestWindow, cx: &mut VisualTestContext) {
                     files: vec![],
                     size_bytes: 0,
                     source_url: None,
+                    archive_md5: None,
                     gamebanana: None,
                     imported_at: String::new(),
                     installed: false,

@@ -30,6 +30,8 @@ pub struct ManifestMod {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package_md5: Option<PackageMd5>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_md5: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gamebanana: Option<modstudio_core::release::GameBananaRelease>,

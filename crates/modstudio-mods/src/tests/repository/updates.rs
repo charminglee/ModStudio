@@ -1,3 +1,5 @@
+use md5::{Digest, Md5};
+
 use super::*;
 use crate::archive::{create_zip_archive, find_7zip_executable};
 use crate::repository::tests::{setup_repo, write_triplet};
@@ -56,7 +58,10 @@ fn update_preserves_identity_install_state_and_disabled_children_without_history
         let item = scan();
         let before = update_baseline(&config, &item).unwrap();
         assert!(before.warning.unwrap().contains("缺少"));
-        publish_update(&config, &item, &next, &before, Some(release("b"))).unwrap();
+
+        let prepared = ImportSource::prepare(&next, None).unwrap();
+
+        publish_update(&config, &item, prepared, &before, Some(release("b"))).unwrap();
         assert_ne!(before.current, package_md5(&src).unwrap());
         assert!(update_baseline(&config, &scan()).unwrap().warning.is_none());
         assert_eq!(scan().installed, installed);
@@ -120,11 +125,15 @@ fn malformed_package_and_stale_target_leave_original_untouched() {
     let before = update_baseline(&config, &item).unwrap();
     fs::remove_file(next.join("M.ucas")).unwrap();
 
-    assert!(publish_update(&config, &item, &next, &before, Some(release("1"))).is_err());
+    let prepared = ImportSource::prepare(&next, None).unwrap();
+
+    assert!(publish_update(&config, &item, prepared, &before, Some(release("1"))).is_err());
     fs::write(next.join("M.ucas"), b"after").unwrap();
     set_association(&paths, &item, Some(release("2"))).unwrap();
 
-    assert!(publish_update(&config, &item, &next, &before, Some(release("1"))).is_err());
+    let prepared = ImportSource::prepare(&next, None).unwrap();
+
+    assert!(publish_update(&config, &item, prepared, &before, Some(release("1"))).is_err());
     assert_eq!(fs::read(src.join("M.pak")).unwrap(), b"before");
 }
 
@@ -146,6 +155,9 @@ fn archive_update_detects_same_length_edits_and_can_skip_copy_or_replace() {
     };
     write_triplet(&source, "M", "old");
     create_zip_archive(&zip, &source, &archive, |_| {}).unwrap();
+
+    let original = format!("{:x}", Md5::digest(fs::read(&archive).unwrap()));
+
     let (_, install) = import_download(
         &config,
         &archive,
@@ -158,6 +170,9 @@ fn archive_update_detects_same_length_edits_and_can_skip_copy_or_replace() {
     .unwrap();
     assert!(install.is_none() && !archive.exists());
     let item = scan();
+
+    assert_eq!(item.archive_md5.as_ref(), Some(&original));
+
     let local = paths.backups_dir.join("M/M.pak");
     assert_eq!(
         load_manifest(&paths.backups_dir).unwrap().mods["M"].package_md5,
@@ -168,6 +183,9 @@ fn archive_update_detects_same_length_edits_and_can_skip_copy_or_replace() {
     fs::write(&local, "mod").unwrap();
     write_triplet(&source, "M", "new");
     create_zip_archive(&zip, &source, &archive, |_| {}).unwrap();
+
+    let replacement = format!("{:x}", Md5::digest(fs::read(&archive).unwrap()));
+
     for choice in [UpdateChoice::Skip, UpdateChoice::ImportCopy, UpdateChoice::Replace] {
         let before = update_baseline(&config, &item).unwrap();
         assert!(before.warning.is_some());
@@ -182,12 +200,17 @@ fn archive_update_detects_same_length_edits_and_can_skip_copy_or_replace() {
             fs::read_to_string(&local).unwrap(),
             if replaced { "new" } else { "mod" }
         );
+
+        assert_eq!(scan().archive_md5.as_ref(), Some(if replaced { &replacement } else { &original }));
+
         assert_eq!(scan().gamebanana.unwrap().file_id, if replaced { "2" } else { "1" });
         assert!(!scan().installed);
     }
     assert_eq!(fs::read(paths.backups_dir.join("M (2)/M.pak")).unwrap(), b"new");
 
     for updated in scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap() {
+
+        assert_eq!(updated.archive_md5.as_ref(), Some(&replacement));
 
         assert!(update_baseline(&config, &updated).unwrap().warning.is_none());
     }
@@ -218,15 +241,25 @@ fn ordinary_replacement_uses_only_packages_and_keeps_the_association() {
         fs::write(source.join("M.sig"), "sig").unwrap();
 
         create_zip_archive(&zip, &source, &archive, |_| {}).unwrap();
+
+        format!("{:x}", Md5::digest(fs::read(&archive).unwrap()))
     };
 
-    pack("one");
+    let original = pack("one");
 
     let imported = import_archive(&paths, &archive, None, false).unwrap();
 
     assert!(!archive.exists());
 
-    set_association(&paths, &scan(), Some(release("1"))).unwrap();
+    assert_eq!(scan().archive_md5.as_ref(), Some(&original));
+
+    let mut linked = release("1");
+
+    linked.md5 = Some("a".repeat(32));
+
+    set_association(&paths, &scan(), Some(linked)).unwrap();
+
+    assert_eq!(scan().archive_md5.as_ref(), Some(&original));
 
     assert!(install(&paths, &scan(), |_| {}).success);
 
@@ -236,7 +269,7 @@ fn ordinary_replacement_uses_only_packages_and_keeps_the_association() {
 
     fs::write(imported.path.join("notes.txt"), "local").unwrap();
 
-    pack("two");
+    let second = pack("two");
 
     let result = replace_from_archive(&config, &item, &archive, false, |warning| panic!("{warning}"));
 
@@ -245,6 +278,10 @@ fn ordinary_replacement_uses_only_packages_and_keeps_the_association() {
     assert!(!archive.exists());
 
     assert_eq!(scan().gamebanana.unwrap().file_id, "1");
+
+    assert_eq!(scan().archive_md5.as_ref(), Some(&second));
+
+    assert!(set_association(&paths, &item, None).is_err());
 
     assert_eq!(fs::read(paths.mods_dir.join("M/M.ucas")).unwrap(), b"two");
 
@@ -258,7 +295,9 @@ fn ordinary_replacement_uses_only_packages_and_keeps_the_association() {
 
     set_association(&paths, &scan(), Some(release("3"))).unwrap();
 
-    pack("new");
+    let third = pack("new");
+
+    assert_eq!(scan().archive_md5.as_ref(), Some(&second));
 
     let item = scan();
 
@@ -276,6 +315,12 @@ fn ordinary_replacement_uses_only_packages_and_keeps_the_association() {
     let copy = replace_from_archive(&config, &item, &archive, true, |_| UpdateChoice::ImportCopy);
 
     assert!(copy.success, "{}", copy.message);
+
+    let manifest = load_manifest(&paths.backups_dir).unwrap();
+
+    assert_eq!(manifest.mods["M (2)"].archive_md5.as_ref(), Some(&third));
+
+    assert_eq!(manifest.mods["M"].archive_md5.as_ref(), Some(&second));
 
     assert_eq!(fs::read(paths.backups_dir.join("M (2)/M.utoc")).unwrap(), b"new");
 
@@ -296,11 +341,15 @@ fn ordinary_replacement_uses_only_packages_and_keeps_the_association() {
 
     assert_eq!(fs::read(&local).unwrap(), b"xxx");
 
+    assert_eq!(scan().archive_md5.as_ref(), Some(&second));
+
     assert!(archive.is_file());
 
     let updated = replace_from_archive(&config, &item, &archive, false, |_| UpdateChoice::Replace);
 
     assert!(updated.success, "{}", updated.message);
+
+    assert_eq!(scan().archive_md5.as_ref(), Some(&third));
 
     assert_eq!(fs::read(&local).unwrap(), b"new");
 
@@ -352,6 +401,8 @@ fn legacy_replacements_require_confirmation_until_successful_update() {
     let before = update_baseline(&config, &item).unwrap();
 
     assert!(before.warning.unwrap().contains("缺少导入时"));
+
+    assert!(item.archive_md5.is_none());
 
     assert!(
         load_manifest(&paths.backups_dir).unwrap().mods["M"]
@@ -406,7 +457,9 @@ fn manifest_locked_after_staging_restores_source_and_installed_hardlinks() {
 
     let before = update_baseline(&config, &item).unwrap();
 
-    let error = publish_update(&config, &item, &next, &before, Some(release("2"))).unwrap_err();
+    let prepared = ImportSource::prepare(&next, Some("a".repeat(32))).unwrap();
+
+    let error = publish_update(&config, &item, prepared, &before, Some(release("2"))).unwrap_err();
     assert!(error.to_string().contains("替换状态清单失败"), "{error:#}");
     assert_eq!(scan(), item);
     assert_eq!(fs::read(source.join("M.pak")).unwrap(), b"original");
