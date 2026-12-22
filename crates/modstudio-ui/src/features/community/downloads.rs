@@ -20,7 +20,7 @@ use modstudio_core::cache::format_bytes;
 use modstudio_core::logger::AppLogger;
 use modstudio_core::paths::community_download_dir;
 use modstudio_mods::ModInfo;
-use modstudio_mods::repository::updates::{UpdateChoice, update_baseline, update_download};
+use modstudio_mods::repository::updates::{UpdateChoice, update_archive, update_baseline};
 use modstudio_mods::repository::{import_download, sanitize_directory_name};
 use modstudio_ui_kit::button::{Button, ButtonSize};
 use modstudio_ui_kit::motion::fade;
@@ -35,6 +35,10 @@ use crate::app::Session;
 use crate::app::modals::ActiveModal;
 use crate::app::updates::{Review, VersionDialog};
 use crate::integrations::webview::InterceptedDownload;
+
+#[cfg(test)]
+#[path = "../../tests/features/community/downloads.rs"]
+mod tests;
 
 impl ModStudioApp {
     pub(crate) fn prompt_next_download(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -144,14 +148,11 @@ impl DownloadFile {
             progress.send_modify(|task| task.message = "正在检查本地文件……".into());
             let target = item.clone();
             let source = config.clone();
-            let hash = tokio::task::spawn_blocking(move || update_baseline(&source, &target)).await??;
-            if review.is_none() && item.gamebanana.as_ref().is_none_or(|file| file.source_hash != hash) {
-                return Ok((
-                    DownloadTaskStatus::Skipped,
-                    "已跳过，本地源文件有修改，请单独更新。".into(),
-                ));
+            let before = tokio::task::spawn_blocking(move || update_baseline(&source, &target)).await??;
+            if review.is_none() && let Some(warning) = before.warning {
+                return Ok((DownloadTaskStatus::Skipped, format!("已跳过，请单独更新。{warning}")));
             }
-            Some(hash)
+            Some(before)
         } else {
             None
         };
@@ -217,26 +218,15 @@ impl DownloadFile {
                     let result = verify().and_then(|release| {
                         let release = release.ok_or_else(|| anyhow::anyhow!("缺少 GameBanana 文件信息。"))?;
                         let before = baseline
-                            .as_deref()
+                            .as_ref()
                             .ok_or_else(|| anyhow::anyhow!("缺少本地文件校验记录。"))?;
-                        update_download(&config, &item, &archive, before, release, |warning| {
+                        update_archive(&config, &item, &archive, before, Some(release), |warning| {
                             let Some(review) = review else {
                                 skipped = format!("已跳过，请单独更新。{warning}");
                                 return UpdateChoice::Skip;
                             };
                             progress.send_modify(|task| task.message = "等待确认本地修改……".into());
-                            let (result, choice) = std::sync::mpsc::channel();
-                            if review
-                                .send(Review {
-                                    name: item.name.clone(),
-                                    warning,
-                                    result,
-                                })
-                                .is_err()
-                            {
-                                return UpdateChoice::Skip;
-                            }
-                            choice.recv().unwrap_or(UpdateChoice::Skip)
+                            Review::request(review, item.name.clone(), warning)
                         })
                     });
                     if let Err(err) = std::fs::remove_file(&archive) {

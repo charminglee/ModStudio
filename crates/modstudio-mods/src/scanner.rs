@@ -98,19 +98,30 @@ fn same_contents(source: &Path, target: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+
+pub(crate) enum InstallationCheck {
+    Quick,
+    Packages,
+    Full,
+}
+
 pub(crate) fn check_installation(
     source: &Path,
     target: &Path,
     plan: &InstallPlan,
     copied: bool,
-    verify: bool,
+    check: InstallationCheck,
 ) -> Result<Installation> {
+
+    let verify = check != InstallationCheck::Quick;
     let (files, _) = read_directory_entries(target)?;
     let Ok(installed) = InstallPlan::from_entries(&files, &[]) else {
         return Ok(Installation::NeedsRepair);
     };
     if plan.packages.len() != installed.packages.len()
-        || (verify && (plan.packages != installed.packages || plan.files != installed.files))
+        || (verify && plan.packages != installed.packages)
+        || (check == InstallationCheck::Full && plan.files != installed.files)
     {
         return Ok(Installation::NeedsRepair);
     }
@@ -137,7 +148,8 @@ pub(crate) fn check_installation(
             return Ok(Installation::NeedsRepair);
         }
     }
-    if verify {
+
+    if check == InstallationCheck::Full {
         for path in &plan.files {
             if !matches_copy(path)? {
                 return Ok(Installation::NeedsRepair);
@@ -206,8 +218,13 @@ pub(crate) fn scan_library(backups_dir: &Path, mods_dir: &Path, verify_installed
         let subs = bundle_children(&files, disabled);
         let installation = if installed {
             let copied = meta.is_some_and(|entry| entry.copied_packages);
+            let check = if verify_installed {
+                InstallationCheck::Full
+            } else {
+                InstallationCheck::Quick
+            };
             let state = match InstallPlan::from_entries(&files, disabled) {
-                Ok(plan) => check_installation(&source_path, &install_path, &plan, copied, verify_installed),
+                Ok(plan) => check_installation(&source_path, &install_path, &plan, copied, check),
                 Err(error) if verify_installed => Err(error),
                 Err(_) => Ok(Installation::NeedsRepair),
             };

@@ -8,11 +8,11 @@ license.workspace = true
 anyhow = { workspace = true }
 encoding_rs = { workspace = true }
 fastrand = "2.5"
+md-5 = "0.10"
 modstudio-core = { path = "../modstudio-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 parking_lot = "0.12"
-sha2 = { workspace = true }
 same-file = "1.0.6"
 tempfile = { workspace = true }
 uuid = { workspace = true }

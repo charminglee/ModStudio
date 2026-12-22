@@ -52,6 +52,7 @@ use super::{LibraryEvent, LibraryPage, StatusFilter};
 use crate::ModStudioApp;
 use crate::app::Session;
 use crate::app::modals::ActiveModal;
+use crate::app::updates::{Review, VersionDialog};
 use crate::integrations::launcher::GameLauncher;
 
 /// 正在执行的后台写操作进度状态。
@@ -1094,11 +1095,38 @@ impl ModStudioApp {
         }) else {
             return;
         };
-        let paths = RepoPaths::from_config(Session::config(cx));
+
+        let config = Session::config(cx).clone();
+
+        let (send, receive) = tokio::sync::oneshot::channel();
+
+        cx.spawn(async move |this, cx| {
+            if let Ok(review) = receive.await {
+
+                let _ = this.update(cx, |app, cx| {
+
+                    if app.modal.is_open() {
+
+                        app.show_toast(false, "已有其他对话框打开，请稍后重新替换。", cx);
+
+                        return;
+                    }
+
+                    app.open_modal(ActiveModal::Versions(Box::new(VersionDialog::Review(review))), cx);
+                });
+            }
+        })
+        .detach();
         self.run_mod_task(
             retry,
             format!("正在更新 {mod_name} 源文件……"),
-            move |_| (replace_from_archive(&paths, &item, &archive, false), None),
+            move |report| {
+                let result = replace_from_archive(&config, &item, &archive, false, |warning| {
+                    report("等待确认替换模组……", None);
+                    Review::request(send, mod_name, warning)
+                });
+                (result, None)
+            },
             cx,
         );
     }

@@ -1,5 +1,6 @@
 //! 模组原子仓库操作：安装／卸载／删除／重命名／整合包子模组／三件套联动改名／导入导出与回滚保障。
 
+pub mod packages;
 pub mod updates;
 
 use std::collections::HashSet;
@@ -16,7 +17,8 @@ use crate::archive::{
     create_zip_archive, extract_archive, find_7zip_executable, is_supported_archive,
 };
 use crate::logic::bundle_children;
-use crate::manifest::{load_manifest, record_action, remove_entry, rename_entry, save_manifest};
+use crate::manifest::{PackageMd5, load_manifest, record_action, remove_entry, rename_entry, save_manifest};
+use crate::repository::packages::package_md5;
 use crate::scanner::read_directory_entries;
 use crate::{ModFileEntry, ModInfo, OperationResult};
 use anyhow::{Context, Result as AnyResult, bail};
@@ -893,23 +895,31 @@ pub fn rename_sub_mod(
             moved_inst = true;
         }
 
-        if let Some(meta) = manifest.mods.get_mut(&mod_info.name)
-            && meta.disabled_sub_mods.iter().any(|n| n == child_name)
-        {
-            let mut updated: Vec<String> = meta
-                .disabled_sub_mods
-                .iter()
-                .map(|n| {
-                    if n == child_name {
-                        sanitized.clone()
-                    } else {
-                        n.clone()
-                    }
-                })
-                .collect();
-            updated.sort();
-            updated.dedup();
-            meta.disabled_sub_mods = updated;
+        let mut changed = false;
+
+        if let Some(meta) = manifest.mods.get_mut(&mod_info.name) {
+
+            changed = meta.rename_package_path(child_name, &sanitized);
+
+            for child in &mut meta.disabled_sub_mods {
+
+                if child == child_name {
+
+                    child.clone_from(&sanitized);
+
+                    changed = true;
+                }
+            }
+
+            if changed {
+
+                meta.disabled_sub_mods.sort();
+
+                meta.disabled_sub_mods.dedup();
+            }
+        }
+
+        if changed {
             let saved = save_manifest(&paths.backups_dir, &manifest);
             if !saved.success {
                 if moved_inst {
@@ -934,7 +944,8 @@ pub fn rename_mod_file(
     new_file_name: &str,
 ) -> OperationResult {
     let _write = crate::LIBRARY_WRITE.lock();
-    try_operation!(load_manifest(&paths.backups_dir));
+
+    let mut manifest = try_operation!(load_manifest(&paths.backups_dir));
     let res = (|| {
         let clean_rel = relative_file_path.replace('/', "\\");
         if clean_rel.trim().is_empty()
@@ -1066,25 +1077,59 @@ pub fn rename_mod_file(
             }
         }
 
-        let mut completed: Vec<(PathBuf, PathBuf)> = Vec::new();
-        for (old_p, new_p) in ops {
-            if let Err(error) = fs::rename(&old_p, &new_p) {
-                let mut all_rolled_back = true;
-                for (done_old, done_new) in completed.into_iter().rev() {
-                    if fs::rename(&done_new, &done_old).is_err() {
-                        all_rolled_back = false;
+        let mut completed = Vec::new();
+
+        let result = (|| -> AnyResult<()> {
+
+            for (old_p, new_p) in ops {
+
+                fs::rename(&old_p, &new_p)?;
+
+                completed.push((old_p, new_p));
+            }
+
+            if is_pkg && let Some(meta) = manifest.mods.get_mut(&mod_info.name) {
+
+                let mut changed = false;
+
+                for (from, to) in rel_renames {
+
+                    changed |= meta.rename_package_path(&from, &to);
+                }
+
+                if changed {
+
+                    let saved = save_manifest(&paths.backups_dir, &manifest);
+
+                    if !saved.success {
+
+                        bail!("{}", saved.message);
                     }
                 }
-                return OperationResult::err(format!(
-                    "重命名模组文件失败（{error}）。{}",
-                    if all_rolled_back {
-                        "已回滚已完成的文件操作。"
-                    } else {
-                        "部分文件无法回滚，请检查源文件夹和安装文件夹。"
-                    }
-                ));
             }
-            completed.push((old_p, new_p));
+
+            Ok(())
+        })();
+
+        if let Err(error) = result {
+
+            let mut rolled_back = true;
+
+            for (old, new) in completed.into_iter().rev() {
+
+                rolled_back &= fs::rename(new, old).is_ok();
+            }
+
+            return OperationResult::err(format!(
+                "重命名模组文件失败（{error}）。{}",
+                if rolled_back {
+
+                    "已回滚已完成的文件操作。"
+                } else {
+
+                    "部分文件无法回滚，请检查源文件夹和安装文件夹。"
+                }
+            ));
         }
 
         let new_display = if is_pkg && !is_single_pak {
@@ -1100,6 +1145,21 @@ pub fn rename_mod_file(
 struct StagingExtract {
     staging_path: PathBuf,
     extracted_root: PathBuf,
+}
+
+impl Drop for StagingExtract {
+    fn drop(&mut self) {
+
+        if self.staging_path.exists() {
+
+            let cleanup = remove_dir_with_retry(&self.staging_path);
+
+            if !cleanup.success {
+
+                AppLogger::global().warning(cleanup.message);
+            }
+        }
+    }
 }
 
 fn extract_to_staging(
@@ -1174,44 +1234,72 @@ pub struct ImportedMod {
     pub warning: Option<String>,
 }
 
+struct ImportSource<'a> {
+    root:   &'a Path,
+    hashes: PackageMd5,
+}
+
+impl<'a> ImportSource<'a> {
+    fn prepare(root: &'a Path) -> AnyResult<Self> {
+
+        Ok(Self {
+            root,
+            hashes: package_md5(root)?,
+        })
+    }
+}
+
 fn publish_import(
     paths: &RepoPaths,
-    staging: StagingExtract,
+    source: ImportSource<'_>,
     preferred: &str,
     source_url: Option<String>,
     release: Option<GameBananaRelease>,
 ) -> AnyResult<ImportedMod> {
     let _write = crate::LIBRARY_WRITE.lock();
-    let result = (|| {
-        let mut manifest = load_manifest(&paths.backups_dir)?;
-        let name = unique_directory_name(&paths.backups_dir, &sanitize_directory_name(preferred));
-        let path = paths.backups_dir.join(&name);
-        let moved = move_directory_with_retry(&staging.extracted_root, &path);
-        if !moved.success {
-            bail!("{}", moved.message);
-        }
-        let entry = manifest.mods.entry(name.clone()).or_default();
-        entry.source_url = source_url;
-        entry.gamebanana = release;
-        entry.record("imported");
-        let saved = save_manifest(&paths.backups_dir, &manifest);
-        if !saved.success {
-            let rolled_back = move_directory_with_retry(&path, &staging.extracted_root);
-            if !rolled_back.success {
-                bail!("{}，回滚失败，文件保留在 {}", saved.message, path.display());
-            }
-            bail!("{}", saved.message);
-        }
-        Ok(ImportedMod {
-            name,
-            path,
-            warning: None,
-        })
-    })();
-    if staging.staging_path.exists() {
-        let _ = fs::remove_dir_all(staging.staging_path);
+
+    let mut manifest = load_manifest(&paths.backups_dir)?;
+
+    let name = unique_directory_name(&paths.backups_dir, &sanitize_directory_name(preferred));
+
+    let path = paths.backups_dir.join(&name);
+
+    let moved = move_directory_with_retry(source.root, &path);
+
+    if !moved.success {
+
+        bail!("{}", moved.message);
     }
-    result
+
+    let entry = manifest.mods.entry(name.clone()).or_default();
+
+    entry.source_url = source_url;
+
+    entry.gamebanana = release;
+
+    entry.package_md5 = Some(source.hashes);
+
+    entry.record("imported");
+
+    let saved = save_manifest(&paths.backups_dir, &manifest);
+
+    if !saved.success {
+
+        let rolled_back = move_directory_with_retry(&path, source.root);
+
+        if !rolled_back.success {
+
+            bail!("{}，回滚失败，文件保留在 {}", saved.message, path.display());
+        }
+
+        bail!("{}", saved.message);
+    }
+
+    Ok(ImportedMod {
+        name,
+        path,
+        warning: None,
+    })
 }
 
 fn cleanup_archive(imported: &mut ImportedMod, archive: &Path) {
@@ -1235,7 +1323,10 @@ pub fn import_archive(
         .filter(|s| !s.trim().is_empty())
         .or_else(|| archive.file_stem()?.to_str())
         .unwrap_or("Imported Mod");
-    let mut imported = publish_import(paths, staging, name, None, None)?;
+
+    let source = ImportSource::prepare(&staging.extracted_root)?;
+
+    let mut imported = publish_import(paths, source, name, None, None)?;
     if !keep {
         cleanup_archive(&mut imported, archive);
     }
@@ -1277,26 +1368,18 @@ pub fn import_download(
         fs::copy(archive, &local).context("复制下载文件失败")?;
         let staging =
             extract_to_staging(&paths, &local, "import").map_err(|e| anyhow::anyhow!(e.message))?;
-        let mut release = release.clone();
-        if let Some(file) = &mut release {
-            match updates::source_hash(&staging.extracted_root) {
-                Ok(hash) => file.source_hash = hash,
-                Err(error) => {
-                    let _ = remove_dir_with_retry(&staging.staging_path);
-                    return Err(error);
-                }
-            }
-        }
+
+        let prepared = ImportSource::prepare(&staging.extracted_root)?;
         let _write = crate::LIBRARY_WRITE.lock();
         let latest = source.reload();
         if !latest.as_ref().is_ok_and(|cfg| {
             cfg.library_ready() && Path::new(&cfg.backups_directory) == paths.backups_dir
         }) {
-            let _ = fs::remove_dir_all(&staging.staging_path);
             latest?;
             continue;
         }
-        let mut imported = publish_import(&paths, staging, preferred, source_url, release)?;
+
+        let mut imported = publish_import(&paths, prepared, preferred, source_url, release)?;
         cleanup_archive(&mut imported, archive);
         let config = latest?;
         let install = auto_install.then(|| {
@@ -1307,13 +1390,32 @@ pub fn import_download(
     }
 }
 
+fn publish_local_import(
+    paths: &RepoPaths,
+    preferred: &str,
+    prepare: impl FnOnce(&Path) -> OperationResult,
+) -> AnyResult<ImportedMod> {
+
+    let stage = tempfile::Builder::new()
+        .prefix(".import-")
+        .tempdir_in(&paths.backups_dir)?;
+
+    let prepared = prepare(stage.path());
+
+    if !prepared.success {
+
+        bail!("{}", prepared.message);
+    }
+
+    publish_import(paths, ImportSource::prepare(stage.path())?, preferred, None, None)
+}
+
 /// 从本地文件夹导入模组。
 pub fn import_folder(
     paths: &RepoPaths,
     folder_path: &Path,
     preferred_name: Option<&str>,
 ) -> OperationResult {
-    let _write = crate::LIBRARY_WRITE.lock();
     let res = (|| {
         if !folder_path.is_dir() {
             return OperationResult::err(format!(
@@ -1335,20 +1437,13 @@ pub fn import_folder(
                     .map(|s| s.to_string_lossy().to_string())
                     .unwrap_or_else(|| "Imported Mod".to_string())
             });
-        let mod_name =
-            unique_directory_name(&paths.backups_dir, &sanitize_directory_name(&raw_name));
-        let target_path = paths.backups_dir.join(&mod_name);
 
-        let copied = copy_dir_raw(folder_path, &target_path);
-        if !copied.success {
-            let _ = fs::remove_dir_all(&target_path);
-            return copied;
-        }
-        let rec = record_action(&paths.backups_dir, &mod_name, "imported");
-        if !rec.success {
-            return OperationResult::err(format!("模组已导入，但状态记录失败：{}", rec.message));
-        }
-        OperationResult::ok(format!("已导入 {mod_name}"))
+        let imported = try_operation!(publish_local_import(paths, &raw_name, |target| {
+
+            copy_dir_raw(folder_path, target)
+        }));
+
+        OperationResult::ok(format!("已导入 {}", imported.name))
     })();
     finalize("导入文件夹", res)
 }
@@ -1461,7 +1556,6 @@ pub fn add_from_archive(
                 merge_directory(&staging.extracted_root, next)
             })
         };
-        let _ = fs::remove_dir_all(&staging.staging_path);
         if !merged.success {
             return merged;
         }
@@ -1475,35 +1569,39 @@ pub fn add_from_archive(
 
 /// 从压缩包整体替换现有模组源文件（旧目录移走备份、失败原地回滚、已安装同步重铺）。
 pub fn replace_from_archive(
-    paths: &RepoPaths,
+    config: &AppConfigData,
     mod_info: &ModInfo,
     archive_path: &Path,
     keep_archive: bool,
+    review: impl FnOnce(String) -> updates::UpdateChoice,
 ) -> OperationResult {
     let res = (|| {
-        let source = Path::new(&mod_info.source_path);
-        if !source.is_dir() {
-            return OperationResult::err(format!("模组源文件夹不存在：{}", mod_info.source_path));
-        }
-        let init = initialize(paths);
+
+        let init = initialize(&RepoPaths::from_config(config));
         if !init.success {
             return init;
         }
-        let staging = match extract_to_staging(paths, archive_path, "replace") {
-            Ok(s) => s,
-            Err(err) => return err,
-        };
-        let _write = crate::LIBRARY_WRITE.lock();
 
-        let result = switch_source(paths, mod_info, &staging.extracted_root);
-        let _ = fs::remove_dir_all(&staging.staging_path);
-        if !result.success {
-            return result;
+        let before = try_operation!(updates::update_baseline(config, mod_info));
+
+        let Some(message) = try_operation!(updates::update_archive(
+            config,
+            mod_info,
+            archive_path,
+            &before,
+            None,
+            review
+        )) else {
+
+            return OperationResult::cancelled();
+        };
+
+        if !keep_archive && let Err(error) = fs::remove_file(archive_path) {
+
+            AppLogger::global().warning(format!("未能删除压缩包 {}（{error}）", archive_path.display()));
         }
-        if !keep_archive {
-            let _ = fs::remove_file(archive_path);
-        }
-        OperationResult::ok(format!("已更新 {} 的源文件", mod_info.name))
+
+        OperationResult::ok(message)
     })();
     finalize("更新模组源文件", res)
 }
@@ -1567,26 +1665,19 @@ pub fn import_packaged_mod(
                 ));
             }
         }
-        if let Err(error) = fs::create_dir_all(&target_path) {
-            return OperationResult::err(format!("无法创建目标模组目录：{error}"));
-        }
-        for (file_name, ext) in PACKAGED_MOD_FILES.into_iter().zip(PACKAGE_EXTENSIONS) {
-            if let Err(error) = fs::copy(
-                package_dir.join(file_name),
-                target_path.join(format!("Mod{suffix}.{ext}")),
-            ) {
-                let _ = fs::remove_dir_all(&target_path);
-                return OperationResult::err(format!("无法复制打包产物 {file_name}：{error}"));
+
+        try_operation!(publish_local_import(paths, &sanitized, |target| {
+
+            for (file_name, ext) in PACKAGED_MOD_FILES.into_iter().zip(PACKAGE_EXTENSIONS) {
+
+                if let Err(error) = fs::copy(package_dir.join(file_name), target.join(format!("Mod{suffix}.{ext}"))) {
+
+                    return OperationResult::err(format!("无法复制打包产物 {file_name}：{error}"));
+                }
             }
-        }
-        let rec = record_action(&paths.backups_dir, &sanitized, "imported");
-        if !rec.success {
-            let _ = fs::remove_dir_all(&target_path);
-            return OperationResult::err(format!(
-                "模组文件已复制，但状态记录失败：{}",
-                rec.message
-            ));
-        }
+
+            OperationResult::ok("")
+        }));
         OperationResult::ok(format!("已打包并导入 {sanitized}"))
     })();
     finalize("导入打包模组", res)

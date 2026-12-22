@@ -38,6 +38,18 @@ pub(crate) struct Review {
 }
 
 impl Review {
+    pub(crate) fn request(sender: tokio::sync::oneshot::Sender<Self>, name: String, warning: String) -> UpdateChoice {
+
+        let (result, choice) = std::sync::mpsc::channel();
+
+        if sender.send(Self { name, warning, result }).is_err() {
+
+            return UpdateChoice::Skip;
+        }
+
+        choice.recv().unwrap_or(UpdateChoice::Skip)
+    }
+
     pub(super) fn resolve(&self, choice: UpdateChoice) {
         let _ = self.result.send(choice);
     }
@@ -437,7 +449,7 @@ impl VersionDialog {
                         div()
                             .text_size(ty.body)
                             .text_color(colors.inverse_warning)
-                            .child("继续替换将覆盖本地修改。"),
+                            .child("继续替换将覆盖当前模组的源文件。"),
                     )
                     .action(cancel)
                     .action(

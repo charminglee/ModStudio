@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::OperationResult;
 use crate::logic::MANIFEST_FILE_NAME;
+
+pub type PackageMd5 = BTreeMap<PathBuf, String>;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct HistoryEntry {
@@ -25,6 +27,8 @@ pub struct ManifestMod {
     pub disabled_sub_mods: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imported_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_md5: Option<PackageMd5>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -162,6 +166,51 @@ pub fn save_manifest(backups_dir: &Path, manifest: &Manifest) -> OperationResult
 }
 
 impl ManifestMod {
+    pub(crate) fn rename_package_path(&mut self, from: &str, to: &str) -> bool {
+
+        let Some(hashes) = &mut self.package_md5 else {
+
+            return false;
+        };
+
+        let from = PathBuf::from(from.to_lowercase());
+
+        let to = PathBuf::from(to.to_lowercase());
+
+        if from == to || hashes.keys().any(|path| path.starts_with(&to)) {
+
+            return false;
+        }
+
+        let mut moved = Vec::new();
+
+        hashes.retain(|path, hash| {
+
+            let Ok(suffix) = path.strip_prefix(&from) else {
+
+                return true;
+            };
+
+            let target = if suffix.as_os_str().is_empty() {
+
+                to.clone()
+            } else {
+
+                to.join(suffix)
+            };
+
+            moved.push((target, std::mem::take(hash)));
+
+            false
+        });
+
+        let changed = !moved.is_empty();
+
+        hashes.extend(moved);
+
+        changed
+    }
+
     pub fn record(&mut self, action: &str) {
         let now = now_iso8601_utc();
 

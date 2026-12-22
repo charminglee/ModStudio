@@ -11,7 +11,6 @@ pub struct GameBananaRelease {
     pub uploaded_at:     u64,
     pub md5:             Option<String>,
     pub archive_hash:    Option<String>,
-    pub source_hash:     String,
     pub ignored_release: Option<String>,
 }
 
