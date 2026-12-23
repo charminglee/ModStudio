@@ -1,3 +1,31 @@
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    App,
+    Context,
+    DragMoveEvent,
+    ExternalPaths,
+    FileDropEvent,
+    FocusHandle,
+    Focusable,
+    InteractiveElement as _,
+    IntoElement,
+    MouseButton,
+    ParentElement as _,
+    Render,
+    Styled as _,
+    Window,
+    div,
+    px,
+};
+use modstudio_core::logger::AppLogger;
+use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
+use modstudio_ui_kit::feedback::{Toast, ToastKind};
+use modstudio_ui_kit::motion::{InteractionHost as _, fade};
+use modstudio_ui_kit::theme::ThemeManager;
+
 use super::header::window_control_btn;
 use super::navigation::AppIntent;
 use super::{AppPage, FPS_PUBLISH_INTERVAL, ModStudioApp, Overlay};
@@ -5,24 +33,17 @@ use crate::app::Session;
 use crate::app::modals::ActiveModal;
 use crate::assets::svg_icon;
 use crate::features::community::render_ayakamods_page;
-use crate::features::library::{ActionBanner, BusyActivity};
+use crate::features::library::{ActionBanner, BusyActivity, is_importable_mod_path};
 use crate::graphics::{operation_progress_bar, titlebar_tooltip_bubble};
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    App, Context, DragMoveEvent, ExternalPaths, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Render, Styled as _, Window, div, px,
-};
-use modstudio_core::logger::AppLogger;
-use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
-use modstudio_ui_kit::feedback::{Toast, ToastKind};
-use modstudio_ui_kit::motion::InteractionHost as _;
-use modstudio_ui_kit::motion::fade;
-use modstudio_ui_kit::theme::ThemeManager;
-use std::time::{Duration, Instant};
 
 #[cfg(test)]
 #[path = "../tests/app/shell/mod.rs"]
 mod tests;
+
+pub(super) struct FileDragSession {
+    paths:      ExternalPaths,
+    importable: Vec<PathBuf>,
+}
 
 impl ModStudioApp {
     /// 主页面切入进度（`0.0..=1.0`，用于 360ms 内容区与侧栏入场动效）。
@@ -155,24 +176,72 @@ impl ModStudioApp {
         }
     }
 
-    fn handle_file_drop(
-        &mut self,
-        paths: &ExternalPaths,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !Session::config(cx).library_ready()
-            || self.top_overlay.is_some_and(|layer| layer != Overlay::Drag)
-            || modstudio_ui_kit::dropdown::has_mounted_dropdown(cx)
-        {
-            return;
-        }
+    fn can_accept_file_drop(&self, cx: &App) -> bool {
+        Session::config(cx).library_ready()
+            && cx.global::<Session>().busy_activity.is_none()
+            && self.top_overlay.is_none_or(|layer| layer == Overlay::Drag)
+            && !modstudio_ui_kit::dropdown::has_mounted_dropdown(cx)
+    }
+
+    fn close_drag_overlay(&mut self, cx: &mut Context<Self>) {
         if self.drag_overlay.is_open() {
             self.drag_overlay.close(cx.background_executor().now());
             self.sync_webview_airspace(cx);
             cx.notify();
         }
-        self.enqueue_imports(paths.paths().to_vec(), window, cx);
+    }
+
+    fn handle_file_drag_move(
+        &mut self,
+        event: &DragMoveEvent<ExternalPaths>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let paths = event.drag(cx);
+        let has_importable = match &self.file_drag {
+            Some(session) if &session.paths == paths => !session.importable.is_empty(),
+            _ => {
+                let importable: Vec<PathBuf> = paths
+                    .paths()
+                    .iter()
+                    .filter(|path| is_importable_mod_path(path))
+                    .cloned()
+                    .collect();
+                let has_importable = !importable.is_empty();
+                self.file_drag = Some(FileDragSession {
+                    paths:      paths.clone(),
+                    importable,
+                });
+                has_importable
+            },
+        };
+        if has_importable && self.can_accept_file_drop(cx) {
+            if !self.drag_overlay.is_open() {
+                self.drag_overlay.open((), cx.background_executor().now());
+                self.sync_webview_airspace(cx);
+                cx.notify();
+            }
+        } else {
+            self.close_drag_overlay(cx);
+        }
+    }
+
+    fn finish_file_drop(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let session = self.file_drag.take();
+        let was_open = self.drag_overlay.is_open();
+        self.close_drag_overlay(cx);
+        let Some(session) = session else {
+            return was_open;
+        };
+        if !session.importable.is_empty() && self.can_accept_file_drop(cx) {
+            self.enqueue_imports(session.importable, window, cx);
+        }
+        true
+    }
+
+    fn cancel_file_drop(&mut self, cx: &mut Context<Self>) {
+        self.file_drag = None;
+        self.close_drag_overlay(cx);
     }
 
     fn fps_counter_active(&self, cx: &App) -> bool {
@@ -250,6 +319,11 @@ impl Render for ModStudioApp {
         let now = cx.background_executor().now();
         self.frame_now = now;
         self.sync_pages(window, cx);
+
+        if !cx.has_active_drag() && (self.file_drag.is_some() || self.drag_overlay.is_open()) {
+            self.file_drag = None;
+            self.drag_overlay.close(now);
+        }
 
         // 推进本帧全部短期／交互过渡动画，并在动画完成时释放退场快照。
         let mut need_fast_frame = self.advance_fast_motion(now, cx);
@@ -448,7 +522,6 @@ impl Render for ModStudioApp {
             div()
                 .absolute()
                 .inset_0()
-                .on_drop(cx.listener(Self::handle_file_drop))
                 .bg(colors.drop_overlay.opacity(backdrop_alpha))
                 .flex()
                 .items_center()
@@ -540,14 +613,38 @@ impl Render for ModStudioApp {
                 gpui::canvas(
                     |_, _, _| (),
                     move |_, _, window, _| {
+                        let nav_app = app.clone();
                         window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
                             if phase.capture()
                                 && let MouseButton::Navigate(direction) = event.button
                             {
                                 cx.stop_propagation();
                                 if !exiting {
-                                    let _ = app.update(cx, |app, cx| app.navigate_history(direction, window, cx));
+                                    let _ = nav_app.update(cx, |app, cx| app.navigate_history(direction, window, cx));
                                 }
+                            }
+                        });
+                        let drop_app = app.clone();
+                        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
+                            if phase.capture()
+                                && event.button == MouseButton::Left
+                                && cx.has_active_drag()
+                            {
+                                let handled = drop_app
+                                    .update(cx, |app, cx| app.finish_file_drop(window, cx))
+                                    .unwrap_or(false);
+                                if handled {
+                                    cx.stop_active_drag(window);
+                                    cx.stop_propagation();
+                                }
+                            }
+                        });
+                        let exit_app = app.clone();
+                        window.on_mouse_event(move |event: &FileDropEvent, phase, _, cx| {
+                            if phase.capture()
+                                && matches!(event, FileDropEvent::Exited | FileDropEvent::Ended)
+                            {
+                                let _ = exit_app.update(cx, |app, cx| app.cancel_file_drop(cx));
                             }
                         });
                     },
@@ -573,28 +670,7 @@ impl Render for ModStudioApp {
             })
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release_presses))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release_presses))
-            .on_drag_move(
-                cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
-                    if Session::config(cx).library_ready()
-                        && cx.global::<Session>().busy_activity.is_none()
-                        && this.top_overlay.is_none()
-                        && !modstudio_ui_kit::dropdown::has_mounted_dropdown(cx)
-                        && !this.drag_overlay.is_open()
-                    {
-                        this.drag_overlay.open((), cx.background_executor().now());
-                        this.sync_webview_airspace(cx);
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_file_drop_exit(cx.listener(|this, _, _, cx| {
-                if this.drag_overlay.is_open() {
-                    this.drag_overlay.close(cx.background_executor().now());
-                    this.sync_webview_airspace(cx);
-                    cx.notify();
-                }
-            }))
-            .on_drop(cx.listener(Self::handle_file_drop))
+            .on_drag_move(cx.listener(Self::handle_file_drag_move))
             // 底层：策略 A 双槽 900ms 交叉淡化背景图与可选 F12 调试线框。
             .child(bg_element)
             // 隐藏界面时双击背景任意位置即可恢复界面。

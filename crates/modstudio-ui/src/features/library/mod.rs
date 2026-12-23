@@ -11,7 +11,7 @@ mod motion;
 mod tests;
 mod view;
 
-pub(crate) use actions::{ActionBanner, BusyActivity};
+pub(crate) use actions::{ActionBanner, BusyActivity, is_importable_mod_path};
 pub(crate) use detail::render_mod_detail_overlay;
 pub(crate) use menus::{
     render_batch_menu_overlay, render_mod_context_menu_overlay, render_more_menu_overlay,

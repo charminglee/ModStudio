@@ -135,6 +135,11 @@ fn retryable_error(message: &str) -> bool {
         })
 }
 
+/// 判断路径是否为可导入的模组文件夹或受支持的压缩包（`.zip`、`.rar`、`.7z`）。
+pub(crate) fn is_importable_mod_path(path: &Path) -> bool {
+    path.is_dir() || (path.is_file() && is_supported_archive(path))
+}
+
 impl ModStudioApp {
     pub(crate) fn apply_library_category(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.pages.library.update(cx, |page, cx| {
@@ -487,7 +492,7 @@ impl ModStudioApp {
     ) {
         let mut queue: VecDeque<PathBuf> = paths
             .into_iter()
-            .filter(|p| p.is_dir() || (p.is_file() && is_supported_archive(p)))
+            .filter(|p| is_importable_mod_path(p))
             .collect();
         let Some(first) = queue.pop_front() else {
             self.show_toast(false, "仅支持拖入 .zip、.rar、.7z 压缩包或模组文件夹。", cx);
