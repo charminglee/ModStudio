@@ -42,3 +42,29 @@ fn allows_only_htmlhoster_post_gifs() {
         assert!(parse_gamebanana_image_url(invalid).is_none());
     }
 }
+
+#[test]
+fn accepts_only_postimages_direct_image_links() {
+    for file in [
+        "image.png",
+        "demo.JPG",
+        "preview.jpeg",
+        "photo.webp",
+        "clip.gif?version=2",
+    ] {
+        let url = format!("https://i.postimg.cc/QM1yjzSn/{file}");
+        assert_eq!(parse_gamebanana_image_url(&url).unwrap().as_str(), url);
+    }
+    for invalid in [
+        "http://i.postimg.cc/QM1yjzSn/image.png",
+        "https://i.postimg.cc.example.org/QM1yjzSn/image.png",
+        "https://i.postimg.cc:8443/QM1yjzSn/image.png",
+        "https://user@i.postimg.cc/QM1yjzSn/image.png",
+        "https://i.postimg.cc/image.png",
+        "https://i.postimg.cc//image.png",
+        "https://i.postimg.cc/QM1yjzSn/extra/image.png",
+        "https://i.postimg.cc/QM1yjzSn/page.html?name=image.png",
+    ] {
+        assert!(parse_gamebanana_image_url(invalid).is_none());
+    }
+}

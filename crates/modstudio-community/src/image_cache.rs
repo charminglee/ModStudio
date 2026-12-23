@@ -29,6 +29,22 @@ pub fn parse_gamebanana_image_url(raw: &str) -> Option<Url> {
     if host.eq_ignore_ascii_case("gamebanana.com") && url.path().starts_with("/img/") {
         return Some(url);
     }
+    if host == "i.postimg.cc" && url.port().is_none() {
+        let mut segments = url.path_segments()?;
+        let id = segments.next()?;
+        let (name, ext) = segments.next()?.rsplit_once('.')?;
+        if segments.next().is_none()
+            && !id.is_empty()
+            && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            && !name.is_empty()
+            && matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "gif"
+            )
+        {
+            return Some(url);
+        }
+    }
     if host == "htmlhoster.com"
         && url.port().is_none()
         && url.path().starts_with("/p/")
