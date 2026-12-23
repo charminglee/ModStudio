@@ -748,12 +748,8 @@ fn render_mod_row(
         let action = if excluded { "恢复" } else { "禁用" };
         Button::new(gpui::SharedString::from(format!("mod-random-exclude-{name}")))
             .size(ButtonSize::Small)
-            .variant(if excluded {
-                ButtonVariant::Primary
-            } else {
-                ButtonVariant::Secondary
-            })
             .icon_only("custom/dices-off.svg", format!("{action}「{name}」的启动随机切换"))
+            .toggled(excluded)
             .disabled(busy)
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();

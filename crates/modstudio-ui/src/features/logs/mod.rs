@@ -9,7 +9,7 @@ use gpui::{
     ListState, ParentElement as _, Render, Styled as _, Subscription, Window, div, list, px,
 };
 use modstudio_core::logger::{LogEntry, LogLevel};
-use modstudio_ui_kit::button::{Button, ButtonVariant};
+use modstudio_ui_kit::button::Button;
 use modstudio_ui_kit::dropdown::{Dropdown, DropdownMenu};
 use modstudio_ui_kit::form::{InputEvent, InputState, TextInput};
 use modstudio_ui_kit::motion::{OneShotTransition, content_in_offset_y, fade};
@@ -244,11 +244,7 @@ impl Render for LogsPage {
         .menu(levels, theme);
         let follow_btn = Button::new("log-follow-toggle")
             .label("跟随滚动")
-            .variant(if follow {
-                ButtonVariant::Primary
-            } else {
-                ButtonVariant::Secondary
-            })
+            .toggled(follow)
             .on_click(cx.listener(|page, _, _, cx| {
                 page.follow = !page.follow;
                 if page.follow {

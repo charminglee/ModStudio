@@ -4,7 +4,7 @@ use gpui::{
     Context, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _,
     ScrollStrategy, Styled as _, StyledText, Task, UniformListScrollHandle, div, px,
 };
-use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
+use modstudio_ui_kit::button::{Button, ButtonSize};
 use modstudio_ui_kit::form::TextInput;
 use modstudio_ui_kit::theme::ThemeManager;
 use modstudio_workbench::blueprint_lex::{
@@ -125,11 +125,7 @@ pub(super) fn render_code(
     let case = Button::new("wb-find-case")
         .size(ButtonSize::Small)
         .label("区分大小写")
-        .variant(if find.case_sensitive {
-            ButtonVariant::Primary
-        } else {
-            ButtonVariant::Secondary
-        })
+        .toggled(find.case_sensitive)
         .on_click(cx.listener(|page, _, _, cx| {
             page.assets.find.case_sensitive = !page.assets.find.case_sensitive;
             page.refresh_find(cx);

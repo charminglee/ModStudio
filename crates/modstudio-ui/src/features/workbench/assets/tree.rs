@@ -76,11 +76,7 @@ pub(crate) fn render_assets_toolbar(
                         "只显示当前游戏内容"
                     },
                 )
-                .variant(if st.only_ht_content {
-                    ButtonVariant::Secondary
-                } else {
-                    ButtonVariant::Primary
-                })
+                .toggled(!st.only_ht_content)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.assets.only_ht_content = !this.assets.only_ht_content;
                     this.refresh_query(cx);
