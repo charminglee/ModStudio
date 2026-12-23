@@ -13,11 +13,15 @@ use gpui_kit::{
     App,
     AppContext as _,
     Context,
+    Div,
+    ElementId,
     Entity,
     InteractiveElement as _,
     IntoElement,
     ParentElement as _,
     Role,
+    SharedString,
+    Stateful,
     StatefulInteractiveElement as _,
     Styled as _,
     Window,
@@ -37,7 +41,6 @@ use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 use super::Session;
 use super::updates::{VersionDialog, VersionTarget};
 use crate::ModStudioApp;
-use crate::assets::svg_icon;
 use crate::features::community::DownloadFile;
 
 /// 当前打开的模态对话框种类。
@@ -536,45 +539,38 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                 .gap(d.small_gap);
             for (idx, (name, installed)) in group.candidates.iter().enumerate() {
                 let checked = *selection == Some(idx);
-                let fg = if checked { colors.canvas } else { colors.inverse_body };
                 let aria = if *installed {
                     format!("{name}（已安装）")
                 } else {
                     name.clone()
                 };
                 options = options.child(
-                    div()
-                        .id(("install-choice", idx))
-                        .debug_selector(move || format!("install-choice-{idx}"))
-                        .role(Role::ListBoxOption)
-                        .aria_label(aria)
-                        .aria_selected(checked)
-                        .flex_shrink_0()
-                        .h(d.control_height)
-                        .flex()
-                        .items_center()
-                        .gap(d.gap)
-                        .px(d.gap)
-                        .rounded(d.control_radius)
-                        .bg(if checked { colors.accent } else { colors.inverse_header })
-                        .text_color(fg)
-                        .when(interactive, |el| {
-                            el.cursor_pointer()
-                                .when(!checked, |el| el.hover(|style| style.bg(colors.inverse_control_hover)))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(ActiveModal::InstallChoice { selection, .. }) =
-                                        this.modal.active_mut()
-                                    {
-                                        *selection = Some(idx);
-                                        cx.notify();
-                                    }
-                                }))
-                        })
-                        .child(div().flex_1().min_w_0().truncate().child(name.clone()))
-                        .when(*installed, |el| {
-                            el.child(div().flex_shrink_0().text_size(ty.caption).child("已安装"))
-                        })
-                        .when(checked, |el| el.child(svg_icon("icons/check.svg", 15., fg))),
+                    dialog_option_row(
+                        theme,
+                        ("install-choice", idx),
+                        move || format!("install-choice-{idx}"),
+                        aria,
+                        checked,
+                        interactive,
+                        false,
+                    )
+                    .h(d.control_height)
+                    .items_center()
+                    .gap(d.gap)
+                    .when(interactive, |el| {
+                        el.on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(ActiveModal::InstallChoice { selection, .. }) =
+                                this.modal.active_mut()
+                            {
+                                *selection = Some(idx);
+                                cx.notify();
+                            }
+                        }))
+                    })
+                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                    .when(*installed, |el| {
+                        el.child(div().flex_shrink_0().text_size(ty.caption).child("已安装"))
+                    }),
                 );
             }
             let last = index + 1 == count;
@@ -771,6 +767,42 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                     .child(panel),
             ),
     )
+}
+
+pub(in crate::app) fn dialog_option_row(
+    theme: &ResolvedTheme,
+    id: impl Into<ElementId>,
+    selector: impl Fn() -> String+'static,
+    aria_label: impl Into<SharedString>,
+    selected: bool,
+    interactive: bool,
+    focusable: bool,
+) -> Stateful<Div> {
+    let colors = theme.colors;
+    let d = theme.dimensions;
+    let ty = theme.typography;
+    div()
+        .id(id)
+        .debug_selector(selector)
+        .role(Role::ListBoxOption)
+        .aria_label(aria_label)
+        .aria_selected(selected)
+        .flex_shrink_0()
+        .flex()
+        .px(d.gap)
+        .rounded(d.control_radius)
+        .text_size(ty.label)
+        .bg(if selected { colors.accent } else { colors.inverse_header })
+        .text_color(if selected { colors.canvas } else { colors.inverse_body })
+        .when(interactive, |el| {
+            el.cursor_pointer()
+                .when(focusable, |el| {
+                    el.focusable()
+                        .tab_stop(true)
+                        .focus_visible(move |style| style.shadow(d.focus_ring(colors.canvas)))
+                })
+                .when(!selected, |el| el.hover(|style| style.bg(colors.inverse_control_hover)))
+        })
 }
 
 fn dialog_switch_row<F>(

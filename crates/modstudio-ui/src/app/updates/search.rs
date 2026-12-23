@@ -20,6 +20,7 @@ use modstudio_ui_kit::theme::ThemeManager;
 use uuid::Uuid;
 
 use super::{DetailRequest, FileChoices, ModStudioApp, Session, VersionTarget};
+use crate::app::modals::dialog_option_row;
 
 #[cfg(test)]
 #[path = "../../tests/app/updates/search.rs"]
@@ -99,22 +100,22 @@ impl ModSearch {
 
         let (hits, next) = results.as_ref();
 
-        let summary = |hit: &ModSearchHit| {
-
-            div()
-                .min_w_0()
-                .child(div().font_weight(ty.semibold).child(hit.name.clone()))
-                .child(
-                    div()
-                        .text_size(ty.caption)
-                        .text_color(colors.inverse_text_muted)
-                        .child(format!("ID {}　·　{}", hit.id, hit.author)),
-                )
-        };
-
         if let Some(hit) = self.selected.and_then(|index| hits.get(index)) {
 
-            return body.child(summary(hit));
+            return body.child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(d.compact_gap)
+                    .child(div().font_weight(ty.semibold).child(hit.name.clone()))
+                    .child(
+                        div()
+                            .text_size(ty.caption)
+                            .text_color(colors.inverse_text_muted)
+                            .child(format!("ID {}　·　{}", hit.id, hit.author)),
+                    ),
+            );
         }
 
         let list = div()
@@ -135,32 +136,31 @@ impl ModSearch {
 
                 let id = hit.id;
 
-                div()
-                    .id(("version-search-hit", id))
-                    .debug_selector(move || format!("version-search-hit-{id}"))
-                    .role(Role::ListBoxOption)
-                    .aria_label(format!("{}，{}，ID {id}", hit.name, hit.author))
-                    .flex_shrink_0()
-                    .rounded(d.control_radius)
-                    .p_2()
-                    .bg(colors.inverse_header)
-                    .when(interactive, |row| {
+                dialog_option_row(
+                    theme,
+                    ("version-search-hit", id),
+                    move || format!("version-search-hit-{id}"),
+                    format!("{}，{}，ID {id}", hit.name, hit.author),
+                    false,
+                    interactive,
+                    true,
+                )
+                .py(d.gap)
+                .flex_col()
+                .gap(d.compact_gap)
+                .when(interactive, |row| {
 
-                        row.cursor_pointer()
-                            .focusable()
-                            .tab_stop(true)
-                            .focus_visible(move |style| style.shadow(d.focus_ring(colors.canvas)))
-                            .hover(|style| style.bg(colors.inverse_control_hover))
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                if let Some(search) = app.active_mod_search(ticket) {
+                    row.on_click(cx.listener(move |app, _, _, cx| {
+                        if let Some(search) = app.active_mod_search(ticket) {
 
-                                    search.selected = Some(index);
+                            search.selected = Some(index);
 
-                                    app.load_version_files(false, cx);
-                                }
-                            }))
-                    })
-                    .child(summary(hit))
+                            app.load_version_files(false, cx);
+                        }
+                    }))
+                })
+                .child(div().font_weight(ty.semibold).child(hit.name.clone()))
+                .child(div().text_size(ty.caption).child(format!("ID {}　·　{}", hit.id, hit.author)))
             }));
 
         body.flex()

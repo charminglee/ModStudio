@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 use super::search::ModSearch;
 use super::{DownloadFile, LibraryPicker, ModStudioApp, community_id};
+use crate::app::modals::dialog_option_row;
 use crate::features::community::{DetailRequest, format_unix_timestamp, render_rich_blocks};
 
 #[cfg(test)]
@@ -328,9 +329,6 @@ impl VersionDialog {
                                 .is_none_or(|(a, b)| a.eq_ignore_ascii_case(b))
                     });
                     let mut meta = Vec::new();
-                    if from_community && checked {
-                        meta.push("已选文件".to_string());
-                    }
                     if current {
                         meta.push("当前版本".to_string());
                     } else if mark.as_deref() == Some(&file.id) {
@@ -345,41 +343,30 @@ impl VersionDialog {
                     meta.push(format_bytes(file.size_bytes));
                     meta.push(format_unix_timestamp(file.uploaded_at));
                     rows = rows.child(
-                        div()
-                            .id(("version-file", idx))
-                            .debug_selector(move || format!("version-file-{idx}"))
-                            .role(gpui::Role::ListBoxOption)
-                            .aria_label(file.name.clone())
-                            .aria_selected(checked)
-                            .flex_shrink_0()
-                            .rounded(d.control_radius)
-                            .p_2()
-                            .flex()
-                            .flex_col()
-                            .gap(d.compact_gap)
-                            .bg(if checked { colors.accent } else { colors.inverse_header })
-                            .text_color(if checked { colors.canvas } else { colors.inverse_body })
-                            .when(interactive, |row| {
-                                row.cursor_pointer()
-                                    .focusable()
-                                    .tab_stop(true)
-                                    .focus_visible(move |style| style.shadow(d.focus_ring(colors.canvas)))
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        if let Some((_, FileChoices::Ready { selected, .. })) =
-                                            app.version_selection_mut()
-                                        {
-                                            *selected = Some(idx);
-                                            cx.notify();
-                                        }
-                                    }))
-                            })
-                            .child(
-                                div()
-                                    .text_size(ty.label)
-                                    .font_weight(ty.semibold)
-                                    .child(file.name.clone()),
-                            )
-                            .child(div().text_size(ty.caption).child(meta.join("  ·  "))),
+                        dialog_option_row(
+                            theme,
+                            ("version-file", idx),
+                            move || format!("version-file-{idx}"),
+                            file.name.clone(),
+                            checked,
+                            interactive,
+                            true,
+                        )
+                        .py(d.gap)
+                        .flex_col()
+                        .gap(d.compact_gap)
+                        .when(interactive, |row| {
+                            row.on_click(cx.listener(move |app, _, _, cx| {
+                                if let Some((_, FileChoices::Ready { selected, .. })) =
+                                    app.version_selection_mut()
+                                {
+                                    *selected = Some(idx);
+                                    cx.notify();
+                                }
+                            }))
+                        })
+                        .child(div().font_weight(ty.semibold).child(file.name.clone()))
+                        .child(div().text_size(ty.caption).child(meta.join("  ·  "))),
                     );
                 }
                 dialog.body(rows).action(submit)

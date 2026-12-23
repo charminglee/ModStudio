@@ -21,7 +21,7 @@ use modstudio_ui_kit::form::TextInput;
 use modstudio_ui_kit::theme::ThemeManager;
 
 use super::{FileChoices, ModStudioApp, VersionTarget, community_id};
-use crate::assets::svg_icon;
+use crate::app::modals::dialog_option_row;
 use crate::features::library::LibraryPage;
 
 #[derive(Debug, Clone, Default)]
@@ -161,6 +161,8 @@ impl LibraryPicker {
             matches.len(),
             cx.processor(move |app, range: std::ops::Range<usize>, _, cx| {
 
+                let theme = ThemeManager::current(cx);
+
                 let library = app.pages.library.read(cx);
 
                 range
@@ -173,8 +175,6 @@ impl LibraryPicker {
                         let checked = selected == Some(row);
 
                         let name = item.name.clone();
-
-                        let fg = if checked { colors.canvas } else { colors.inverse_body };
 
                         let choose = cx.listener(move |app, _: &gpui::ClickEvent, _, cx| {
 
@@ -191,35 +191,24 @@ impl LibraryPicker {
                             }
                         });
 
-                        let option = div()
-                            .id(("link-library-item", index))
-                            .debug_selector(move || format!("link-library-item-{index}"))
-                            .role(Role::ListBoxOption)
-                            .aria_label(item.name.clone())
-                            .aria_selected(checked)
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .gap(d.gap)
-                            .px(d.gap)
-                            .rounded(d.control_radius)
-                            .bg(if checked { colors.accent } else { colors.inverse_header })
-                            .text_color(fg)
-                            .when(interactive, |el| {
+                        let option = dialog_option_row(
+                            theme,
+                            ("link-library-item", index),
+                            move || format!("link-library-item-{index}"),
+                            item.name.clone(),
+                            checked,
+                            interactive,
+                            true,
+                        )
+                        .size_full()
+                        .items_center()
+                        .gap(d.gap)
+                        .when(interactive, |el| el.on_click(choose))
+                        .child(div().flex_1().min_w_0().truncate().child(item.name.clone()))
+                        .when_some(community_id(item), |el, id| {
 
-                                el.cursor_pointer()
-                                    .focusable()
-                                    .tab_stop(true)
-                                    .focus_visible(move |style| style.shadow(d.focus_ring(colors.canvas)))
-                                    .when(!checked, |el| el.hover(|style| style.bg(colors.inverse_control_hover)))
-                                    .on_click(choose)
-                            })
-                            .child(div().flex_1().min_w_0().truncate().child(item.name.clone()))
-                            .when_some(community_id(item), |el, id| {
-
-                                el.child(div().text_size(ty.caption).child(format!("已关联 ID {id}")))
-                            })
-                            .when(checked, |el| el.child(svg_icon("icons/check.svg", 15., fg)));
+                            el.child(div().flex_shrink_0().text_size(ty.caption).child(format!("已关联 ID {id}")))
+                        });
 
                         Some(div().h(row_height).pb(d.small_gap).child(option))
                     })
