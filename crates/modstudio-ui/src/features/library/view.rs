@@ -749,7 +749,7 @@ fn render_mod_row(
         Button::new(gpui::SharedString::from(format!("mod-random-exclude-{name}")))
             .size(ButtonSize::Small)
             .variant(if excluded {
-                ButtonVariant::Danger
+                ButtonVariant::Primary
             } else {
                 ButtonVariant::Secondary
             })
