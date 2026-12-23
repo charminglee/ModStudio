@@ -21,6 +21,8 @@ fn inspector_updates_preview_and_preserves_state_across_stories(cx: &mut TestApp
     cx.run_until_parked();
     click(cx, "nav-1");
     assert!(cx.debug_bounds("regular-0").is_some());
+    assert!(cx.debug_bounds("toggle-off").is_some());
+    assert!(cx.debug_bounds("toggle-on").is_some());
     let inset = |cx: &mut VisualTestContext| {
         let button = cx.debug_bounds("toggle-matrix").unwrap();
         let arrow = cx.debug_bounds("toggle-matrix-arrow").unwrap();
@@ -29,9 +31,11 @@ fn inspector_updates_preview_and_preserves_state_across_stories(cx: &mut TestApp
     let expanded = inset(cx);
     click(cx, "toggle-matrix");
     assert!(cx.debug_bounds("regular-0").is_none());
+    assert!(cx.debug_bounds("toggle-on").is_none());
     assert_eq!(inset(cx), expanded);
     click(cx, "toggle-matrix");
     assert!(cx.debug_bounds("regular-0").is_some());
+    assert!(cx.debug_bounds("toggle-on").is_some());
     click(cx, "variant-3");
     click(cx, "apply");
     cx.update(|_, cx| assert_eq!(view.read(cx).button.variant, ButtonVariant::Inverse));

@@ -37,13 +37,6 @@ pub struct ButtonStory {
 
 impl ButtonStory {
     pub fn render(&self, t: &ResolvedTheme, cx: &Context<Gallery>) -> impl IntoElement + use<> {
-        let selected = |active| {
-            if active {
-                ButtonVariant::Primary
-            } else {
-                ButtonVariant::Secondary
-            }
-        };
         let choices = div().flex().flex_wrap().gap(t.dimensions.gap).children(
             VARIANTS
                 .into_iter()
@@ -52,7 +45,7 @@ impl ButtonStory {
                     Button::new(("variant", i))
                         .label(label)
                         .size(ButtonSize::Small)
-                        .variant(selected(variant == self.variant))
+                        .toggled(variant == self.variant)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.button.variant = variant;
                             cx.notify();
@@ -67,7 +60,7 @@ impl ButtonStory {
                     Button::new(("size", i))
                         .label(label)
                         .size(ButtonSize::Small)
-                        .variant(selected(size == self.size))
+                        .toggled(size == self.size)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.button.size = size;
                             cx.notify();
@@ -87,7 +80,7 @@ impl ButtonStory {
                 Button::new(("state", i))
                     .label(label)
                     .size(ButtonSize::Small)
-                    .variant(selected(state == self.state))
+                    .toggled(state == self.state)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.button.state = state;
                         cx.notify();
@@ -217,6 +210,39 @@ impl ButtonStory {
                             )
                     },
                 ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(t.dimensions.padding)
+                        .child(div().w(px(64.0)).pl(t.dimensions.gap).child("开关"))
+                        .child(
+                            Button::new("toggle-off")
+                                .label("关闭")
+                                .size(self.size)
+                                .toggled(false),
+                        )
+                        .child(
+                            Button::new("toggle-on")
+                                .label("开启")
+                                .size(self.size)
+                                .toggled(true),
+                        )
+                        .child(
+                            Button::new("toggle-disabled")
+                                .label("禁用")
+                                .size(self.size)
+                                .toggled(true)
+                                .disabled(true),
+                        )
+                        .child(
+                            Button::new("toggle-loading")
+                                .label("加载")
+                                .size(self.size)
+                                .toggled(true)
+                                .loading(true),
+                        ),
+                )
             }))
     }
 }

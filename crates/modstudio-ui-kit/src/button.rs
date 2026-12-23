@@ -38,6 +38,7 @@ pub struct Button {
     icon_only: bool,
     spin_icon: bool,
     disclosure: Option<(SharedString, bool)>,
+    toggled: Option<bool>,
     variant: ButtonVariant,
     size: ButtonSize,
     disabled: bool,
@@ -55,6 +56,7 @@ impl Button {
             icon_only: false,
             spin_icon: false,
             disclosure: None,
+            toggled: None,
             variant: ButtonVariant::default(),
             size: ButtonSize::default(),
             disabled: false,
@@ -76,6 +78,11 @@ impl Button {
 
     pub fn disclosure(mut self, accessible_label: impl Into<SharedString>, expanded: bool) -> Self {
         self.disclosure = Some((accessible_label.into(), expanded));
+        self
+    }
+
+    pub fn toggled(mut self, active: bool) -> Self {
+        self.toggled = Some(active);
         self
     }
 
@@ -147,6 +154,13 @@ impl Button {
             ButtonSize::Medium if inverse => (d.control_height, d.gap * 2.),
             ButtonSize::Medium => (d.control_height, d.padding),
         };
+        let extra_border = if self.toggled == Some(true) {
+            gpui::px(1.0)
+        } else {
+            gpui::px(0.0)
+        };
+        let border_width = d.border + extra_border;
+        let horizontal_padding = (padding - extra_border).max(gpui::px(0.0));
         div()
             .debug_selector(|| self.id.to_string())
             .id(self.id.clone())
@@ -161,16 +175,17 @@ impl Button {
                     .aria_expanded(expanded)
                     .flex_row_reverse()
             })
+            .when_some(self.toggled, |el, active| el.aria_toggled(active.into()))
             .h(height)
             .when(self.icon_only, |el| el.w(height))
-            .when(!self.icon_only, |el| el.px(padding))
+            .when(!self.icon_only, |el| el.px(horizontal_padding))
             .gap(d.gap)
             .flex_shrink_0()
             .flex()
             .items_center()
             .justify_center()
             .rounded(d.control_radius)
-            .border(d.border)
+            .border(border_width)
             .when_some(self.icon.filter(|_| !self.loading), |el, path| {
                 el.child(
                     gpui::svg()
@@ -197,6 +212,104 @@ impl Button {
     }
 }
 
+struct ButtonPalette {
+    background: gpui::Hsla,
+    hover_background: gpui::Hsla,
+    pressed_background: gpui::Hsla,
+    foreground: gpui::Hsla,
+    hover_foreground: gpui::Hsla,
+    border: gpui::Hsla,
+    focus: gpui::Hsla,
+}
+
+fn resolve_palette(
+    theme: &ResolvedTheme,
+    variant: ButtonVariant,
+    toggled: Option<bool>,
+    tokens: ButtonOverride,
+) -> ButtonPalette {
+    let c = theme.colors;
+    let (base, hover_background, pressed_background, hover_foreground, border, focus) =
+        match toggled {
+            Some(true) => (
+                ButtonTokens {
+                    background: c.highlight,
+                    foreground: c.on_highlight,
+                },
+                mix_color(c.highlight, c.accent, 0.14),
+                mix_color(c.highlight, c.accent, 0.24),
+                c.on_highlight,
+                c.accent,
+                c.focus,
+            ),
+            Some(false) => (
+                ButtonTokens {
+                    background: c.surface,
+                    foreground: c.text_muted,
+                },
+                c.surface_hover,
+                c.surface_pressed,
+                c.text,
+                c.border,
+                c.focus,
+            ),
+            None => match variant {
+                ButtonVariant::Primary => (
+                    theme.components.primary_button,
+                    c.accent_hover,
+                    c.accent_pressed,
+                    theme.components.primary_button.foreground,
+                    c.accent,
+                    c.text,
+                ),
+                ButtonVariant::Secondary => (
+                    ButtonTokens {
+                        background: c.surface,
+                        foreground: c.text,
+                    },
+                    c.surface_hover,
+                    c.surface_pressed,
+                    c.text,
+                    c.border,
+                    c.focus,
+                ),
+                ButtonVariant::Inverse => (
+                    ButtonTokens {
+                        background: c.surface.opacity(0.),
+                        foreground: c.inverse_heading,
+                    },
+                    c.surface.opacity(0.08),
+                    c.inverse_control_hover,
+                    c.inverse_heading,
+                    c.inverse_border,
+                    c.canvas,
+                ),
+                ButtonVariant::Danger => (
+                    ButtonTokens {
+                        background: c.danger,
+                        foreground: c.on_accent,
+                    },
+                    c.danger_hover,
+                    c.danger_pressed,
+                    c.on_accent,
+                    c.danger,
+                    c.text,
+                ),
+            },
+        };
+    let resolved = base.with_override(tokens);
+    let hover_foreground = tokens.foreground.unwrap_or(hover_foreground);
+    ButtonPalette {
+        background: resolved.background,
+        hover_background,
+        pressed_background,
+        foreground: resolved.foreground,
+        hover_foreground,
+        border,
+        focus,
+    }
+}
+
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let blocked = self.is_blocked();
@@ -204,52 +317,11 @@ impl RenderOnce for Button {
         let hover = (!blocked)
             .then(|| window.use_keyed_state(self.id.clone(), cx, |_, _| Interaction::new(false)));
         let theme = ThemeManager::current(cx);
-        let c = theme.colors;
         let d = theme.dimensions;
         let ty = theme.typography;
         let motion = theme.motion.fast;
-        let (base, over, down, border) = match self.variant {
-            ButtonVariant::Primary => (
-                theme.components.primary_button,
-                c.accent_hover,
-                c.accent_pressed,
-                c.accent,
-            ),
-            ButtonVariant::Secondary => (
-                ButtonTokens {
-                    background: c.surface,
-                    foreground: c.text,
-                },
-                c.surface_hover,
-                c.surface_pressed,
-                c.border,
-            ),
-            ButtonVariant::Inverse => (
-                ButtonTokens {
-                    background: c.surface.opacity(0.),
-                    foreground: c.inverse_heading,
-                },
-                c.surface.opacity(0.08),
-                c.inverse_control_hover,
-                c.inverse_border,
-            ),
-            ButtonVariant::Danger => (
-                ButtonTokens {
-                    background: c.danger,
-                    foreground: c.on_accent,
-                },
-                c.danger_hover,
-                c.danger_pressed,
-                c.danger,
-            ),
-        };
-        let base = base.with_override(self.tokens);
-        let inverse = self.variant == ButtonVariant::Inverse;
-        let focus = match self.variant {
-            ButtonVariant::Secondary => c.focus,
-            ButtonVariant::Inverse => c.canvas,
-            _ => c.text,
-        };
+        let palette = resolve_palette(theme, self.variant, self.toggled, self.tokens);
+        let inverse = self.toggled.is_none() && self.variant == ButtonVariant::Inverse;
         let disabled_opacity = if inverse {
             theme.elevation.inverse_disabled_opacity
         } else {
@@ -262,15 +334,16 @@ impl RenderOnce for Button {
         let progress = hover
             .as_ref()
             .map_or(0.0, |state| state.read(cx).frame(now, window));
+        let foreground = mix_color(palette.foreground, palette.hover_foreground, progress);
         let label = if self.loading {
             "处理中…".into()
         } else {
             self.label.clone()
         };
-        self.with_content(label, theme, base.foreground)
-            .border_color(border)
-            .bg(mix_color(base.background, over, progress))
-            .text_color(base.foreground)
+        self.with_content(label, theme, foreground)
+            .border_color(palette.border)
+            .bg(mix_color(palette.background, palette.hover_background, progress))
+            .text_color(foreground)
             .font_weight(ty.semibold)
             .text_size(font)
             .when(blocked, |el| el.opacity(disabled_opacity))
@@ -278,8 +351,8 @@ impl RenderOnce for Button {
                 el.cursor_pointer()
                     .focusable()
                     .tab_stop(true)
-                    .focus_visible(|style| style.shadow(d.focus_ring(focus)))
-                    .active(|style| style.bg(down))
+                    .focus_visible(|style| style.shadow(d.focus_ring(palette.focus)))
+                    .active(|style| style.bg(palette.pressed_background))
                     .on_hover(move |over, _, cx| {
                         state.update(cx, |value, cx| {
                             value.redirect(*over, motion, cx.background_executor().now());
