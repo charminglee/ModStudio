@@ -14,9 +14,7 @@ mod view;
 
 pub(crate) use actions::{ActionBanner, BusyActivity, is_importable_mod_path};
 pub(crate) use detail::render_mod_detail_overlay;
-pub(crate) use menus::{
-    render_batch_menu_overlay, render_mod_context_menu_overlay, render_more_menu_overlay,
-};
+pub(crate) use menus::{render_batch_menu_overlay, render_mod_context_menu_overlay};
 
 use gpui::{
     AppContext as _, Bounds, Context, Entity, EventEmitter, Pixels, ScrollHandle, Subscription, Window, point, px,
@@ -175,13 +173,11 @@ pub(crate) struct LibraryPage {
     batch_bar_presence: PresenceTransition<Rc<[String]>>,
     batch_invalid_menu: PresenceTransition<()>,
     batch_anchor: Rc<Cell<Bounds<Pixels>>>,
-    more_anchor: Rc<Cell<Bounds<Pixels>>>,
     context_menu: PresenceTransition<ModContextMenu>,
     detail_presence: PresenceTransition<ModInfo>,
     detail_scroll: ScrollHandle,
     detail_description: ModDescriptionState,
     detail_content_enter: OneShotTransition,
-    detail_more_presence: PresenceTransition<()>,
     dir_reveal: HashMap<String, ScalarTransition>,
     rescan_spin_until: Option<Instant>,
 }
@@ -373,7 +369,6 @@ impl LibraryPage {
         self.ripple = None;
         self.context_menu.dismiss();
         self.batch_invalid_menu.dismiss();
-        self.detail_more_presence.dismiss();
         if self.detail_presence.is_mounted() && !self.detail_presence.is_open() {
             self.dismiss_detail(cx);
         } else {
@@ -451,14 +446,12 @@ impl LibraryPage {
             row_list: gpui::ListState::new(0, gpui::ListAlignment::Top, px(160.)),
             batch_bar_presence: PresenceTransition::new(motion.bar),
             batch_anchor: Rc::default(),
-            more_anchor: Rc::default(),
             batch_invalid_menu: PresenceTransition::new(motion.popover),
             context_menu: PresenceTransition::new(motion.popover),
             detail_presence: PresenceTransition::new(motion.drawer),
             detail_scroll: ScrollHandle::new(),
             detail_description: ModDescriptionState::default(),
             detail_content_enter: OneShotTransition::settled(),
-            detail_more_presence: PresenceTransition::new(motion.popover),
             dir_reveal: HashMap::new(),
             rescan_spin_until: None,
         }
@@ -573,10 +566,6 @@ impl LibraryPage {
         self.detail_presence.is_open()
     }
 
-    pub(crate) fn is_detail_more_open(&self) -> bool {
-        self.detail_more_presence.is_open()
-    }
-
     pub(crate) fn is_context_menu_open(&self) -> bool {
         self.context_menu.is_open()
     }
@@ -626,7 +615,6 @@ impl LibraryPage {
         self.selected_mod_name = Some(mod_name);
         self.context_menu.close(now);
         self.batch_invalid_menu.close(now);
-        self.detail_more_presence.close(now);
         if !was_open || switched_mod {
             self.detail_content_enter =
                 OneShotTransition::start(now, ThemeManager::current(cx).motion.enter);
@@ -647,30 +635,16 @@ impl LibraryPage {
 
     fn dismiss_detail(&mut self, cx: &mut Context<Self>) {
         self.detail_presence.dismiss();
-        self.detail_more_presence.dismiss();
         self.reset_detail_description(Some(cx));
     }
 
     pub(crate) fn close_detail(&mut self, now: Instant, cx: &mut Context<Self>) {
         self.detail_presence.close(now);
-        self.detail_more_presence.close(now);
         self.cancel_detail_description_requests();
         self.release_detail_gifs(cx);
         if !self.detail_presence.is_mounted() {
             self.reset_detail_description(Some(cx));
         }
-    }
-
-    pub fn toggle_detail_more(&mut self, now: Instant) {
-        if self.detail_more_presence.is_open() {
-            self.detail_more_presence.close(now);
-        } else {
-            self.detail_more_presence.open((), now);
-        }
-    }
-
-    pub(crate) fn close_detail_more(&mut self, now: Instant) {
-        self.detail_more_presence.close(now);
     }
 
     fn reset_batch(&mut self) {
@@ -761,7 +735,6 @@ impl LibraryPage {
             self.reset_detail_description(None);
         }
         active |= self.detail_content_enter.advance(now);
-        active |= self.detail_more_presence.advance(now);
 
         self.dir_reveal.retain(|key, anim| {
             let running = anim.advance(now);

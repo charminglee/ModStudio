@@ -4,7 +4,6 @@ use crate::features::community::{
 };
 use crate::features::library::{
     render_batch_menu_overlay, render_mod_context_menu_overlay, render_mod_detail_overlay,
-    render_more_menu_overlay,
 };
 use crate::{AppPage, ModStudioApp};
 use gpui::base::FocusTrapElement as _;
@@ -18,7 +17,6 @@ use smallvec::SmallVec;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Overlay {
     ModDetail,
-    MoreMenu,
     BatchMenu,
     ContextMenu,
     GameBananaCardMenu,
@@ -95,10 +93,6 @@ impl ModStudioApp {
                 .pages
                 .library
                 .update(cx, |page, _| page.close_batch_invalid_menu(now)),
-            Some(Overlay::MoreMenu) => self
-                .pages
-                .library
-                .update(cx, |page, _| page.close_detail_more(now)),
             Some(Overlay::ModDetail) => self
                 .pages
                 .library
@@ -177,13 +171,6 @@ impl ModStudioApp {
                         Overlay::ModDetail,
                         !page.is_detail_open(),
                         detail.into_any_element(),
-                    ));
-                }
-                if let Some(menu) = render_more_menu_overlay(page, cx) {
-                    layers.push((
-                        Overlay::MoreMenu,
-                        !page.is_detail_more_open(),
-                        menu.into_any_element(),
                     ));
                 }
                 if let Some(menu) = render_batch_menu_overlay(page, cx) {
@@ -270,8 +257,7 @@ impl ModStudioApp {
                     .when(
                         matches!(
                             kind,
-                            Overlay::MoreMenu
-                                | Overlay::BatchMenu
+                            Overlay::BatchMenu
                                 | Overlay::ContextMenu
                                 | Overlay::GameBananaCardMenu
                         ),

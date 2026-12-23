@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use super::description::render_mod_description_section;
 use super::view::modified_dot;
-use super::{LibraryEvent, LibraryPage, format_imported_at, mod_install_path};
+use super::{LibraryEvent, LibraryPage, format_imported_at};
 use crate::app::updates::community_id;
 use crate::app::{Session, modals::ActiveModal};
 use crate::assets::{svg_icon, svg_icon_transformed};
@@ -17,7 +17,6 @@ use gpui::{
 use modstudio_core::cache::format_bytes;
 use modstudio_mods::logic::{category_for_mod, normalize_categories};
 use modstudio_mods::{Installation, ModFileEntry};
-use modstudio_ui_kit::button::{Button, ButtonVariant};
 use modstudio_ui_kit::motion::{ScalarTransition, content_in_offset_y, fade};
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 
@@ -60,7 +59,6 @@ fn render_mod_detail_drawer(
         DRAWER_WIDTH
     };
     let interactive = !frame.exiting;
-    let busy = cx.global::<Session>().busy_activity.is_some();
 
     let drawer_progress = fade(frame.progress);
     let slide_offset = (1.0 - drawer_progress) * drawer_width;
@@ -307,98 +305,6 @@ fn render_mod_detail_drawer(
         .child(drawer_meta_row(theme, "角色分类", mod_category.to_string()))
         .child(drawer_meta_row(theme, "源目录", item.source_path.clone()));
 
-    let n_repack = item.name.clone();
-    let n_add = item.name.clone();
-    let src_open = item.source_path.clone();
-    let ins_open = mod_install_path(&Session::config(cx).mods_directory, &item.name);
-    let installed = item.installed;
-
-    let (_, random_enabled) = app.random_group_state(&item.name, cx);
-
-    let b_repack = Button::new("d-act-repack")
-        .icon("icons/package.svg")
-        .label("重新打包")
-        .disabled(busy || !interactive)
-        .on_click(
-            cx.listener(move |_, _, _, cx| cx.emit(LibraryEvent::Repackage(n_repack.clone()))),
-        );
-
-    let b_reins = (!random_enabled).then(|| {
-
-        let name = item.name.clone();
-
-        Button::new("d-act-reins")
-            .icon("icons/refresh-cw.svg")
-            .label(
-                if item.installation == Some(Installation::NeedsRepair) {
-
-                    "修复安装"
-                } else {
-
-                    "重新安装"
-                },
-            )
-            .disabled(busy || !installed || !interactive)
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(LibraryEvent::Reinstall(name.clone()))))
-    });
-    let b_add = Button::new("d-act-add")
-        .icon("icons/folder-input.svg")
-        .label("添加")
-        .disabled(busy || !interactive)
-        .on_click(cx.listener(move |_, _, _, cx| cx.emit(LibraryEvent::AddArchive(n_add.clone()))));
-    let b_open_src = Button::new("d-act-open-src")
-        .icon("icons/folder-open.svg")
-        .label("打开源目录")
-        .disabled(!interactive)
-        .on_click(move |_, _, _| {
-            crate::open_path_detached(src_open.clone());
-        });
-    let b_open_ins = Button::new("d-act-open-ins")
-        .icon("icons/folder-open.svg")
-        .label("打开安装目录")
-        .disabled(!installed || !interactive)
-        .on_click(move |_, _, _| {
-            crate::open_path_detached(ins_open.clone());
-        });
-    let b_more = Button::new("d-act-more")
-        .icon("icons/ellipsis.svg")
-        .label("更多操作")
-        .disabled(!interactive)
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.toggle_detail_more(cx.background_executor().now());
-            cx.notify();
-        }));
-
-    let more_anchor = app.more_anchor.clone();
-
-    let primary_btn = (!random_enabled).then(|| {
-
-        let name = item.name.clone();
-
-        Button::new("d-act-primary")
-            .icon("icons/package-open.svg")
-            .label(if installed { "卸载" } else { "安装" })
-            .variant(
-                if installed {
-
-                    ButtonVariant::Secondary
-                } else {
-
-                    ButtonVariant::Primary
-                },
-            )
-            .disabled(busy || !interactive)
-            .on_click(cx.listener(move |_, _, _, cx| {
-                if installed {
-
-                    cx.emit(LibraryEvent::Uninstall(name.clone()));
-                } else {
-
-                    cx.emit(LibraryEvent::Install(name.clone()));
-                }
-            }))
-    });
-    let cell = |button| div().flex_1().min_w_0().flex().flex_col().child(button);
     let mod_name = item.name.clone();
     let is_modified = app.modified.contains(&mod_name);
     let detail_scroll = app.detail_scroll.clone();
@@ -516,50 +422,6 @@ fn render_mod_detail_drawer(
                             )
                             .child(meta_panel)
                             .when_some(description_section, |body, sec| body.child(sec)),
-                    )
-                    .child(
-                        // 抽屉底栏操作区
-                        div()
-                            .flex_shrink_0()
-                            .px(px(22.0))
-                            .pt(px(12.0))
-                            .pb(px(16.0))
-                            .border_t(d.border)
-                            .border_color(colors.inverse_rule)
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(d.gap)
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .gap(d.gap)
-                                            .child(cell(b_repack))
-                                            .children(b_reins.map(cell)),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .gap(d.gap)
-                                            .child(cell(b_add))
-                                            .child(cell(b_open_src)),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .gap(d.gap)
-                                            .on_children_prepainted(move |bounds, _, _| {
-                                                more_anchor.set(bounds[1])
-                                            })
-                                            .child(cell(b_open_ins))
-                                            .child(cell(b_more)),
-                                    ),
-                            )
-                            .gap(d.gap)
-                            .children(primary_btn),
                     ),
             ),
     )

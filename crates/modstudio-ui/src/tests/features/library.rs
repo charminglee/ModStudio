@@ -51,14 +51,12 @@ fn scan_reconciles_batch_items_and_discards_stale_popups(cx: &mut TestAppContext
             assert_eq!(page.batch_bar_presence.value().unwrap().as_ref(), ["保留"]);
             page.toggle_batch_invalid_menu(now);
             page.open_detail("保留".into(), now, cx);
-            page.toggle_detail_more(now);
             page.apply_scan(&config, Err(anyhow::anyhow!("模拟目录不可读")), cx);
             assert!(page.backups_unavailable);
             assert!(page.selected_batch.is_empty());
             assert!(page.batch_bar_presence.value().is_none());
             assert!(!page.is_batch_invalid_menu_open());
             assert!(!page.is_detail_open());
-            assert!(!page.is_detail_more_open());
         })
     });
 }

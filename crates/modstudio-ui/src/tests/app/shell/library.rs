@@ -282,22 +282,18 @@ fn group_random_and_mod_exclusions_save_without_opening_or_selecting_the_card(cx
 
             click("ctx-detail", cx);
 
-            assert_eq!(cx.debug_bounds("d-act-primary").is_some(), visible, "{id}");
-
-            assert_eq!(cx.debug_bounds("d-act-reins").is_some(), visible, "{id}");
-
-            let repack = cx.debug_bounds("d-act-repack").unwrap();
-
-            let more = cx.debug_bounds("d-act-more").unwrap();
-
-            assert_eq!(repack.right() == more.right(), !visible, "{id}");
-
-            cx.simulate_click(more.center(), Modifiers::default());
-            window.settle(cx);
-            assert_eq!(cx.debug_bounds("d-more-random-pin").is_some(), random_actions, "{id}");
-            assert_eq!(cx.debug_bounds("d-more-random-exclude").is_some(), random_actions, "{id}");
-            cx.simulate_keystrokes("escape");
-            window.settle(cx);
+            assert!(cx.debug_bounds("mod-detail-drawer-panel").is_some(), "{id}");
+            for action in [
+                "d-act-repack",
+                "d-act-reins",
+                "d-act-add",
+                "d-act-open-src",
+                "d-act-open-ins",
+                "d-act-more",
+                "d-act-primary",
+            ] {
+                assert!(cx.debug_bounds(action).is_none(), "{id}: {action}");
+            }
 
             cx.simulate_keystrokes("escape");
 
@@ -312,42 +308,33 @@ fn group_random_and_mod_exclusions_save_without_opening_or_selecting_the_card(cx
 
     check_install_actions("mod-row-场景-A", false, true, false, cx);
 
-    // 验证通过详情抽屉「更多操作」切换下次启用，固定期间禁用排除项，取消后恢复可用。
-    let row_center = cx.debug_bounds("mod-row-角色-A").unwrap().center();
-    cx.simulate_click(row_center, Modifiers::default());
-    window.settle(cx);
-    let more_center = cx.debug_bounds("d-act-more").unwrap().center();
-    cx.simulate_click(more_center, Modifiers::default());
-    window.settle(cx);
-    click("d-more-random-pin", cx);
+    // 验证通过右键菜单切换下次启用，固定期间禁用排除项，取消后恢复可用。
+    let open_row_menu = |cx: &mut VisualTestContext| {
+        let row_center = cx.debug_bounds("mod-row-角色-A").unwrap().center();
+        cx.simulate_mouse_down(row_center, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(row_center, MouseButton::Right, Modifiers::default());
+        window.settle(cx);
+    };
+    open_row_menu(cx);
+    click("ctx-random-pin", cx);
     assert_eq!(scan().random_next_launch.get("角色-A").map(String::as_str), Some("角色-A"));
-    let more_center = cx.debug_bounds("d-act-more").unwrap().center();
-    cx.simulate_click(more_center, Modifiers::default());
-    window.settle(cx);
-    let more_exclude_center = cx.debug_bounds("d-more-random-exclude").unwrap().center();
-    cx.simulate_click(more_exclude_center, Modifiers::default());
+    open_row_menu(cx);
+    let ctx_exclude_center = cx.debug_bounds("ctx-random-exclude").unwrap().center();
+    cx.simulate_click(ctx_exclude_center, Modifiers::default());
     window.settle(cx);
     assert!(scan().items.iter().find(|m| m.name == "角色-A").unwrap().random_excluded);
-    // 取消下次启用后恢复可用，连续切换排除验证详情快照已同步。
-    click("d-more-random-pin", cx);
+    // 取消下次启用后恢复可用，连续切换排除验证状态已同步。
+    click("ctx-random-pin", cx);
     assert!(scan().random_next_launch.is_empty());
-    let more_center = cx.debug_bounds("d-act-more").unwrap().center();
-    cx.simulate_click(more_center, Modifiers::default());
-    window.settle(cx);
-    click("d-more-random-exclude", cx);
+    open_row_menu(cx);
+    click("ctx-random-exclude", cx);
     assert!(!scan().items.iter().find(|m| m.name == "角色-A").unwrap().random_excluded);
-    let more_center = cx.debug_bounds("d-act-more").unwrap().center();
-    cx.simulate_click(more_center, Modifiers::default());
-    window.settle(cx);
-    click("d-more-random-exclude", cx);
+    open_row_menu(cx);
+    click("ctx-random-exclude", cx);
     assert!(scan().items.iter().find(|m| m.name == "角色-A").unwrap().random_excluded);
-    let more_center = cx.debug_bounds("d-act-more").unwrap().center();
-    cx.simulate_click(more_center, Modifiers::default());
-    window.settle(cx);
-    click("d-more-random-pin", cx);
+    open_row_menu(cx);
+    click("ctx-random-pin", cx);
     assert_eq!(scan().random_next_launch.get("角色-A").map(String::as_str), Some("角色-A"));
-    cx.simulate_keystrokes("escape");
-    window.settle(cx);
 
     let lock = fs::File::options()
         .read(true)
@@ -808,40 +795,34 @@ fn context_menu_blocks_input_and_escape_closes_one_layer(cx: &mut gpui::TestAppC
     assert_eq!(link.size, rename.size);
     assert_eq!(link.top(), rename.top());
     assert!(link.left() >= rename.right());
-    let more = cx.debug_bounds("d-act-more").unwrap();
-    let source = cx.debug_bounds("d-act-open-ins").unwrap();
-    let primary = cx.debug_bounds("d-act-primary").unwrap();
-    assert_eq!(more.size, source.size);
-    assert!(more.left() > source.right());
-    assert_eq!(source.left(), primary.left());
-    assert_eq!(more.right(), primary.right());
-    cx.simulate_click(more.center(), Modifiers::default());
+    for action in [
+        "d-act-repack",
+        "d-act-reins",
+        "d-act-add",
+        "d-act-open-src",
+        "d-act-open-ins",
+        "d-act-more",
+        "d-act-primary",
+    ] {
+        assert!(cx.debug_bounds(action).is_none(), "{action}");
+    }
+    cx.simulate_click(rename.center(), Modifiers::default());
     window.settle(cx);
-    assert!(cx.debug_bounds("d-more-source").is_none());
-    assert!(cx.debug_bounds("d-more-replace").is_some());
     cx.update(|_, c| {
-        assert!(
-            window
-                .app
-                .read(c)
-                .pages
-                .library
-                .read(c)
-                .is_detail_more_open()
-        )
+        let app = window.app.read(c);
+        assert!(app.modal.is_open());
+        assert!(app.pages.library.read(c).is_detail_open());
     });
     cx.simulate_keystrokes("escape");
+    window.settle(cx);
     cx.update(|_, c| {
-        assert!(
-            window.app.read(c).pages.library.read(c).is_detail_open()
-                && !window
-                    .app
-                    .read(c)
-                    .pages
-                    .library
-                    .read(c)
-                    .is_detail_more_open()
-        )
+        let app = window.app.read(c);
+        assert!(!app.modal.is_open() && app.pages.library.read(c).is_detail_open());
+    });
+    cx.simulate_keystrokes("escape");
+    window.settle(cx);
+    cx.update(|_, c| {
+        assert!(!window.app.read(c).pages.library.read(c).is_detail_open());
     });
 }
 
@@ -1022,51 +1003,6 @@ fn context_menu_copies_mod_name_and_path_in_separate_group_above_delete(
     window.settle(cx);
     cx.update(|_, c| {
         assert!(!window.app.read(c).pages.library.read(c).is_context_menu_open());
-        assert_eq!(
-            c.read_from_clipboard().and_then(|item| item.text()).as_deref(),
-            Some(expected_path)
-        );
-    });
-
-    window.edit(cx, |a, _, c| {
-        a.pages.library.update(c, |page, c| {
-            let now = c.background_executor().now();
-            page.open_detail("角色-组000-A".into(), now, c);
-            page.toggle_detail_more(now);
-        })
-    });
-    window.settle(cx);
-    let invalid = cx.debug_bounds("d-more-invalid").unwrap();
-    let copy_name = cx.debug_bounds("d-more-copy-name").unwrap();
-    let copy_path = cx.debug_bounds("d-more-copy-path").unwrap();
-    let delete = cx.debug_bounds("d-more-delete").unwrap();
-    assert!(invalid.bottom() < copy_name.top());
-    assert!(copy_name.bottom() <= copy_path.top());
-    assert!(copy_path.bottom() < delete.top());
-    assert!(copy_name.top() - invalid.bottom() > copy_path.top() - copy_name.bottom());
-    assert!(delete.top() - copy_path.bottom() > copy_path.top() - copy_name.bottom());
-
-    cx.simulate_click(copy_name.center(), Modifiers::default());
-    window.settle(cx);
-    cx.update(|_, c| {
-        assert!(!window.app.read(c).pages.library.read(c).is_detail_more_open());
-        assert_eq!(
-            c.read_from_clipboard().and_then(|item| item.text()).as_deref(),
-            Some("角色-组000-A")
-        );
-    });
-
-    window.edit(cx, |a, _, c| {
-        a.pages.library.update(c, |page, c| {
-            page.toggle_detail_more(c.background_executor().now());
-        })
-    });
-    window.settle(cx);
-    let copy_path = cx.debug_bounds("d-more-copy-path").unwrap();
-    cx.simulate_click(copy_path.center(), Modifiers::default());
-    window.settle(cx);
-    cx.update(|_, c| {
-        assert!(!window.app.read(c).pages.library.read(c).is_detail_more_open());
         assert_eq!(
             c.read_from_clipboard().and_then(|item| item.text()).as_deref(),
             Some(expected_path)
