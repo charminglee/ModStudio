@@ -1224,7 +1224,9 @@ fn community_files_toggle_local_and_archived_groups_independently(cx: &mut gpui:
     assert!(local.bottom() < info.top() && info.right() < first.left());
     assert_eq!(info.top(), first.top());
     assert!(first.bottom() < second.top() && second.bottom() < third.top());
+
     assert!(cx.debug_bounds("gb-local-update-1").is_none());
+
     assert!(third.bottom() < cx.debug_bounds("gb-dl-active-3").unwrap().top());
     click(&window, cx, "gb-local-update-0");
     let header = cx.debug_bounds("version-update-header").unwrap();
@@ -1253,6 +1255,55 @@ fn community_files_toggle_local_and_archived_groups_independently(cx: &mut gpui:
     click(&window, cx, "gb-collapse-archived-files");
     assert!(cx.debug_bounds("gb-dl-archived-1").is_none());
     assert!(cx.debug_bounds("gb-local-switch-0").is_some());
+}
+
+#[gpui::test]
+
+fn community_update_requires_a_choice_for_an_unmatched_new_file(cx: &mut gpui::TestAppContext) {
+
+    let (window, cx) = TestWindow::open(cx);
+
+    cx.simulate_resize(size(px(640.), px(880.)));
+
+    let profile = setup(&window, cx);
+
+    window.edit(cx, |app, w, c| {
+
+        app.pages.library.update(c, |page, _| {
+
+            page.mods.truncate(1);
+
+            page.mods[0].gamebanana = Some(profile.files[0].release(profile.id));
+        });
+
+        app.sync_update_states(c);
+
+        app.switch_page(AppPage::GameBanana, w, c);
+
+        app.community_page(w, c).update(c, |page, _| {
+
+            page.detail_dialog_presence.snap_present((*profile).clone());
+
+            page.detail_profile = DetailRequest::Ready(profile);
+
+            page.detail_updates = DetailRequest::Ready(Vec::new().into());
+        });
+    });
+
+    window.settle(cx);
+
+    click(&window, cx, "gb-local-update-0");
+
+    assert!(cx.debug_bounds("version-select").is_some());
+
+    assert!(cx.debug_bounds("version-update").is_none());
+
+    cx.update(|_, c| {
+
+        let page = window.app.read(c).pages.community.as_ref().unwrap().read(c);
+
+        assert!(page.download_tasks.is_empty());
+    });
 }
 
 #[gpui::test]

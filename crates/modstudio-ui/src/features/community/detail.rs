@@ -1020,21 +1020,30 @@ fn render_local_versions(
                 .disabled(!interactive)
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(CommunityEvent::Updates(action.clone()))))
         };
+
         let mut buttons = div().flex().flex_wrap().items_center().gap(d.gap);
-        if matches!(status, Some(UpdateStatus::Available(_))) {
-            buttons = buttons.child(action(
+
+        if !matches!(status, Some(UpdateStatus::Current)) {
+
+            let can_update = matches!(status, Some(UpdateStatus::Available(_) | UpdateStatus::NewFiles));
+
+            let update = action(
                 "update",
                 "icons/download.svg",
-                "立即更新",
+                "更新",
                 UpdateAction::Update(item.name.clone()),
-            ));
+            );
+
+            buttons = buttons.child(update.when(!can_update, |button| button.disabled(true)));
         }
+
         buttons = buttons.child(action(
             "switch",
             "icons/arrow-right-left.svg",
             "切换版本",
             UpdateAction::Switch(item.name.clone()),
         ));
+
         if matches!(status, Some(UpdateStatus::Available(_) | UpdateStatus::Ignored(_))) {
             let label = if matches!(status, Some(UpdateStatus::Ignored(_))) {
                 "取消忽略"
