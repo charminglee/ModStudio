@@ -138,6 +138,11 @@ impl PendingWebView {
                                 AppLogger::global()
                                     .error(format!("发起 AyakaMods 下载失败：{error}"));
                             }
+                        } else if let Some(address) = ayakamods_address(&url) {
+                            AppLogger::global().warning(format!(
+                                "已拦截未支持的 AyakaMods 新窗口请求：{}",
+                                address.path()
+                            ));
                         }
                         wry::NewWindowResponse::Deny
                     })
@@ -369,14 +374,35 @@ fn ayakamods_mod_url(url: &str) -> Option<String> {
     Some(format!("{}/mods/{slug}/", address.origin().ascii_serialization()))
 }
 
+fn is_ayakamods_version_segment(segment: &str) -> bool {
+    let id = match segment.rsplit_once('.') {
+        Some((prefix, id)) if !prefix.is_empty() => id,
+        Some(_) => return false,
+        None => segment,
+    };
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn ayakamods_download_script(url: &str) -> Option<String> {
     let address = ayakamods_address(url)?;
-    let slug = address
-        .path()
-        .trim_end_matches('/')
-        .strip_prefix("/mods/")?
-        .strip_suffix("/download")?;
-    if slug.is_empty() || slug.contains('/') {
+    let path = address.path().strip_prefix('/')?;
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let mut segments = path.split('/');
+    let valid = match (
+        segments.next(),
+        segments.next(),
+        segments.next(),
+        segments.next(),
+        segments.next(),
+        segments.next(),
+    ) {
+        (Some("mods"), Some(slug), Some("download"), None, None, None) => !slug.is_empty(),
+        (Some("mods"), Some(slug), Some("version"), Some(version), Some("download"), None) => {
+            !slug.is_empty() && is_ayakamods_version_segment(version)
+        },
+        _ => false,
+    };
+    if !valid {
         return None;
     }
     let target = serde_json::json!(address.as_str());
