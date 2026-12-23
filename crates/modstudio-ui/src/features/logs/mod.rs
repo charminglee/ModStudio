@@ -241,7 +241,7 @@ impl Render for LogsPage {
             Button::new("log-level-trigger").label(filter.label()),
             format!("日志级别，{}", filter.label()),
         )
-        .menu(levels, theme);
+        .menu(levels);
         let follow_btn = Button::new("log-follow-toggle")
             .label("跟随滚动")
             .toggled(follow)

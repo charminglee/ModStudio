@@ -19,7 +19,7 @@ pub(crate) use session::Session;
 use crate::WINDOW_TITLE;
 use modstudio_ui_kit::theme::ThemeManager;
 pub use navigation::AppPage;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::process::Child;
 use std::rc::Rc;
@@ -44,7 +44,6 @@ use crate::features::workbench::WorkbenchSubTab;
 use crate::graphics::CityScroll;
 use crate::integrations::background::BackgroundLayerState;
 use crate::integrations::webview::{GameBananaBrowser, WebViewSlot};
-use modstudio_ui_kit::dropdown::DropdownMenuState;
 use modstudio_ui_kit::motion::{
     InteractionMotionBank, InteractionSample, NavHighlightState, OneShotTransition,
     PresenceTransition, ScalarTransition,
@@ -125,8 +124,6 @@ pub struct ModStudioApp {
     mask_visibility: ScalarTransition,
     page_enter: OneShotTransition,
     game_focus: FocusHandle,
-    game_anchor: Rc<Cell<Bounds<Pixels>>>,
-    game_picker: PresenceTransition<DropdownMenuState>,
     communities: HashMap<String, gpui::Entity<crate::features::community::CommunityPage>>,
     header_nav_bounds: Rc<RefCell<NavBoundsCollector>>,
     header_nav_highlight: NavHighlightState,
@@ -328,8 +325,6 @@ impl ModStudioApp {
             mask_visibility: ScalarTransition::new(1.0),
             page_enter: OneShotTransition::start(now, motion.enter),
             game_focus: cx.focus_handle().tab_stop(true),
-            game_anchor: Rc::default(),
-            game_picker: PresenceTransition::new(motion.popover),
             communities: HashMap::new(),
             header_nav_bounds: Rc::new(RefCell::new(NavBoundsCollector::default())),
             header_nav_highlight: NavHighlightState::default(),

@@ -145,8 +145,9 @@ fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::Test
         assert!(!Session::config(c).library_ready());
         assert!(Session::config(c).game_launcher.is_empty());
         assert_eq!(ThemeManager::target(c), ThemeId("SP"));
-        assert!(!app.game_picker.is_mounted());
+        assert!(!gpui::base::GlobalState::is_in_deferred_context(c));
     });
+    assert!(cx.debug_bounds("game-options").is_none());
     cx.update(|w, c| assert!(window.app.read(c).game_focus.is_focused(w)));
     click("nav-gb", cx);
     click("nav-wb", cx);
@@ -254,7 +255,8 @@ fn game_menu_dismisses_without_activating_underlying_controls(cx: &mut gpui::Tes
             let app = window.app.read(c);
             assert_eq!(app.active_page, AppPage::Mods);
             assert_eq!(Session::config(c).game.id, "nte");
-            assert!(!app.game_picker.is_mounted());
+            assert!(!gpui::base::GlobalState::is_in_deferred_context(c));
         });
+        assert!(cx.debug_bounds("game-options").is_none());
     }
 }

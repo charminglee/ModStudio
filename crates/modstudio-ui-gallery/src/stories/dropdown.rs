@@ -98,7 +98,7 @@ impl DropdownStory {
                             Button::new("sort-trigger").label(current),
                             format!("排序方式，{current}"),
                         )
-                        .menu(sort, theme),
+                        .menu(sort),
                     )
                     .child(format!("按{current}排序")),
             )
@@ -111,7 +111,7 @@ impl DropdownStory {
                             Button::new("columns-trigger").label(count.clone()),
                             format!("附加列，{count}"),
                         )
-                        .menu(columns, theme),
+                        .menu(columns),
                     )
                     .child(if summary.is_empty() {
                         "未显示附加列".to_string()

@@ -4,8 +4,9 @@ mod tests;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    App, ClickEvent, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div,
 };
 
 use crate::motion::{Interaction, mix_color};
@@ -44,6 +45,7 @@ pub struct Button {
     disabled: bool,
     loading: bool,
     tokens: ButtonOverride,
+    focus_handle: Option<FocusHandle>,
     on_click: Option<OnClick>,
 }
 
@@ -62,6 +64,7 @@ impl Button {
             disabled: false,
             loading: false,
             tokens: ButtonOverride::default(),
+            focus_handle: None,
             on_click: None,
         }
     }
@@ -124,6 +127,11 @@ impl Button {
 
     pub fn token_override(mut self, tokens: ButtonOverride) -> Self {
         self.tokens = tokens;
+        self
+    }
+
+    pub(crate) fn focus_handle(mut self, handle: FocusHandle) -> Self {
+        self.focus_handle = Some(handle);
         self
     }
 
@@ -206,6 +214,9 @@ impl Button {
             })
             .when(!self.icon_only, |el| el.child(content))
             .when(self.icon_only && self.loading, |el| el.child("…"))
+            .when_some(self.focus_handle.filter(|_| !blocked), |el, handle| {
+                el.track_focus(&handle)
+            })
             .when_some(self.on_click.filter(|_| !blocked), |el, click| {
                 el.on_click(click)
             })
@@ -313,6 +324,7 @@ fn resolve_palette(
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let blocked = self.is_blocked();
+        let has_focus = self.focus_handle.is_some();
         let now = cx.background_executor().now();
         let hover = (!blocked)
             .then(|| window.use_keyed_state(self.id.clone(), cx, |_, _| Interaction::new(false)));
@@ -349,8 +361,7 @@ impl RenderOnce for Button {
             .when(blocked, |el| el.opacity(disabled_opacity))
             .when_some(hover, |el, state| {
                 el.cursor_pointer()
-                    .focusable()
-                    .tab_stop(true)
+                    .when(!has_focus, |el| el.focusable().tab_stop(true))
                     .focus_visible(|style| style.shadow(d.focus_ring(palette.focus)))
                     .active(|style| style.bg(palette.pressed_background))
                     .on_hover(move |over, _, cx| {

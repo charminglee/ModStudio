@@ -536,17 +536,18 @@ fn settings_picker_consumes_outside_clicks_and_scroll(cx: &mut gpui::TestAppCont
             .exclusive_install_exempt_groups
             .clear();
         a.active_page = AppPage::Settings;
-        a.settings_page(w, c)
-            .update(c, |page, _| page.section = SettingsSection::Preferences);
-    });
-    window.edit(cx, |a, w, c| {
         a.settings_page(w, c).update(c, |page, cx| {
-            page.group_picker
-                .open(Default::default(), cx.background_executor().now());
-            cx.notify();
+            page.section = SettingsSection::Preferences;
+            page.set_groups(Some(vec!["组000".into()]), cx);
         });
     });
-    cx.update(|_, c| assert!(window.app.read(c).top_overlay == Some(Overlay::GroupPicker)));
+    window.settle(cx);
+    let trigger = cx.debug_bounds("set-exempt-groups-trigger").unwrap().center();
+    cx.simulate_click(trigger, Modifiers::default());
+    window.settle(cx);
+    assert!(cx.debug_bounds("set-exempt-groups-options").is_some());
+    cx.update(|_, c| assert!(gpui::base::GlobalState::is_in_deferred_context(c)));
+    window.take_hits(cx);
     cx.simulate_event(ScrollEvent {
         position: outside,
         delta: ScrollDelta::Lines(point(0., -1.)),
@@ -554,42 +555,17 @@ fn settings_picker_consumes_outside_clicks_and_scroll(cx: &mut gpui::TestAppCont
     });
     cx.simulate_mouse_down(outside, MouseButton::Right, Modifiers::default());
     cx.simulate_mouse_up(outside, MouseButton::Right, Modifiers::default());
-    cx.update(|_, c| {
-        assert!(
-            !window
-                .app
-                .read(c)
-                .pages
-                .settings
-                .as_ref()
-                .unwrap()
-                .read(c)
-                .group_picker
-                .is_open()
-        )
-    });
-    window.edit(cx, |a, w, c| {
-        a.settings_page(w, c).update(c, |page, cx| {
-            page.group_picker
-                .open(Default::default(), cx.background_executor().now());
-            cx.notify();
-        });
-    });
+    window.settle(cx);
+    assert!(cx.debug_bounds("set-exempt-groups-options").is_none());
+    cx.update(|_, c| assert!(!gpui::base::GlobalState::is_in_deferred_context(c)));
+
+    cx.simulate_click(trigger, Modifiers::default());
+    window.settle(cx);
+    assert!(cx.debug_bounds("set-exempt-groups-options").is_some());
+    window.take_hits(cx);
     cx.simulate_click(outside, Modifiers::default());
-    cx.update(|_, c| {
-        assert!(
-            !window
-                .app
-                .read(c)
-                .pages
-                .settings
-                .as_ref()
-                .unwrap()
-                .read(c)
-                .group_picker
-                .is_open()
-        )
-    });
+    window.settle(cx);
+    assert!(cx.debug_bounds("set-exempt-groups-options").is_none());
     assert_eq!(window.take_hits(cx), 0);
 }
 

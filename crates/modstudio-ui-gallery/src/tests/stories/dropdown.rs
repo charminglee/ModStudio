@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use super::*;
 use gpui::{TestAppContext, VisualTestContext};
 use modstudio_ui_kit::theme::ThemeManager;
@@ -17,13 +19,22 @@ fn dropdown_story_updates_both_previews(cx: &mut TestAppContext) {
         cx.simulate_click(bounds.center(), Default::default());
         cx.run_until_parked();
     };
+    let settle = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| cx.background_executor().clone())
+            .advance_clock(Duration::from_secs(1));
+        cx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
+        cx.run_until_parked();
+    };
     click("nav-7", cx);
     click("sort-trigger", cx);
+    settle(cx);
     assert!(cx.debug_bounds("sort-0-icon").is_some());
     assert!(cx.debug_bounds("sort-0-dot").is_some());
     click("sort-1-icon", cx);
+    settle(cx);
     assert!(cx.debug_bounds("sort-options").is_none());
     click("columns-trigger", cx);
+    settle(cx);
     assert!(cx.debug_bounds("column-0-icon").is_none());
     click("column-0", cx);
     click("column-2", cx);

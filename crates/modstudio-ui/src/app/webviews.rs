@@ -30,7 +30,11 @@ impl ModStudioApp {
             },
             _ => return WebViewVisibility::Hidden,
         };
-        if drawer || self.game_picker.is_mounted() || self.modal.is_mounted() || self.drag_overlay.is_mounted() {
+        if drawer
+            || modstudio_ui_kit::dropdown::has_mounted_dropdown(cx)
+            || self.modal.is_mounted()
+            || self.drag_overlay.is_mounted()
+        {
             WebViewVisibility::Covered
         } else if self.visible_page().is_none() {
             WebViewVisibility::Hidden

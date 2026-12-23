@@ -6,7 +6,6 @@ use crate::features::library::{
     render_batch_menu_overlay, render_mod_context_menu_overlay, render_mod_detail_overlay,
     render_more_menu_overlay,
 };
-use crate::features::settings::{SettingsSection, render_group_picker};
 use crate::{AppPage, ModStudioApp};
 use gpui::base::FocusTrapElement as _;
 use gpui::prelude::FluentBuilder as _;
@@ -22,8 +21,6 @@ pub(super) enum Overlay {
     MoreMenu,
     BatchMenu,
     ContextMenu,
-    GroupPicker,
-    GamePicker,
     GameBananaCardMenu,
     GameBananaDetail,
     GameBananaLightbox,
@@ -90,15 +87,6 @@ impl ModStudioApp {
                 }
                 return;
             }
-            Some(Overlay::GamePicker) => self.game_picker.close(now),
-            Some(Overlay::GroupPicker) => {
-                if let Some(page) = &self.pages.settings {
-                    page.update(cx, |page, cx| {
-                        page.group_picker.close(now);
-                        cx.notify();
-                    });
-                }
-            }
             Some(Overlay::ContextMenu) => self
                 .pages
                 .library
@@ -133,13 +121,6 @@ impl ModStudioApp {
             if !event.is_held {
                 self.confirm_modal(window, cx);
             }
-            return;
-        }
-        if self.top_overlay == Some(Overlay::GamePicker)
-            && self.handle_game_key(&event.keystroke.key, window, cx)
-        {
-            window.prevent_default();
-            cx.stop_propagation();
             return;
         }
         if self.top_overlay == Some(Overlay::GameBananaLightbox) {
@@ -261,26 +242,6 @@ impl ModStudioApp {
                 }
             });
         }
-        if !self.chrome_hidden
-            && self.active_page == AppPage::Settings
-            && let Some(settings) = &self.pages.settings
-            && settings.read(cx).section == SettingsSection::Preferences
-            && let Some(picker) =
-                settings.update(cx, |page, cx| render_group_picker(page, window, cx))
-        {
-            layers.push((
-                Overlay::GroupPicker,
-                !settings.read(cx).group_picker.is_open(),
-                picker.into_any_element(),
-            ));
-        }
-        if let Some(menu) = self.render_game_menu(window, cx) {
-            layers.push((
-                Overlay::GamePicker,
-                !self.game_picker.is_open(),
-                menu.into_any_element(),
-            ));
-        }
         if let Some(drag) = drag_overlay {
             layers.push((
                 Overlay::Drag,
@@ -313,8 +274,6 @@ impl ModStudioApp {
                                 | Overlay::BatchMenu
                                 | Overlay::ContextMenu
                                 | Overlay::GameBananaCardMenu
-                                | Overlay::GamePicker
-                                | Overlay::GroupPicker
                         ),
                         |layer| {
                             layer

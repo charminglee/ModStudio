@@ -9,7 +9,7 @@ use gpui::{
 use modstudio_community::DownloadTaskStatus;
 use modstudio_core::{config::AppConfigData, logger::AppLogger};
 use modstudio_ui_kit::button::Button;
-use modstudio_ui_kit::dropdown::{Dropdown, DropdownMenu, DropdownMenuState, MenuKey};
+use modstudio_ui_kit::dropdown::{Dropdown, DropdownMenu};
 use modstudio_ui_kit::motion::{InteractionHost as _, mix_color};
 use modstudio_ui_kit::theme::ThemeManager;
 
@@ -34,63 +34,14 @@ impl ModStudioApp {
     pub(super) fn render_game_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let session = cx.global::<Session>();
         let game = &session.games[session.game];
-        let theme = ThemeManager::current(cx);
-        let colors = theme.colors;
-        let d = theme.dimensions;
-        let open = self.game_picker.is_open();
+        let trigger_name = format!("切换游戏，当前为{}", game.rules.name);
         let sample = self.interaction_sample("hdr-switch-game");
-        let active = if open { 1. } else { sample.hover_fast };
         let logo = game
             .logo(sample.press_scale(), cx)
             .debug_selector(|| "hdr-game-logo".into())
             .flex_1()
             .min_w_0()
             .h_full();
-        Dropdown::new(
-            Button::new("hdr-switch-game"),
-            format!("切换游戏，当前为{}", game.rules.name),
-        )
-        .trigger(open)
-        .with_content(logo, theme, colors.canvas)
-        .track_focus(&self.game_focus)
-        .focus_visible(|s| s.shadow(d.focus_ring(colors.canvas)))
-        .w(px(104.))
-        .h(px(38.))
-        .px(d.compact_gap)
-        .gap(d.compact_gap / 2.)
-        .border_color(mix_color(colors.inverse_border, colors.canvas, active))
-        .bg(mix_color(
-            colors.inverse_panel,
-            colors.inverse_hover,
-            active,
-        ))
-        .cursor_pointer()
-        .on_hover(Self::bind_hover(cx, "hdr-switch-game"))
-        .on_mouse_down(
-            MouseButton::Left,
-            Self::bind_press_down(cx, "hdr-switch-game"),
-        )
-        .on_mouse_up(
-            MouseButton::Left,
-            Self::bind_press_up(cx, "hdr-switch-game"),
-        )
-        .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-            window.focus(&this.game_focus, cx);
-            let index = cx.global::<Session>().game;
-            let menu = DropdownMenuState::new(index, event.is_keyboard(), cx);
-            this.game_picker.open(menu, cx.background_executor().now());
-            this.sync_webview_airspace(cx);
-            cx.notify();
-        }))
-    }
-
-    pub(super) fn render_game_menu(
-        &self,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        let frame = self.game_picker.sample(self.frame_now)?;
-        let session = cx.global::<Session>();
         let mut menu = DropdownMenu::single(
             "game",
             session.game,
@@ -100,44 +51,44 @@ impl ModStudioApp {
         )
         .min_width(px(144.))
         .max_height(px(320.));
-        for (index, game) in session.games.iter().enumerate() {
-            let id = format!("game-{}", game.rules.id);
-            let name = game.rules.name.clone();
-            menu = match &game.icon {
+        for (index, choice) in session.games.iter().enumerate() {
+            let id = format!("game-{}", choice.rules.id);
+            let name = choice.rules.name.clone();
+            menu = match &choice.icon {
                 Some(icon) => menu.option_with_image(id, name, index, icon.clone()),
                 None => menu.option_with_icon(id, name, index, "icons/gamepad-2.svg"),
             };
         }
-        Some(menu.overlay(
-            self.game_anchor.get(),
-            Anchor::TopRight,
-            frame,
-            |this| &mut this.game_picker,
-            window,
-            cx,
-        ))
-    }
-
-    pub(super) fn handle_game_key(
-        &mut self,
-        key: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let count = cx.global::<Session>().games.len();
-        let action = self
-            .game_picker
-            .active_mut()
-            .and_then(|menu| menu.handle_key(key, count, cx));
-        match action {
-            Some(MenuKey::Move) => cx.notify(),
-            Some(MenuKey::Select(index)) => {
-                self.game_picker.close(cx.background_executor().now());
-                self.choose_game(index, window, cx);
-            }
-            None => return false,
-        }
-        true
+        let on_hover = Self::bind_hover(cx, "hdr-switch-game");
+        let on_down = Self::bind_press_down(cx, "hdr-switch-game");
+        let on_up = Self::bind_press_up(cx, "hdr-switch-game");
+        Dropdown::new(Button::new("hdr-switch-game"), trigger_name)
+        .anchor(Anchor::TopRight)
+        .focus_handle(self.game_focus.clone())
+        .trigger_with(move |button, open, _, cx| {
+            let theme = ThemeManager::current(cx);
+            let colors = theme.colors;
+            let d = theme.dimensions;
+            let active = if open { 1. } else { sample.hover_fast };
+            button
+                .with_content(logo, theme, colors.canvas)
+                .focus_visible(|s| s.shadow(d.focus_ring(colors.canvas)))
+                .w(px(104.))
+                .h(px(38.))
+                .px(d.compact_gap)
+                .gap(d.compact_gap / 2.)
+                .border_color(mix_color(colors.inverse_border, colors.canvas, active))
+                .bg(mix_color(
+                    colors.inverse_panel,
+                    colors.inverse_hover,
+                    active,
+                ))
+                .cursor_pointer()
+                .on_hover(on_hover)
+                .on_mouse_down(MouseButton::Left, on_down)
+                .on_mouse_up(MouseButton::Left, on_up)
+        })
+        .menu(menu)
     }
 
     fn choose_game(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {

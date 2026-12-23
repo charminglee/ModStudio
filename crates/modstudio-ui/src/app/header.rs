@@ -297,7 +297,6 @@ impl ModStudioApp {
                 .child(if running { "正在运行" } else { "启动游戏" }),
             );
 
-        let anchor = self.game_anchor.clone();
         let selector = self.render_game_button(cx);
         let container_collector = Rc::clone(&self.header_nav_bounds);
         let global_toolbar = div()
@@ -360,8 +359,7 @@ impl ModStudioApp {
                             .items_center()
                             .gap(d.control_gap)
                             .child(selector)
-                            .child(launch_btn)
-                            .on_children_prepainted(move |bounds, _, _| anchor.set(bounds[0])),
+                            .child(launch_btn),
                     ),
             );
 

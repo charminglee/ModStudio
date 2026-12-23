@@ -195,6 +195,12 @@ impl ModStudioApp {
             }
             return;
         }
+        if modstudio_ui_kit::dropdown::has_mounted_dropdown(cx) {
+            if direction == NavigationDirection::Back {
+                modstudio_ui_kit::dropdown::dismiss_dropdown(window, cx);
+            }
+            return;
+        }
         if self.visible_page().is_none() {
             return;
         }
@@ -250,7 +256,9 @@ impl ModStudioApp {
             self.flush_current_settings_section(window, cx);
         }
         let now = cx.background_executor().now();
-        window.focus(&self.focus_handle, cx);
+        if self.top_overlay.is_none() && !modstudio_ui_kit::dropdown::has_mounted_dropdown(cx) {
+            window.focus(&self.focus_handle, cx);
+        }
         self.active_page = page;
         self.page_enter = OneShotTransition::start(now, ThemeManager::current(cx).motion.enter);
         if page == AppPage::Mods {

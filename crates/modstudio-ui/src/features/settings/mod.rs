@@ -1,19 +1,14 @@
-//! 设置页持有输入草稿、侧栏与分组菜单，跨页操作交给主壳。
+//! 设置页持有输入草稿与侧栏状态，跨页操作交给主壳。
 
 #[cfg(test)]
 #[path = "../../tests/features/settings.rs"]
 mod tests;
 mod view;
-pub(crate) use view::render_group_picker;
 
-use std::cell::Cell;
 use std::path::Path;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{
-    AppContext as _, Bounds, Context, Entity, EventEmitter, Pixels, Subscription, Task, Window,
-};
+use gpui::{AppContext as _, Context, Entity, EventEmitter, Subscription, Task, Window};
 use modstudio_community::YoudaoCredentialsStatus;
 use modstudio_community::youdao::{get_credentials_status, save_credentials};
 use modstudio_core::cache::{CacheKind, CacheSizes, format_bytes, measure_cache_sizes};
@@ -27,8 +22,7 @@ use modstudio_ui_kit::form::{InputEvent, InputState};
 
 use crate::app::Session;
 use crate::app::sidebar::SidebarMotionState;
-use modstudio_ui_kit::dropdown::DropdownMenuState;
-use modstudio_ui_kit::motion::{OneShotTransition, PresenceTransition};
+use modstudio_ui_kit::motion::OneShotTransition;
 use modstudio_ui_kit::theme::ThemeManager;
 use view::ini_highlights;
 
@@ -188,8 +182,6 @@ impl CacheSizesState {
 
 pub(crate) struct SettingsPage {
     pub(crate) section: SettingsSection,
-    pub(crate) group_picker: PresenceTransition<DropdownMenuState>,
-    group_anchor: Rc<Cell<Bounds<Pixels>>>,
     path_inputs: [(PathField, Entity<InputState>); 8],
     aes_key_input: Entity<InputState>,
     youdao_id_input: Entity<InputState>,
@@ -313,11 +305,8 @@ impl SettingsPage {
             ));
         }
 
-        let motion = ThemeManager::current(cx).motion;
         Self {
             section: SettingsSection::General,
-            group_picker: PresenceTransition::new(motion.popover),
-            group_anchor: Rc::default(),
             path_inputs,
             aes_key_input,
             youdao_id_input,
@@ -342,7 +331,7 @@ impl SettingsPage {
     }
 
     fn has_pending_motion(&self, now: Instant) -> bool {
-        self.sidebar_motion.is_active(now) || self.group_picker.is_animating(now)
+        self.sidebar_motion.is_active(now)
     }
 
     fn advance_motion(&mut self, now: Instant) -> bool {
@@ -350,10 +339,6 @@ impl SettingsPage {
         active |= self.sidebar_motion.advance(now);
         active |= self.sidebar_enter.advance(now);
         active |= self.section_enter.advance(now);
-        active |= self.group_picker.advance(now);
-        if let Some(items) = self.group_picker.value_mut() {
-            active |= items.advance(now);
-        }
         active
     }
 

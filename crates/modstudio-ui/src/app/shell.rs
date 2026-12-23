@@ -163,6 +163,7 @@ impl ModStudioApp {
     ) {
         if !Session::config(cx).library_ready()
             || self.top_overlay.is_some_and(|layer| layer != Overlay::Drag)
+            || modstudio_ui_kit::dropdown::has_mounted_dropdown(cx)
         {
             return;
         }
@@ -212,10 +213,6 @@ impl ModStudioApp {
         active |= self.interactions.advance(now);
         active |= self.header_nav_highlight.advance(now);
         active |= self.header_mod_actions.advance(now);
-        active |= self.game_picker.advance(now);
-        if let Some(menu) = self.game_picker.value_mut() {
-            active |= menu.advance(now);
-        }
         active |= self.header_mod_actions_width.advance(now);
         active |= self.titlebar_tooltip.advance(now);
         active |= self.progress_presence.advance(now);
@@ -511,6 +508,7 @@ impl Render for ModStudioApp {
 
         let (overlays, exiting) = self.render_overlays(drag_overlay, window, cx);
         let top = self.top_overlay;
+        let has_dropdown = modstudio_ui_kit::dropdown::has_mounted_dropdown(cx);
 
         // 汇总本帧视图构建期间新启动的过渡（例如顶栏／侧栏滑块、同分类筛选 FLIP 补间、交互悬停／按压）。
         need_fast_frame |= self.interactions.is_active(now);
@@ -567,7 +565,7 @@ impl Render for ModStudioApp {
             .when(top.is_some() && !exiting, |root| {
                 root.capture_key_down(cx.listener(Self::capture_overlay_key))
             })
-            .when(top.is_none(), |root| {
+            .when(top.is_none() && !has_dropdown, |root| {
                 root.on_key_down(cx.listener(Self::handle_key_down))
             })
             .when(follow_mouse && self.bg_layer.current_path().is_some(), |root| {
@@ -580,6 +578,7 @@ impl Render for ModStudioApp {
                     if Session::config(cx).library_ready()
                         && cx.global::<Session>().busy_activity.is_none()
                         && this.top_overlay.is_none()
+                        && !modstudio_ui_kit::dropdown::has_mounted_dropdown(cx)
                         && !this.drag_overlay.is_open()
                     {
                         this.drag_overlay.open((), cx.background_executor().now());

@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Anchor, Context, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Context, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use modstudio_community::youdao::clear_credentials;
 use modstudio_core::config::AppConfigPatch;
@@ -403,20 +403,28 @@ fn render_preferences_section(
         .collect::<HashSet<_>>()
         .len();
     let groups_available = app.groups.is_some();
-    let anchor = app.group_anchor.clone();
     let label = format!("已选 {selected_count} 个分组");
+    let mut exempt_menu = DropdownMenu::multiple(
+        "set-exempt-groups",
+        config.exclusive_install_exempt_groups.clone(),
+        cx.listener(|this, groups: &[String], _, cx| this.save_exempt_groups(groups.to_vec(), cx)),
+    )
+    .min_width(px(128.))
+    .clearable();
+    for group in app.groups.as_deref().unwrap_or_default() {
+        exempt_menu = exempt_menu.option(
+            format!("set-exempt-group::{group}"),
+            group.clone(),
+            group.clone(),
+        );
+    }
     let group_picker = Dropdown::new(
         Button::new("set-exempt-groups-trigger")
             .label(label.clone())
             .disabled(!groups_available),
         format!("独占安装豁免分组，{label}"),
     )
-    .trigger(app.group_picker.is_open())
-    .on_click(cx.listener(|this, _, _, cx| {
-        this.group_picker
-            .open(Default::default(), cx.background_executor().now());
-        cx.notify();
-    }));
+    .menu(exempt_menu);
     let library = settings_card(cx)
         .child(settings_toggle_row(
             "set-toggle-pack",
@@ -461,11 +469,7 @@ fn render_preferences_section(
             } else {
                 "无法读取模组分组。"
             },
-            div()
-                .flex()
-                .justify_end()
-                .child(group_picker)
-                .on_children_prepainted(move |bounds, _, _| anchor.set(bounds[0])),
+            div().flex().justify_end().child(group_picker),
         ))
         .child(settings_toggle_row(
             "set-toggle-mod-updates",
@@ -506,36 +510,6 @@ fn render_preferences_section(
         .gap(d.group_gap)
         .child(settings_group("模组库", library, cx))
         .child(settings_group("工作台", workbench, cx))
-}
-
-pub(crate) fn render_group_picker(
-    app: &SettingsPage,
-    window: &Window,
-    cx: &mut Context<SettingsPage>,
-) -> Option<impl IntoElement + use<>> {
-    let frame = app.group_picker.sample(cx.background_executor().now())?;
-    let mut menu = DropdownMenu::multiple(
-        "set-exempt-groups",
-        Session::config(cx).exclusive_install_exempt_groups.clone(),
-        cx.listener(|this, groups: &[String], _, cx| this.save_exempt_groups(groups.to_vec(), cx)),
-    )
-    .min_width(px(128.))
-    .clearable();
-    for group in app.groups.as_deref().unwrap_or_default() {
-        menu = menu.option(
-            format!("set-exempt-group::{group}"),
-            group.clone(),
-            group.clone(),
-        );
-    }
-    Some(menu.overlay(
-        app.group_anchor.get(),
-        Anchor::TopLeft,
-        frame,
-        |page| &mut page.group_picker,
-        window,
-        cx,
-    ))
 }
 
 fn render_youdao_fields(

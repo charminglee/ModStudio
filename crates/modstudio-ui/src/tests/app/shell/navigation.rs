@@ -455,9 +455,15 @@ fn logs_are_cached_and_observed_only_while_visible(cx: &mut gpui::TestAppContext
     assert_eq!(trigger.right() - arrow.right(), px(15.));
     click("log-follow-toggle", cx);
     click("log-level-trigger", cx);
+    let entering = cx.debug_bounds("log-level-options").unwrap();
+    window.settle(cx);
+    let settled = cx.debug_bounds("log-level-options").unwrap();
+    assert!(entering.size.width < settled.size.width);
     assert!(cx.debug_bounds("log-level-全部级别-dot").is_some());
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
+    assert!(cx.debug_bounds("log-level-ERROR").is_some());
+    window.settle(cx);
     assert!(cx.debug_bounds("log-level-ERROR").is_none());
     for (id, expected) in [
         ("log-level-ERROR", LogFilter::Error),
@@ -467,7 +473,9 @@ fn logs_are_cached_and_observed_only_while_visible(cx: &mut gpui::TestAppContext
         ("log-level-DEBUG", LogFilter::Debug),
     ] {
         click("log-level-trigger", cx);
+        window.settle(cx);
         click(id, cx);
+        window.settle(cx);
         assert!(cx.debug_bounds(id).is_none());
         cx.update(|_, cx| assert_eq!(logs.read(cx).filter, expected));
     }

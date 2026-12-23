@@ -187,6 +187,9 @@ impl<T> PresenceTransition<T> {
             progress: ScalarTransition::new(0.),
         }
     }
+    pub fn set_motion(&mut self, motion: PresenceMotion) {
+        self.motion = motion;
+    }
     pub fn is_open(&self) -> bool {
         self.progress.target() == 1.
     }
