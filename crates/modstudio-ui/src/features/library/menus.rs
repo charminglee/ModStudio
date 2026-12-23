@@ -401,7 +401,7 @@ pub(crate) fn render_mod_context_menu_overlay(
         ))
         .child(render_menu_item(
             "ctx-export",
-            "icons/download.svg",
+            "icons/upload.svg",
             "导出",
             false,
             interactive,
@@ -685,7 +685,7 @@ pub(crate) fn render_more_menu_overlay(
         ))
         .child(render_menu_item(
             "d-more-export",
-            "icons/download.svg",
+            "icons/upload.svg",
             "导出",
             false,
             interactive,
