@@ -799,11 +799,29 @@ impl ModStudioApp {
                                     page.random_groups.insert(key);
                                 } else {
                                     page.random_groups.remove(&key);
+                                    page.random_next_launch.remove(&key);
                                 }
                             },
                             RandomSetting::ExcludeMod(name) => {
                                 if let Some(item) = page.mods.iter_mut().find(|item| item.name == name) {
                                     item.random_excluded = enabled;
+                                }
+                                if let Some(detail) = page.detail_presence.active_mut()
+                                    && detail.name == name
+                                {
+                                    detail.random_excluded = enabled;
+                                }
+                            },
+                            RandomSetting::NextLaunch { group, mod_name } => {
+                                if enabled {
+                                    page.random_next_launch.retain(|_, pinned| pinned != &mod_name);
+                                    page.random_next_launch.insert(group, mod_name);
+                                } else if page
+                                    .random_next_launch
+                                    .get(&group)
+                                    .is_some_and(|pinned| pinned == &mod_name)
+                                {
+                                    page.random_next_launch.remove(&group);
                                 }
                             },
                         }

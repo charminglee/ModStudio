@@ -9,6 +9,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, anchored, div, point, px,
 };
 use modstudio_mods::BatchModAction;
+use modstudio_mods::repository::RandomSetting;
 use modstudio_ui_kit::dropdown::{ContextMenu, MENU_ICON_SIZE};
 use modstudio_ui_kit::motion::{InteractionHost as _, InteractionSample, mix_color};
 use modstudio_ui_kit::theme::ThemeManager;
@@ -24,7 +25,7 @@ fn render_menu_item<F>(
     sample: InteractionSample,
     on_click: F,
     cx: &mut Context<LibraryPage>,
-) -> impl IntoElement + use<F>
+) -> gpui::Stateful<gpui::Div>
 where
     F: Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 {
@@ -69,7 +70,9 @@ pub(crate) fn render_mod_context_menu_overlay(
     cx: &mut Context<LibraryPage>,
 ) -> Option<impl IntoElement + use<>> {
     let now = app.frame_now;
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let colors = theme.colors;
+    let disabled_opacity = theme.elevation.disabled_opacity;
     let frame = app.context_menu.sample(now)?;
     let ctx = frame.value.clone();
     let item = app.mods.iter().find(|m| m.name == ctx.mod_name)?;
@@ -78,7 +81,7 @@ pub(crate) fn render_mod_context_menu_overlay(
     let installed = item.installed;
     let invalid = item.invalid;
 
-    let (_, random_enabled) = app.random_group_state(&item.name, cx);
+    let (random_group, random_enabled) = app.random_group_state(&item.name, cx);
 
     let n_detail = item.name.clone();
     let n_select = item.name.clone();
@@ -304,6 +307,55 @@ pub(crate) fn render_mod_context_menu_overlay(
                 cx,
             ));
         }
+    } else if !invalid && let Some(group) = random_group {
+        let pinned = app.is_random_next_launch(&group, &item.name);
+        let excluded = item.random_excluded;
+        let pin_name = item.name.clone();
+        let exclude_name = item.name.clone();
+
+        menu_items = menu_items
+            .child(popup_menu_separator(&colors))
+            .child(render_menu_item(
+                "ctx-random-pin",
+                if pinned { "icons/pin-off.svg" } else { "icons/pin.svg" },
+                if pinned { "取消下次启用" } else { "下次启用" },
+                false,
+                interactive,
+                app.interaction_sample("ctx-random-pin"),
+                cx.listener(move |this, _, _, cx| {
+                    this.close_context_menu(cx.background_executor().now());
+                    cx.emit(LibraryEvent::ToggleRandomOnLaunch(
+                        RandomSetting::NextLaunch {
+                            group:    group.clone(),
+                            mod_name: pin_name.clone(),
+                        },
+                        !pinned,
+                    ));
+                }),
+                cx,
+            ))
+            .child(
+                render_menu_item(
+                    "ctx-random-exclude",
+                    "custom/dices-off.svg",
+                    if excluded { "恢复启动随机" } else { "禁用启动随机" },
+                    false,
+                    interactive && !pinned,
+                    app.interaction_sample("ctx-random-exclude"),
+                    cx.listener(move |this, _, _, cx| {
+                        this.close_context_menu(cx.background_executor().now());
+                        cx.emit(LibraryEvent::ToggleRandomOnLaunch(
+                            RandomSetting::ExcludeMod(exclude_name.clone()),
+                            !excluded,
+                        ));
+                    }),
+                    cx,
+                )
+                .when(pinned, |item| {
+                    item.opacity(disabled_opacity)
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                }),
+            );
     }
 
     menu_items = menu_items
@@ -531,10 +583,21 @@ pub(crate) fn render_more_menu_overlay(
     app: &LibraryPage,
     cx: &mut Context<LibraryPage>,
 ) -> Option<impl IntoElement + use<>> {
-    let colors = ThemeManager::current(cx).colors;
+    let theme = ThemeManager::current(cx);
+    let colors = theme.colors;
+    let disabled_opacity = theme.elevation.disabled_opacity;
     let frame = app.detail_more_presence.sample(app.frame_now)?;
     let item = app.detail_presence.value()?;
     let invalid = item.invalid;
+    let (random_group, random_enabled) = app.random_group_state(&item.name, cx);
+    let random_more = (random_enabled && !invalid)
+        .then_some(random_group)
+        .flatten()
+        .map(|group| {
+            let pinned = app.is_random_next_launch(&group, &item.name);
+            let excluded = item.random_excluded;
+            (group, pinned, excluded, item.name.clone())
+        });
     let interactive = !frame.exiting && app.is_detail_open();
     let n_rep = item.name.clone();
     let n_exp = item.name.clone();
@@ -560,6 +623,51 @@ pub(crate) fn render_more_menu_overlay(
                 }),
                 cx,
             ))
+            .child(popup_menu_separator(&colors))
+        })
+        .when_some(random_more, |menu, (group, pinned, excluded, name)| {
+            let exclude_name = name.clone();
+            menu.child(render_menu_item(
+                "d-more-random-pin",
+                if pinned { "icons/pin-off.svg" } else { "icons/pin.svg" },
+                if pinned { "取消下次启用" } else { "下次启用" },
+                false,
+                interactive,
+                app.interaction_sample("d-more-random-pin"),
+                cx.listener(move |this, _, _, cx| {
+                    this.close_detail_more(cx.background_executor().now());
+                    cx.emit(LibraryEvent::ToggleRandomOnLaunch(
+                        RandomSetting::NextLaunch {
+                            group:    group.clone(),
+                            mod_name: name.clone(),
+                        },
+                        !pinned,
+                    ));
+                }),
+                cx,
+            ))
+            .child(
+                render_menu_item(
+                    "d-more-random-exclude",
+                    "custom/dices-off.svg",
+                    if excluded { "恢复启动随机" } else { "禁用启动随机" },
+                    false,
+                    interactive && !pinned,
+                    app.interaction_sample("d-more-random-exclude"),
+                    cx.listener(move |this, _, _, cx| {
+                        this.close_detail_more(cx.background_executor().now());
+                        cx.emit(LibraryEvent::ToggleRandomOnLaunch(
+                            RandomSetting::ExcludeMod(exclude_name.clone()),
+                            !excluded,
+                        ));
+                    }),
+                    cx,
+                )
+                .when(pinned, |item| {
+                    item.opacity(disabled_opacity)
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                }),
+            )
             .child(popup_menu_separator(&colors))
         })
         .child(render_menu_item(

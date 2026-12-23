@@ -508,6 +508,8 @@ fn random_switch_persists_and_preserves_the_library_selection(cx: &mut gpui::Tes
     wait_for_mod_job(cx);
     click("mod-random-exclude-角色-组000-A", cx);
     wait_for_mod_job(cx);
+    click("mod-random-pin-角色-组000-A", cx);
+    wait_for_mod_job(cx);
     click("nav-set", cx);
     click("set-nav-preferences", cx);
     for enabled in [false, true] {
@@ -517,9 +519,20 @@ fn random_switch_persists_and_preserves_the_library_selection(cx: &mut gpui::Tes
         assert_eq!(cx.debug_bounds("mod-act-角色-组000-A").is_some(), !enabled);
         assert_eq!(cx.debug_bounds("group-random-角色-组000").is_some(), enabled);
         assert_eq!(cx.debug_bounds("mod-random-exclude-角色-组000-A").is_some(), enabled);
+        assert_eq!(cx.debug_bounds("mod-random-pin-角色-组000-A").is_some(), enabled);
         cx.update(|_, c| assert!(window.app.read(c).pages.library.read(c).mods[0].random_excluded));
         click("nav-set", cx);
     }
+    click("nav-mods", cx);
+    // 再次点击图钉应取消固定，验证切回全局开关后内存与持久化状态一致保留。
+    click("mod-random-pin-角色-组000-A", cx);
+    wait_for_mod_job(cx);
+    assert!(
+        modstudio_mods::scanner::scan_for_display(&root.join("Backups"), &root.join("Mods"))
+            .unwrap()
+            .random_next_launch
+            .is_empty()
+    );
     fs::remove_dir_all(root).unwrap();
 }
 

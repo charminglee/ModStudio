@@ -38,7 +38,7 @@ use modstudio_ui_kit::category::Ripple;
 use modstudio_ui_kit::form::{InputEvent, InputState};
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 use std::cell::Cell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
@@ -148,6 +148,7 @@ pub(crate) struct LibraryPage {
     pub(crate) versions: std::collections::HashMap<String, crate::app::updates::VersionState>,
     pub(crate) checking_updates: bool,
     random_groups: BTreeSet<String>,
+    random_next_launch: BTreeMap<String, String>,
     pub backups_unavailable: bool,
     scan_warning: Option<String>,
     scanning: bool,
@@ -289,6 +290,7 @@ impl LibraryPage {
 
         self.modified = ModifiedMods::default();
         self.random_groups.clear();
+        self.random_next_launch.clear();
         self.index = LibraryIndex::default();
         self.backups_unavailable = true;
         self.scan_warning = None;
@@ -322,6 +324,12 @@ impl LibraryPage {
         let enabled = key.as_ref().is_some_and(|key| self.random_groups.contains(key));
 
         (key, enabled)
+    }
+
+    fn is_random_next_launch(&self, group: &str, name: &str) -> bool {
+        self.random_next_launch
+            .get(group)
+            .is_some_and(|pinned| pinned == name)
     }
 
     pub(crate) fn available_exempt_groups(&self, cx: &gpui::App) -> Option<Vec<String>> {
@@ -404,6 +412,7 @@ impl LibraryPage {
             versions: Default::default(),
             checking_updates: false,
             random_groups: BTreeSet::new(),
+            random_next_launch: BTreeMap::new(),
             backups_unavailable: true,
             scan_warning: None,
             scanning: false,
@@ -450,6 +459,7 @@ impl LibraryPage {
                 LibraryScan {
                     items: list,
                     random_groups,
+                    random_next_launch,
                     warnings,
                 },
                 index,
@@ -464,6 +474,7 @@ impl LibraryPage {
                 let count = list.len();
                 self.mods = list;
                 self.random_groups = random_groups;
+                self.random_next_launch = random_next_launch;
                 if self.open_first_on_scan
                     && let Some(item) = self.mods.first()
                 {
@@ -507,6 +518,7 @@ impl LibraryPage {
                 self.scan_warning = Some(format!("{error:#}"));
                 self.mods.clear();
                 self.random_groups.clear();
+        self.random_next_launch.clear();
                 self.index = LibraryIndex::default();
                 self.selected_batch.clear();
                 self.reset_batch();

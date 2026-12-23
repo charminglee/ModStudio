@@ -158,6 +158,8 @@ fn group_random_and_mod_exclusions_save_without_opening_or_selecting_the_card(cx
     window.settle(cx);
     let group = "group-random-角色-A";
     let exclude = "mod-random-exclude-角色-A";
+    let pin = "mod-random-pin-角色-A";
+    let pin_white = "mod-random-pin-角色-A-白";
     let click = |id: &'static str, cx: &mut VisualTestContext| {
         let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("未找到控件：{id}"));
         cx.simulate_click(bounds.center(), Modifiers::default());
@@ -183,6 +185,7 @@ fn group_random_and_mod_exclusions_save_without_opening_or_selecting_the_card(cx
     assert!(cx.debug_bounds("group-random-角色-UI").is_none());
     assert!(cx.debug_bounds("group-random-其他-其他").is_none());
     assert!(cx.debug_bounds(exclude).is_none());
+    assert!(cx.debug_bounds(pin).is_none());
     let install = cx.debug_bounds("mod-act-角色-A").unwrap();
     search("白", cx);
     assert!(cx.debug_bounds("mod-row-角色-A").is_none());
@@ -191,15 +194,21 @@ fn group_random_and_mod_exclusions_save_without_opening_or_selecting_the_card(cx
     assert_eq!(cx.debug_bounds(group), Some(button));
     assert!(scan().random_groups.contains("角色-A"));
     assert!(cx.debug_bounds("mod-random-exclude-角色-A-白").is_some());
+    assert!(cx.debug_bounds(pin_white).is_some());
     assert!(cx.debug_bounds("mod-random-exclude-角色-A-失效").is_none());
+    assert!(cx.debug_bounds("mod-random-pin-角色-A-失效").is_none());
     assert!(cx.debug_bounds("mod-random-exclude-场景-A").is_none());
+    assert!(cx.debug_bounds("mod-random-pin-场景-A").is_none());
     assert!(cx.debug_bounds("mod-act-场景-A").is_some());
     assert!(cx.debug_bounds("mod-act-角色-A").is_none());
     assert!(cx.debug_bounds("mod-act-角色-A-白").is_none());
     assert!(cx.debug_bounds("mod-act-角色-A-失效").is_none());
     let block = cx.debug_bounds(exclude).unwrap();
+    let pin_bounds = cx.debug_bounds(pin).unwrap();
     assert_eq!(block.top(), install.top());
-    assert_eq!(block.right(), install.right());
+    assert_eq!(pin_bounds.top(), install.top());
+    assert_eq!(pin_bounds.right(), install.right());
+    assert!(block.right() < pin_bounds.left());
     for excluded in [true, false, true] {
         click(exclude, cx);
         assert!(cx.debug_bounds("mod-act-角色-A").is_none());
@@ -212,55 +221,134 @@ fn group_random_and_mod_exclusions_save_without_opening_or_selecting_the_card(cx
             assert!(page.selected_batch.is_empty());
         });
     }
+    // 规则 A：已排除随机的模组仍可直接设为下次启用，且不改动排除状态；固定期间禁用排除按钮。
+    click(pin, cx);
+    assert_eq!(scan().random_next_launch.get("角色-A").map(String::as_str), Some("角色-A"));
+    cx.update(|_, c| {
+        let app = window.app.read(c);
+        let page = app.pages.library.read(c);
+        assert!(page.mods.iter().find(|m| m.name == "角色-A").unwrap().random_excluded);
+        assert!(!page.is_detail_open());
+        assert!(page.selected_batch.is_empty());
+        assert!(app.toast.is_none());
+    });
+    // 开启固定后，行尾禁用随机按钮被禁用且不触发状态变更。
+    let exclude_center = cx.debug_bounds(exclude).unwrap().center();
+    cx.simulate_click(exclude_center, Modifiers::default());
+    window.settle(cx);
+    assert!(scan().items.iter().find(|m| m.name == "角色-A").unwrap().random_excluded);
+    // 右键菜单中的禁用随机项同样在固定期间被禁用。
+    let row_center = cx.debug_bounds("mod-row-角色-A").unwrap().center();
+    cx.simulate_mouse_down(row_center, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(row_center, MouseButton::Right, Modifiers::default());
+    window.settle(cx);
+    let ctx_exclude_center = cx.debug_bounds("ctx-random-exclude").unwrap().center();
+    cx.simulate_click(ctx_exclude_center, Modifiers::default());
+    window.settle(cx);
+    assert!(scan().items.iter().find(|m| m.name == "角色-A").unwrap().random_excluded);
+    cx.simulate_keystrokes("escape");
+    window.settle(cx);
+    click(pin_white, cx);
+    assert_eq!(scan().random_next_launch.get("角色-A").map(String::as_str), Some("角色-A-白"));
+    click(pin_white, cx);
+    assert!(scan().random_next_launch.is_empty());
 
-    let check_install_actions = |id: &'static str, installed: bool, visible: bool, cx: &mut VisualTestContext| {
+    let check_install_actions =
+        |id: &'static str, installed: bool, visible: bool, random_actions: bool, cx: &mut VisualTestContext| {
+            let center = cx.debug_bounds(id).unwrap().center();
 
-        let center = cx.debug_bounds(id).unwrap().center();
+            cx.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
 
-        cx.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
+            cx.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
 
-        cx.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
+            window.settle(cx);
 
-        window.settle(cx);
+            assert_eq!(cx.debug_bounds("ctx-install").is_some(), visible, "{id}");
 
-        assert_eq!(cx.debug_bounds("ctx-install").is_some(), visible, "{id}");
+            assert_eq!(cx.debug_bounds("ctx-reinstall").is_some(), installed && visible, "{id}");
 
-        assert_eq!(cx.debug_bounds("ctx-reinstall").is_some(), installed && visible, "{id}");
+            assert_eq!(cx.debug_bounds("ctx-random-pin").is_some(), random_actions, "{id}");
 
-        assert_eq!(cx.debug_bounds("ctx-open-ins").is_some(), installed, "{id}");
+            assert_eq!(cx.debug_bounds("ctx-random-exclude").is_some(), random_actions, "{id}");
 
-        if !visible {
+            assert_eq!(cx.debug_bounds("ctx-open-ins").is_some(), installed, "{id}");
 
-            let link = cx.debug_bounds("ctx-link").unwrap();
-            let gap = cx.debug_bounds("ctx-open-src").unwrap().top() - cx.debug_bounds("ctx-export").unwrap().bottom();
-            assert_eq!(link.top() - cx.debug_bounds("ctx-rename").unwrap().bottom(), gap);
-            assert_eq!(cx.debug_bounds("ctx-repack").unwrap().top() - link.bottom(), gap);
-        }
+            if !visible && !random_actions {
+                let link = cx.debug_bounds("ctx-link").unwrap();
+                let gap = cx.debug_bounds("ctx-open-src").unwrap().top() - cx.debug_bounds("ctx-export").unwrap().bottom();
+                assert_eq!(link.top() - cx.debug_bounds("ctx-rename").unwrap().bottom(), gap);
+                assert_eq!(cx.debug_bounds("ctx-repack").unwrap().top() - link.bottom(), gap);
+            }
 
-        click("ctx-detail", cx);
+            click("ctx-detail", cx);
 
-        assert_eq!(cx.debug_bounds("d-act-primary").is_some(), visible, "{id}");
+            assert_eq!(cx.debug_bounds("d-act-primary").is_some(), visible, "{id}");
 
-        assert_eq!(cx.debug_bounds("d-act-reins").is_some(), visible, "{id}");
+            assert_eq!(cx.debug_bounds("d-act-reins").is_some(), visible, "{id}");
 
-        let repack = cx.debug_bounds("d-act-repack").unwrap();
+            let repack = cx.debug_bounds("d-act-repack").unwrap();
 
-        let more = cx.debug_bounds("d-act-more").unwrap();
+            let more = cx.debug_bounds("d-act-more").unwrap();
 
-        assert_eq!(repack.right() == more.right(), !visible, "{id}");
+            assert_eq!(repack.right() == more.right(), !visible, "{id}");
 
-        cx.simulate_keystrokes("escape");
+            cx.simulate_click(more.center(), Modifiers::default());
+            window.settle(cx);
+            assert_eq!(cx.debug_bounds("d-more-random-pin").is_some(), random_actions, "{id}");
+            assert_eq!(cx.debug_bounds("d-more-random-exclude").is_some(), random_actions, "{id}");
+            cx.simulate_keystrokes("escape");
+            window.settle(cx);
 
-        window.settle(cx);
-    };
+            cx.simulate_keystrokes("escape");
 
-    check_install_actions("mod-row-角色-A", false, false, cx);
+            window.settle(cx);
+        };
 
-    check_install_actions("mod-row-角色-A-白", true, false, cx);
+    check_install_actions("mod-row-角色-A", false, false, true, cx);
 
-    check_install_actions("mod-row-角色-A-失效", false, false, cx);
+    check_install_actions("mod-row-角色-A-白", true, false, true, cx);
 
-    check_install_actions("mod-row-场景-A", false, true, cx);
+    check_install_actions("mod-row-角色-A-失效", false, false, false, cx);
+
+    check_install_actions("mod-row-场景-A", false, true, false, cx);
+
+    // 验证通过详情抽屉「更多操作」切换下次启用，固定期间禁用排除项，取消后恢复可用。
+    let row_center = cx.debug_bounds("mod-row-角色-A").unwrap().center();
+    cx.simulate_click(row_center, Modifiers::default());
+    window.settle(cx);
+    let more_center = cx.debug_bounds("d-act-more").unwrap().center();
+    cx.simulate_click(more_center, Modifiers::default());
+    window.settle(cx);
+    click("d-more-random-pin", cx);
+    assert_eq!(scan().random_next_launch.get("角色-A").map(String::as_str), Some("角色-A"));
+    let more_center = cx.debug_bounds("d-act-more").unwrap().center();
+    cx.simulate_click(more_center, Modifiers::default());
+    window.settle(cx);
+    let more_exclude_center = cx.debug_bounds("d-more-random-exclude").unwrap().center();
+    cx.simulate_click(more_exclude_center, Modifiers::default());
+    window.settle(cx);
+    assert!(scan().items.iter().find(|m| m.name == "角色-A").unwrap().random_excluded);
+    // 取消下次启用后恢复可用，连续切换排除验证详情快照已同步。
+    click("d-more-random-pin", cx);
+    assert!(scan().random_next_launch.is_empty());
+    let more_center = cx.debug_bounds("d-act-more").unwrap().center();
+    cx.simulate_click(more_center, Modifiers::default());
+    window.settle(cx);
+    click("d-more-random-exclude", cx);
+    assert!(!scan().items.iter().find(|m| m.name == "角色-A").unwrap().random_excluded);
+    let more_center = cx.debug_bounds("d-act-more").unwrap().center();
+    cx.simulate_click(more_center, Modifiers::default());
+    window.settle(cx);
+    click("d-more-random-exclude", cx);
+    assert!(scan().items.iter().find(|m| m.name == "角色-A").unwrap().random_excluded);
+    let more_center = cx.debug_bounds("d-act-more").unwrap().center();
+    cx.simulate_click(more_center, Modifiers::default());
+    window.settle(cx);
+    click("d-more-random-pin", cx);
+    assert_eq!(scan().random_next_launch.get("角色-A").map(String::as_str), Some("角色-A"));
+    cx.simulate_keystrokes("escape");
+    window.settle(cx);
+
     let lock = fs::File::options()
         .read(true)
         .share_mode(1)
@@ -269,13 +357,16 @@ fn group_random_and_mod_exclusions_save_without_opening_or_selecting_the_card(cx
     click(group, cx);
     assert!(scan().random_groups.contains("角色-A"));
     assert!(cx.debug_bounds(exclude).is_some());
+    assert!(cx.debug_bounds(pin).is_some());
     drop(lock);
     click("toast-retry", cx);
     assert!(scan().random_groups.is_empty());
+    assert!(scan().random_next_launch.is_empty());
     assert!(cx.debug_bounds(exclude).is_none());
+    assert!(cx.debug_bounds(pin).is_none());
     assert_eq!(cx.debug_bounds("mod-act-角色-A"), Some(install));
 
-    check_install_actions("mod-row-角色-A-白", true, true, cx);
+    check_install_actions("mod-row-角色-A-白", true, true, false, cx);
     assert!(!mods.exists());
     fs::remove_dir_all(root).unwrap();
 }

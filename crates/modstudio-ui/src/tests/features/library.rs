@@ -37,6 +37,7 @@ fn scan_reconciles_batch_items_and_discards_stale_popups(cx: &mut TestAppContext
                         .collect(),
                     warnings: Vec::new(),
                     random_groups: BTreeSet::new(),
+                    random_next_launch: BTreeMap::new(),
                 };
                 let index = LibraryIndex::new(&scan.items, &config.categories);
                 Ok((scan, index))

@@ -742,23 +742,66 @@ fn render_mod_row(
     let invalid = item.invalid;
 
     let (random_group, random_enabled) = app.random_group_state(&item.name, cx);
-    let exclude_button = (random_enabled && !invalid).then(|| {
-        let name = item.name.clone();
-        let excluded = item.random_excluded;
-        let action = if excluded { "恢复" } else { "禁用" };
-        Button::new(gpui::SharedString::from(format!("mod-random-exclude-{name}")))
+    let random_buttons = (random_enabled && !invalid)
+        .then_some(random_group.as_deref())
+        .flatten()
+        .map(|group| {
+            let pinned = app.is_random_next_launch(group, &item.name);
+            let exclude_name = item.name.clone();
+            let excluded = item.random_excluded;
+            let action = if excluded { "恢复" } else { "禁用" };
+            let exclude_button = Button::new(gpui::SharedString::from(format!(
+                "mod-random-exclude-{}",
+                item.name
+            )))
             .size(ButtonSize::Small)
-            .icon_only("custom/dices-off.svg", format!("{action}「{name}」的启动随机切换"))
+            .icon_only(
+                "custom/dices-off.svg",
+                format!("{action}「{}」的启动随机切换", item.name),
+            )
             .toggled(excluded)
-            .disabled(busy)
+            .disabled(busy || pinned)
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
                 cx.emit(LibraryEvent::ToggleRandomOnLaunch(
-                    RandomSetting::ExcludeMod(name.clone()),
+                    RandomSetting::ExcludeMod(exclude_name.clone()),
                     !excluded,
                 ));
-            }))
-    });
+            }));
+
+            let pin_group = group.to_owned();
+            let pin_name = item.name.clone();
+            let pin_label = if pinned {
+                format!("取消「{}」的下次启用", item.name)
+            } else {
+                format!("将「{}」设为下次启用", item.name)
+            };
+            let pin_button = Button::new(gpui::SharedString::from(format!("mod-random-pin-{}", item.name)))
+                .size(ButtonSize::Small)
+                .icon_only("icons/pin.svg", pin_label)
+                .toggled(pinned)
+                .disabled(busy)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(LibraryEvent::ToggleRandomOnLaunch(
+                        RandomSetting::NextLaunch {
+                            group:    pin_group.clone(),
+                            mod_name: pin_name.clone(),
+                        },
+                        !pinned,
+                    ));
+                }));
+
+            div()
+                .id(gpui::SharedString::from(format!("mod-random-actions-{}", item.name)))
+                .flex()
+                .items_center()
+                .flex_shrink_0()
+                .gap(d.small_gap)
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(exclude_button)
+                .child(pin_button)
+        });
 
     let install_button = (!random_enabled).then(|| {
         let name = item.name.clone();
@@ -986,7 +1029,7 @@ fn render_mod_row(
                 ),
             )
         })
-        .when_some(exclude_button, |row, button| row.child(button))
+        .when_some(random_buttons, |row, buttons| row.child(buttons))
         .when_some(install_button, |row, button| {
             row.child(div().flex().flex_col().flex_shrink_0().w(px(72.)).child(button))
         });
