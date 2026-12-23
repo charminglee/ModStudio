@@ -676,6 +676,14 @@ fn library_batch_only_includes_unambiguous_updates_and_opens_shared_drawer(cx: &
     assert_eq!(check.top(), install.top());
     assert_eq!(all.bottom(), install.bottom());
     assert!(cx.debug_bounds("mod-rescan").unwrap().right() <= px(940.));
+    for (update_id, act_id) in [
+        ("mod-update-角色-组000-A", "mod-act-角色-组000-A"),
+        ("mod-update-角色-组002-A", "mod-act-角色-组002-A"),
+    ] {
+        let update = cx.debug_bounds(update_id).unwrap();
+        let act = cx.debug_bounds(act_id).unwrap();
+        assert_eq!(update.size, act.size, "{update_id}");
+    }
     click(&window, cx, "mod-update-all");
     assert!(cx.debug_bounds("version-batch").is_some());
     window.edit(cx, |app, _, _| {

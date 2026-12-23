@@ -977,14 +977,17 @@ fn render_mod_row(
                 _ => return row,
             };
             row.child(
-                Button::new(gpui::SharedString::from(format!("mod-update-{}", item.name)))
-                    .size(ButtonSize::Small)
-                    .label(if state.available() { "更新" } else { "选择版本" })
-                    .disabled(busy || app.checking_updates)
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.stop_propagation();
-                        cx.emit(LibraryEvent::Updates(action.clone()));
-                    })),
+                div().flex().flex_col().flex_shrink_0().w(px(72.)).child(
+                    Button::new(gpui::SharedString::from(format!("mod-update-{}", item.name)))
+                        .size(ButtonSize::Small)
+                        .variant(ButtonVariant::Secondary)
+                        .label(if state.available() { "更新" } else { "选择版本" })
+                        .disabled(busy || app.checking_updates)
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.stop_propagation();
+                            cx.emit(LibraryEvent::Updates(action.clone()));
+                        })),
+                ),
             )
         })
         .when_some(exclude_button, |row, button| row.child(button))
