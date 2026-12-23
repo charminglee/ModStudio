@@ -17,6 +17,7 @@ use gpui_kit::{
     InteractiveElement as _,
     IntoElement,
     ParentElement as _,
+    Role,
     StatefulInteractiveElement as _,
     Styled as _,
     Window,
@@ -36,6 +37,7 @@ use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 use super::Session;
 use super::updates::{VersionDialog, VersionTarget};
 use crate::ModStudioApp;
+use crate::assets::svg_icon;
 use crate::features::community::DownloadFile;
 
 /// 当前打开的模态对话框种类。
@@ -524,15 +526,18 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
             let count = request.conflicts.len();
             let mut options = div()
                 .id(("install-candidates", index))
-                .text_size(ty.base)
+                .role(Role::ListBox)
+                .aria_label("可选模组")
+                .text_size(ty.label)
                 .max_h(px(230.))
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .gap(d.control_gap * 0.5);
+                .gap(d.small_gap);
             for (idx, (name, installed)) in group.candidates.iter().enumerate() {
                 let checked = *selection == Some(idx);
-                let label = if *installed {
+                let fg = if checked { colors.canvas } else { colors.inverse_body };
+                let aria = if *installed {
                     format!("{name}（已安装）")
                 } else {
                     name.clone()
@@ -541,18 +546,21 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                     div()
                         .id(("install-choice", idx))
                         .debug_selector(move || format!("install-choice-{idx}"))
+                        .role(Role::ListBoxOption)
+                        .aria_label(aria)
+                        .aria_selected(checked)
                         .flex_shrink_0()
-                        .rounded(d.control_radius)
-                        .p_2()
+                        .h(d.control_height)
                         .flex()
                         .items_center()
-                        .bg(if checked {
-                            colors.accent
-                        } else {
-                            colors.inverse_header
-                        })
+                        .gap(d.gap)
+                        .px(d.gap)
+                        .rounded(d.control_radius)
+                        .bg(if checked { colors.accent } else { colors.inverse_header })
+                        .text_color(fg)
                         .when(interactive, |el| {
                             el.cursor_pointer()
+                                .when(!checked, |el| el.hover(|style| style.bg(colors.inverse_control_hover)))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if let Some(ActiveModal::InstallChoice { selection, .. }) =
                                         this.modal.active_mut()
@@ -562,7 +570,11 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                                     }
                                 }))
                         })
-                        .child(label),
+                        .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                        .when(*installed, |el| {
+                            el.child(div().flex_shrink_0().text_size(ty.caption).child("已安装"))
+                        })
+                        .when(checked, |el| el.child(svg_icon("icons/check.svg", 15., fg))),
                 );
             }
             let last = index + 1 == count;
