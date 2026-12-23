@@ -43,12 +43,12 @@ let menu = DropdownMenu::single("sort", self.sort, cx.listener(|this, &next, _, 
 .option_with_icon("sort-time", "修改时间", 1, "icons/clock.svg");
 
 Dropdown::new(Button::new("sort-trigger").label(["名称", "修改时间"][self.sort]), "排序方式")
-    .menu(menu, theme)
+    .menu(menu)
 ```
 
 右键菜单使用 `ContextMenu::new(id, position, min_width, content)`，传入稳定标识、点击位置、最小宽度和菜单内容。有进退场动效时调用 `transition(&frame)`。组件按内容展开，窗口空间不足时自动移位并限制高度，超出部分可滚动。Gallery 的“下拉框”页面可右键试用。
 
-常规下拉框通过 `menu` 自动管理开关和焦点。已有统一浮层管理的页面可拆开渲染，用 `trigger(expanded)` 构建按钮，在浮层中调用 `DropdownMenu::overlay`。宿主保存触发器位置和 `PresenceTransition<DropdownMenuState>`，负责外部点击、退出键和焦点恢复。游戏切换按钮通过 `with_content` 放入徽标，菜单在游戏名称左侧显示图标。
+所有下拉框统一通过 `Dropdown::menu` 渲染，由 Kit 托管开关状态、主题 `popover` 进退场动效、选项悬停过渡、全屏遮罩拦截、自动翻转定位、键盘导航与焦点恢复。需要右对齐、绑定外部焦点句柄或自定义按钮内容（如游戏切换按钮的徽标）时，可链式使用 `anchor`、`focus_handle` 和 `trigger_with`。宿主需要判断原生视图遮挡或响应返回侧键时，可调用 `has_mounted_dropdown` 与 `dismiss_dropdown`。
 
 ## 图标按钮
 
