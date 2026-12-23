@@ -546,7 +546,6 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                         .p_2()
                         .flex()
                         .items_center()
-                        .gap_2()
                         .bg(if checked {
                             colors.accent
                         } else {
@@ -563,14 +562,6 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                                     }
                                 }))
                         })
-                        .child(
-                            div()
-                                .size(px(14.))
-                                .rounded_full()
-                                .border(d.border)
-                                .border_color(colors.canvas)
-                                .when(checked, |el| el.bg(colors.canvas)),
-                        )
                         .child(label),
                 );
             }
@@ -584,10 +575,8 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                 "modal-install-choice",
                 format!("选择要安装的模组（{}／{count}）", index + 1),
             )
-            .description(format!(
-                "{} · {}　同组只能安装一个模组。",
-                group.category, group.group
-            ))
+            .subtitle(format!("{}-{}", group.category, group.group))
+            .description("同组只能安装一个模组。")
             .body(options)
             .action(cancel_button())
             .action(confirm)
