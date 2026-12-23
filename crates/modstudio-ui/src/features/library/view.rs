@@ -517,7 +517,6 @@ fn render_mod_list(
         let b_inv_group = div()
             .child(
                 button("batch-inv-trigger", "icons/triangle-alert.svg", "标记失效")
-                    .disclosure("批量标记失效", app.is_batch_invalid_menu_open())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toggle_batch_invalid_menu(cx.background_executor().now());
                         cx.notify();

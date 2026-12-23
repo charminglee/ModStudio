@@ -576,6 +576,12 @@ fn batch_buttons_stay_in_bounds_and_cancel_without_opening_a_row(cx: &mut gpui::
     };
     click("mod-check-角色-组000-A", cx);
     click("batch-select-all", cx);
+    let inv = cx.debug_bounds("batch-inv-trigger").unwrap();
+    let inv_icon = cx.debug_bounds("batch-inv-trigger-icon").unwrap();
+    let del = cx.debug_bounds("batch-del").unwrap();
+    let del_icon = cx.debug_bounds("batch-del-icon").unwrap();
+    assert_eq!(inv_icon.left() - inv.left(), del_icon.left() - del.left());
+    assert!(inv_icon.center().x < inv.center().x);
     click("batch-inv-trigger", cx);
     cx.update(|_, c| {
         let app = window.app.read(c);
