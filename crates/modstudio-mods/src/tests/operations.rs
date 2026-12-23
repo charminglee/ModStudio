@@ -410,10 +410,17 @@ fn random_launch_draws_only_enabled_valid_candidates_in_each_exclusive_group() {
     let all = scan();
     let groups = load_manifest(&paths.backups_dir).unwrap().random_groups;
     let mut drawn = HashSet::new();
+    let pinned = BTreeMap::new();
     fastrand::seed(2026);
     for _ in 0..16 {
         let mut request = launch_install();
-        let targets = request.resolve(&all, &config.categories, &config.exclusive_install_exempt_groups, &groups);
+        let targets = request.resolve(
+            &all,
+            &config.categories,
+            &config.exclusive_install_exempt_groups,
+            &groups,
+            &pinned,
+        );
         assert!(request.pending().is_none());
         assert_eq!(targets.len(), 2);
         assert!(targets.iter().any(|m| m.name == names[4]));
@@ -676,4 +683,152 @@ fn launch_sync_respects_disabled_children_and_running_game() {
     assert!(dst.join("启用/A_P.utoc").is_file());
     assert!(!dst.join("停用").exists());
     assert!(prepare_mods_for_launch(&config, |_, _| {}).message.is_empty());
+}
+
+#[test]
+fn random_next_launch_pins_once_overrides_exclusion_and_keeps_exclusion() {
+    let a = "黑羽-泳装-白";
+    let b = "黑羽-泳装-黑";
+    let c = "黑羽-泳装-灰";
+    let group = "黑羽-泳装";
+    let (_root, config, paths) = random_library(&[a, b, c]);
+    assert!(install_mod_exclusively(&config, a, |_, _| {}).success);
+    assert!(set_random_on_launch(&paths, &RandomSetting::Group(group.into()), true).success);
+    assert!(set_random_on_launch(&paths, &RandomSetting::ExcludeMod(b.into()), true).success);
+    assert!(set_random_on_launch(&paths, &RandomSetting::ExcludeMod(c.into()), true).success);
+
+    let pin = |name: &str, enabled| {
+        set_random_on_launch(
+            &paths,
+            &RandomSetting::NextLaunch {
+                group:    group.into(),
+                mod_name: name.into(),
+            },
+            enabled,
+        )
+    };
+    assert!(pin(c, true).success);
+    assert!(pin(b, true).success);
+    let manifest = load_manifest(&paths.backups_dir).unwrap();
+    assert_eq!(manifest.random_next_launch.get(group).map(String::as_str), Some(b));
+    assert!(manifest.mods[b].random_excluded);
+
+    // 首次启动：即使 b 处于排除状态，仍按规则 A 优先安装 b，并清除一次性指定且保留排除标记。
+    let first = execute_install(&config, launch_install(), |_, _| {}).unwrap();
+    assert!(first.success, "{}", first.message);
+    assert!(paths.mods_dir.join(b).join("M_P.pak").is_file());
+    assert!(!paths.mods_dir.join(a).exists());
+    let manifest = load_manifest(&paths.backups_dir).unwrap();
+    assert!(manifest.random_next_launch.is_empty());
+    assert!(manifest.mods[b].random_excluded);
+
+    // 将已安装的 b 设为下次启用：保留当前安装并消费一次性标记。
+    assert!(pin(b, true).success);
+    let keep = execute_install(&config, launch_install(), |_, _| panic!()).unwrap();
+    assert!(keep.success && !keep.message.is_empty(), "{}", keep.message);
+    assert!(paths.mods_dir.join(b).join("M_P.pak").is_file());
+    assert!(load_manifest(&paths.backups_dir).unwrap().random_next_launch.is_empty());
+
+    // 再次启动：恢复常规随机，因为 b、c 仍被排除，只能切回 a。
+    let restored = execute_install(&config, launch_install(), |_, _| {}).unwrap();
+    assert!(restored.success, "{}", restored.message);
+    assert!(paths.mods_dir.join(a).join("M_P.pak").is_file());
+    assert!(!paths.mods_dir.join(b).exists());
+}
+
+#[test]
+fn random_next_launch_preserves_pin_on_block_or_failure_and_clears_on_changes() {
+    let a = "黑羽-泳装-白";
+    let b = "黑羽-泳装-黑";
+    let group = "黑羽-泳装";
+    let (_root, mut config, paths) = random_library(&[a, b]);
+    let pin = |name: &str, enabled| {
+        set_random_on_launch(
+            &paths,
+            &RandomSetting::NextLaunch {
+                group:    group.into(),
+                mod_name: name.into(),
+            },
+            enabled,
+        )
+    };
+    assert!(!pin(b, true).success);
+    assert!(set_random_on_launch(&paths, &RandomSetting::Group(group.into()), true).success);
+    assert!(pin(b, true).success);
+
+    // 游戏进程运行时拦截：保留下次启用标记。
+    let exe = std::env::current_exe().unwrap();
+    std::sync::Arc::make_mut(&mut config.game).processes =
+        vec![exe.file_name().unwrap().to_string_lossy().into_owned()];
+    assert!(execute_install(&config, launch_install(), |_, _| panic!()).unwrap().blocking_game.is_some());
+    assert_eq!(
+        load_manifest(&paths.backups_dir).unwrap().random_next_launch.get(group).map(String::as_str),
+        Some(b)
+    );
+    std::sync::Arc::make_mut(&mut config.game).processes.clear();
+
+    // 安装失败时保留下次启用标记。
+    let broken_utoc = paths.backups_dir.join(b).join("M_P.utoc");
+    fs::remove_file(&broken_utoc).unwrap();
+    let failed = execute_install(&config, launch_install(), |_, _| {}).unwrap();
+    assert!(!failed.success);
+    assert_eq!(
+        load_manifest(&paths.backups_dir).unwrap().random_next_launch.get(group).map(String::as_str),
+        Some(b)
+    );
+    fs::write(&broken_utoc, b).unwrap();
+
+    // 同组重命名跟随更新。
+    let item_b = scan_mod_library(&paths.backups_dir, &paths.mods_dir)
+        .unwrap()
+        .into_iter()
+        .find(|m| m.name == b)
+        .unwrap();
+    let b_renamed = "黑羽-泳装-银";
+    assert!(repository::rename_mod(&paths, &item_b, b_renamed).success);
+    assert_eq!(
+        load_manifest(&paths.backups_dir).unwrap().random_next_launch.get(group).map(String::as_str),
+        Some(b_renamed)
+    );
+
+    // 跨组重命名后，启动时自动忽略并清理过期指定，正常随机启用原组剩余模组。
+    let item_silver = scan_mod_library(&paths.backups_dir, &paths.mods_dir)
+        .unwrap()
+        .into_iter()
+        .find(|m| m.name == b_renamed)
+        .unwrap();
+    let moved = "黑羽-礼服-银";
+    assert!(repository::rename_mod(&paths, &item_silver, moved).success);
+    let launched = execute_install(&config, launch_install(), |_, _| {}).unwrap();
+    assert!(launched.success, "{}", launched.message);
+    assert!(paths.mods_dir.join(a).join("M_P.pak").is_file());
+    assert!(load_manifest(&paths.backups_dir).unwrap().random_next_launch.is_empty());
+
+    // 标记失效清除指定，且失效模组不可设为下次启用。
+    assert!(pin(a, true).success);
+    let item_a = scan_mod_library(&paths.backups_dir, &paths.mods_dir)
+        .unwrap()
+        .into_iter()
+        .find(|m| m.name == a)
+        .unwrap();
+    assert!(repository::set_invalid(&paths, &item_a, true).success);
+    assert!(load_manifest(&paths.backups_dir).unwrap().random_next_launch.is_empty());
+    assert!(!pin(a, true).success);
+    assert!(repository::set_invalid(&paths, &item_a, false).success);
+
+    // 关闭分组随机清除该组指定。
+    assert!(pin(a, true).success);
+    assert!(set_random_on_launch(&paths, &RandomSetting::Group(group.into()), false).success);
+    assert!(load_manifest(&paths.backups_dir).unwrap().random_next_launch.is_empty());
+
+    // 删除模组清除该模组指定。
+    assert!(set_random_on_launch(&paths, &RandomSetting::Group(group.into()), true).success);
+    assert!(pin(a, true).success);
+    let item_a = scan_mod_library(&paths.backups_dir, &paths.mods_dir)
+        .unwrap()
+        .into_iter()
+        .find(|m| m.name == a)
+        .unwrap();
+    assert!(repository::remove_mod(&paths, &item_a).success);
+    assert!(load_manifest(&paths.backups_dir).unwrap().random_next_launch.is_empty());
 }

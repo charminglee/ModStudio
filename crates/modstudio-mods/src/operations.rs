@@ -11,7 +11,7 @@ use modstudio_core::logger::AppLogger;
 use uuid::Uuid;
 
 use crate::logic::{ALL_CATEGORY, category_for_mod, exclusive_group, normalize_categories};
-use crate::manifest::{last_packaging_path, load_manifest, set_last_packaging_path};
+use crate::manifest::{last_packaging_path, load_manifest, save_manifest, set_last_packaging_path};
 use crate::packager::run_native_packager;
 use crate::repository::{self, RepoPaths};
 use crate::scanner::{scan_library, scan_mod_library};
@@ -239,8 +239,10 @@ impl BatchInstall {
         categories: &[String],
         exempt: &[String],
         random_groups: &BTreeSet<String>,
+        random_next_launch: &BTreeMap<String, String>,
     ) -> Vec<&'a ModInfo> {
-        let mut groups = BTreeMap::new();
+        let mut groups: BTreeMap<(&str, &str), Vec<&'a ModInfo>> = BTreeMap::new();
+        let mut pinned_groups: BTreeMap<(&str, &str), &'a ModInfo> = BTreeMap::new();
         let mut targets = Vec::new();
         let random = matches!(self.scope, InstallScope::RandomOnLaunch);
         let selected: HashSet<_> = match &self.scope {
@@ -248,26 +250,50 @@ impl BatchInstall {
             _ => HashSet::new(),
         };
         for item in all {
+            if random {
+                if item.invalid {
+                    continue;
+                }
+                let Some(key) = exclusive_group(&item.name, categories, exempt) else {
+                    continue;
+                };
+                let group_key = format!("{}-{}", key.0, key.1);
+                if !random_groups.contains(&group_key) {
+                    continue;
+                }
+                if random_next_launch
+                    .get(&group_key)
+                    .is_some_and(|name| name == &item.name)
+                {
+                    pinned_groups.insert(key, item);
+                    groups.entry(key).or_default();
+                } else if !item.random_excluded {
+                    groups.entry(key).or_default().push(item);
+                }
+                continue;
+            }
             let include = match &self.scope {
                 InstallScope::Category(cat) => {
                     cat == ALL_CATEGORY || category_for_mod(item, categories) == cat
-                }
+                },
                 InstallScope::Selected(_) => selected.contains(&item.name),
-                InstallScope::RandomOnLaunch => !item.random_excluded && !item.invalid,
+                InstallScope::RandomOnLaunch => unreachable!(),
             };
             if !include {
                 continue;
             }
             if let Some(key) = exclusive_group(&item.name, categories, exempt) {
-                groups.entry(key).or_insert_with(Vec::new).push(item);
-            } else if !random {
+                groups.entry(key).or_default().push(item);
+            } else {
                 targets.push(item);
             }
         }
         let previous = std::mem::take(&mut self.conflicts);
         for ((category, group), items) in groups {
             if random {
-                if random_groups.contains(&format!("{category}-{group}")) {
+                if let Some(pinned) = pinned_groups.remove(&(category, group)) {
+                    targets.push(pinned);
+                } else if !items.is_empty() {
                     targets.push(items[fastrand::usize(..items.len())]);
                 }
                 continue;
@@ -312,7 +338,7 @@ pub fn execute_install(
     let paths = RepoPaths::from_config(config);
     let categories = normalize_categories(&config.categories);
     let exempt = &config.exclusive_install_exempt_groups;
-    let random_groups = if random {
+    let (random_groups, random_next_launch) = if random {
         let manifest = match load_manifest(&paths.backups_dir) {
             Ok(manifest) => manifest,
             Err(error) => return Ok(OperationResult::err(format!("{error:#}"))),
@@ -320,9 +346,9 @@ pub fn execute_install(
         if manifest.random_groups.is_empty() {
             return Ok(OperationResult::ok(""));
         }
-        manifest.random_groups
+        (manifest.random_groups, manifest.random_next_launch)
     } else {
-        BTreeSet::new()
+        (BTreeSet::new(), BTreeMap::new())
     };
     let all = match scan_mod_library(&paths.backups_dir, &paths.mods_dir) {
         Ok(items) => items,
@@ -334,7 +360,7 @@ pub fn execute_install(
             return Ok(OperationResult::err("选中的模组已变化，请刷新后重试。"));
         }
     }
-    let targets = request.resolve(&all, &categories, exempt, &random_groups);
+    let targets = request.resolve(&all, &categories, exempt, &random_groups, &random_next_launch);
     if random && targets.is_empty() {
         return Ok(OperationResult::ok(""));
     }
@@ -358,6 +384,7 @@ pub fn execute_install(
     }
     let mut blocked = false;
     let mut failed_names = Vec::new();
+    let mut consumed_pins = Vec::new();
     let skipped: usize = request
         .conflicts
         .iter()
@@ -365,17 +392,31 @@ pub fn execute_install(
         .sum();
     let total = targets.len();
     for (idx, item) in targets.into_iter().enumerate() {
-        let conflicts = exclusive_group(&item.name, &categories, exempt)
+        let group_pair = exclusive_group(&item.name, &categories, exempt);
+        let group_key = group_pair.map(|(category, group)| format!("{category}-{group}"));
+        let pinned_target = random
+            && group_key
+                .as_ref()
+                .and_then(|key| random_next_launch.get(key))
+                .is_some_and(|name| name == &item.name);
+        let conflicts = group_pair
             .and_then(|k| installed.remove(&k))
             .unwrap_or_default()
             .into_iter()
             .filter(|old| old.name != item.name)
             .collect::<Vec<_>>();
         if random {
-            AppLogger::global().info(format!("启动时随机选中「{}」。", item.name));
+            if pinned_target {
+                AppLogger::global().info(format!("启动时按固定指定选中「{}」。", item.name));
+            } else {
+                AppLogger::global().info(format!("启动时随机选中「{}」。", item.name));
+            }
         }
         if item.installed && (random || conflicts.is_empty()) {
             unchanged += 1;
+            if pinned_target && let Some(key) = group_key {
+                consumed_pins.push((key, item.name.clone()));
+            }
             continue;
         }
         if !conflicts.is_empty()
@@ -396,10 +437,64 @@ pub fn execute_install(
         if !result.success {
             failed_names.push(item.name.clone());
             failures.push(result.message);
-        } else if conflicts.is_empty() {
-            added += 1;
         } else {
-            replaced += 1;
+            if conflicts.is_empty() {
+                added += 1;
+            } else {
+                replaced += 1;
+            }
+            if pinned_target && let Some(key) = group_key {
+                consumed_pins.push((key, item.name.clone()));
+            }
+        }
+    }
+    if random {
+        // 同步清理已失效或已移出当前分组的过期指定，仅作用于已开启随机且本轮执行过的分组。
+        let active_groups: HashSet<String> = all
+            .iter()
+            .filter(|item| !item.invalid)
+            .filter_map(|item| {
+                exclusive_group(&item.name, &categories, exempt)
+                    .map(|(category, group)| format!("{category}-{group}\0{}", item.name))
+            })
+            .collect();
+        for (group_key, mod_name) in &random_next_launch {
+            if random_groups.contains(group_key)
+                && !active_groups.contains(&format!("{group_key}\0{mod_name}"))
+            {
+                consumed_pins.push((group_key.clone(), mod_name.clone()));
+            }
+        }
+        if !consumed_pins.is_empty() {
+            match load_manifest(&paths.backups_dir) {
+                Ok(mut manifest) => {
+                    let mut changed = false;
+                    for (group_key, expected_name) in &consumed_pins {
+                        if manifest
+                            .random_next_launch
+                            .get(group_key)
+                            .is_some_and(|name| name == expected_name)
+                        {
+                            manifest.random_next_launch.remove(group_key);
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        let saved = save_manifest(&paths.backups_dir, &manifest);
+                        if !saved.success {
+                            AppLogger::global().warning(format!(
+                                "清除下次启用标记失败：{}",
+                                saved.message
+                            ));
+                        }
+                    }
+                },
+                Err(error) => {
+                    AppLogger::global().warning(format!(
+                        "读取状态清单以清除下次启用标记失败：{error:#}"
+                    ));
+                },
+            }
         }
     }
     let summary = format!(

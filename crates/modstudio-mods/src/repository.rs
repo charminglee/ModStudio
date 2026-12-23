@@ -640,6 +640,11 @@ pub fn set_invalid(paths: &RepoPaths, mod_info: &ModInfo, invalid: bool) -> Oper
         let mut manifest = try_operation!(load_manifest(&paths.backups_dir));
         let entry = manifest.mods.entry(mod_info.name.clone()).or_default();
         entry.invalid = invalid;
+        if invalid {
+            manifest
+                .random_next_launch
+                .retain(|_, pinned| pinned != &mod_info.name);
+        }
         manifest.version = 1;
         let saved = save_manifest(&paths.backups_dir, &manifest);
         if !saved.success {
@@ -658,6 +663,7 @@ pub fn set_invalid(paths: &RepoPaths, mod_info: &ModInfo, invalid: bool) -> Oper
 pub enum RandomSetting {
     Group(String),
     ExcludeMod(String),
+    NextLaunch { group: String, mod_name: String },
 }
 
 pub fn set_random_on_launch(paths: &RepoPaths, setting: &RandomSetting, enabled: bool) -> OperationResult {
@@ -673,10 +679,11 @@ pub fn set_random_on_launch(paths: &RepoPaths, setting: &RandomSetting, enabled:
                     manifest.random_groups.insert(key.clone());
                 } else {
                     manifest.random_groups.remove(key);
+                    manifest.random_next_launch.remove(key);
                 }
                 let action = if enabled { "开启" } else { "关闭" };
                 format!("已{action}分组「{key}」的启动随机切换。")
-            }
+            },
             RandomSetting::ExcludeMod(name) => {
                 if !paths.backups_dir.join(name).is_dir() {
                     return OperationResult::err("模组已变化，请刷新后重试。");
@@ -684,7 +691,32 @@ pub fn set_random_on_launch(paths: &RepoPaths, setting: &RandomSetting, enabled:
                 manifest.mods.entry(name.clone()).or_default().random_excluded = enabled;
                 let action = if enabled { "禁用" } else { "恢复" };
                 format!("已{action}「{name}」的启动随机切换。")
-            }
+            },
+            RandomSetting::NextLaunch { group, mod_name } => {
+                if enabled {
+                    if !paths.backups_dir.join(mod_name).is_dir() {
+                        return OperationResult::err("模组已变化，请刷新后重试。");
+                    }
+                    if manifest.mods.get(mod_name).is_some_and(|entry| entry.invalid) {
+                        return OperationResult::err("已失效的模组无法设为下次启用。");
+                    }
+                    if !manifest.random_groups.contains(group) {
+                        return OperationResult::err("该分组未开启启动随机切换。");
+                    }
+                    manifest.random_next_launch.retain(|_, pinned| pinned != mod_name);
+                    manifest.random_next_launch.insert(group.clone(), mod_name.clone());
+                    format!("已将「{mod_name}」设为下次启用。")
+                } else {
+                    if manifest
+                        .random_next_launch
+                        .get(group)
+                        .is_some_and(|pinned| pinned == mod_name)
+                    {
+                        manifest.random_next_launch.remove(group);
+                    }
+                    format!("已取消「{mod_name}」的下次启用。")
+                }
+            },
         };
         let saved = save_manifest(&paths.backups_dir, &manifest);
         if !saved.success {

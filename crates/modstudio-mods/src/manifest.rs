@@ -69,6 +69,8 @@ pub struct Manifest {
     pub mods: BTreeMap<String, ManifestMod>,
     #[serde(default, rename = "randomGroups", skip_serializing_if = "BTreeSet::is_empty")]
     pub random_groups: BTreeSet<String>,
+    #[serde(default, rename = "randomNextLaunch", skip_serializing_if = "BTreeMap::is_empty")]
+    pub random_next_launch: BTreeMap<String, String>,
 }
 
 fn default_version() -> u32 {
@@ -78,10 +80,11 @@ fn default_version() -> u32 {
 impl Default for Manifest {
     fn default() -> Self {
         Self {
-            original: None,
-            version: 1,
-            mods: BTreeMap::new(),
-            random_groups: BTreeSet::new(),
+            original:           None,
+            version:            1,
+            mods:               BTreeMap::new(),
+            random_groups:      BTreeSet::new(),
+            random_next_launch: BTreeMap::new(),
         }
     }
 }
@@ -247,6 +250,7 @@ pub fn remove_entry(backups_dir: &Path, mod_name: &str) -> OperationResult {
     let _write = crate::LIBRARY_WRITE.lock();
     let mut manifest = try_operation!(load_manifest(backups_dir));
     manifest.mods.remove(mod_name);
+    manifest.random_next_launch.retain(|_, pinned| pinned != mod_name);
     save_manifest(backups_dir, &manifest)
 }
 
@@ -258,6 +262,11 @@ pub fn rename_entry(backups_dir: &Path, old_name: &str, new_name: &str) -> Opera
     }
     if let Some(entry) = manifest.mods.remove(old_name) {
         manifest.mods.insert(new_name.to_string(), entry);
+    }
+    for pinned in manifest.random_next_launch.values_mut() {
+        if pinned == old_name {
+            *pinned = new_name.to_string();
+        }
     }
     save_manifest(backups_dir, &manifest)
 }

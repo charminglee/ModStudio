@@ -1,6 +1,6 @@
 //! 只读模组仓库扫描与 .nte-mod-manager.json 状态清单解析。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -61,9 +61,10 @@ pub(crate) fn read_directory_entries(dir: &Path) -> std::io::Result<(Vec<ModFile
 }
 
 pub struct LibraryScan {
-    pub items: Vec<ModInfo>,
-    pub random_groups: BTreeSet<String>,
-    pub warnings: Vec<String>,
+    pub items:              Vec<ModInfo>,
+    pub random_groups:      BTreeSet<String>,
+    pub random_next_launch: BTreeMap<String, String>,
+    pub warnings:           Vec<String>,
 }
 
 /// 依赖全库状态的写入必须使用完整扫描结果。
@@ -271,8 +272,9 @@ pub(crate) fn scan_library(backups_dir: &Path, mods_dir: &Path, verify_installed
     // 与旧版保持一致：已安装模组优先展示（稳定排序）。
     mods.sort_by_key(|m| !m.installed);
     Ok(LibraryScan {
-        items: mods,
-        random_groups: manifest.random_groups,
+        items:              mods,
+        random_groups:      manifest.random_groups,
+        random_next_launch: manifest.random_next_launch,
         warnings,
     })
 }
