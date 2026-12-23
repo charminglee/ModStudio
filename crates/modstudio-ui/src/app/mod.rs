@@ -430,6 +430,14 @@ impl ModStudioApp {
                 }
                 match res {
                     Ok(Ok(report)) => {
+                        view.pages.library.update(cx, |page, cx| {
+                            if report.cleared.contains(&CacheKind::Image) {
+                                page.clear_description_image_cache(cx);
+                            }
+                            if report.cleared.contains(&CacheKind::Translation) {
+                                page.clear_description_translation_cache();
+                            }
+                        });
                         if let Some(page) = &view.pages.community {
                             page.update(cx, |page, _| {
                                 if report.cleared.contains(&CacheKind::Runtime) {

@@ -102,7 +102,7 @@ impl ModStudioApp {
             Some(Overlay::ModDetail) => self
                 .pages
                 .library
-                .update(cx, |page, _| page.close_detail(now)),
+                .update(cx, |page, cx| page.close_detail(now, cx)),
             _ => return,
         }
         cx.notify();

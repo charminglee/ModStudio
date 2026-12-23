@@ -2,8 +2,10 @@ use std::collections::{HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
 use std::time::Instant;
 
+use super::description::render_mod_description_section;
 use super::view::modified_dot;
 use super::{LibraryEvent, LibraryPage, format_imported_at, mod_install_path};
+use crate::app::updates::community_id;
 use crate::app::{Session, modals::ActiveModal};
 use crate::assets::{svg_icon, svg_icon_transformed};
 use gpui::base::motion::MotionReveal;
@@ -19,11 +21,14 @@ use modstudio_ui_kit::button::{Button, ButtonVariant};
 use modstudio_ui_kit::motion::{ScalarTransition, content_in_offset_y, fade};
 use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 
-/// 顶层渲染右侧通顶 440px 暗墨详情抽屉（支持 180ms 滑入／150ms 滑出退场与可中断反向过渡）。
+const DRAWER_WIDTH: f32 = 440.0;
+const GAMEBANANA_DRAWER_WIDTH: f32 = DRAWER_WIDTH + 100.0;
+
+/// 顶层渲染右侧通顶暗墨详情抽屉（未关联 GameBanana 宽 440px，已关联宽 540px，支持 180ms 滑入／150ms 滑出退场与可中断反向过渡）。
 pub(crate) fn render_mod_detail_overlay(
-    app: &LibraryPage,
+    app: &mut LibraryPage,
     cx: &mut Context<LibraryPage>,
-) -> Option<impl IntoElement + use<>> {
+) -> Option<impl IntoElement+use<>> {
     if !app.detail_presence.is_mounted() {
         return None;
     }
@@ -35,12 +40,12 @@ pub(crate) fn render_mod_detail_overlay(
     render_mod_detail_drawer(app, &normalized, cx)
 }
 
-/// 1:1 复刻原版 `.app-drawer` 440px 暗墨右侧滑出详情抽屉（支持 180ms 滑入／150ms 滑出退场＋内部 360ms 内容过渡＋文件树平滑展开旋转）。
+/// 1:1 复刻原版 `.app-drawer` 暗墨右侧滑出详情抽屉（关联 GameBanana 时加宽 100px 并展示模组介绍）。
 fn render_mod_detail_drawer(
-    app: &LibraryPage,
+    app: &mut LibraryPage,
     categories: &[String],
     cx: &mut Context<LibraryPage>,
-) -> Option<impl IntoElement + use<>> {
+) -> Option<impl IntoElement+use<>> {
     let theme = &ThemeManager::snapshot(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
@@ -48,11 +53,17 @@ fn render_mod_detail_drawer(
     let now = app.frame_now;
     let frame = app.detail_presence.sample(now)?;
     let item = frame.value;
+    let linked_id = community_id(item);
+    let drawer_width = if linked_id.is_some() {
+        GAMEBANANA_DRAWER_WIDTH
+    } else {
+        DRAWER_WIDTH
+    };
     let interactive = !frame.exiting;
     let busy = cx.global::<Session>().busy_activity.is_some();
 
     let drawer_progress = fade(frame.progress);
-    let slide_offset = (1.0 - drawer_progress) * 440.0;
+    let slide_offset = (1.0 - drawer_progress) * drawer_width;
     let overlay_bg = colors.drawer_overlay.opacity(drawer_progress);
 
     let content_p = app.detail_content_enter.sample(now);
@@ -388,6 +399,12 @@ fn render_mod_detail_drawer(
             }))
     });
     let cell = |button| div().flex_1().min_w_0().flex().flex_col().child(button);
+    let mod_name = item.name.clone();
+    let is_modified = app.modified.contains(&mod_name);
+    let detail_scroll = app.detail_scroll.clone();
+    let description_section = linked_id.map(|id| {
+        render_mod_description_section(app, id, interactive, content_offset_y, content_alpha, cx)
+    });
 
     Some(
         div()
@@ -405,15 +422,16 @@ fn render_mod_detail_drawer(
                     .bg(overlay_bg)
                     .when(interactive, |b| {
                         b.on_click(cx.listener(|this, _, _, cx| {
-                            this.close_detail(cx.background_executor().now());
+                            this.close_detail(cx.background_executor().now(), cx);
                             cx.notify();
                         }))
                     }),
             )
             .child(
                 div()
+                    .debug_selector(|| "mod-detail-drawer-panel".to_string())
                     .id("mod-detail-drawer-panel")
-                    .w(px(440.0))
+                    .w(px(drawer_width))
                     .h_full()
                     .mr(px(-slide_offset))
                     .flex_shrink_0()
@@ -442,7 +460,7 @@ fn render_mod_detail_drawer(
                                     .flex()
                                     .items_center()
                                     .gap(d.gap)
-                                    .when(app.modified.contains(&item.name), |header| {
+                                    .when(is_modified, |header| {
                                         header.child(
                                             modified_dot("drawer-modified".into(), d.check_size, colors.inverse_warning),
                                         )
@@ -454,7 +472,7 @@ fn render_mod_detail_drawer(
                                             .font_weight(ty.extrabold)
                                             .line_height(ty.heading_line)
                                             .text_color(colors.canvas)
-                                            .child(item.name.clone()),
+                                            .child(mod_name),
                                     )
                                     .child(rename_btn)
                                     .children(source_btn),
@@ -479,6 +497,7 @@ fn render_mod_detail_drawer(
                         // 抽屉滚区
                         div()
                             .id("drawer-body-scroll")
+                            .track_scroll(&detail_scroll)
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
@@ -495,7 +514,8 @@ fn render_mod_detail_drawer(
                                     .mt(px(24.0))
                                     .child(drawer_section_heading(theme, "信息")),
                             )
-                            .child(meta_panel),
+                            .child(meta_panel)
+                            .when_some(description_section, |body, sec| body.child(sec)),
                     )
                     .child(
                         // 抽屉底栏操作区

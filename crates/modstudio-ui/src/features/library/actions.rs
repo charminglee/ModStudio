@@ -149,7 +149,7 @@ impl ModStudioApp {
                 page.trigger_entry_motion(cx);
             }
             page.status_filter = StatusFilter::All;
-            page.close_detail(now);
+            page.close_detail(now, cx);
             page.clear_batch_selection(now);
             page.mark_filter_changed();
             cx.notify();
@@ -177,6 +177,7 @@ impl ModStudioApp {
                 self.sync_update_states(cx);
                 self.filter_library_targets(cx);
             }
+            LibraryEvent::ProfileLoaded(profile) => self.accept_update_profile(profile.clone(), cx),
             LibraryEvent::Updates(action) => self.handle_update_action(action, window, cx),
             LibraryEvent::SelectCategory(name) => {
                 if self.pages.library.read(cx).selected_category != *name {

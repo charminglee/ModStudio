@@ -82,7 +82,7 @@ impl ModStudioApp {
                     page.update(cx, |page, _| page.hide());
                 }
             }
-            Some(AppPage::Mods) => self.pages.library.update(cx, |page, _| page.hide()),
+            Some(AppPage::Mods) => self.pages.library.update(cx, |page, cx| page.hide(cx)),
             Some(AppPage::Logs) => {
                 if let Some(logs) = &self.pages.logs {
                     logs.update(cx, |page, _| page.hide());

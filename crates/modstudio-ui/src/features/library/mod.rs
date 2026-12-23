@@ -2,6 +2,7 @@
 
 mod actions;
 mod avatars;
+mod description;
 mod detail;
 mod index;
 mod menus;
@@ -18,9 +19,10 @@ pub(crate) use menus::{
 };
 
 use gpui::{
-    AppContext as _, Bounds, Context, Entity, EventEmitter, Pixels, Subscription, Window, px,
+    AppContext as _, Bounds, Context, Entity, EventEmitter, Pixels, ScrollHandle, Subscription, Window, point, px,
 };
 use index::LibraryIndex;
+use modstudio_community::GameBananaMod;
 use modstudio_core::config::AppConfigData;
 use modstudio_core::logger::AppLogger;
 use modstudio_mods::logic::{
@@ -43,8 +45,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 
+use crate::app::updates::community_id;
 use crate::app::{Session, modals::ActiveModal, sidebar::SidebarMotionState};
 use avatars::AvatarCache;
+use description::ModDescriptionState;
 use modstudio_ui_kit::motion::{
     InteractionHost, InteractionMotionBank, InteractionSample, OneShotTransition,
     PresenceTransition, ScalarTransition,
@@ -53,6 +57,7 @@ use motion::{ModListFlipTracker, ModStatusKind, ModStatusTransitionTracker};
 
 pub(crate) enum LibraryEvent {
     Scanned,
+    ProfileLoaded(Rc<GameBananaMod>),
     Updates(crate::app::updates::UpdateAction),
     SelectCategory(String),
     PickArchives,
@@ -173,6 +178,8 @@ pub(crate) struct LibraryPage {
     more_anchor: Rc<Cell<Bounds<Pixels>>>,
     context_menu: PresenceTransition<ModContextMenu>,
     detail_presence: PresenceTransition<ModInfo>,
+    detail_scroll: ScrollHandle,
+    detail_description: ModDescriptionState,
     detail_content_enter: OneShotTransition,
     detail_more_presence: PresenceTransition<()>,
     dir_reveal: HashMap<String, ScalarTransition>,
@@ -228,7 +235,8 @@ impl LibraryPage {
                             return true;
                         }
                         view.scanning = false;
-                        view.apply_scan(Session::config(cx), result, cx);
+                        let config = Session::config(cx).clone();
+                        view.apply_scan(&config, result, cx);
                         if !view.backups_unavailable {
                             view.check_packages(cx);
                         }
@@ -301,7 +309,7 @@ impl LibraryPage {
         self.context_menu.dismiss();
         self.selected_batch.clear();
         self.reset_batch();
-        self.dismiss_detail();
+        self.dismiss_detail(cx);
         self.mark_filter_changed();
         cx.emit(LibraryEvent::Scanned);
         self.refresh_mod_library(None, cx);
@@ -348,13 +356,17 @@ impl LibraryPage {
         )
     }
 
-    pub(crate) fn show(&mut self, cx: &gpui::App) {
+    pub(crate) fn show(&mut self, cx: &mut Context<Self>) {
         self.visible = true;
         self.trigger_entry_motion(cx);
         self.sidebar_enter = self.header_enter;
+        if self.is_detail_open() {
+            let linked_id = self.detail_presence.value().and_then(community_id);
+            self.sync_detail_description(linked_id, false, cx);
+        }
     }
 
-    pub(crate) fn hide(&mut self) {
+    pub(crate) fn hide(&mut self, cx: &mut Context<Self>) {
         self.visible = false;
         self.avatars.pending = None;
         self.interactions = InteractionMotionBank::default();
@@ -362,6 +374,12 @@ impl LibraryPage {
         self.context_menu.dismiss();
         self.batch_invalid_menu.dismiss();
         self.detail_more_presence.dismiss();
+        if self.detail_presence.is_mounted() && !self.detail_presence.is_open() {
+            self.dismiss_detail(cx);
+        } else {
+            self.cancel_detail_description_requests();
+            self.release_detail_gifs(cx);
+        }
     }
 
     fn interaction_sample(&self, key: &str) -> InteractionSample {
@@ -437,6 +455,8 @@ impl LibraryPage {
             batch_invalid_menu: PresenceTransition::new(motion.popover),
             context_menu: PresenceTransition::new(motion.popover),
             detail_presence: PresenceTransition::new(motion.drawer),
+            detail_scroll: ScrollHandle::new(),
+            detail_description: ModDescriptionState::default(),
             detail_content_enter: OneShotTransition::settled(),
             detail_more_presence: PresenceTransition::new(motion.popover),
             dir_reveal: HashMap::new(),
@@ -448,7 +468,7 @@ impl LibraryPage {
         &mut self,
         config: &AppConfigData,
         result: anyhow::Result<(LibraryScan, LibraryIndex)>,
-        cx: &gpui::App,
+        cx: &mut Context<Self>,
     ) {
         let now = cx.background_executor().now();
         self.data_epoch = self.data_epoch.wrapping_add(1);
@@ -500,12 +520,16 @@ impl LibraryPage {
                 self.sync_batch_presence(now);
                 if let Some(selected) = &self.selected_mod_name {
                     if let Some(updated) = self.mods.iter().find(|m| m.name == *selected).cloned() {
+                        let linked_id = community_id(&updated);
                         if let Some(slot) = self.detail_presence.active_mut() {
                             *slot = updated;
                         }
+                        if self.is_detail_open() {
+                            self.sync_detail_description(linked_id, false, cx);
+                        }
                     } else {
                         self.selected_mod_name = None;
-                        self.dismiss_detail();
+                        self.dismiss_detail(cx);
                     }
                 }
                 AppLogger::global().info(format!(
@@ -514,7 +538,7 @@ impl LibraryPage {
                 ));
             }
             Err(error) => {
-                self.dismiss_detail();
+                self.dismiss_detail(cx);
                 self.scan_warning = Some(format!("{error:#}"));
                 self.mods.clear();
                 self.random_groups.clear();
@@ -592,30 +616,49 @@ impl LibraryPage {
         self.rescan_spin_until.is_some_and(|until| now < until)
     }
 
-    pub fn open_detail(&mut self, mod_name: String, now: Instant, cx: &gpui::App) {
+    pub fn open_detail(&mut self, mod_name: String, now: Instant, cx: &mut Context<Self>) {
         let Some(item) = self.mods.iter().find(|m| m.name == mod_name).cloned() else {
             return;
         };
+        let was_open = self.detail_presence.is_open();
         let switched_mod = self.selected_mod_name.as_deref() != Some(mod_name.as_str());
+        let linked_id = community_id(&item);
         self.selected_mod_name = Some(mod_name);
         self.context_menu.close(now);
         self.batch_invalid_menu.close(now);
         self.detail_more_presence.close(now);
-        if !self.detail_presence.is_open() || switched_mod {
+        if !was_open || switched_mod {
             self.detail_content_enter =
                 OneShotTransition::start(now, ThemeManager::current(cx).motion.enter);
         }
+        if switched_mod {
+            self.detail_scroll.set_offset(point(px(0.0), px(0.0)));
+        }
         self.detail_presence.open(item, now);
+        let retry_failed = !was_open
+            && linked_id.is_some()
+            && self.detail_description.mod_id == linked_id
+            && matches!(
+                self.detail_description.request,
+                crate::features::community::DetailRequest::Error(_)
+            );
+        self.sync_detail_description(linked_id, retry_failed, cx);
     }
 
-    fn dismiss_detail(&mut self) {
+    fn dismiss_detail(&mut self, cx: &mut Context<Self>) {
         self.detail_presence.dismiss();
         self.detail_more_presence.dismiss();
+        self.reset_detail_description(Some(cx));
     }
 
-    pub(crate) fn close_detail(&mut self, now: Instant) {
+    pub(crate) fn close_detail(&mut self, now: Instant, cx: &mut Context<Self>) {
         self.detail_presence.close(now);
         self.detail_more_presence.close(now);
+        self.cancel_detail_description_requests();
+        self.release_detail_gifs(cx);
+        if !self.detail_presence.is_mounted() {
+            self.reset_detail_description(Some(cx));
+        }
     }
 
     pub fn toggle_detail_more(&mut self, now: Instant) {
@@ -712,7 +755,11 @@ impl LibraryPage {
         active |= self.batch_bar_presence.advance(now);
         active |= self.batch_invalid_menu.advance(now);
         active |= self.context_menu.advance(now);
+        let detail_mounted = self.detail_presence.is_mounted();
         active |= self.detail_presence.advance(now);
+        if detail_mounted && !self.detail_presence.is_mounted() {
+            self.reset_detail_description(None);
+        }
         active |= self.detail_content_enter.advance(now);
         active |= self.detail_more_presence.advance(now);
 

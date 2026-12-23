@@ -263,7 +263,7 @@ impl ModStudioApp {
         .detach();
     }
 
-    pub(super) fn accept_update_profile(&mut self, profile: Rc<GameBananaMod>, cx: &mut Context<Self>) {
+    pub(crate) fn accept_update_profile(&mut self, profile: Rc<GameBananaMod>, cx: &mut Context<Self>) {
         self.updates.checking.remove(&profile.id);
         self.updates.profiles.insert(profile.id, Ok(profile));
         self.sync_update_states(cx);
@@ -273,16 +273,27 @@ impl ModStudioApp {
         self.pages.library.update(cx, |page, cx| {
             page.checking_updates = false;
             page.versions.clear();
+            let mut synced_profiles = Vec::new();
             for item in &page.mods {
                 let Some(id) = community_id(item) else { continue };
                 page.checking_updates |= self.updates.checking.contains_key(&id);
                 let state = match self.updates.profiles.get(&id) {
-                    Some(Ok(profile)) if matches_game(profile, cx) => version_state(item, profile),
+                    Some(Ok(profile)) => {
+                        synced_profiles.push(profile.clone());
+                        if matches_game(profile, cx) {
+                            version_state(item, profile)
+                        } else {
+                            VersionState::Failed
+                        }
+                    },
                     Some(_) => VersionState::Failed,
                     None if item.gamebanana.is_none() => VersionState::Unknown,
                     None => VersionState::Unchecked,
                 };
                 page.versions.insert(item.name.clone(), state);
+            }
+            for profile in synced_profiles {
+                page.accept_gamebanana_profile(profile);
             }
             page.mark_filter_changed();
             cx.notify();

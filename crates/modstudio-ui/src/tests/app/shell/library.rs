@@ -1073,3 +1073,169 @@ fn context_menu_copies_mod_name_and_path_in_separate_group_above_delete(
         );
     });
 }
+
+#[gpui::test]
+fn gamebanana_detail_drawer_widens_and_renders_description_while_unlinked_stays_unchanged(
+    cx: &mut gpui::TestAppContext,
+) {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    use modstudio_community::GameBananaMod;
+    use modstudio_core::release::GameBananaRelease;
+    use modstudio_mods::manifest::{Manifest, save_manifest};
+    use modstudio_mods::repository::RepoPaths;
+    use modstudio_mods::repository::updates::set_association;
+
+    use crate::features::library::LibraryPage;
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp")
+        .join(format!("drawer-desc-{}", uuid::Uuid::new_v4()));
+    let paths = RepoPaths {
+        backups_dir: root.join("备份"),
+        mods_dir:    root.join("安装"),
+    };
+    for name in ["角色-未关联", "角色-其他来源", "角色-网址关联", "角色-版本关联"] {
+        fs::create_dir_all(paths.backups_dir.join(name)).unwrap();
+    }
+    let mut manifest = Manifest::default();
+    manifest.mods.entry("角色-其他来源".into()).or_default().source_url =
+        Some("https://ayakamods.com/mods/99".into());
+    manifest.mods.entry("角色-网址关联".into()).or_default().source_url =
+        Some("https://gamebanana.com/mods/202".into());
+    manifest.mods.entry("角色-版本关联".into()).or_default().gamebanana = Some(GameBananaRelease {
+        mod_id: 303,
+        ..Default::default()
+    });
+    assert!(save_manifest(&paths.backups_dir, &manifest).success);
+
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(1280.), px(900.)));
+    cx.update(|_, c| c.background_executor().allow_parking());
+    window.edit(cx, |app, _, c| {
+        let config = &mut c.global_mut::<Session>().config;
+        config.backups_directory = paths.backups_dir.display().to_string();
+        config.mods_directory = paths.mods_dir.display().to_string();
+        config.categories = vec!["角色".into()];
+        config.check_mod_updates = false;
+        app.refresh_mod_library(None, c);
+    });
+    let wait_scan = |cx: &mut VisualTestContext, predicate: &dyn Fn(&LibraryPage) -> bool| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            window.settle(cx);
+            if cx.update(|_, c| predicate(window.app.read(c).pages.library.read(c))) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "等待模组库扫描超时");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    wait_scan(cx, &|page| page.mods.len() == 4);
+
+    let open_mod = |name: &'static str, cx: &mut VisualTestContext| {
+        window.edit(cx, |app, _, c| {
+            app.pages.library.update(c, |page, c| {
+                page.open_detail(name.into(), c.background_executor().now(), c);
+            });
+        });
+        window.settle(cx);
+    };
+
+    // 未关联模组与非 GameBanana 链接保持 440px 宽度且不展示模组介绍。
+    for name in ["角色-未关联", "角色-其他来源"] {
+        open_mod(name, cx);
+        let panel = cx.debug_bounds("mod-detail-drawer-panel").unwrap();
+        assert_eq!(panel.size.width, px(440.), "{name}");
+        assert!(cx.debug_bounds("drawer-description-section").is_none(), "{name}");
+    }
+
+    // 关联 GameBanana（source_url）后加宽 100px 到 540px，未命中缓存时显示加载状态。
+    open_mod("角色-网址关联", cx);
+    let wide_panel = cx.debug_bounds("mod-detail-drawer-panel").unwrap();
+    assert_eq!(wide_panel.size.width, px(540.));
+    assert!(cx.debug_bounds("drawer-description-section").is_some());
+    assert!(cx.debug_bounds("drawer-description-loading").is_some());
+    assert!(cx.debug_bounds("drawer-desc-trans").is_none());
+
+    // 同步来自主壳的社区详情后立即展示富文本介绍与翻译按钮，并支持剧透折叠切换和滚区滚动。
+    let long_paragraphs = "<p>Detailed mod overview paragraph for drawer scrolling.</p>".repeat(16);
+    window.edit(cx, |app, _, c| {
+        app.accept_update_profile(
+            Rc::new(GameBananaMod {
+                id:          202,
+                name:        "Example Mod".into(),
+                description: format!(
+                    "<p>Hello GameBanana mod description.</p><details><summary>Notes</summary><p>Hidden details.</p></details>{long_paragraphs}"
+                ),
+                ..Default::default()
+            }),
+            c,
+        );
+    });
+    window.settle(cx);
+    assert!(cx.debug_bounds("drawer-description-loading").is_none());
+    assert!(cx.debug_bounds("drawer-description-body").is_some());
+    assert!(cx.debug_bounds("drawer-desc-trans").is_some());
+    let before_body = cx.debug_bounds("drawer-description-body").unwrap();
+    let spoiler = cx.debug_bounds("spoiler-drawer-desc-1").unwrap();
+    cx.simulate_click(spoiler.center(), Modifiers::default());
+    window.settle(cx);
+    let after_body = cx.debug_bounds("drawer-description-body").unwrap();
+    assert!(after_body.size.height > before_body.size.height);
+    let section_before_scroll = cx.debug_bounds("drawer-description-section").unwrap();
+    cx.simulate_event(ScrollEvent {
+        position: wide_panel.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-240.))),
+        ..Default::default()
+    });
+    window.settle(cx);
+    let section_after_scroll = cx.debug_bounds("drawer-description-section").unwrap();
+    assert!(section_after_scroll.top() < section_before_scroll.top());
+
+    // 通过 gamebanana 字段关联且介绍为空时，宽度仍为 540px，展示空介绍提示且不显示翻译按钮。
+    window.edit(cx, |app, _, c| {
+        app.accept_update_profile(
+            Rc::new(GameBananaMod {
+                id:          303,
+                name:        "Empty Description Mod".into(),
+                description: String::new(),
+                ..Default::default()
+            }),
+            c,
+        );
+    });
+    open_mod("角色-版本关联", cx);
+    assert_eq!(cx.debug_bounds("mod-detail-drawer-panel").unwrap().size.width, px(540.));
+    assert!(cx.debug_bounds("drawer-description-empty").is_some());
+    assert!(cx.debug_bounds("drawer-desc-trans").is_none());
+
+    // 解除关联并重扫后，抽屉立即恢复 440px 并移除模组介绍。
+    let linked_item = cx.update(|_, c| {
+        window
+            .app
+            .read(c)
+            .pages
+            .library
+            .read(c)
+            .mods
+            .iter()
+            .find(|item| item.name == "角色-版本关联")
+            .cloned()
+            .unwrap()
+    });
+    set_association(&paths, &linked_item, None).unwrap();
+    window.edit(cx, |app, _, c| app.refresh_mod_library(None, c));
+    wait_scan(cx, &|page| {
+        page.mods
+            .iter()
+            .find(|item| item.name == "角色-版本关联")
+            .is_some_and(|item| item.gamebanana.is_none() && item.source_url.is_none())
+    });
+    assert_eq!(cx.debug_bounds("mod-detail-drawer-panel").unwrap().size.width, px(440.));
+    assert!(cx.debug_bounds("drawer-description-section").is_none());
+
+    fs::remove_dir_all(root).unwrap();
+}
