@@ -4,7 +4,6 @@
 use std::collections::hash_map::DefaultHasher;
 use std::f32::consts::FRAC_PI_2;
 use std::hash::{Hash as _, Hasher as _};
-use std::rc::Rc;
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -27,12 +26,7 @@ use gpui_kit::{
     px,
     radians,
 };
-use modstudio_community::rich_html::{
-    RichBlock,
-    build_update_translation_html,
-    extract_translatable_text,
-    parse_safe_html,
-};
+use modstudio_community::rich_html::{build_update_translation_html, extract_translatable_text};
 use modstudio_community::{GameBananaAuthor, GameBananaComment, GameBananaFile, GameBananaMod, GameBananaUpdate};
 use modstudio_core::cache::format_bytes;
 use modstudio_mods::repository::sanitize_directory_name;
@@ -1684,7 +1678,11 @@ fn render_translated_html_body(
         .detail_translations
         .get(section_key)
         .and_then(|s| s.error.clone());
-    let blocks = get_or_parse_section_blocks(app, section_key, source_html);
+    let blocks = app
+        .detail_translations
+        .entry(section_key.to_string())
+        .or_default()
+        .blocks(source_html);
 
     let mut wrap = div().w_full().min_w_0().flex().flex_col();
     if let Some(err_text) = error {
@@ -1706,34 +1704,6 @@ fn render_translated_html_body(
         update_categories,
         Some((app, cx)),
     ))
-}
-
-fn get_or_parse_section_blocks(
-    app: &mut CommunityPage,
-    section_key: &str,
-    source_html: &str,
-) -> Rc<[RichBlock]> {
-    let entry = app
-        .detail_translations
-        .entry(section_key.to_string())
-        .or_default();
-    if entry.show_translation
-        && let Some(trans_html) = entry.translated_html.as_deref()
-    {
-        let key = (trans_html.len(), hash_html(trans_html));
-        if entry.cached_trans_key != Some(key) {
-            entry.cached_trans_blocks = parse_safe_html(trans_html).into();
-            entry.cached_trans_key = Some(key);
-        }
-        return entry.cached_trans_blocks.clone();
-    }
-
-    let key = (source_html.len(), hash_html(source_html));
-    if entry.cached_orig_key != Some(key) {
-        entry.cached_orig_blocks = parse_safe_html(source_html).into();
-        entry.cached_orig_key = Some(key);
-    }
-    entry.cached_orig_blocks.clone()
 }
 
 fn render_detail_section(

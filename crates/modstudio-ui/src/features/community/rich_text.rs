@@ -2,27 +2,56 @@
 //! 采用 `StyledText` / `InteractiveText` 实现中英文原生自动折行、跨行高亮与安全外链点击。
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use gpui_kit::{
-    AnyElement, Context, ElementId, FontStyle, FontWeight, HighlightStyle, InteractiveElement as _,
-    InteractiveText, IntoElement, ObjectFit, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, StyledText, UnderlineStyle, div, img, px,
+    AnyElement,
+    Context,
+    ElementId,
+    FontStyle,
+    FontWeight,
+    HighlightStyle,
+    InteractiveElement as _,
+    InteractiveText,
+    IntoElement,
+    ObjectFit,
+    ParentElement as _,
+    RenderImage,
+    StatefulInteractiveElement as _,
+    Styled as _,
+    StyledImage as _,
+    StyledText,
+    UnderlineStyle,
+    div,
+    img,
+    px,
 };
 use modstudio_community::rich_html::{RichBlock, RichInline};
-
-use super::CommunityPage;
-use crate::assets::svg_icon;
-use crate::open_external_url;
 use modstudio_ui_kit::{theme::ResolvedTheme, tokens::Colors};
 
+use crate::assets::svg_icon;
+use crate::open_external_url;
+
+pub(crate) enum RichImageState {
+    Ready(Arc<RenderImage>),
+    Loading,
+    Failed,
+}
+
+pub(crate) trait RichTextHost: Sized+'static {
+    fn rich_image(&mut self, url: &str, cx: &mut Context<Self>) -> RichImageState;
+    fn is_spoiler_revealed(&self, key: &str) -> bool;
+    fn toggle_spoiler(&mut self, key: String, cx: &mut Context<Self>);
+}
+
 /// 将安全 HTML AST 块列表渲染为对齐原版 `gamebanana-html.tsx` 的暗色纵向文档流。
-pub(crate) fn render_rich_blocks(
+pub(crate) fn render_rich_blocks<H: RichTextHost>(
     theme: &ResolvedTheme,
     blocks: &[RichBlock],
     scope_prefix: &str,
     update_categories: Option<&[String]>,
-    mut detail: Option<(&mut CommunityPage, &mut Context<CommunityPage>)>,
-) -> impl IntoElement + use<> {
+    mut detail: Option<(&mut H, &mut Context<H>)>,
+) -> impl IntoElement+use<H> {
     let d = theme.dimensions;
     let mut col = div()
         .w_full()
@@ -45,13 +74,13 @@ pub(crate) fn render_rich_blocks(
     col
 }
 
-fn render_block(
+fn render_block<H: RichTextHost>(
     theme: &ResolvedTheme,
     block: &RichBlock,
     key: &str,
     update_categories: Option<&[String]>,
     in_quote: bool,
-    detail: &mut Option<(&mut CommunityPage, &mut Context<CommunityPage>)>,
+    detail: &mut Option<(&mut H, &mut Context<H>)>,
 ) -> AnyElement {
     let ty = theme.typography;
     let d = theme.dimensions;
@@ -240,9 +269,8 @@ fn render_block(
                     .child(if alt.is_empty() { "查看图片".to_owned() } else { alt.clone() })
                     .into_any_element();
             };
-            let cached = app.request_image(url, cx);
-            match cached {
-                Some(image) => div()
+            match app.rich_image(url, cx) {
+                RichImageState::Ready(image) => div()
                     .w_full()
                     .min_w_0()
                     .overflow_hidden()
@@ -254,7 +282,7 @@ fn render_block(
                             .object_fit(ObjectFit::Contain),
                     )
                     .into_any_element(),
-                None => div()
+                state => div()
                     .w_full()
                     .min_w_0()
                     .px(d.block_gap)
@@ -265,7 +293,7 @@ fn render_block(
                     .border_color(colors.inverse_rule)
                     .text_size(ty.caption)
                     .text_color(colors.inverse_text_muted)
-                    .child(if alt.is_empty() && matches!(app.images.get(url), Some(None)) {
+                    .child(if alt.is_empty() && matches!(state, RichImageState::Failed) {
                         "图片加载失败".to_string()
                     } else if alt.is_empty() {
                         "正在加载图片……".to_string()
@@ -347,6 +375,7 @@ fn render_block(
         }
         RichBlock::Spoiler { summary, body } => {
             let mut heading = div()
+                .debug_selector(|| format!("spoiler-{key}"))
                 .id(ElementId::from(format!("spoiler-{key}")))
                 .px(d.block_gap)
                 .py(px(7.0))
@@ -354,16 +383,13 @@ fn render_block(
                 .font_weight(ty.semibold)
                 .text_color(colors.inverse_heading);
             let revealed = if let Some((app, cx)) = detail.as_mut() {
-                let revealed = app.revealed_spoilers.contains(key);
+                let revealed = app.is_spoiler_revealed(key);
                 let toggle_key = key.to_owned();
                 heading = heading
                     .cursor_pointer()
                     .hover(|s| s.bg(colors.surface.opacity(0.06)))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.revealed_spoilers.remove(&toggle_key) {
-                            this.revealed_spoilers.insert(toggle_key.clone());
-                        }
-                        cx.notify();
+                        this.toggle_spoiler(toggle_key.clone(), cx);
                     }))
                     .child(format!("{} {summary}", if revealed { "▾" } else { "▸" }));
                 revealed

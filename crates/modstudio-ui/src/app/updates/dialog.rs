@@ -25,7 +25,7 @@ use uuid::Uuid;
 use super::search::ModSearch;
 use super::{DownloadFile, LibraryPicker, ModStudioApp, community_id};
 use crate::app::modals::dialog_option_row;
-use crate::features::community::{DetailRequest, format_unix_timestamp, render_rich_blocks};
+use crate::features::community::{CommunityPage, DetailRequest, format_unix_timestamp, render_rich_blocks};
 
 #[cfg(test)]
 #[path = "../../tests/app/updates/dialog.rs"]
@@ -125,7 +125,13 @@ impl ReleaseNote {
         if self.blocks.is_empty() {
             section.child("作者没有填写更新说明。")
         } else {
-            section.child(render_rich_blocks(theme, &self.blocks, &key, Some(&self.categories), None))
+            section.child(render_rich_blocks::<CommunityPage>(
+                theme,
+                &self.blocks,
+                &key,
+                Some(&self.categories),
+                None,
+            ))
         }
     }
 }

@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 use gpui::{Context, point, px};
 use modstudio_community::gamebanana::{get_mod, get_mod_comments, get_mod_updates, list_liked_mods, list_mods};
-use modstudio_community::image_cache::{CommunityImage, fetch_image};
 use modstudio_community::rich_html::extract_translatable_text;
 use modstudio_community::translation_cache::translate_section;
 use modstudio_community::view_marks::{load_view_marks, record_view};
@@ -318,29 +317,9 @@ impl CommunityPage {
         }
         let target = url.to_owned();
         let url = target.clone();
-        self.request(
-            key,
-            async move {
-                match fetch_image(&url).await? {
-                    CommunityImage::Cached(path) => {
-                        Ok(tokio::task::spawn_blocking(move || super::decode_render_image(&path)).await?)
-                    },
-                    CommunityImage::Gif(bytes) => {
-                        // 取消请求会丢弃接收端，让阻塞线程及时停止解码并释放已生成的帧。
-                        let (tx, rx) = tokio::sync::oneshot::channel();
-                        tokio::task::spawn_blocking(move || {
-                            let image = super::decode_gif(&bytes, || tx.is_closed());
-                            let _ = tx.send(image);
-                        });
-                        Ok(rx.await?)
-                    },
-                }
-            },
-            cx,
-            move |page, result, _| {
-                page.images.insert(target, result.ok().flatten());
-            },
-        );
+        self.request(key, super::load_community_image(url), cx, move |page, result, _| {
+            page.images.insert(target, result.ok().flatten());
+        });
     }
 
     pub(crate) fn load_gamebanana_page(&mut self, page: u32, cx: &mut Context<Self>) {

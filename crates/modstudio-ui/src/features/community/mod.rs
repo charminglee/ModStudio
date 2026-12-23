@@ -13,19 +13,25 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-pub(crate) use detail::{format_unix_timestamp, render_gamebanana_detail_overlay, render_gamebanana_lightbox_overlay};
+pub(crate) use detail::{
+    format_unix_timestamp,
+    hash_html,
+    render_gamebanana_detail_overlay,
+    render_gamebanana_lightbox_overlay,
+};
 pub(crate) use downloads::{DownloadFile, render_download_drawer};
 use gpui::{AppContext as _, Context, Entity, EventEmitter, RenderImage, ScrollHandle, Subscription, Window};
 use image::codecs::gif::GifDecoder;
 use image::{AnimationDecoder, DynamicImage, Frame, ImageDecoder, RgbaImage};
-use modstudio_community::rich_html::RichBlock;
+use modstudio_community::image_cache::{CommunityImage, fetch_image};
+use modstudio_community::rich_html::{RichBlock, parse_safe_html};
 use modstudio_community::{CommunityDownloadTask, GameBananaComment, GameBananaMod, GameBananaUpdate};
 use modstudio_ui_kit::form::{InputEvent, InputState};
 use modstudio_ui_kit::motion::{InteractionMotionBank, InteractionSample, PresenceTransition, ScalarTransition};
 use modstudio_ui_kit::theme::ThemeManager;
 pub(crate) use requests::GameBananaAccount;
 use requests::{PendingRead, ReadKey};
-pub(crate) use rich_text::render_rich_blocks;
+pub(crate) use rich_text::{RichImageState, RichTextHost, render_rich_blocks};
 use smallvec::{SmallVec, smallvec};
 use tokio::sync::mpsc;
 pub(crate) use view::{render_ayakamods_page, render_card_menu};
@@ -73,13 +79,35 @@ pub struct SectionTranslationState {
     pub cached_trans_blocks: Rc<[RichBlock]>,
 }
 
+impl SectionTranslationState {
+    pub(crate) fn blocks(&mut self, source_html: &str) -> Rc<[RichBlock]> {
+        if self.show_translation
+            && let Some(trans_html) = self.translated_html.as_deref()
+        {
+            let key = (trans_html.len(), hash_html(trans_html));
+            if self.cached_trans_key != Some(key) {
+                self.cached_trans_blocks = parse_safe_html(trans_html).into();
+                self.cached_trans_key = Some(key);
+            }
+            return self.cached_trans_blocks.clone();
+        }
+
+        let key = (source_html.len(), hash_html(source_html));
+        if self.cached_orig_key != Some(key) {
+            self.cached_orig_blocks = parse_safe_html(source_html).into();
+            self.cached_orig_key = Some(key);
+        }
+        self.cached_orig_blocks.clone()
+    }
+}
+
 /// 内存解码后的社区图片与原始像素尺寸（供灯箱原始尺寸展示使用）。
 #[derive(Clone)]
 pub struct CachedCommunityImage {
     pub image: Arc<RenderImage>,
     pub width: u32,
     pub height: u32,
-    is_gif: bool,
+    pub(crate) is_gif: bool,
 }
 
 pub(crate) struct CardMenu {
@@ -432,6 +460,44 @@ impl CommunityPage {
         cx: &mut Context<CommunityPage>,
     ) -> Option<Arc<RenderImage>> {
         self.request_image_info(url, cx).map(|info| info.image)
+    }
+}
+
+impl RichTextHost for CommunityPage {
+    fn rich_image(&mut self, url: &str, cx: &mut Context<Self>) -> RichImageState {
+        if let Some(image) = self.request_image(url, cx) {
+            RichImageState::Ready(image)
+        } else if matches!(self.images.get(url), Some(None)) {
+            RichImageState::Failed
+        } else {
+            RichImageState::Loading
+        }
+    }
+
+    fn is_spoiler_revealed(&self, key: &str) -> bool {
+        self.revealed_spoilers.contains(key)
+    }
+
+    fn toggle_spoiler(&mut self, key: String, cx: &mut Context<Self>) {
+        if !self.revealed_spoilers.remove(&key) {
+            self.revealed_spoilers.insert(key);
+        }
+        cx.notify();
+    }
+}
+
+pub(crate) async fn load_community_image(url: String) -> anyhow::Result<Option<CachedCommunityImage>> {
+    match fetch_image(&url).await? {
+        CommunityImage::Cached(path) => Ok(tokio::task::spawn_blocking(move || decode_render_image(&path)).await?),
+        CommunityImage::Gif(bytes) => {
+            // 取消请求会丢弃接收端，让阻塞线程及时停止解码并释放已生成的帧。
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            tokio::task::spawn_blocking(move || {
+                let image = decode_gif(&bytes, || tx.is_closed());
+                let _ = tx.send(image);
+            });
+            Ok(rx.await?)
+        },
     }
 }
 
