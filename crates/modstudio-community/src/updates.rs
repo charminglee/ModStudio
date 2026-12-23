@@ -105,22 +105,28 @@ fn version_parts(value: &str) -> Option<Vec<u64>> {
     Some(parts)
 }
 
+fn without_upload_suffix(stem: &str) -> Option<&str> {
+
+    stem.rsplit_once('_')
+        .filter(|(prefix, suffix)| {
+
+            !prefix.is_empty()
+                && (suffix.len() == 5 && suffix.bytes().all(|b| b.is_ascii_hexdigit())
+                    || suffix.len() == 7
+                        && suffix.starts_with('-')
+                        && suffix[1..].bytes().all(|b| b.is_ascii_alphanumeric()))
+        })
+        .map(|(prefix, _)| prefix)
+}
+
 fn variant(name: &str, version: &str) -> String {
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     let ver = version.trim().trim_start_matches(['v', 'V']);
     let mut base = stem;
     if version_parts(ver).is_some() {
-        // GameBanana 会在重名文件后追加随机串，只在它紧跟明确的版本号时去掉。
-        let stripped = stem
-            .rsplit_once('_')
-            .filter(|(_, suffix)| {
-                suffix.len() == 5 && suffix.bytes().all(|b| b.is_ascii_hexdigit())
-                    || suffix.len() == 7
-                        && suffix.starts_with('-')
-                        && suffix[1..].bytes().all(|b| b.is_ascii_alphanumeric())
-            })
-            .map(|(prefix, _)| prefix);
-        for candidate in stripped.into_iter().chain([stem]) {
+
+        for candidate in without_upload_suffix(stem).into_iter().chain([stem]) {
+
             let compact = ver.replace('.', "");
             if let Some(prefix) = candidate.strip_suffix(ver).or_else(|| candidate.strip_suffix(&compact)) {
                 let prefix = prefix.strip_suffix(['v', 'V']).unwrap_or(prefix);
@@ -171,8 +177,20 @@ pub fn compare_release<'a>(local: &GameBananaRelease, profile: &'a GameBananaMod
         let comparison = version_parts(&file.version)
             .zip(old_version.as_ref())
             .map(|(new, old)| new.cmp(old));
-        let same_variant = !old_variant.is_empty() && variant(&file.name, &file.version) == old_variant;
         let upgrade = comparison.is_some_and(|order| order.is_gt());
+
+        let new_variant = variant(&file.name, &file.version);
+
+        // 文件名不含版本号时，仅在旧包已归档且只有一个更高版本的新包时容许重名后缀变化。
+        let replacement = archived
+            && profile.files.len() == 1
+            && newer
+            && upgrade
+            && without_upload_suffix(&new_variant).unwrap_or(&new_variant)
+                == without_upload_suffix(&old_variant).unwrap_or(&old_variant);
+
+        let same_variant = !old_variant.is_empty() && (new_variant == old_variant || replacement);
+
         changed |= newer || (same_variant && upgrade);
         if same_variant
             && (upgrade || (archived && newer && comparison.is_none()))

@@ -31,6 +31,50 @@ fn matches_only_one_successor_of_the_same_variant() {
 }
 
 #[test]
+
+fn matches_renamed_upload_only_for_a_single_newer_replacement() {
+
+    let old = file(1, "poker_helpers.zip", "0.1");
+
+    let local = old.release(12);
+
+    let mut profile = GameBananaMod {
+        id: 12,
+        archived_files: vec![old],
+        files: vec![file(2, "poker_helpers_00a6b.zip", "0.2")],
+        ..Default::default()
+    };
+
+    assert_eq!(
+        compare_release(&local, &profile),
+        UpdateStatus::Available(&profile.files[0])
+    );
+
+    let second = profile.files[0].release(12);
+
+    profile.files.push(file(3, "poker_helpers_cab12.zip", "0.3"));
+
+    assert_eq!(compare_release(&local, &profile), UpdateStatus::NewFiles);
+
+    assert_eq!(compare_release(&second, &profile), UpdateStatus::NewFiles);
+
+    profile.archived_files.push(profile.files.remove(0));
+
+    assert_eq!(
+        compare_release(&second, &profile),
+        UpdateStatus::Available(&profile.files[0])
+    );
+
+    profile.files[0].version = "0.1".into();
+
+    assert_eq!(compare_release(&second, &profile), UpdateStatus::NewFiles);
+
+    profile.files[0] = file(4, "poker_helpers_lite_cab12.zip", "0.4");
+
+    assert_eq!(compare_release(&second, &profile), UpdateStatus::NewFiles);
+}
+
+#[test]
 fn metadata_edits_duplicates_and_downgrades_do_not_trigger_updates() {
     let mut old = file(3, "A_v1.10.zip", "1.10");
     old.md5 = Some("a".repeat(32));
