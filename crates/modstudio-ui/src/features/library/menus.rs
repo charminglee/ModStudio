@@ -608,23 +608,6 @@ pub(crate) fn render_more_menu_overlay(
     let menu_list = div()
         .flex()
         .flex_col()
-        .when_some(item.source_url.clone(), |menu, url| {
-            menu.child(render_menu_item(
-                "d-more-source",
-                "icons/external-link.svg",
-                "查看原页面",
-                false,
-                interactive,
-                app.interaction_sample("d-more-source"),
-                cx.listener(move |this, _, _, cx| {
-                    this.close_detail_more(cx.background_executor().now());
-                    crate::open_external_url(&url);
-                    cx.notify();
-                }),
-                cx,
-            ))
-            .child(popup_menu_separator(&colors))
-        })
         .when_some(random_more, |menu, (group, pinned, excluded, name)| {
             let exclude_name = name.clone();
             menu.child(render_menu_item(

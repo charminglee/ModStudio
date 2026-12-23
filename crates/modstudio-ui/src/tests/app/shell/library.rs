@@ -817,8 +817,8 @@ fn context_menu_blocks_input_and_escape_closes_one_layer(cx: &mut gpui::TestAppC
     assert_eq!(more.right(), primary.right());
     cx.simulate_click(more.center(), Modifiers::default());
     window.settle(cx);
-    let original = cx.debug_bounds("d-more-source").unwrap();
-    assert!(original.bottom() < cx.debug_bounds("d-more-replace").unwrap().top());
+    assert!(cx.debug_bounds("d-more-source").is_none());
+    assert!(cx.debug_bounds("d-more-replace").is_some());
     cx.update(|_, c| {
         assert!(
             window
