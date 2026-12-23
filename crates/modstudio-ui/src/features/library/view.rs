@@ -1050,10 +1050,7 @@ fn render_mod_row(
         .flex_col()
         .when(row.heading, |el| {
             let group = &app.index.groups[indexed.group];
-            let label = if app.selected_category == ALL_CATEGORY
-                && indexed.category != OTHER_CATEGORY
-                && app.index.shared_group_names.contains(group)
-            {
+            let label = if app.selected_category == ALL_CATEGORY && indexed.category != OTHER_CATEGORY {
                 format!("{}-{group}", indexed.category)
             } else {
                 group.clone()
