@@ -7,7 +7,6 @@ use crate::repository::{import_archive, install, replace_from_archive, set_sub_m
 use crate::scanner::scan_mod_library;
 
 fn setup_update() -> (tempfile::TempDir, RepoPaths, AppConfigData) {
-
     use modstudio_core::config::{AppConfigPatch, GameRules, update_config};
 
     let (root, paths) = setup_repo();
@@ -16,7 +15,7 @@ fn setup_update() -> (tempfile::TempDir, RepoPaths, AppConfigData) {
 
     let config = AppConfigData::load(&root.path().join("config.ini"), &games).unwrap();
 
-    let config = update_config(
+    let mut config = update_config(
         &config,
         AppConfigPatch {
             backups_directory: Some(paths.backups_dir.display().to_string()),
@@ -25,6 +24,12 @@ fn setup_update() -> (tempfile::TempDir, RepoPaths, AppConfigData) {
         },
     )
     .unwrap();
+
+    let game = std::sync::Arc::make_mut(&mut config.game);
+
+    game.processes = vec!["ModStudioTestGame.exe".into()];
+
+    game.process_fragments.clear();
 
     (root, paths, config)
 }
