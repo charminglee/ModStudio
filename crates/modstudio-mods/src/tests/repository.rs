@@ -16,7 +16,8 @@ fn hard_links_survive_failed_updates_and_repair_replaced_packages() {
     };
     assert!(install(&paths, &scan(), |_| {}).success);
     assert_eq!(scan().installation, Some(Installation::HardLink));
-    assert!(!same_file::is_same_file(src.join("A.sig"), dst.join("A.sig")).unwrap());
+
+    assert!(!dst.join("A.sig").exists());
     fs::remove_file(src.join("A_P.ucas")).unwrap();
     assert_eq!(scan().installation, Some(Installation::NeedsRepair));
     assert!(!install(&paths, &scan(), |_| {}).success);
@@ -147,12 +148,48 @@ pub(super) fn write_triplet(dir: &Path, stem: &str, content: &str) {
 }
 
 #[test]
-fn install_ignores_docs_and_respects_disabled_submods() {
+fn install_rejects_previews_without_packages() {
+
+    let (_tmp, paths) = setup_repo();
+
+    let src = paths.backups_dir.join("预览");
+
+    fs::create_dir(&src).unwrap();
+
+    fs::write(src.join("封面.gif"), "gif").unwrap();
+
+    let item = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap().remove(0);
+
+    let result = install(&paths, &item, |_| {});
+
+    assert!(!result.success);
+
+    assert!(!paths.mods_dir.join("预览").exists());
+
+    assert!(load_manifest(&paths.backups_dir).unwrap().mods.is_empty());
+}
+
+#[test]
+
+fn install_only_deploys_packages_from_enabled_submods() {
     let (_tmp, paths) = setup_repo();
     let mod_dir = paths.backups_dir.join("黑羽-整合包");
     write_triplet(&mod_dir.join("款式A"), "A_P", "data-a");
     write_triplet(&mod_dir.join("款式B"), "B_P", "data-b");
     fs::write(mod_dir.join("readme.txt"), "ignore-me").unwrap();
+
+    fs::create_dir_all(mod_dir.join("预览/动图")).unwrap();
+
+    for file in [
+        "封面.gif",
+        "预览/动图/展示.GIF",
+        "款式A/A_P.pak.gif",
+        "款式A/说明",
+        "款式B/B.webp",
+    ] {
+
+        fs::write(mod_dir.join(file), "preview").unwrap();
+    }
 
     let mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
     assert_eq!(mods.len(), 1);
@@ -165,54 +202,52 @@ fn install_ignores_docs_and_respects_disabled_submods() {
     let res = install(&paths, &mods[0], |pct| last_pct = pct);
     assert!(res.success, "{}", res.message);
     assert_eq!(last_pct, 100);
-    assert!(
-        paths
-            .mods_dir
-            .join("黑羽-整合包")
-            .join("款式A")
-            .join("A_P.pak")
-            .is_file()
-    );
-    assert!(!paths.mods_dir.join("黑羽-整合包").join("款式B").exists());
-    assert!(
-        !paths
-            .mods_dir
-            .join("黑羽-整合包")
-            .join("readme.txt")
-            .exists()
-    );
+
+    let dst = paths.mods_dir.join("黑羽-整合包");
+
+    assert!(!dst.join("封面.gif").exists());
+
+    assert_eq!(fs::read_dir(&dst).unwrap().count(), 1);
+
+    assert_eq!(fs::read_dir(dst.join("款式A")).unwrap().count(), 3);
+
+    for ext in PACKAGE_EXTENSIONS {
+
+        assert!(dst.join(format!("款式A/A_P.{ext}")).is_file());
+    }
+
+    assert_eq!(fs::read(mod_dir.join("预览/动图/展示.GIF")).unwrap(), b"preview");
 
     let mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
     let renamed = rename_mod_file("_P", &paths, &mods[0], r"款式A\A_P.pak", "New_P");
     assert!(renamed.success, "{}", renamed.message);
     assert!(mod_dir.join(r"款式A\New_P.pak").is_file());
-    assert!(paths.mods_dir.join(r"黑羽-整合包\款式A\New_P.pak").is_file());
+
+    assert!(dst.join(r"款式A\New_P.pak").is_file());
 
     // 运行中启用款式 B
     assert!(set_sub_mod_enabled(&paths, &mods[0], "款式B", true).success);
-    assert!(
-        paths
-            .mods_dir
-            .join("黑羽-整合包")
-            .join("款式B")
-            .join("B_P.pak")
-            .is_file()
-    );
 
-    assert!(
-        same_file::is_same_file(
-            mod_dir.join("款式B/B_P.pak"),
-            paths.mods_dir.join("黑羽-整合包/款式B/B_P.pak")
-        )
-        .unwrap()
-    );
+    assert_eq!(fs::read_dir(&dst).unwrap().count(), 2);
+
+    assert_eq!(fs::read_dir(dst.join("款式B")).unwrap().count(), 3);
+
+    assert!(same_file::is_same_file(mod_dir.join("款式B/B_P.pak"), dst.join("款式B/B_P.pak")).unwrap());
     assert!(set_sub_mod_enabled(&paths, &mods[0], "款式B", false).success);
-    assert!(!paths.mods_dir.join("黑羽-整合包/款式B").exists());
+
+    assert!(!dst.join("款式B").exists());
     assert!(mod_dir.join("款式B/B_P.pak").is_file());
+
+    assert!(set_sub_mod_enabled(&paths, &mods[0], "款式A", false).success);
+
+    assert_eq!(fs::read_dir(&dst).unwrap().count(), 0);
     // 卸载后目录被清除
     let mods = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
+
+    assert_ne!(mods[0].installation, Some(Installation::NeedsRepair));
     assert!(uninstall(&paths, &mods[0]).success);
-    assert!(!paths.mods_dir.join("黑羽-整合包").exists());
+
+    assert!(!dst.exists());
 }
 
 #[test]

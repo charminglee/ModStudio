@@ -114,21 +114,22 @@ pub(crate) fn check_installation(
     copied: bool,
     check: InstallationCheck,
 ) -> Result<Installation> {
-
     let verify = check != InstallationCheck::Quick;
     let (files, _) = read_directory_entries(target)?;
+
+    if plan.packages.is_empty() && files.is_empty() {
+
+        return Ok(Installation::Copy);
+    }
     let Ok(installed) = InstallPlan::from_entries(&files, &[]) else {
         return Ok(Installation::NeedsRepair);
     };
     if plan.packages.len() != installed.packages.len()
         || (verify && plan.packages != installed.packages)
-        || (check == InstallationCheck::Full && plan.files != installed.files)
+        || (check != InstallationCheck::Packages && installed.has_other_files)
     {
         return Ok(Installation::NeedsRepair);
     }
-    let matches_copy = |path: &Path| {
-        same_contents(&source.join(path), &target.join(path)).with_context(|| format!("无法校验「{}」", path.display()))
-    };
     for path in &plan.packages {
         let src = source.join(path);
         let dst = target.join(path);
@@ -141,7 +142,7 @@ pub(crate) fn check_installation(
                 Err(_) => false,
             }
         } else if verify {
-            matches_copy(path)?
+            same_contents(&src, &dst).with_context(|| format!("无法校验「{}」", path.display()))?
         } else {
             dst.is_file() && fs::metadata(src).map(|m| m.len()).ok() == fs::metadata(dst).map(|m| m.len()).ok()
         };
@@ -150,14 +151,7 @@ pub(crate) fn check_installation(
         }
     }
 
-    if check == InstallationCheck::Full {
-        for path in &plan.files {
-            if !matches_copy(path)? {
-                return Ok(Installation::NeedsRepair);
-            }
-        }
-    }
-    Ok(if copied || plan.packages.is_empty() {
+    Ok(if copied {
         Installation::Copy
     } else {
         Installation::HardLink

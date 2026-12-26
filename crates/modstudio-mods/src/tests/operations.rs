@@ -555,18 +555,32 @@ fn launch_verifies_only_installed_files_even_without_random_switching() {
     let src = paths.backups_dir.join(name);
     let dst = paths.mods_dir.join(name);
     fs::create_dir(src.join("子目录")).unwrap();
-    fs::write(src.join("子目录/M.sig"), "old").unwrap();
+
+    fs::write(src.join("子目录/预览.gif"), "gif").unwrap();
     fs::write(src.join("说明.txt"), "说明").unwrap();
     assert!(install_mod_exclusively(&config, name, |_, _| {}).success);
-    fs::write(src.join("子目录/M.sig"), "new").unwrap();
+
+    assert!(!dst.join("子目录").exists());
+
+    fs::create_dir(dst.join("子目录")).unwrap();
+
+    fs::copy(src.join("子目录/预览.gif"), dst.join("子目录/预览.gif")).unwrap();
+
+    let items = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap();
+
+    assert_eq!(items[0].installation, Some(Installation::NeedsRepair));
     config.verify_mods_on_launch = false;
     assert!(prepare_mods_for_launch(&config, |_, _| panic!()).success);
-    assert_eq!(fs::read(dst.join("子目录/M.sig")).unwrap(), b"old");
+
+    assert!(dst.join("子目录/预览.gif").is_file());
 
     config.verify_mods_on_launch = true;
     let launch = || prepare_mods_for_launch(&config, |_, _| {});
     assert!(launch().success);
-    assert_eq!(fs::read(dst.join("子目录/M.sig")).unwrap(), b"new");
+
+    assert!(!dst.join("子目录").exists());
+
+    assert_eq!(fs::read(src.join("子目录/预览.gif")).unwrap(), b"gif");
     fs::remove_file(dst.join("M_P.ucas")).unwrap();
     assert!(launch().success);
     assert!(same_file::is_same_file(src.join("M_P.ucas"), dst.join("M_P.ucas")).unwrap());
@@ -575,6 +589,8 @@ fn launch_verifies_only_installed_files_even_without_random_switching() {
     assert!(!dst.join("过期.sig").exists());
     assert!(!dst.join("说明.txt").exists());
     assert!(!paths.mods_dir.join("未安装").exists());
+
+    fs::write(src.join("子目录/预览.gif"), "changed").unwrap();
     let before = load_manifest(&paths.backups_dir).unwrap().mods[name].history.len();
     let unchanged = launch();
     assert!(unchanged.success && unchanged.message.is_empty());

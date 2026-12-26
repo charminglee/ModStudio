@@ -329,7 +329,6 @@ fn publish_update(
     before: &UpdateBaseline,
     release: Option<GameBananaRelease>,
 ) -> Result<()> {
-
     let next = prepared.root;
 
     let _write = crate::LIBRARY_WRITE.lock();
@@ -368,10 +367,8 @@ fn publish_update(
         .disabled_sub_mods
         .retain(|name| children.iter().any(|m| m.name == *name));
     let plan = InstallPlan::from_entries(&files, &entry.disabled_sub_mods)?;
-    ensure!(
-        !plan.packages.is_empty() || !plan.files.is_empty(),
-        "新版没有可安装的模组文件。"
-    );
+
+    ensure!(!plan.packages.is_empty(), "新版没有可安装的模组文件。");
     let id = Uuid::new_v4().to_string();
     let name = format!("{PREFIX}{id}");
     let stage = paths.backups_dir.join(&name);

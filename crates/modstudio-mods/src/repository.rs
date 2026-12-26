@@ -23,7 +23,6 @@ use crate::scanner::read_directory_entries;
 use crate::{ModFileEntry, ModInfo, OperationResult};
 use anyhow::{Context, Result as AnyResult, bail};
 
-const IGNORED_COPY_EXTENSIONS: &[&str] = &["zip", "txt", "png", "jpg", "md", "json"];
 const PACKAGE_EXTENSIONS: [&str; 3] = ["pak", "ucas", "utoc"];
 const PACKAGED_MOD_FILES: [&str; 3] = ["Mod_P.pak", "Mod_P.ucas", "Mod_P.utoc"];
 
@@ -66,11 +65,6 @@ fn stem_of(name: &str) -> &str {
         Some(idx) if idx > 0 => &name[..idx],
         _ => name,
     }
-}
-
-fn is_ignored_copy_ext(name: &str) -> bool {
-    let ext = extension_of(name);
-    IGNORED_COPY_EXTENSIONS.contains(&ext.as_str())
 }
 
 fn is_package_ext(ext: &str) -> bool {
@@ -332,9 +326,9 @@ fn merge_directory(source: &Path, target: &Path) -> OperationResult {
 
 #[derive(Default)]
 pub(crate) struct InstallPlan {
-    dirs:         Vec<PathBuf>,
+    dirs: Vec<PathBuf>,
     pub packages: Vec<PathBuf>,
-    pub files:    Vec<PathBuf>,
+    pub has_other_files: bool,
 }
 
 impl InstallPlan {
@@ -348,6 +342,11 @@ impl InstallPlan {
             {
                 plan.collect(entry, Path::new(""));
             }
+        }
+        // 整合包允许停用全部子模组，此时保留空安装目录。
+        if plan.packages.is_empty() && children.is_empty() {
+
+            bail!("没有可安装的模组文件。");
         }
         let mut groups = std::collections::HashMap::new();
         for file in &plan.packages {
@@ -370,15 +369,19 @@ impl InstallPlan {
 
     fn collect(&mut self, entry: &ModFileEntry, parent: &Path) {
         let path = parent.join(&entry.name);
+
         if entry.directory {
+            let before = self.packages.len();
             for child in &entry.children {
                 self.collect(child, &path);
             }
-            self.dirs.push(path);
+            if self.packages.len() > before {
+                self.dirs.push(path);
+            }
         } else if is_package_ext(&extension_of(&entry.name)) {
             self.packages.push(path);
-        } else if !is_ignored_copy_ext(&entry.name) {
-            self.files.push(path);
+        } else {
+            self.has_other_files = true;
         }
     }
 
@@ -387,7 +390,8 @@ impl InstallPlan {
         for dir in &self.dirs {
             fs::create_dir_all(target.join(dir))?;
         }
-        let total = (self.packages.len() + self.files.len()).max(1);
+
+        let total = self.packages.len().max(1);
         let mut last = 0;
         progress(0);
         let mut report = |done: usize| {
@@ -423,17 +427,16 @@ impl InstallPlan {
             }
             report(idx + 1);
         }
-        let skip = if copied { 0 } else { self.packages.len() };
-        for (idx, path) in self
-            .packages
-            .iter()
-            .chain(&self.files)
-            .enumerate()
-            .skip(skip)
-        {
-            fs::copy(source.join(path), target.join(path))
-                .with_context(|| format!("无法复制文件：{}", path.display()))?;
-            report(idx + 1);
+
+        if copied {
+
+            for (idx, path) in self.packages.iter().enumerate() {
+
+                fs::copy(source.join(path), target.join(path))
+                    .with_context(|| format!("无法复制文件：{}", path.display()))?;
+
+                report(idx + 1);
+            }
         }
         Ok(copied)
     }

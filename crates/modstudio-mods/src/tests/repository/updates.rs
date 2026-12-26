@@ -54,6 +54,7 @@ fn update_preserves_identity_install_state_and_disabled_children_without_history
                 write_triplet(&dir.join(variant), "M", content);
             }
         }
+        fs::write(next.join("A/预览.gif"), "preview").unwrap();
         let scan = || scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap().remove(0);
         set_association(&paths, &scan(), Some(release("a"))).unwrap();
         assert!(set_sub_mod_enabled(&paths, &scan(), "B", false).success);
@@ -73,6 +74,8 @@ fn update_preserves_identity_install_state_and_disabled_children_without_history
         assert_eq!(scan().gamebanana.unwrap().file_id, "b");
         assert!(!scan().sub_mods.unwrap()[1].enabled);
         assert!(!dst.join("B").exists());
+        assert_eq!(fs::read(src.join("A/预览.gif")).unwrap(), b"preview");
+        assert!(!dst.join("A/预览.gif").exists());
         if installed {
             assert!(same_file::is_same_file(src.join("A/M.pak"), dst.join("A/M.pak")).unwrap());
             assert_eq!(fs::read(dst.join("A/M.pak")).unwrap(), b"after");
@@ -119,15 +122,25 @@ fn interrupted_update_restores_both_directories_unless_manifest_was_committed() 
 
 #[test]
 fn malformed_package_and_stale_target_leave_original_untouched() {
-
     let (_tmp, paths, config) = setup_update();
     let src = paths.backups_dir.join("M");
     let next = paths.backups_dir.join(".next");
     write_triplet(&src, "M", "before");
-    write_triplet(&next, "M", "after");
     let item = scan_mod_library(&paths.backups_dir, &paths.mods_dir).unwrap().remove(0);
 
     let before = update_baseline(&config, &item).unwrap();
+
+    fs::create_dir(&next).unwrap();
+
+    fs::write(next.join("预览.gif"), "gif").unwrap();
+
+    let prepared = ImportSource::prepare(&next, None).unwrap();
+
+    assert!(publish_update(&config, &item, prepared, &before, Some(release("1"))).is_err());
+
+    assert_eq!(fs::read(src.join("M.pak")).unwrap(), b"before");
+
+    write_triplet(&next, "M", "after");
     fs::remove_file(next.join("M.ucas")).unwrap();
 
     let prepared = ImportSource::prepare(&next, None).unwrap();
