@@ -1,6 +1,54 @@
 use super::*;
 
 #[test]
+fn tray_preferences_default_and_round_trip() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp")
+        .join(format!("tray-{}.ini", std::process::id()));
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        &path,
+        "[Preferences]\r\ndefault_page=unknown\r\ntray_memory_release=5\r\n",
+    )
+    .unwrap();
+    let mut config = AppConfigData {
+        config_path: path.clone(),
+        ..Default::default()
+    }
+    .reload()
+    .unwrap();
+    assert_eq!(config.default_page, DefaultPage::Mods);
+    assert_eq!(config.tray_memory_release.delay(), Some(Duration::from_secs(180)));
+    assert!(config.close_to_tray && !config.reopen_default_page);
+    for (page, release, seconds) in [
+        (DefaultPage::Workbench, MemoryRelease::Never, None),
+        (DefaultPage::GameBanana, MemoryRelease::Immediately, Some(0)),
+        (DefaultPage::AyakaMods, MemoryRelease::TenMinutes, Some(600)),
+        (DefaultPage::Mods, MemoryRelease::ThirtyMinutes, Some(1800)),
+        (DefaultPage::Mods, MemoryRelease::ThreeMinutes, Some(180)),
+    ] {
+        config = update_config(
+            &config,
+            AppConfigPatch {
+                default_page: Some(page),
+                close_to_tray: Some(false),
+                tray_memory_release: Some(release),
+                reopen_default_page: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .reload()
+        .unwrap();
+        assert_eq!(config.default_page, page);
+        assert_eq!(config.tray_memory_release, release);
+        assert_eq!(release.delay(), seconds.map(Duration::from_secs));
+        assert!(!config.close_to_tray && config.reopen_default_page);
+    }
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn obsolete_visual_keys_are_removed_without_touching_other_settings() {
     let original = "[Preferences]\r\n; 保留注释\r\nui_corner_radius=24\r\nbackground_mask_opacity=91\r\nlast_category=薄荷\r\nrestore_last_category=1\r\n[Paths]\r\nbackups_directory=E:/Mods\r\n[Custom]\r\nui_corner_radius=9\r\n[Debug]\r\nfps_counter=1\r\n";
     let mut ini = parse_ini(original, true).unwrap();

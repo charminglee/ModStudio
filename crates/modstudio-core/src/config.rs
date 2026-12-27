@@ -24,6 +24,38 @@ mod tests;
 
 pub const DEFAULT_BACKUPS_DIRECTORY: &str = r"E:\NteMod\Backups";
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DefaultPage {
+    #[default]
+    Mods,
+    Workbench,
+    GameBanana,
+    AyakaMods,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryRelease {
+    Never,
+    Immediately,
+    #[default]
+    ThreeMinutes,
+    TenMinutes,
+    ThirtyMinutes,
+}
+
+impl MemoryRelease {
+    pub fn delay(self) -> Option<Duration> {
+        let minutes = match self {
+            Self::Never => return None,
+            Self::Immediately => 0,
+            Self::ThreeMinutes => 3,
+            Self::TenMinutes => 10,
+            Self::ThirtyMinutes => 30,
+        };
+        Some(Duration::from_secs(minutes * 60))
+    }
+}
+
 /// 合并全局设置和当前游戏设置后的快照。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppConfigData {
@@ -46,6 +78,10 @@ pub struct AppConfigData {
     pub last_category: String,
     pub restore_last_category: bool,
     pub random_on_launch_enabled: bool,
+    pub default_page: DefaultPage,
+    pub close_to_tray: bool,
+    pub tray_memory_release: MemoryRelease,
+    pub reopen_default_page: bool,
     pub background_follow_mouse: bool,
     pub verify_mods_on_launch: bool,
     pub minimize_after_game_launch: bool,
@@ -77,6 +113,10 @@ pub struct AppConfigPatch {
     pub exclusive_install_exempt_groups: Option<Vec<String>>,
     pub restore_last_category: Option<bool>,
     pub random_on_launch_enabled: Option<bool>,
+    pub default_page: Option<DefaultPage>,
+    pub close_to_tray: Option<bool>,
+    pub tray_memory_release: Option<MemoryRelease>,
+    pub reopen_default_page: Option<bool>,
     pub background_follow_mouse: Option<bool>,
     pub verify_mods_on_launch: Option<bool>,
     pub minimize_after_game_launch: Option<bool>,
@@ -182,6 +222,10 @@ fn default_ini() -> IniFile {
     ini.set("Preferences", "check_mod_updates", "1");
     ini.set("Preferences", "restore_last_category", "0");
     ini.set("Preferences", "random_on_launch_enabled", "1");
+    ini.set("Preferences", "default_page", "mods");
+    ini.set("Preferences", "close_to_tray", "1");
+    ini.set("Preferences", "tray_memory_release", "3");
+    ini.set("Preferences", "reopen_default_page", "0");
     ini.set("Preferences", "background_follow_mouse", "1");
     ini.set("Preferences", "verify_mods_on_launch", "1");
     ini.set("Preferences", "minimize_after_game_launch", "1");
@@ -464,6 +508,21 @@ fn build_config_from_ini(ini: &IniFile, local: &IniFile, path: PathBuf, game: Ar
             .unwrap_or_default(),
         restore_last_category: get_bool(ini, "Preferences", "restore_last_category", false),
         random_on_launch_enabled: get_bool(ini, "Preferences", "random_on_launch_enabled", true),
+        default_page: match ini.get("Preferences", "default_page").map(str::trim) {
+            Some("workbench") => DefaultPage::Workbench,
+            Some("gamebanana") => DefaultPage::GameBanana,
+            Some("ayakamods") => DefaultPage::AyakaMods,
+            _ => DefaultPage::Mods,
+        },
+        close_to_tray: get_bool(ini, "Preferences", "close_to_tray", true),
+        tray_memory_release: match ini.get("Preferences", "tray_memory_release").map(str::trim) {
+            Some("never") => MemoryRelease::Never,
+            Some("0") => MemoryRelease::Immediately,
+            Some("10") => MemoryRelease::TenMinutes,
+            Some("30") => MemoryRelease::ThirtyMinutes,
+            _ => MemoryRelease::ThreeMinutes,
+        },
+        reopen_default_page: get_bool(ini, "Preferences", "reopen_default_page", false),
         background_follow_mouse: get_bool(ini, "Preferences", "background_follow_mouse", true),
         verify_mods_on_launch: get_bool(ini, "Preferences", "verify_mods_on_launch", true),
         minimize_after_game_launch: get_bool(ini, "Preferences", "minimize_after_game_launch", true),
@@ -545,6 +604,27 @@ pub fn update_config(current: &AppConfigData, patch: AppConfigPatch) -> Result<A
     }
     if let Some(enabled) = patch.random_on_launch_enabled {
         ini.set("Preferences", "random_on_launch_enabled", if enabled { "1" } else { "0" });
+    }
+    if let Some(page) = patch.default_page {
+        let value = match page {
+            DefaultPage::Mods => "mods",
+            DefaultPage::Workbench => "workbench",
+            DefaultPage::GameBanana => "gamebanana",
+            DefaultPage::AyakaMods => "ayakamods",
+        };
+        ini.set("Preferences", "default_page", value);
+    }
+    if let Some(enabled) = patch.close_to_tray {
+        ini.set("Preferences", "close_to_tray", if enabled { "1" } else { "0" });
+    }
+    if let Some(release) = patch.tray_memory_release {
+        let minutes = release
+            .delay()
+            .map_or_else(|| "never".to_owned(), |d| (d.as_secs() / 60).to_string());
+        ini.set("Preferences", "tray_memory_release", minutes);
+    }
+    if let Some(enabled) = patch.reopen_default_page {
+        ini.set("Preferences", "reopen_default_page", if enabled { "1" } else { "0" });
     }
     if let Some(enabled) = patch.background_follow_mouse {
         ini.set(

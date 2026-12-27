@@ -429,6 +429,27 @@ fn general_and_merged_settings_save_preferences_independently(cx: &mut gpui::Tes
         assert_eq!(AppConfigData::load(&path, &games).unwrap().minimize_after_game_launch, expected);
         cx.update(|_, c| assert_eq!(Session::config(c).minimize_after_game_launch, expected));
     }
+    cx.simulate_resize(size(px(1280.), px(1600.)));
+    window.settle(cx);
+    let click = |id: &'static str, cx: &mut VisualTestContext| {
+        let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("找不到控件：{id}"));
+        cx.simulate_click(bounds.center(), Modifiers::default());
+        window.settle(cx);
+    };
+    click("set-default-page", cx);
+    click("set-default-page-2", cx);
+    click("set-tray-memory-release", cx);
+    click("set-tray-memory-release-1", cx);
+    click("set-reopen-page", cx);
+    click("set-reopen-page-1", cx);
+    click("set-close-to-tray", cx);
+    let saved = AppConfigData::load(&path, &games).unwrap();
+    assert_eq!(saved.default_page, modstudio_core::config::DefaultPage::GameBanana);
+    assert_eq!(saved.tray_memory_release.delay(), Some(Duration::ZERO));
+    assert!(saved.reopen_default_page);
+    assert!(!saved.close_to_tray);
+    cx.simulate_resize(size(px(1280.), px(1080.)));
+    window.settle(cx);
     let library = cx.debug_bounds("set-nav-preferences").unwrap();
     cx.simulate_click(library.center(), Modifiers::default());
     window.settle(cx);

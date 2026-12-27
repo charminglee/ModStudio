@@ -7,7 +7,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use modstudio_community::youdao::clear_credentials;
-use modstudio_core::config::AppConfigPatch;
+use modstudio_core::config::{AppConfigPatch, DefaultPage, MemoryRelease};
 use modstudio_core::logger::AppLogger;
 use modstudio_ui_kit::button::Button;
 use modstudio_ui_kit::dropdown::{Dropdown, DropdownMenu};
@@ -229,10 +229,7 @@ fn render_path_rows(app: &SettingsPage, cx: &Context<SettingsPage>) -> Vec<gpui:
         .collect()
 }
 
-fn render_general_section(
-    app: &SettingsPage,
-    cx: &mut Context<SettingsPage>,
-) -> impl IntoElement + use<> {
+fn render_general_section(app: &SettingsPage, cx: &mut Context<SettingsPage>) -> impl IntoElement+use<> {
     let theme = ThemeManager::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
@@ -244,12 +241,13 @@ fn render_general_section(
         .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ClearCache)));
 
     let paths = settings_card(cx).children(render_path_rows(app, cx));
+    let config = Session::config(cx);
     let behavior = settings_card(cx)
         .child(settings_toggle_row(
             "set-toggle-background-follow-mouse",
             "背景跟随",
             "背景随鼠标移动，移出窗口后停在当前位置。关闭后恢复默认焦点。",
-            Session::config(cx).background_follow_mouse,
+            config.background_follow_mouse,
             cx.listener(|_, &next: &bool, _, cx| {
                 cx.emit(SettingsEvent::Update(Box::new(AppConfigPatch {
                     background_follow_mouse: Some(next),
@@ -261,13 +259,63 @@ fn render_general_section(
             "set-toggle-minimize-after-launch",
             "成功启动游戏后最小化 Mod Studio",
             "关闭后，启动游戏时保持主窗口打开。",
-            Session::config(cx).minimize_after_game_launch,
+            config.minimize_after_game_launch,
             cx.listener(|_, &next: &bool, _, cx| {
                 cx.emit(SettingsEvent::Update(Box::new(AppConfigPatch {
                     minimize_after_game_launch: Some(next),
                     ..Default::default()
                 })));
             }),
+        ))
+        .child(settings_choice_row(
+            "set-default-page",
+            "默认页面",
+            "启动时打开此页面。当前游戏不支持时打开模组库。",
+            config.default_page,
+            [
+                (DefaultPage::Mods, "模组库"),
+                (DefaultPage::Workbench, "工作台"),
+                (DefaultPage::GameBanana, "GameBanana"),
+                (DefaultPage::AyakaMods, "AyakaMods"),
+            ],
+            |page| AppConfigPatch { default_page: Some(page), ..Default::default() },
+            cx,
+        ))
+        .child(settings_toggle_row(
+            "set-close-to-tray",
+            "关闭后隐藏到托盘",
+            "关闭主窗口后继续运行。右键单击托盘图标可退出。",
+            config.close_to_tray,
+            cx.listener(|_, &next: &bool, _, cx| {
+                cx.emit(SettingsEvent::Update(Box::new(AppConfigPatch {
+                    close_to_tray: Some(next),
+                    ..Default::default()
+                })));
+            }),
+        ))
+        .child(settings_choice_row(
+            "set-tray-memory-release",
+            "隐藏时释放内存",
+            "隐藏到托盘后，停止背景服务并释放界面和网页资源。有待确认的对话框、未保存的配置或进行中的任务时会延迟释放。",
+            config.tray_memory_release,
+            [
+                (MemoryRelease::Never, "从不"),
+                (MemoryRelease::Immediately, "立即"),
+                (MemoryRelease::ThreeMinutes, "3分钟"),
+                (MemoryRelease::TenMinutes, "10分钟"),
+                (MemoryRelease::ThirtyMinutes, "30分钟"),
+            ],
+            |release| AppConfigPatch { tray_memory_release: Some(release), ..Default::default() },
+            cx,
+        ))
+        .child(settings_choice_row(
+            "set-reopen-page",
+            "重新唤起后打开",
+            "从托盘恢复主窗口时打开的页面。",
+            config.reopen_default_page,
+            [(false, "当前页面"), (true, "默认页面")],
+            |default| AppConfigPatch { reopen_default_page: Some(default), ..Default::default() },
+            cx,
         ));
     let cache = settings_card(cx).child(
         div()
@@ -687,6 +735,32 @@ fn settings_field_row(
     FormField::new(label, control)
         .help(help)
         .label_width(px(320.0))
+}
+
+fn settings_choice_row<T: Copy+PartialEq+'static, const N: usize>(
+    id: &'static str,
+    title: &'static str,
+    help: &'static str,
+    current: T,
+    choices: [(T, &'static str); N],
+    patch: fn(T) -> AppConfigPatch,
+    cx: &Context<SettingsPage>,
+) -> impl IntoElement+use<T, N> {
+    let mut menu = DropdownMenu::single(
+        id,
+        current,
+        cx.listener(move |_, &value, _, cx| cx.emit(SettingsEvent::Update(Box::new(patch(value))))),
+    )
+    .min_width(px(144.));
+    let mut label = "";
+    for (index, (value, text)) in choices.into_iter().enumerate() {
+        if value == current {
+            label = text;
+        }
+        menu = menu.option(format!("{id}-{index}"), text, value);
+    }
+    let control = Dropdown::new(Button::new(id).label(label), format!("{title}，{label}")).menu(menu);
+    FormField::new(title, control).help(help)
 }
 
 fn settings_toggle_row(
