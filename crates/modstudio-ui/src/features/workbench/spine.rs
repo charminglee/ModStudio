@@ -202,6 +202,10 @@ fn build_bone_vertices(bones: &[SolvedBone], zoom: f32, colors: Colors) -> Vec<S
 }
 
 impl WorkbenchPage {
+    pub(crate) fn spine_job_running(&self) -> bool {
+        self.spine.job.is_some()
+    }
+
     fn request_spine_frame(&mut self, cx: &mut Context<Self>) {
         self.spine.render_pending = true;
         self.resume_spine(cx);
@@ -298,7 +302,7 @@ impl WorkbenchPage {
         work: impl FnOnce() -> anyhow::Result<SpineUpdate> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
-        if self.spine.job.is_some() {
+        if self.spine_job_running() {
             return;
         }
         self.spine.job = Some(kind);

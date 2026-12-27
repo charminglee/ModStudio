@@ -12,16 +12,20 @@ use std::sync::Arc;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+impl Drop for ModStudioApp {
+    fn drop(&mut self) {
+        self.bg_handle = None;
+        self.stop_managed_bg_service();
+    }
+}
+
 impl ModStudioApp {
     fn stop_managed_bg_service(&mut self) {
         self.bg_service_launch_gen = self.bg_service_launch_gen.wrapping_add(1);
-        if let Some(mut child) = self.bg_service_process.take() {
-            let _ = std::thread::Builder::new()
-                .name("modstudio-bg-stop".to_string())
-                .spawn(move || {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                });
+        if let Some(mut child) = self.bg_service_process.take()
+            && let Err(error) = child.kill()
+        {
+            AppLogger::global().warning(format!("停止 SmartBackground 背景服务失败：{error}"));
         }
         self.bg_service_launched_exe = None;
     }
@@ -86,7 +90,7 @@ impl ModStudioApp {
                 }
             };
 
-            let updated = this.update(cx, |view, _| {
+            let _ = this.update(cx, |view, _| {
                 if view.bg_service_launch_gen != launch_gen {
                     return;
                 }
@@ -98,15 +102,10 @@ impl ModStudioApp {
                     view.bg_service_launched_exe = None;
                 }
             });
-            if (updated.is_err() || spawned_child.is_some())
-                && let Some(mut stale) = spawned_child
+            if let Some(mut stale) = spawned_child
+                && let Err(error) = stale.kill()
             {
-                let _ = std::thread::Builder::new()
-                    .name("modstudio-bg-stop".to_string())
-                    .spawn(move || {
-                        let _ = stale.kill();
-                        let _ = stale.wait();
-                    });
+                AppLogger::global().warning(format!("停止过期的 SmartBackground 背景服务失败：{error}"));
             }
         })
         .detach();

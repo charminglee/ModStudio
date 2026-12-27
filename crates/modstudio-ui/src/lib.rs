@@ -9,21 +9,24 @@ mod graphics;
 mod integrations;
 mod themes;
 
-pub use app::{AppPage, ModStudioApp};
-pub use integrations::launcher::run_launcher_click_helper;
-use assets::ModStudioAssets;
-use gpui::component::TitleBar;
-use gpui::{AppContext as _, TaskExt as _, WindowBounds, WindowOptions, px, size};
-use modstudio_core::logger::AppLogger;
-use modstudio_core::window_state::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, load_window_state};
 use std::path::Path;
 use std::time::Duration;
 
-/// 供 Win32 单实例锁唤醒定位使用的主窗口标题。
+pub use app::{AppPage, ModStudioApp};
+use assets::ModStudioAssets;
+use gpui::component::TitleBar;
+use gpui::{AppContext as _, WindowBounds, WindowOptions, px, size};
+pub use integrations::launcher::run_launcher_click_helper;
+pub use integrations::tray::wake_instance;
+use modstudio_core::logger::AppLogger;
+use modstudio_core::window_state::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, load_window_state};
+
+/// 主窗口和托盘使用的标题。
 pub const WINDOW_TITLE: &str = "Mod Studio";
 
-/// 启动 ModStudio 桌面主窗口（自动恢复持久化位置、尺寸与最大化态，并应用上次游戏的主题）。
-pub fn run_app(runtime: tokio::runtime::Handle) {
+fn open_main_window(
+    cx: &mut gpui::App,
+) -> gpui::Task<gpui::Result<(gpui::AnyWindowHandle, gpui::Entity<ModStudioApp>)>> {
     let mut saved_state = load_window_state();
     // 自动化视觉回归时允许锁定 1280×800 与原版截图等尺寸对照。
     if std::env::var("MODSTUDIO_SMOKE_SIZE_1280").is_ok() {
@@ -33,27 +36,31 @@ pub fn run_app(runtime: tokio::runtime::Handle) {
         saved_state.maximized = false;
     }
 
+    let (display_id, bounds) = app::window_placement::restore(saved_state, cx);
+    let normal = bounds.get_bounds();
+    saved_state.width = f32::from(normal.size.width);
+    saved_state.height = f32::from(normal.size.height);
+    let options = WindowOptions {
+        display_id,
+        window_bounds: Some(WindowBounds::Windowed(normal)),
+        window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))),
+        ..TitleBar::window_options()
+    };
+    gpui::open_window(options, cx, move |window, cx| {
+        app::window_placement::apply_size(window, bounds);
+        cx.new(|cx| ModStudioApp::new(window, cx, saved_state))
+    })
+}
+
+/// 启动 ModStudio 桌面会话，主窗口可在托盘驻留期间释放和重建。
+pub fn run_app(runtime: tokio::runtime::Handle, instance: String) {
     gpui::application()
         .with_assets(ModStudioAssets)
         .run(move |cx| {
             gpui::init(cx);
             app::Session::start(runtime, cx);
 
-            let (display_id, bounds) = app::window_placement::restore(saved_state, cx);
-            let normal = bounds.get_bounds();
-            saved_state.width = f32::from(normal.size.width);
-            saved_state.height = f32::from(normal.size.height);
-            let options = WindowOptions {
-                display_id,
-                window_bounds: Some(WindowBounds::Windowed(normal)),
-                window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))),
-                ..TitleBar::window_options()
-            };
-            gpui::open_window(options, cx, move |window, cx| {
-                app::window_placement::apply_size(window, bounds);
-                cx.new(|cx| ModStudioApp::new(window, cx, saved_state))
-            })
-            .detach_and_log_err(cx);
+            app::tray::start(&instance, cx);
 
             if let Ok(secs) = std::env::var("MODSTUDIO_SMOKE_EXIT_SECS")
                 && let Ok(seconds) = secs.parse::<u64>()

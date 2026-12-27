@@ -291,6 +291,16 @@ impl DownloadFile {
     }
 }
 
+fn download_in_progress(task: &CommunityDownloadTask) -> bool {
+    matches!(
+        task.status,
+        DownloadTaskStatus::Queued
+            | DownloadTaskStatus::Downloading
+            | DownloadTaskStatus::Importing
+            | DownloadTaskStatus::Installing
+    )
+}
+
 impl CommunityPage {
     pub(crate) fn start_community_download(
         &mut self,
@@ -303,16 +313,11 @@ impl CommunityPage {
     }
 
     pub(crate) fn start_mod_update(&mut self, item: ModInfo, file: DownloadFile, batch: bool, cx: &mut Context<Self>) {
-        if self.download_tasks.iter().any(|task| {
-            task.mod_name == item.name
-                && matches!(
-                    task.status,
-                    DownloadTaskStatus::Queued
-                        | DownloadTaskStatus::Downloading
-                        | DownloadTaskStatus::Importing
-                        | DownloadTaskStatus::Installing
-                )
-        }) {
+        if self
+            .download_tasks
+            .iter()
+            .any(|task| task.mod_name == item.name && download_in_progress(task))
+        {
             self.open_drawer(cx.background_executor().now());
             cx.notify();
             return;
@@ -336,6 +341,12 @@ impl CommunityPage {
             DownloadAction::Update(std::sync::Arc::new(item), review),
             cx,
         );
+    }
+
+    pub(crate) fn has_unfinished_downloads(&self) -> bool {
+        !self.pending_reviews.is_empty()
+            || !self.pending_ayaka_downloads.is_empty()
+            || self.download_tasks.iter().any(download_in_progress)
     }
 
     fn enqueue_download(

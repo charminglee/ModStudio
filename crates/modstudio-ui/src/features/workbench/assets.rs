@@ -174,6 +174,10 @@ impl AssetBrowserState {
 }
 
 impl WorkbenchPage {
+    pub(crate) fn asset_job_running(&self) -> bool {
+        self.assets.job.is_some()
+    }
+
     fn run_asset_job<T: Send + 'static>(
         &mut self,
         operation: AssetJob,
@@ -181,7 +185,7 @@ impl WorkbenchPage {
         work: impl FnOnce(modstudio_core::config::AppConfigData) -> anyhow::Result<T> + Send + 'static,
         publish: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
-        if self.assets.job.is_some() {
+        if self.asset_job_running() {
             return;
         }
         self.assets.job = Some(operation);
@@ -272,7 +276,7 @@ impl WorkbenchPage {
     }
 
     fn export_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.assets.job.is_some() || self.assets.selected.is_empty() {
+        if self.asset_job_running() || self.assets.selected.is_empty() {
             return;
         }
         let targets: Vec<_> = self.assets.selected.values().cloned().collect();

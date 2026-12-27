@@ -447,11 +447,9 @@ impl Render for ModStudioApp {
                     true,
                     self.interaction_sample("win-close"),
                     cx.listener(|this, _, window, cx| {
-                        if this.active_page == AppPage::Settings {
-                            this.flush_current_settings_section(window, cx);
+                        if this.request_close(window, cx) {
+                            window.remove_window();
                         }
-                        this.persist_window_state(window, cx);
-                        window.remove_window();
                     }),
                     cx,
                 ))

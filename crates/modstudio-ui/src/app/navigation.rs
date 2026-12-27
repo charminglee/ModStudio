@@ -1,4 +1,5 @@
 use gpui::{App, Context, KeyDownEvent, NavigationDirection, Window};
+use modstudio_core::config::{AppConfigData, DefaultPage};
 use modstudio_core::logger::AppLogger;
 use modstudio_mods::logic::{ALL_CATEGORY, OTHER_CATEGORY};
 use modstudio_ui_kit::motion::OneShotTransition;
@@ -27,8 +28,31 @@ pub(super) enum HistoryEntry {
     Workbench(WorkbenchSubTab),
 }
 
+impl HistoryEntry {
+    pub(super) fn page(&self) -> AppPage {
+        match self {
+            Self::Page(page) => *page,
+            Self::Category(_) => AppPage::Mods,
+            Self::Settings(_) => AppPage::Settings,
+            Self::Workbench(_) => AppPage::Workbench,
+        }
+    }
+}
+
 impl AppPage {
-    pub(super) fn available(self, config: &modstudio_core::config::AppConfigData) -> bool {
+    pub(super) fn for_open(config: &AppConfigData, previous: Option<Self>) -> Self {
+        let target = previous
+            .filter(|_| !config.reopen_default_page)
+            .unwrap_or(match config.default_page {
+                DefaultPage::Mods => Self::Mods,
+                DefaultPage::Workbench => Self::Workbench,
+                DefaultPage::GameBanana => Self::GameBanana,
+                DefaultPage::AyakaMods => Self::AyakaMods,
+            });
+        if target.available(config) { target } else { Self::Mods }
+    }
+
+    pub(super) fn available(self, config: &AppConfigData) -> bool {
         match self {
             Self::GameBanana => config.game.gamebanana_id.is_some(),
             Self::AyakaMods => config.game.ayakamods_url.is_some(),
@@ -157,7 +181,7 @@ impl ModStudioApp {
         self.activate_page(page, window, cx);
     }
 
-    fn current_location(&self, cx: &App) -> HistoryEntry {
+    pub(super) fn current_location(&self, cx: &App) -> HistoryEntry {
         match self.active_page {
             AppPage::Mods => HistoryEntry::Category(self.pages.library.read(cx).selected_category.clone()),
             AppPage::Settings => HistoryEntry::Settings(
@@ -215,18 +239,16 @@ impl ModStudioApp {
             if target == current {
                 continue;
             }
-            let page = match &target {
-                HistoryEntry::Page(page) if page.available(config) => *page,
-                HistoryEntry::Settings(_) => AppPage::Settings,
-                HistoryEntry::Workbench(_) if AppPage::Workbench.available(config) => AppPage::Workbench,
-                HistoryEntry::Category(name)
-                    if matches!(name.as_str(), ALL_CATEGORY | OTHER_CATEGORY)
-                        || config.categories.iter().any(|item| item.trim() == name) =>
-                {
-                    AppPage::Mods
-                }
-                _ => continue,
-            };
+            let page = target.page();
+            if !page.available(config) {
+                continue;
+            }
+            if let HistoryEntry::Category(name) = &target
+                && !matches!(name.as_str(), ALL_CATEGORY | OTHER_CATEGORY)
+                && !config.categories.iter().any(|item| item.trim() == name)
+            {
+                continue;
+            }
             to.push(current);
             if page != self.active_page {
                 self.activate_page(page, window, cx);

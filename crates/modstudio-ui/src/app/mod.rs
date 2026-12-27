@@ -11,6 +11,7 @@ mod pages;
 mod session;
 mod shell;
 pub(crate) mod sidebar;
+pub(crate) mod tray;
 pub(crate) mod updates;
 mod webviews;
 pub(crate) mod window_placement;
@@ -97,6 +98,8 @@ pub struct ModStudioApp {
     pub(crate) active_page: AppPage,
     chrome_hidden: bool,
     window_visible: bool,
+    in_tray: bool,
+    release_task: Option<Task<()>>,
     window_active: bool,
     pub(crate) game_running: bool,
     pub(crate) launch_warning: Option<String>,
@@ -169,13 +172,15 @@ impl ModStudioApp {
             .ok()
             .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"));
 
-        // 供自动化视觉回归使用的初始测试页面定位（无参数时始终默认模组库）。
-        let mut initial_page = AppPage::Mods;
+        let previous = tray::take_location(cx);
+        let mut initial_page = AppPage::for_open(&config, previous.as_ref().map(navigation::HistoryEntry::page));
         if !cfg!(test)
+            && previous.is_none()
             && let Ok(smoke_page) = std::env::var("MODSTUDIO_SMOKE_PAGE")
         {
             match smoke_page.trim() {
                 "mods-char" | "mods-detail" => {
+                    initial_page = AppPage::Mods;
                     pages.library.update(cx, |page, _| {
                         if let Some(first) = config.categories.first() {
                             page.selected_category = first.clone();
@@ -263,13 +268,7 @@ impl ModStudioApp {
 
         let weak_app = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
-            let _ = weak_app.update(cx, |this, cx| {
-                if this.active_page == AppPage::Settings {
-                    this.flush_current_settings_section(window, cx);
-                }
-                this.persist_window_state(window, cx);
-            });
-            true
+            weak_app.update(cx, |this, cx| this.request_close(window, cx)).unwrap_or(true)
         });
 
         let init_w = initial_window_state.width.round().max(1.0) as u32;
@@ -299,6 +298,8 @@ impl ModStudioApp {
             active_page: initial_page,
             chrome_hidden: false,
             window_visible: true,
+            in_tray: false,
+            release_task: None,
             window_active: window.is_window_active(),
             game_running: false,
             launch_warning: None,
@@ -343,6 +344,19 @@ impl ModStudioApp {
             fps_display: None,
         };
 
+        if !config.reopen_default_page {
+            match previous {
+                Some(navigation::HistoryEntry::Category(name)) => {
+                    app.pages.library.update(cx, |page, _| page.selected_category = name);
+                },
+                Some(navigation::HistoryEntry::Workbench(tab)) => app.pages.initial_tab = tab,
+                Some(navigation::HistoryEntry::Settings(section)) => {
+                    app.settings_page(window, cx)
+                        .update(cx, |page, cx| page.select_section(section, window, cx));
+                },
+                _ => {},
+            }
+        }
         if !cfg!(test) {
             app.start_services(window, cx);
         }
