@@ -300,6 +300,9 @@ impl<T: Clone+PartialEq+'static> RenderOnce for DropdownHost<T> {
                     {
                         let state = state.clone();
                         move |bounds, window, cx| {
+                            if mounted && !open {
+                                return;
+                            }
                             let sync = state.update(cx, |s, _| {
                                 let changed = !s.captured || s.anchor != bounds;
                                 s.anchor = bounds;

@@ -71,7 +71,15 @@ impl Render for Fixture {
                     .flex()
                     .items_start()
                     .gap(px(24.))
-                    .child(Dropdown::new(Button::new("one").label("请选择"), "单选").menu(single))
+                    .child(
+                        div().flex().w(px(220.)).justify_end().child(
+                            Dropdown::new(
+                                Button::new("one").label(if self.single == 0 { "较长的选项名称" } else { "短" }),
+                                "单选",
+                            )
+                            .menu(single),
+                        ),
+                    )
                     .child(Dropdown::new(Button::new("many").label("请选择"), "多选").menu(multiple))
                     .child(
                         Dropdown::new(Button::new("custom-trigger"), "自定义")
@@ -219,6 +227,40 @@ fn single_and_multiple_share_layout_and_report_controlled_values(cx: &mut TestAp
     settle(cx, &view);
     assert!(cx.debug_bounds("multiple-options").is_none());
     cx.update(|_, cx| assert!(view.read(cx).multiple.is_empty()));
+}
+
+#[gpui::test]
+fn menu_follows_trigger_width_only_while_open(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui::init(cx);
+        ThemeManager::install(fixture::registry(), fixture::BASE, cx).unwrap();
+    });
+    let (view, cx) = cx.add_window_view(|_, cx| Fixture::new(cx));
+    cx.run_until_parked();
+    click(cx, "one");
+    settle(cx, &view);
+    let wide = cx.debug_bounds("single-options").unwrap().left();
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.single = 1;
+            cx.notify();
+        });
+    });
+    settle(cx, &view);
+    let narrow = cx.debug_bounds("single-options").unwrap().left();
+    assert!(narrow > wide);
+    click(cx, "first");
+    cx.update(|_, cx| cx.background_executor().clone())
+        .advance_clock(Duration::from_millis(32));
+    cx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("one").unwrap().left() < narrow);
+    assert_eq!(cx.debug_bounds("single-options").unwrap().left(), narrow);
+    settle(cx, &view);
+    assert!(cx.debug_bounds("single-options").is_none());
+    click(cx, "one");
+    settle(cx, &view);
+    assert_eq!(cx.debug_bounds("single-options").unwrap().left(), wide);
 }
 
 #[gpui::test]
