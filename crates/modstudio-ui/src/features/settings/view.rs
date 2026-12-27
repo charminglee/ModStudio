@@ -94,43 +94,36 @@ fn render_settings_view(
         SettingsSection::Advanced => render_advanced_section(app, window, cx).into_any_element(),
     };
 
-    let column = || div().w_full().max_w(px(950.0));
     let content = div()
+        .id("settings-content-scroll")
         .size_full()
+        .overflow_y_scroll()
         .flex()
         .flex_col()
+        .items_center()
+        .px(px(28.0))
+        .pt(px(25.0))
+        .pb(px(32.0))
         .relative()
         .top(px(content_in_offset_y(section_enter)))
         .opacity(fade(section_enter))
         .child(
             div()
+                .w_full()
+                .max_w(px(950.0))
                 .flex_shrink_0()
-                .px(px(28.0))
-                .pt(px(25.0))
-                .pb(d.section_gap)
                 .flex()
-                .justify_center()
+                .flex_col()
+                .gap(d.section_gap)
                 .child(
-                    column()
+                    div()
                         .debug_selector(|| "settings-heading".into())
                         .text_size(ty.heading)
                         .font_weight(ty.black)
                         .text_color(colors.text)
                         .child(active_section.title()),
-                ),
-        )
-        .child(
-            div()
-                .id("settings-content-scroll")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .px(px(28.0))
-                .pb(px(32.0))
-                .flex()
-                .flex_col()
-                .items_center()
-                .child(column().flex().flex_col().flex_shrink_0().child(body)),
+                )
+                .child(body),
         );
 
     sidebar_layout(

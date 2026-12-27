@@ -132,9 +132,7 @@ fn community_section_saves_account_and_switches_and_updates_cached_cards(cx: &mu
 }
 
 #[gpui::test]
-fn advanced_editors_save_independently_and_preserve_conflicting_game_edits(
-    cx: &mut gpui::TestAppContext,
-) {
+fn advanced_editors_save_independently_and_preserve_conflicting_game_edits(cx: &mut gpui::TestAppContext) {
     use modstudio_core::config::{AppConfigData, GameRules};
     use std::{fs, path::PathBuf};
 
@@ -185,6 +183,20 @@ fn advanced_editors_save_independently_and_preserve_conflicting_game_edits(
     cx.run_until_parked();
     assert!(fs::read_to_string(&global).unwrap().contains("; 全局编辑"));
     assert_eq!(fs::read_to_string(&game).unwrap(), original);
+
+    cx.simulate_event(ScrollEvent {
+        position: heading.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-20.))),
+        ..Default::default()
+    });
+
+    cx.run_until_parked();
+
+    let shift = heading.top() - cx.debug_bounds("settings-heading").unwrap().top();
+
+    assert!(shift > px(0.));
+
+    assert_eq!(title.top() - cx.debug_bounds("配置文件").unwrap().top(), shift);
 
     cx.simulate_event(ScrollEvent {
         position: point(first.left() + px(5.), first.top() + px(5.)),
