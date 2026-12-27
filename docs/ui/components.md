@@ -46,7 +46,7 @@ Dropdown::new(Button::new("sort-trigger").label(["名称", "修改时间"][self.
     .menu(menu)
 ```
 
-右键菜单使用 `ContextMenu::new(id, position, min_width, content)`，传入稳定标识、点击位置、最小宽度和菜单内容。有进退场动效时调用 `transition(&frame)`。组件按内容展开，窗口空间不足时自动移位并限制高度，超出部分可滚动。Gallery 的“下拉框”页面可右键试用。
+右键菜单使用 `ContextMenu::new(id, position, min_width, content)`，传入稳定标识、点击位置、最小宽度和菜单内容。有进退场动效时调用 `transition(&frame)`。菜单默认显示阴影，托盘等独立弹窗可用 `shadow(false)` 关闭阴影。组件按内容展开，窗口空间不足时自动移位并限制高度，超出部分可滚动。Gallery 的“下拉框”页面可右键试用。
 
 所有下拉框统一通过 `Dropdown::menu` 渲染，由 Kit 托管开关状态、主题 `popover` 进退场动效、选项悬停过渡、全屏遮罩拦截、自动翻转定位、键盘导航与焦点恢复。需要右对齐、绑定外部焦点句柄或自定义按钮内容（如游戏切换按钮的徽标）时，可链式使用 `anchor`、`focus_handle` 和 `trigger_with`。宿主需要判断原生视图遮挡或响应返回侧键时，可调用 `has_mounted_dropdown` 与 `dismiss_dropdown`。
 

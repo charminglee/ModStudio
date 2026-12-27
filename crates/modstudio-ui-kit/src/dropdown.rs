@@ -958,24 +958,26 @@ pub struct ContextMenu {
     min_width: f32,
     progress:  f32,
     exiting:   bool,
+    shadow:    bool,
     content:   AnyElement,
 }
 
 impl ContextMenu {
-    pub fn new(
-        id: &'static str,
-        position: Point<Pixels>,
-        min_width: f32,
-        content: impl IntoElement,
-    ) -> Self {
+    pub fn new(id: &'static str, position: Point<Pixels>, min_width: f32, content: impl IntoElement) -> Self {
         Self {
             id,
             position,
             min_width,
             progress: 1.,
             exiting: false,
+            shadow: true,
             content: content.into_any_element(),
         }
+    }
+
+    pub fn shadow(mut self, enabled: bool) -> Self {
+        self.shadow = enabled;
+        self
     }
 
     pub fn transition<T>(mut self, frame: &PresenceFrame<'_, T>) -> Self {
@@ -999,11 +1001,12 @@ impl RenderOnce for ContextMenu {
         anchored()
             .position(self.position)
             .snap_to_window_with_margin(d.gap)
-            .child(popup_menu_surface(
+            .child(menu_surface(
                 theme,
                 self.min_width,
                 self.progress,
                 self.exiting,
+                self.shadow,
                 content,
             ))
     }
@@ -1016,12 +1019,22 @@ pub fn popup_menu_surface<T: IntoElement>(
     exiting: bool,
     content: T,
 ) -> impl IntoElement+use<T> {
+    menu_surface(theme, min_width_px, progress, exiting, true, content)
+}
+
+fn menu_surface<T: IntoElement>(
+    theme: &ResolvedTheme,
+    min_width_px: f32,
+    progress: f32,
+    exiting: bool,
+    shadow: bool,
+    content: T,
+) -> impl IntoElement+use<T> {
     let colors = &theme.colors;
     let d = theme.dimensions;
     let alpha = fade(progress);
     let inset_scale = slide(if exiting { 2.5 } else { 4.5 }, alpha);
     let shift_y = slide(if exiting { -2.0 } else { -4.0 }, alpha);
-    let shadow_color = theme.elevation.menu_shadow.opacity(alpha);
 
     div()
         .occlude()
@@ -1029,16 +1042,18 @@ pub fn popup_menu_surface<T: IntoElement>(
         .top(px(shift_y))
         .opacity(alpha)
         .min_w(px((min_width_px - inset_scale * 2.0).max(80.0)))
-        .child(
-            div()
-                .absolute()
-                .left(px(4.0))
-                .top(px(5.0))
-                .right(px(-4.0))
-                .bottom(px(-5.0))
-                .rounded(d.dialog_radius)
-                .bg(shadow_color),
-        )
+        .when(shadow, |menu| {
+            menu.child(
+                div()
+                    .absolute()
+                    .left(px(4.0))
+                    .top(px(5.0))
+                    .right(px(-4.0))
+                    .bottom(px(-5.0))
+                    .rounded(d.dialog_radius)
+                    .bg(theme.elevation.menu_shadow.opacity(alpha)),
+            )
+        })
         .child(
             div()
                 .relative()

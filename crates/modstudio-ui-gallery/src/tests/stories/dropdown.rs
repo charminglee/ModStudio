@@ -67,6 +67,15 @@ fn context_menu_scrolls_to_last_item_in_short_window(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(target, MouseButton::Right, Default::default());
     cx.run_until_parked();
     let menu = cx.debug_bounds("preview-menu").unwrap();
+    cx.update(|window, cx| {
+        let shadow = ThemeManager::current(cx).elevation.menu_shadow;
+        assert!(
+            window
+                .painted_quads()
+                .iter()
+                .any(|quad| quad.background.as_solid() == Some(shadow))
+        );
+    });
     assert!(cx.debug_bounds("preview-item-24").unwrap().bottom() > menu.bottom());
     cx.simulate_event(ScrollEvent {
         position: menu.center(),
