@@ -119,6 +119,12 @@ fn tray_menu_dispatches_both_commands_at_popup_size(cx: &mut TestAppContext) {
         let height = (d.control_height + d.gap + d.compact_gap + d.border) * 2.;
         cx.simulate_resize(size(px(TrayMenu::WIDTH) + d.gap * 2., height));
         cx.run_until_parked();
+        cx.update(|window, cx| {
+            let theme = ThemeManager::current(cx);
+            let quads = window.painted_quads();
+            assert!(quads.iter().any(|quad| quad.background.as_solid() == Some(theme.colors.surface)));
+            assert!(quads.iter().all(|quad| quad.background.as_solid() != Some(theme.elevation.menu_shadow)));
+        });
         let bounds = cx.debug_bounds(id).unwrap();
         assert!(bounds.bottom() <= height - d.gap && bounds.top() >= d.gap);
         cx.simulate_click(bounds.center(), Modifiers::default());

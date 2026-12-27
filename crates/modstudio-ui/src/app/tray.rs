@@ -4,11 +4,14 @@ mod tests;
 
 use std::time::Duration;
 
+use anyhow::Context as _;
 use gpui::{
     AnyWindowHandle,
     App,
     AppContext as _,
+    Bounds,
     Context,
+    DevicePixels,
     Global,
     InteractiveElement as _,
     IntoElement,
@@ -71,7 +74,7 @@ pub(crate) fn start(instance: &str, cx: &mut App) {
             }
             match event {
                 TrayEvent::Menu => {
-                    let Some(options) = cx.update(TrayMenu::options) else {
+                    let Some((options, bounds)) = cx.update(TrayMenu::options) else {
                         continue;
                     };
                     let sender = sender.clone();
@@ -82,9 +85,15 @@ pub(crate) fn start(instance: &str, cx: &mut App) {
                     });
                     match task.await {
                         Ok(handle) => {
-                            menu = Some(handle.into());
-                            if let Ok(Some(hwnd)) = handle.update(cx, |_, window, _| tray::hwnd(window)) {
-                                tray::show(hwnd);
+                            let result = handle
+                                .update(cx, |_, window, _| tray::hwnd(window))
+                                .and_then(|hwnd| hwnd.context("无法获取托盘菜单窗口句柄"))
+                                .and_then(|hwnd| tray::show_menu(hwnd, bounds));
+                            if let Err(error) = result {
+                                let _ = handle.update(cx, |_, window, _| window.remove_window());
+                                AppLogger::global().error(format!("显示托盘菜单失败：{error:#}"));
+                            } else {
+                                menu = Some(handle.into());
                             }
                         },
                         Err(error) => AppLogger::global().error(format!("打开托盘菜单失败：{error:#}")),
@@ -237,12 +246,14 @@ struct TrayMenu {
 impl TrayMenu {
     const WIDTH: f32 = 160.;
 
-    fn options(cx: &mut App) -> Option<WindowOptions> {
+    fn options(cx: &mut App) -> Option<(WindowOptions, Bounds<DevicePixels>)> {
         let d = ThemeManager::current(cx).dimensions;
         let width = Self::WIDTH + f32::from(d.gap) * 2.;
         let height = f32::from(d.control_height + d.gap + d.compact_gap + d.border) * 2.;
-        let (display, bounds) = tray::menu_bounds(width, height, cx)?;
-        Some(WindowOptions {
+        let (display, bounds, scale) = tray::menu_bounds(width, height, cx)?;
+        let options = WindowOptions {
+            show: false,
+            focus: false,
             display_id: Some(display),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: None,
@@ -252,7 +263,8 @@ impl TrayMenu {
             is_minimizable: false,
             is_movable: false,
             ..Default::default()
-        })
+        };
+        Some((options, bounds.to_device_pixels(scale)))
     }
 
     fn new(sender: UnboundedSender<TrayEvent>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -309,6 +321,6 @@ impl Render for TrayMenu {
                     window.remove_window();
                 }
             })
-            .child(ContextMenu::new("tray-menu", point(d.gap, d.gap), Self::WIDTH, items))
+            .child(ContextMenu::new("tray-menu", point(d.gap, d.gap), Self::WIDTH, items).shadow(false))
     }
 }

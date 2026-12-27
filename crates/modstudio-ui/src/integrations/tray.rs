@@ -1,7 +1,7 @@
 use std::mem::size_of;
 
 use anyhow::Result;
-use gpui::{Bounds, DisplayId, Pixels, Window, point, px, size};
+use gpui::{Bounds, DevicePixels, DisplayId, Pixels, Window, point, px, size};
 use tokio::sync::mpsc::UnboundedSender;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
@@ -25,7 +25,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW,
     DestroyWindow,
     FindWindowW,
+    GWL_STYLE,
     GetCursorPos,
+    GetWindowLongW,
     GetWindowThreadProcessId,
     IDI_APPLICATION,
     IsIconic,
@@ -35,13 +37,19 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_HIDE,
     SW_RESTORE,
     SW_SHOW,
+    SWP_FRAMECHANGED,
+    SWP_NOACTIVATE,
+    SWP_NOZORDER,
     SetForegroundWindow,
+    SetWindowLongW,
+    SetWindowPos,
     ShowWindow,
     ShowWindowAsync,
     WM_APP,
     WM_CLOSE,
     WM_LBUTTONUP,
     WM_RBUTTONUP,
+    WS_CAPTION,
     WS_EX_TOOLWINDOW,
     WS_POPUP,
 };
@@ -184,6 +192,28 @@ pub(crate) fn hide(window: &Window) -> bool {
     hwnd(window).is_some_and(|hwnd| unsafe { ShowWindowAsync(hwnd, SW_HIDE).as_bool() })
 }
 
+pub(crate) fn show_menu(hwnd: HWND, bounds: Bounds<DevicePixels>) -> Result<()> {
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let popup = (style & !WS_CAPTION.0) | WS_POPUP.0;
+        if style != popup && SetWindowLongW(hwnd, GWL_STYLE, popup as i32) == 0 {
+            return Err(windows::core::Error::from_thread().into());
+        }
+        // GPUI 延迟应用隐藏窗口的位置。首次显示前一并设置无框样式和实际尺寸，避免闪出系统边框。
+        SetWindowPos(
+            hwnd,
+            None,
+            bounds.origin.x.0,
+            bounds.origin.y.0,
+            bounds.size.width.0,
+            bounds.size.height.0,
+            SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOZORDER,
+        )?;
+    }
+    show(hwnd);
+    Ok(())
+}
+
 pub(crate) fn show(hwnd: HWND) {
     unsafe {
         let command = if IsIconic(hwnd).as_bool() { SW_RESTORE } else { SW_SHOW };
@@ -192,7 +222,7 @@ pub(crate) fn show(hwnd: HWND) {
     }
 }
 
-pub(crate) fn menu_bounds(width: f32, height: f32, cx: &gpui::App) -> Option<(DisplayId, Bounds<Pixels>)> {
+pub(crate) fn menu_bounds(width: f32, height: f32, cx: &gpui::App) -> Option<(DisplayId, Bounds<Pixels>, f32)> {
     let mut cursor = POINT::default();
     let mut dpi = 96;
     let mut dpi_y = 96;
@@ -213,5 +243,5 @@ pub(crate) fn menu_bounds(width: f32, height: f32, cx: &gpui::App) -> Option<(Di
     } else {
         y.max(area.top())
     };
-    Some((id, Bounds::new(point(left, top), size(px(width), px(height)))))
+    Some((id, Bounds::new(point(left, top), size(px(width), px(height))), scale))
 }
