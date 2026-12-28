@@ -65,7 +65,7 @@ combine_control_expr = false
 overflow_delimited_expr = false
 
 blank_lines_upper_bound = 1
-blank_lines_lower_bound = 1
+blank_lines_lower_bound = 0
 
 wrap_comments = false
 comment_width = 120
