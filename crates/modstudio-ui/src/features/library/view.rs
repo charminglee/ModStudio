@@ -9,6 +9,7 @@ use nyui::components::{
     IconSource,
     NavigationItem,
     Ripple,
+    StatusDot,
     TextInput,
     Toggle,
     ToggleKind,
@@ -641,16 +642,7 @@ fn render_mod_list(app: &LibraryPage, search: &str, cx: &mut Context<LibraryPage
 }
 
 pub(super) fn modified_dot(id: String, size: Pixels, color: gpui::Hsla) -> impl IntoElement {
-
-    div()
-        .debug_selector(|| id.clone())
-        .id(gpui::SharedString::from(id))
-        .role(gpui::Role::Image)
-        .aria_label("已修改")
-        .size(size * 0.5)
-        .flex_shrink_0()
-        .rounded_full()
-        .bg(color)
+    StatusDot::new(gpui::SharedString::from(id), "已修改").size(size * 0.5).bg(color)
 }
 
 fn render_mod_row(

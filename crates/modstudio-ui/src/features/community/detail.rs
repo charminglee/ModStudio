@@ -10,7 +10,7 @@ use modstudio_community::updates::{UpdateStatus, compare_release};
 use modstudio_community::{GameBananaAuthor, GameBananaComment, GameBananaFile, GameBananaMod, GameBananaUpdate};
 use modstudio_core::cache::format_bytes;
 use modstudio_mods::repository::sanitize_directory_name;
-use nyui::components::{Button, ButtonOverride, ButtonSize, ButtonVariant};
+use nyui::components::{Badge, Button, ButtonOverride, ButtonSize, ButtonVariant};
 use nyui::gpui::prelude::FluentBuilder as _;
 use nyui::gpui::{
     self,
@@ -246,7 +246,7 @@ pub fn render_gamebanana_detail_overlay(
                                     .text_size(ty.caption)
                                     .line_height(ty.caption_line)
                                     .font_weight(ty.semibold)
-                                    .debug_selector(|| "gb-detail-owned".into()),
+                                    .id("gb-detail-owned"),
                             )
                         }),
                 ),
@@ -628,14 +628,14 @@ fn render_author(
             row.child(
                 render_accent_badge(theme, "你")
                     .flex_shrink_0()
-                    .debug_selector(|| format!("gb-me-{id_suffix}")),
+                    .id(gpui::SharedString::from(format!("gb-me-{id_suffix}"))),
             )
         })
         .when(is_mod_author, |row| {
             row.child(
                 render_accent_badge(theme, "作者")
                     .flex_shrink_0()
-                    .debug_selector(|| format!("gb-owner-{id_suffix}")),
+                    .id(gpui::SharedString::from(format!("gb-owner-{id_suffix}"))),
             )
         })
 }
@@ -1697,35 +1697,22 @@ fn render_section_heading(
         .when_some(action, |row, act| row.child(div().ml_auto().child(act)))
 }
 
-fn render_tag_badge(theme: &ResolvedTheme, label: &str) -> impl IntoElement + use<> {
-    let colors = &theme.colors;
-    let ty = theme.typography;
-    let d = theme.dimensions;
-    div()
+fn render_tag_badge(theme: &ResolvedTheme, label: &str) -> Badge {
+    Badge::new(label.to_owned())
         .px(px(7.0))
         .py(px(2.0))
-        .rounded(d.badge_radius)
-        .border(d.border)
-        .border_color(colors.inverse_panel_border)
-        .text_size(ty.badge)
-        .text_color(colors.inverse_emphasis)
-        .child(label.to_string())
+        .rounded(theme.dimensions.badge_radius)
+        .border_color(theme.colors.inverse_panel_border)
+        .text_size(theme.typography.badge)
+        .text_color(theme.colors.inverse_emphasis)
 }
 
-fn render_accent_badge(theme: &ResolvedTheme, label: &'static str) -> gpui::Div {
+fn render_accent_badge(theme: &ResolvedTheme, label: &'static str) -> Badge {
     let colors = &theme.colors;
-    let ty = theme.typography;
-    let d = theme.dimensions;
-    div()
-        .px(px(7.0))
-        .py(px(2.0))
-        .rounded(d.badge_radius)
-        .border(d.border)
+    render_tag_badge(theme, label)
         .border_color(colors.inverse_accent)
         .bg(colors.inverse_accent.opacity(0.1))
-        .text_size(ty.badge)
         .text_color(colors.inverse_link)
-        .child(label)
 }
 
 fn render_empty_text(theme: &ResolvedTheme, text: &str) -> impl IntoElement + use<> {
