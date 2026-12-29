@@ -59,7 +59,11 @@ pub fn render_sidebar(
     let has_items = !items.is_empty();
     let has_footer = !footer_items.is_empty();
 
-    let inverse = |item: NavigationItem| item.surface(Surface::Inverse).icon_size(d.navigation_icon);
+    let inverse = |item: NavigationItem| {
+        item.surface(Surface::Inverse)
+            .icon_size(d.navigation_icon)
+            .label_style(ty.emphasis, ty.bold)
+    };
     let enter_alpha = fade(enter_progress);
     let enter_offset_x = -content_in_offset_y(enter_progress);
     let colors = theme.colors;
@@ -71,6 +75,7 @@ pub fn render_sidebar(
         .px(d.control_gap)
         .py(d.block_gap)
         .bg(colors.inverse_surface)
+        .font_family(ty.family)
         .text_color(colors.canvas)
         .border_r(d.border * 3.)
         .border_color(colors.canvas)
