@@ -1,6 +1,6 @@
 # ModStudio
 
-ModStudio 是基于 Rust 和 GPUI（`gpui-kit`）的 Windows 桌面模组管理器。可在顶栏切换游戏，适配规则见[游戏切换与适配](#游戏切换与适配)。当前异环支持模组全生命周期管理、GameBanana 与 AyakaMods 双社区浏览下载、UE 5.6 资源浏览器（含离线 `model-viewer` 3D 预览）、模组项目烘焙校验与 Spine 2D 骨骼编辑。
+ModStudio 是基于 Rust、NyUI 和 GPUI的 Windows 桌面模组管理器。可在顶栏切换游戏，适配规则见[游戏切换与适配](#游戏切换与适配)。当前异环支持模组全生命周期管理、GameBanana 与 AyakaMods 双社区浏览下载、UE 5.6 资源浏览器（含离线 `model-viewer` 3D 预览）、模组项目烘焙校验与 Spine 2D 骨骼编辑。
 
 ## 目录结构
 
@@ -11,8 +11,7 @@ ModStudio 是基于 Rust 和 GPUI（`gpui-kit`）的 Windows 桌面模组管理�
 - `crates/modstudio-workbench/`：CUE4Parse 资源索引与四合一预览、快照对比、蓝图／JSON 词法高亮、UE 5.6 模组项目构建校验、UE Spine 二进制读写与 `IceBone` 骨骼求解。
 - `crates/modstudio-render/`：`wgpu` 2D 离屏渲染管线。
 - `crates/modstudio-ui/`：GPUI 主窗口、游戏会话、产品主题、业务页面及背景与 WebView2 宿主。
-- `crates/modstudio-ui-kit/`：通用控件、主题令牌、布局和动效。
-- `crates/modstudio-ui-gallery/`：独立组件画廊，使用示例数据和正式应用的主题。
+- `../NyUI/` 提供通用控件、主题与动效，以及独立的组件画廊。
 - `assets/`：内置游戏规则和标志（`games/`）、角色分类头像（`category-bg/`）、离线 3D 预览引擎（`model-viewer/`）与应用图标（`icons/`）。
 - `LICENSES/`：第三方工具与开源组件许可声明。
 - `release.cmd`：一键构建并整理绿色便携发布包的根目录脚本。
@@ -21,14 +20,14 @@ ModStudio 是基于 Rust 和 GPUI（`gpui-kit`）的 Windows 桌面模组管理�
 
 界面开发从 [UI 架构](docs/ui/architecture.md)进入，按改动查阅[状态管理](docs/ui/state-management.md)、[组件示例](docs/ui/components.md)和[主题与动效](docs/ui/themes.md)。
 
-在 Windows 上安装支持 Rust 2024 的 MSVC 工具链，并将 `SmartBackground` 仓库放在本仓库旁边。编译时需要 `../SmartBackground/crates/smart-background-protocol`，管道测试使用内存流，无需启动服务。WebView 页面需要 WebView2 运行时。
+在 Windows 上安装支持 Rust 2024 的 MSVC 工具链，将 `NyUI`、`SmartBackground` 与本仓库并排放置。编译时需要 `../NyUI/crates/nyui` 和 `../SmartBackground/crates/smart-background-protocol`，管道测试使用内存流，无需启动服务。WebView 页面需要 WebView2 运行时。
 
 构建脚本需要 PowerShell 7.2 及以上版本和带有 `rust-lld.exe` 的 Windows MSVC 工具链。项目的构建产物统一输出到 `build/`，便携发布目录为 `release/`。
 
 ```powershell
 .\build.ps1                    # 编译主程序
 .\build.ps1 Run                # 调试运行
-.\build.ps1 Gallery            # 运行组件画廊，也可以使用 gallery.cmd
+.\build.ps1 Gallery            # 运行 NyUI 组件画廊，也可以使用 gallery.cmd
 .\build.ps1 Test               # 工作区测试
 .\build.ps1 Release            # 只编译 Release，不打包、不启动
 .\build.ps1 Status             # 显示目录大小

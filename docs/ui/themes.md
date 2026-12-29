@@ -1,58 +1,70 @@
 # 主题、设计令牌与动效
 
-正式 UI 启动时通过 `Session::start` 将游戏规则中的 `theme` 与已注册的主题标识匹配。异环默认使用 `NTE`，白银之城默认使用 `SP`。切换游戏时由正式 UI 调用 `ThemeManager::switch_to`，Kit 只处理主题和过渡动画。启动时会跳过主题标识未注册的游戏并记录警告。是否恢复上次分类只影响游戏内选择。Gallery 直接枚举 `ThemeManager::registry(cx).ids()`。两个入口都先调用 `gpui::init`，再安装正式 UI 提供的主题。
+[Session::start](../../crates/modstudio-ui/src/app/session.rs) 启动时用游戏规则中的 `theme` 查找主题。异环使用 `NTE`，白银之城使用 `SP`。未注册主题的游戏会被跳过并记录警告。没有可用规则时，空配置使用 `themes::DEFAULT_THEME`。
+
+正式应用负责游戏选择和配置。会话按当前游戏调用一次 `nyui::init`，随后才创建窗口。切换游戏时，[游戏选择器](../../crates/modstudio-ui/src/app/game_picker.rs) 在完成业务校验后调用 `ThemeManager::switch_to`。是否恢复上次分类只影响游戏内选择。
 
 ## 自动注册
 
-正式 UI 和 Gallery 共用 `crates/modstudio-ui/build.rs`。构建脚本按文件名排序，扫描 `crates/modstudio-ui/src/themes/` 直属的所有 `.rs` 文件，在 Cargo 的 `OUT_DIR` 中生成模块声明和构造函数列表。两个入口都通过 `themes::registry()` 创建空注册表并逐项调用 Kit 的 `register`。
+[构建脚本](../../crates/modstudio-ui/build.rs) 按文件名排序，扫描 `crates/modstudio-ui/src/themes/` 直属的 Rust 文件，跳过共用的 `tokens.rs`。脚本在 Cargo 的 `OUT_DIR` 生成模块声明与构造函数列表。[themes::registry](../../crates/modstudio-ui/src/themes.rs) 逐项向 NyUI 注册主题。
 
-新增主题时，参照 `themes/sp.rs` 创建一个文件，定义唯一的 `ID`，提供 `pub fn definition() -> ThemeDefinition`，并在游戏的 `game.ini` 中设置对应的 `theme`。构建脚本跟踪目录变化，重新编译即可生效。文件名不决定主题标识。Gallery 默认使用 `NTE`。游戏规则与主题分别注册，多款游戏可以复用一个主题，见[注册内置游戏](../../README.md#注册内置游戏)。
+新增游戏主题时按以下顺序操作。
 
-## 三层令牌
+1. 参照 [sp.rs](../../crates/modstudio-ui/src/themes/sp.rs) 添加主题文件，提供 `pub fn definition() -> ThemeDefinition`。在文件中定义产品色板、动效和角色配色。
+2. 用 `ResolvedTheme::build` 接收 `ThemeBuilder::light("主题标识")`，同步通用令牌并挂载 `ModStudioThemeExt`。标识必须唯一，文件名只影响扫描顺序。所有正式主题都需要产品扩展，页面通过它读取当前样式。
+3. 在对应游戏的 `game.ini` 中设置同名的 `theme`，重新编译。多款游戏可复用同一主题，见[注册内置游戏](../../README.md#注册内置游戏)。
 
-1. Kit 的 `tokens/primitive.rs` 维护原始色板与基础数值。
-2. `themes/nte.rs` 和 `themes/sp.rs` 把色板和数值映射到 `Colors`、`Typography`、`Dimensions`、`Elevation`、`MotionTokens`。SP 使用冷银纸面、靛蓝外壳和钴蓝强调色。NTE 沿用暖白纸面、墨黑正文与朱红强调，界面字体为 Microsoft YaHei UI，等宽字体为 Consolas。详情页的标题行高和统计字级按宽窄窗口分别选择。`Elevation` 区分普通禁用、深底禁用和处理中三种不透明度。多行编辑器从 `Typography` 读取 `mono` 字号和 `editor_line` 行高。
-3. 注册时解析 `ComponentTokens`。主按钮默认继承 `accent` 和 `on_accent`，主题的 `primary_button` 按字段覆盖。单个按钮的 `token_override` 优先级最高，不改写缓存。
+注册表拒绝重复标识、空字体、无效尺寸与阴影、越界的禁用透明度和零循环周期。切换到未知标识会返回 `ThemeError::Unknown`，当前主题保持不变。
 
-`ThemeDefinition` 的必填字段由 Rust 检查。空标识、空字体、异常尺寸、越界字重、负圆角、无效投影、无效禁用透明度和零循环周期会被拒绝。重复注册不覆盖现有主题。未注册的标识返回 `ThemeError::Unknown`，切换失败保留当前快照。
+## 产品色板与通用令牌
 
-正文、说明和分区标题等字级与行高由 `Typography` 分别定义。控件、面板和弹窗从 `Dimensions` 取间距、圆角和边框。修改边框宽度不会改变文字大小。菜单的偏移投影和浮层的双层阴影使用 `Elevation`，阴影的颜色、位置、模糊和扩散在换色时随进度过渡。Gallery 的主题概览可检查文字层级、控件尺寸和圆角。
+[异环](../../crates/modstudio-ui/src/themes/nte.rs) 使用暖白纸面、墨黑正文与朱红强调色。[白银之城](../../crates/modstudio-ui/src/themes/sp.rs) 使用冷银纸面、靛蓝外壳、钴蓝强调色与金色焦点环。两套主题共用 [tokens.rs](../../crates/modstudio-ui/src/themes/tokens.rs) 中的字号、行高、间距和圆角，界面字体为 Microsoft YaHei UI，等宽字体为 Consolas。
+
+| 调整目标 | 修改位置 | 同步检查 |
+| --- | --- | --- |
+| 表格、抽屉、媒体背景和品牌装饰 | 在 `product_colors!` 声明颜色，在各主题中赋值 | 宏自动将新增颜色纳入逐帧插值 |
+| 按钮、菜单、表单、弹窗和编辑器 | 在 `ResolvedTheme::build` 映射 NyUI 的 `colors`、`syntax`、`typography` 和 `metrics` | 主按钮使用 `accent` 与 `on_accent`，反色弹窗使用实色的 `inverse_panel`，侧栏保留半透明的产品 `inverse_surface` |
+| 详情页文字和统计数字 | 在 `Typography` 与 `TYPOGRAPHY` 配置字级、行高和字重 | 同时核对宽窗与窄窗，编辑器另用 `mono` 和 `editor_line` |
+| 禁用、忙碌与阴影 | 在主题中配置 `Elevation` 和 `busy_opacity` | 区分普通禁用、深底禁用与处理中状态。菜单与双层浮窗阴影随主题过渡 |
 
 ## 使用与切换
 
-```rust
-use crate::themes;
-use modstudio_ui_kit::theme::ThemeManager;
+下面的代码在已有会话中切换主题。通用令牌从 NyUI 获取，页面使用 `themes::current` 读取同一帧的产品样式。
 
-ThemeManager::install(themes::registry(), themes::DEFAULT_THEME, cx)?;
-let colors = ThemeManager::current(cx).colors;
-ThemeManager::switch_to(themes::DEFAULT_THEME, window, cx)?;
+```rust
+use nyui::theme::{ThemeId, ThemeManager};
+use crate::themes;
+
+ThemeManager::switch_to(&ThemeId::from("SP"), cx)?;
+let target = ThemeManager::target(cx);
+let controls = ThemeManager::current(cx);
+let page = themes::current(cx);
 ```
 
-注册表保存已解析快照。渲染直接读当前快照。主题切换期间，`target` 返回目标标识，`current` 提供可见样式。颜色按 RGBA 插值，透明度和阴影共享进度。字体、尺寸、动效参数与分类表在结束帧一起切换。快速改向从上次可见快照继续。切换窗口关闭时直接落到目标。每次采样合并为一次第三方 `Theme::update`。
+`target` 是切换目标，两个 `current` 都返回当前可见的只读快照。快照可在本帧创建监听器或更新实体时继续使用，不要跨帧缓存。两套主题双向切换均为 500 毫秒。颜色按 RGBA 插值，透明度、选区、滚动条和阴影同步更新。字体、尺寸、动效参数和分类配色表在结束时切换。中途改向从上次可见帧继续。
 
-`Motion::progress` 按真实时间采样，零时长直接落定。NTE 使用 140、240、360 毫秒交互动效，主题过渡 500 毫秒，背景 900 毫秒。循环色每 6 秒一轮，点击波纹 620 毫秒。不要为装饰效果创建固定频率定时器。
-
-局部读取使用 `ThemeManager::current(cx)`。渲染过程中还要更新实体或创建监听器时，可用 `ThemeManager::snapshot(cx)` 持有当前帧的只读快照。快照共享已解析数据，不要跨帧缓存到页面状态中。
+NyUI 选取一个可见窗口驱动换肤。驱动窗口关闭或隐藏时，其他可见窗口接手。没有可见窗口、启用减少动画或时长为零时直接应用目标。
 
 ## 过渡与帧调度
 
-从 `ThemeManager::current(cx).motion` 获取语义时长与曲线。交互事件和绘制都用 `cx.background_executor().now()`。正式环境按真实时间推进，测试可推进 GPUI 时钟。没有固定帧率、弹簧或减少动画分支。
+产品动效由 [motion.rs](../../crates/modstudio-ui/src/motion.rs) 和 [interaction.rs](../../crates/modstudio-ui/src/motion/interaction.rs) 组织，计时、缓动和错峰延迟使用 NyUI 导出的 GPUI Base 能力。交互事件与绘制都从 `cx.background_executor().now()` 取时。测试可以推进 GPUI 时钟。
 
-- `ScalarTransition::new(0.0)` 保存连续数值。在事件中调用 `set_target(1.0, motion.slide, now)`，重复设置同一目标保持原结束时间。改向从当前值继续。绘制时用 `value(now)` 采样。
-- `OneShotTransition::start(now, motion.enter)` 用于单次入场。列表用 `OneShotTransition::staggered(now, motion.stagger)` 和 `item(now, index)`。NTE 长列表前六项最多错开 72 毫秒，其余直接显示。
-- `PresenceTransition::new(motion.dialog)` 保留浮层内容。`open` 在退场中可反向，`reopen` 重新入场，`close` 阻止继续操作，`advance` 在退场完成时释放内容。用 `active_mut` 编辑打开的内容，用 `sample` 绘制快照。数据失效可直接 `dismiss`。
-- 顶栏和侧栏使用 `NavHighlightState`。自绘的复合控件可用 `InteractionHost` 和 `InteractionMotionBank`，按稳定标识保存悬停和按压。通用按钮、开关和导航项已在内部处理交互。
-- 每条活动过渡都要调用 `advance(now)`。用 `|=` 合并结果，避免短路漏掉后续过渡。仅当页面和窗口可见且仍有动画运行时调用 `window.request_animation_frame()`。
-
-Gallery 的“动效预览”使用同一条过渡驱动 `fade`、`slide`、`scale`、`mix_color`。可切换标准、舒缓和强调预设，在播放中反向，核对透明度、像素位移、比例和颜色值。强调曲线允许轻微过冲，颜色和透明度始终限制在有效范围。
+- 用 `themes::current(cx).motion` 读取产品参数。NTE 的快、常规、慢速过渡分别为 140、240、360 毫秒，SP 分别为 160、280、420 毫秒。
+- `ScalarTransition::set_target` 从当前值改向，重复设置同一目标会保留结束时间。绘制时通过 `value(now)` 采样。
+- `OneShotTransition::start` 用于单次入场。列表使用 `staggered` 和 `item(now, index)`。前六项错峰，NTE 最多延迟 72 毫秒，SP 最多延迟 84 毫秒，其余直接显示。
+- `PresenceTransition` 保留业务浮层的退场内容。用 `active_mut` 编辑打开的内容，`sample` 绘制快照。`close` 后停止交互，`advance` 在退场完成后释放内容。`open` 可在退场中改向，`reopen` 重新入场，数据失效可用 `dismiss` 立即清空。
+- 顶栏用实际测量的选中矩形驱动高亮，侧栏使用 `NavList`。自绘控件通过 `InteractionHost` 和 `InteractionMotionBank` 按稳定标识记录悬停和按压。对需要推进的多个状态用 `|=` 合并 `advance(now)`，避免短路漏掉后续状态。页面和窗口可见且仍有动画时才申请下一帧。
 
 ## 背景遮罩
 
-`Colors::background_mask` 同时定义颜色和不透明度，NTE 默认使用墨黑色及 50％ 不透明度。切换主题时沿用统一过渡进度。F9 显隐只改变遮罩的可见比例，完整显示时恢复为当前主题值。画廊的主题概览展示此值。
-
-原有 INI 中 `[Preferences]` 下的 `background_mask_opacity` 和 `ui_corner_radius` 不再参与读取，下次正常保存时移除，其他节中的同名键保留。
+`Colors::background_mask` 同时定义颜色和透明度。NTE 默认墨黑、50％ 不透明度，SP 默认午夜靛蓝、48％ 不透明度。F9 只改变可见比例。旧配置中 `[Preferences]` 下的 `background_mask_opacity` 与 `ui_corner_radius` 在正常保存时移除，其他节的同名键保留。
 
 ## 分类样式
 
-`ResolvedTheme::category` 返回可选的 `CategoryPaint`。分类列表重建时解析并缓存。缺省使用标准分类按钮，静态色和渐变色自身不请求帧，循环色只在选中效果可见、窗口激活时请求下一帧。仅用于模组库左侧按钮的边框、发光与波纹。头像选择及分类类型与配色无关。
+[模组库侧栏](../../crates/modstudio-ui/src/features/library/view.rs) 用 `ResolvedTheme::category(name)` 查找 `HighlightPaint`。选中且有配色的角色才挂载 `HighlightEffect`，其余使用标准选中样式。配色只控制角色按钮的描边、发光和波纹，头像与分类类型独立处理。
+
+NTE 的 20 个角色每 6 秒循环一轮，波纹持续 620 毫秒。SP 的 4 个角色每 7 秒循环一轮，波纹持续 680 毫秒。点击后用 `Ripple::from_click` 记录窗口坐标和开始时间。开启减少动画时会保留静态描边并跳过波纹。
+
+## 验证
+
+在仓库根目录运行 `cargo test -p modstudio-ui --locked`。其中 [主题测试](../../crates/modstudio-ui/src/tests/themes.rs) 核对角色配色、菜单尺寸、按钮颜色、双向换肤中间帧和 500 毫秒结束帧。通用控件示例与正式应用的检查范围见[组件与示例](components.md)和[架构说明](architecture.md)。

@@ -1,186 +1,149 @@
 # 组件与示例
 
-先运行 `cargo run -p modstudio-ui-gallery --locked`，查看真实 Builder 的渲染结果。示例源文件位于 `crates/modstudio-ui-gallery/src/stories/`。组合控件的父层负责分配稳定标识，回调由宿主绑定。
+ModStudio 通过 `nyui::components` 使用通用组件，通过 `nyui::gpui` 使用窗口、实体和事件类型。页面保存业务状态、输入实体与订阅，渲染时重新组合控件。为列表项、菜单项和嵌套分栏分配稳定标识，避免排序后把焦点或动效交给另一项。
 
-## Button
+在 ModStudio 仓库根目录执行以下命令，查看相邻 NyUI 仓库中的通用示例。
 
-`button.rs` 展示主要、次要、危险、深底四种外观和小、中两种尺寸。默认次要、中号。深底浮层内使用 `ButtonVariant::Inverse`，保留透明底、浅色文字、描边和键盘焦点环。启用时支持鼠标、回车和空格，禁用和加载时不绑定点击回调。加载期间显示“处理中…”。外观差异优先使用语义变体，特殊背景或前景才使用 `ButtonOverride`。
+```powershell
+cargo run --manifest-path ../NyUI/Cargo.toml -p nyui-gallery --locked
+```
+
+示例源码位于 `../NyUI/crates/nyui-gallery/src/stories/`。产品主题、原生窗口遮挡和模组操作需在 ModStudio 中单独核对，见[主题与动效](themes.md)和[状态管理](state-management.md)。以下代码片段用于页面构建或事件处理，`cx` 与 `window` 由所在的 GPUI 回调提供。
+
+## 按钮与图标
+
+`Button` 默认为中号次要按钮。用 `ButtonVariant` 选择主要、次要、透明、危险或反色样式。深底面板的按钮使用 `Inverse`，保留透明底、反色文字、描边和焦点环。用 `ButtonSize` 选择 `Compact`、`Small` 或 `Medium`。单个按钮有特殊配色需求时，可用 `token_override(ButtonOverride { … })` 覆盖背景或前景。
 
 ```rust
-use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
+use nyui::components::{Button, ButtonVariant};
 
 Button::new("apply")
     .label("应用更改")
     .variant(ButtonVariant::Primary)
-    .size(ButtonSize::Medium)
-    .disabled(false)
-    .loading(false)
-    .on_click(|_, _, cx| cx.stop_propagation())
+    .loading(busy)
+    .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx)))
 ```
 
-`disclosure("按钮状态矩阵", expanded)` 用于展开按钮。由宿主维护展开状态，控件报告读屏名称和展开状态，附带的图标放在文字后方。
+- `toggled(active)` 上报切换状态。选中后的普通按钮使用强调描边与浅色高亮，反色按钮沿用反色表面。
+- `icon` 在文字前添加图标，`icon_only` 还需提供读屏名称。图标可用 `IconName`、SVG 资源路径或 `Arc<RenderImage>`。应用通过 `CompositeAssets::with_custom` 提供[自定义资源](../../crates/modstudio-ui/src/assets.rs)。
+- `spin_icon(true)` 让 SVG 旋转，按钮仍可点击。需要防止重复提交时用 `loading` 或 `disabled`。加载中的文字按钮显示处理中提示，纯图标按钮显示加载图标。除标题栏的六个控制按钮外，不添加悬浮提示。
 
-`toggled(active)` 用于状态切换型开关按钮（纯图标或图文均适用），自动上报读屏切换状态。关闭态采用常规纸面底色、次要前景与标准边框，开启态使用主题的浅强调底色（`highlight`）、深强调前景（`on_highlight`）和加粗 1 像素的主题强调描边（`accent`），同时补偿水平内边距以保持切换尺寸稳定，与实心主要按钮保持清晰分层。
+## 下拉框与右键菜单
 
-## 下拉框
-
-`dropdown.rs` 的 `Dropdown` 在 `Button` 上增加展开状态和方向箭头。传入按钮、读屏名称和菜单，按钮的尺寸、外观、禁用和加载状态仍然生效。宿主持有选中值，在回调里更新数据并通知界面重绘。每个菜单和选项都需要稳定标识。
-
-- `DropdownMenu::single` 以右侧的实心圆点标记当前项。选中后回调收到该项的值，菜单收起。
-- `DropdownMenu::multiple` 以右侧的勾标记已选项。点击可连续增选或取消，回调收到完整的下一组选中值。加上 `clearable()` 后，点击“清除”会清空并收起。
-- 单选和多选均可用 `option_with_icon(id, label, value, path)` 在文字左侧显示 SVG 图标，也可用 `option_with_image(id, label, value, image)` 显示已解码的 `Arc<RenderImage>` 位图。两种图标与右键菜单共用 15 像素的尺寸，图文间距为主题的 `gap`。同一菜单可混用不同类型的选项，使用 `option` 时不留图标空位。
-- 两种菜单的文字都靠左，右侧保留等宽的标记区。长文字省略，读屏保留全名。Gallery 的“下拉框”可试用排序方式和附加列。
+`Select` 接收触发按钮和读屏名称，`SelectMenu` 提供选项、当前值和变更回调。选中值由宿主保存。
 
 ```rust
-use modstudio_ui_kit::button::Button;
-use modstudio_ui_kit::dropdown::{Dropdown, DropdownMenu};
+use nyui::components::{Button, Select, SelectMenu};
 
-let menu = DropdownMenu::single("sort", self.sort, cx.listener(|this, &next, _, cx| {
+let menu = SelectMenu::single("sort", self.sort, cx.listener(|this, &next, _, cx| {
     this.sort = next;
     cx.notify();
 }))
 .option("sort-name", "名称", 0)
 .option_with_icon("sort-time", "修改时间", 1, "icons/clock.svg");
 
-Dropdown::new(Button::new("sort-trigger").label(["名称", "修改时间"][self.sort]), "排序方式")
+Select::new(Button::new("sort-trigger").label(["名称", "修改时间"][self.sort]), "排序方式")
     .menu(menu)
 ```
 
-右键菜单使用 `ContextMenu::new(id, position, min_width, content)`，传入稳定标识、点击位置、最小宽度和菜单内容。有进退场动效时调用 `transition(&frame)`。菜单默认显示阴影，托盘等独立弹窗可用 `shadow(false)` 关闭阴影。组件按内容展开，窗口空间不足时自动移位并限制高度，超出部分可滚动。Gallery 的“下拉框”页面可右键试用。
-
-所有下拉框统一通过 `Dropdown::menu` 渲染，由 Kit 托管开关状态、主题 `popover` 进退场动效、选项悬停过渡、全屏遮罩拦截、自动翻转定位、键盘导航与焦点恢复。需要右对齐、绑定外部焦点句柄或自定义按钮内容（如游戏切换按钮的徽标）时，可链式使用 `anchor`、`focus_handle` 和 `trigger_with`。宿主需要判断原生视图遮挡或响应返回侧键时，可调用 `has_mounted_dropdown` 与 `dismiss_dropdown`。
-
-## 图标按钮
-
-`Button::icon` 在文字前添加 SVG，`icon_only` 使用方形按钮，并要求传入读屏名称。资源由宿主注册。自定义内容区中的可聚焦控件通过 `Dimensions::focus_ring` 绘制焦点环，深色区域使用主题的 `canvas` 色。纯图标按钮在加载时显示省略号，禁用和加载都不响应激活。组件不生成悬浮提示。`spin_icon(true)` 使用主题的旋转周期，仅适用于图标，仍允许点击。需要防重时使用 `loading` 或 `disabled`。
-
-```rust
-Button::new("reset-field").icon_only("icons/trash.svg", "清空名称")
-```
+- 单选的当前项右侧显示圆点，选中后收起。多选用 `SelectMenu::multiple`，回调收到完整的下一组选中值切片。`clearable()` 提供清空入口，需要清空后收起菜单时再设置 `close_on_clear(true)`。见[设置页](../../crates/modstudio-ui/src/features/settings/view.rs)。
+- `option_with_icon` 同时支持 SVG 与位图。产品菜单图标为 15 个逻辑像素，图文间距为 8 个逻辑像素。需要自定义触发器时可组合 `anchor`、`focus_handle` 和 `trigger_with`，见[游戏选择器](../../crates/modstudio-ui/src/app/game_picker.rs)。
+- 方向键、Home 和 End 移动选项，回车确认，Esc 关闭。通过 `nyui::components::select::has_mounted_select(window_id, cx)` 检查当前窗口的菜单，退场期间仍为真。[原生网页](../../crates/modstudio-ui/src/app/webviews.rs) 据此保持避让。处理返回侧键时用 `dismiss_select(window, cx)` 收起菜单。
+- [模组右键菜单](../../crates/modstudio-ui/src/features/library/menus.rs) 使用 `ContextMenu::new(id, position, min_width, content)`，再传入 `.progress(frame.progress, frame.exiting)`。菜单按内容展开，在窗口边缘移位，内容超高时可滚动。[托盘弹窗](../../crates/modstudio-ui/src/app/tray.rs) 使用 `.shadow(false)` 关闭菜单阴影。
 
 ## 表单
 
-`form.rs` 的“常规”“禁用”“错误”切换共用输入实体。浅色区域采用默认的 `ControlSurface::Panel`，深色弹窗设为 `ControlSurface::Inverse`。
-
-- `TextInput::new(&state)` 复用宿主的 `Entity<InputState>`，由原生输入实现处理光标、选择、剪贴板和输入法。宿主订阅 `InputEvent` 处理更改、失焦和回车。`leading_icon` 可在输入区域前显示搜索等图标，点击它同样聚焦输入框。`invalid` 仅标记错误外观，校验由宿主执行。
-- `FormField` 协调标题、说明和控件。左列默认占用剩余宽度，右侧需要拉伸时用 `label_width` 固定左列。错误文字优先于常规说明。
-- `Toggle` 使用受控值，`on_change` 发出下一状态。使用鼠标、回车或空格激活。禁用时忽略操作，启用时阻止点击冒泡到父行。列表复选框用 `row_reveal` 传入行渐显进度，保留完整点击范围和键盘焦点提示。刻度、滑块和输入焦点过渡仅在变化时请求动画帧。
+默认用 `Surface::Panel`。深色弹窗里的输入框和开关传入 `.surface(Surface::Inverse)`。宿主保存 `Entity<InputState>` 或 `Entity<TextareaState>`，分别交给 `TextInput` 和 `TextArea`。订阅 `InputEvent` 处理变更、失焦或回车，文本选择、剪贴板和输入法由底层编辑器处理。
 
 ```rust
-use modstudio_ui_kit::form::{FormField, TextInput, Toggle, ToggleKind};
+use nyui::components::{FormField, TextInput, Toggle};
+use nyui::gpui::px;
 
 FormField::new("名称", TextInput::new(&state).invalid(invalid))
-    .label_width(px(150.0))
-    .help("切换示例后保留输入。");
+    .label_width(px(150.))
+    .help("输入用于列表展示的名称。");
 
-Toggle::new("save", ToggleKind::Switch, "自动保存")
+Toggle::switch("save", "自动保存")
     .checked(enabled)
     .on_change(cx.listener(|this, &value, _, cx| {
-        this.form.enabled = value;
+        this.enabled = value;
         cx.notify();
     }));
 ```
 
+`invalid` 只改变输入框外观，校验由宿主完成。`FormField::error` 优先于帮助文字，`stacked` 适合窄列。`Toggle::checkbox` 支持通过 `state` 设置三态，列表复选框可用 `row_reveal` 控制渐显。回调中的下一状态需要由宿主写回。
+
 ## 多行编辑器
 
-表单示例中的 `CodeEditor` 和高级设置使用同一组件。宿主只创建一次 `CodeDocument`，通过 `input()` 订阅 `InputEvent`、读取选区或设置整段文字。编辑器不自动换行，支持行号、键盘操作和禁用状态。
+[高级设置](../../crates/modstudio-ui/src/features/settings/mod.rs) 为每份 INI 文档创建一次 `CodeDocument`，通过 `input()` 订阅变更并加载文本。页面重新绘制时复用同一文档，避免丢失选区和撤销记录。
 
 ```rust
-use modstudio_ui_kit::editor::{CodeDocument, CodeEditor, Syntax};
+use nyui::components::{CodeDocument, CodeEditor, SyntaxKind};
+use nyui::gpui::px;
 
 let mut document = CodeDocument::new(window, cx);
 document.input().update(cx, |editor, cx| {
     editor.set_value("key=值", window, cx);
 });
-document.set_highlights(vec![(0..3, Syntax::Property), (4..7, Syntax::String)]);
-CodeEditor::new(&mut document, "编辑示例", cx)
-    .height(px(92.0))
-    .disabled(false)
+document.set_highlights([(0..3, SyntaxKind::Property), (4..7, SyntaxKind::String)]);
+CodeEditor::new(&mut document, "编辑示例", cx).height(px(92.))
 ```
 
-程序载入和用户编辑后，宿主按新文本的 UTF-8 字节区间提交高亮并通知视图更新。分类支持注释、关键字、属性、字符串和错误。换色时复用同一批区间，按当前主题更新样式，保留输入实体、选区与撤销记录。INI 语法和保存策略留在设置页。
+加载或编辑后按 UTF-8 字节区间提交高亮。上例中的“值”占三个字节。`SyntaxKind` 支持注释、关键字、属性、字符串、函数、数字与错误。换肤会刷新配色，INI 解析和保存策略由设置页维护。
 
-## 对话框和通知
+## 对话框与通知
 
-`feedback.rs` 在画廊展示常规、处理中、失败和长文本。可点取消、保存、重试和重新预览。正式界面的对话框遮罩、焦点约束与业务任务由应用框架持有。
+[业务弹窗](../../crates/modstudio-ui/src/app/modals.rs) 使用 `Dialog::new(id, title).surface(Surface::Inverse).into_panel()`。构造面板前可设置 `subtitle`、`description`、`notice`，按顺序加入 `body` 与 `action`。任务是否允许取消、数据是否仍有效和操作能否执行由业务层判断。
 
-- `Dialog` 按顺序加入 `body` 和 `action`，可选的 `subtitle` 显示在标题下方、分隔线上方，`description` 和 `notice` 分别显示在正文开头和末尾。长内容可在对话框内滚动，操作区留在底部。业务层决定哪些操作禁用或加载。面板点击不冒泡到外层遮罩。
-- `InlineNotice` 在内容区内呈现单行状态。长文本按宽度省略，读屏名称保留原文。宿主可在可见且任务运行时传入 `activity_icon`，任务结束或页面隐藏时移除图标。Gallery 的“对话框与通知”示例覆盖等待、失败和长文本。
-- `Toast` 接受 `ToastKind::Success` 或 `ToastKind::Error`。通过 `icon` 传入已注册的图标。Kit 用当前主题的 `toast` 和 `accent_pop` 播放卡片滑入、图标弹入及卡片淡出动画，动画完成后停止请求帧。
-- 绑定 `on_dismiss` 后，点击、键盘激活或计时满 4.2 秒都会开始退场。鼠标移入通知或其操作按钮时清零并暂停计时，移出后重新计满 4.2 秒。重绘保留计时进度。同一位置再次显示相同文案时，传入新的 `revision`，悬停期间替换通知仍保持暂停。
-- `Toast::action` 接受按钮和业务回调。点击后立即执行业务回调，Kit 阻止事件冒泡并在退场期间禁用按钮。退场完成后，Kit 调用一次 `on_dismiss`，宿主再移除对应通知。参见[模组占用时的重试流程](state-management.md#通知与操作重试)。
+[窗口浮层](../../crates/modstudio-ui/src/app/overlays.rs) 按绘制顺序确定顶层，统一协调焦点、遮罩与退场快照。主壳在挂载所有图层后调用 `nyui::overlay::guard_layers(root, exiting)`，拦截顶层退场期间的键盘、鼠标和滚轮输入。涉及 WebView2 的页面要同步检查遮挡与焦点恢复。
+
+通用弹窗可用 `open_dialog` 替换当前顶层，或用 `push_dialog` 叠加一层。`close_dialog` 主动关闭顶层，`confirm` 仅在用户确认后执行回调。页面内的短提示使用 `InlineNotice`，任务运行且页面可见时可传入 `activity_icon`。
+
+窗口通知由 NyUI 的 `NyOverlayPlugin` 托管。每个窗口有独立的右下角通知栈。
 
 ```rust
-use modstudio_ui_kit::feedback::{Dialog, InlineNotice, Toast, ToastKind};
+use nyui::components::{Toast, ToastKind};
+use nyui::overlay::show_toast;
 
-Dialog::new("confirm-settings", "保存设置")
-    .description("新设置将在本次会话中立即生效。")
-    .body("关闭前保存当前更改吗？")
-    .action(Button::new("save").label("保存").loading(busy));
-
-InlineNotice::new("progress", "正在保存设置……")
-    .activity_icon("icons/loader-circle.svg");
-
-Toast::new("saved", ToastKind::Success, "已保存设置。")
-    .icon("icons/circle-check.svg")
-    .on_dismiss(cx.listener(|this, _, _, cx| {
-        this.toast = None;
-        cx.notify();
-    }));
+show_toast(window, cx, || {
+    Toast::new("settings-saved", ToastKind::Success, "已保存设置。")
+});
 ```
 
-## ProgressBar
+- 构建闭包会重复执行，发送通知应放在状态变化点。相同 ID 替换旧通知并重新计时，不同 ID 可以共存。默认时长 4.2 秒，`.duration(None)` 保持显示。
+- `dismiss_toast(id, window, cx)` 启动退场，`has_toast(id, window, cx)` 在退场结束前仍为真。`on_dismiss` 在通知移除后执行。
+- [主窗口](../../crates/modstudio-ui/src/app/shell.rs) 用固定 ID 更新操作反馈，并校验通知序号。点击 `Toast::action` 后开始退场并立即取走重试操作，旧通知的关闭回调不能移除新反馈。见[模组占用时的重试流程](state-management.md#通知与操作重试)。
 
-`modstudio_ui_kit::progress::ProgressBar` 使用任务标识和读屏名称。完成比例取 0 到 1，首次显示直接对齐，后续更新按主题时长过渡。比例未知时省略 `value`。常规样式用于下载列表，`on_accent()` 用于强调色顶栏。隐藏、滚出视口或过渡结束后不主动请求帧。Gallery 的“对话框与通知”可切换确定进度和处理中状态。
+## 任务进度和分栏
+
+`ProgressBar` 需要稳定的任务标识和读屏名称。确定进度用 0 到 1 的比例，省略 `value` 显示不定进度。`animated(false)` 可直接显示新值。
 
 ```rust
-let track = ProgressBar::new("download", "下载进度").value(0.35);
-let busy = ProgressBar::new("operation", "正在写入").on_accent();
+use nyui::components::{ProgressBar, ProgressTone};
+
+let download = ProgressBar::new("download", "下载进度").value(0.35);
+let busy = ProgressBar::new("operation", "正在写入").tone(ProgressTone::OnAccent);
 ```
 
-## SplitPane
+`SplitPane::horizontal` 和 `SplitPane::vertical` 支持嵌套。`first_size` 指定首栏期望尺寸，`minimums` 设定两侧下限，`first_max` 限制首栏上限。窄窗按比例临时压缩下限，恢复空间后重新应用期望尺寸。
 
-`split.rs` 展示嵌套水平和垂直分栏。控件复用 GPUI 的 `ResizablePanelGroup` 处理拖拽。第一个面板按逻辑像素指定期望尺寸，缺省平分，两侧最小值均不含分隔线留白。窗口过小时，按两侧最小尺寸的比例临时压缩，窗口恢复后重新应用期望值。
+[侧栏布局](../../crates/modstudio-ui/src/app/sidebar.rs) 使用 `edge_divider()` 去掉分栏留白，`reset_size` 指定双击恢复值。`on_resize` 回传首栏尺寸，宿主在尺寸变化时发出事件并保存偏好。
 
-`first_max` 限制首栏尺寸。已有边框的面板可用 `edge_divider` 去除分栏留白，边界两侧各 4 个逻辑像素可拖动，双击通过 `on_resize` 报告传入的默认尺寸。画廊的目录栏展示贴边模式，右侧预览和属性展示普通分栏。
+## 导航与角色特效
 
-`on_resize` 在松手时报告第一个面板的尺寸，宿主监听后更新偏好并通知视图。恢复默认布局时传回默认尺寸。动画、缩放和窗口变化均不写配置。嵌套时为每一层使用稳定标识。
+`NavList` 管理普通选中项的滑动高亮。侧栏用 `Surface::Inverse`，图标通过 `IconSource` 传入。角色的特殊配色来自[产品主题](themes.md#分类样式)，只给当前选中的角色加背景层。
 
 ```rust
-use modstudio_ui_kit::split::SplitPane;
+use nyui::components::{HighlightEffect, NavigationItem, Surface};
 
-SplitPane::horizontal("workspace", tree, preview)
-    .first_size(px(320.0))
-    .minimums(px(200.0), px(300.0))
-    .on_resize(cx.listener(|this, &width, _, cx| {
-        this.split.left = width;
-        cx.notify();
-    }))
+let item = NavigationItem::new("category-nanali", "娜娜莉")
+    .surface(Surface::Inverse)
+    .selected(true);
+if let Some(paint) = crate::themes::current(cx).category("娜娜莉") {
+    item.background_layer(HighlightEffect::new(paint).ripple(ripple))
+} else {
+    item
+}
 ```
 
-## NavigationItem
-
-画廊目录使用编号型图标，“分类特效”显示标准、静态、渐变与循环四种选中项。正式侧栏可传入 `NavigationIcon::Svg` 或 `NavigationIcon::Avatar` 与数量。用稳定业务标识作为元素 ID，避免排序后移交错误的悬停状态。
-
-`on_select` 收到相对按钮左上角的坐标，回车和空格默认为中心。禁用项不参与键盘导航。外层使用滑动指示器时，先用 `standard_selection` 取得标准选中项标识，借助 `on_bounds` 记录位置，仅在指示器可见时设 `external_highlight(true)`。指定专属配色的分类只在选中时绘制特效。
-
-```rust
-use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
-
-NavigationItem::new("general", "通用")
-    .icon(NavigationIcon::Svg("icons/settings.svg"))
-    .selected(true)
-    .disabled(false)
-```
-
-## CategoryEffect
-
-`category.rs` 展示标准、静态、渐变与循环色。选中按钮提供相对定位和裁剪，把特效放在文本与图标下方。传入的 `Ripple` 以按钮左上角为原点，保存真实点击位置和开始时间。没有配色时沿用标准选中样式。
-
-```rust
-use modstudio_ui_kit::category::CategoryEffect;
-use modstudio_ui_kit::tokens::CategoryPaint;
-
-let paint = CategoryPaint::Gradient(colors.highlight, colors.accent);
-let effect = CategoryEffect::new(paint).ripple(None);
-```
+`on_select` 收到点击事件。用 `Ripple::from_click(event, cx)` 保存窗口逻辑坐标和开始时间，键盘激活时取按钮中心。将波纹和角色标识一起保存，避免切换分类后继续显示上一次点击的波纹。实际接线见[模组库](../../crates/modstudio-ui/src/features/library/view.rs)。
