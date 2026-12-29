@@ -1,7 +1,8 @@
-use gpui::{Context, Task};
-use modstudio_core::logger::{AppLogger, LogEntry};
 use std::collections::VecDeque;
 use std::rc::Rc;
+
+use modstudio_core::logger::{AppLogger, LogEntry};
+use nyui::gpui::{Context, Task};
 use tokio::sync::broadcast::error::RecvError;
 
 const MAX_ENTRIES: usize = 4000;
@@ -30,7 +31,7 @@ impl LogHistory {
                     Err(RecvError::Lagged(_)) => {
                         rx = logger.subscribe();
                         None
-                    }
+                    },
                     Err(RecvError::Closed) => break,
                 };
                 if history

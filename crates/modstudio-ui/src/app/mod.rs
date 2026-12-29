@@ -15,29 +15,37 @@ pub(crate) mod tray;
 pub(crate) mod updates;
 mod webviews;
 pub(crate) mod window_placement;
-pub(crate) use session::Session;
-
-use crate::WINDOW_TITLE;
-use modstudio_ui_kit::theme::ThemeManager;
-pub use navigation::AppPage;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::process::Child;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{
-    AppContext as _, Bounds, Context, FocusHandle, Pixels, Subscription, Task, Window,
-    WindowVisibility,
-};
 use modstudio_core::background_client::BackgroundClientHandle;
 use modstudio_core::cache::{CacheKind, clear_cache};
 use modstudio_core::config::{AppConfigData, AppConfigPatch, update_config};
 use modstudio_core::logger::AppLogger;
 use modstudio_core::window_state::SavedWindowState;
 use modstudio_mods::operations::detect_running_game_process;
+pub use navigation::AppPage;
+use nyui::gpui::{
+    self,
+    AppContext as _,
+    Bounds,
+    Context,
+    FocusHandle,
+    Pixels,
+    Subscription,
+    Task,
+    Window,
+    WindowVisibility,
+};
+use nyui::motion::NavHighlightState;
 use overlays::Overlay;
+use pages::PageCache;
+pub(crate) use session::Session;
 
+use crate::WINDOW_TITLE;
 use crate::app::modals::{ActiveModal, ModalState};
 use crate::assets::BrandImages;
 use crate::features::library::{ActionBanner, BusyActivity};
@@ -45,11 +53,13 @@ use crate::features::workbench::WorkbenchSubTab;
 use crate::graphics::CityScroll;
 use crate::integrations::background::BackgroundLayerState;
 use crate::integrations::webview::{GameBananaBrowser, WebViewSlot};
-use modstudio_ui_kit::motion::{
-    InteractionMotionBank, InteractionSample, NavHighlightState, OneShotTransition,
-    PresenceTransition, ScalarTransition,
+use crate::motion::{
+    InteractionMotionBank,
+    InteractionSample,
+    OneShotTransition,
+    PresenceTransition,
+    ScalarTransition,
 };
-use pages::PageCache;
 
 const FPS_PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -69,23 +79,17 @@ struct NavBoundsCollector {
 }
 
 impl NavBoundsCollector {
-    fn relative_rect(&self, key: &'static str) -> Option<(f32, f32, f32, f32)> {
+    fn relative_rect(&self, key: &'static str) -> Option<Bounds<Pixels>> {
         let base = self.container?;
         let item = *self.items.get(key)?;
-        let x = f32::from(item.origin.x) - f32::from(base.origin.x);
-        let y = f32::from(item.origin.y) - f32::from(base.origin.y);
-        let w = f32::from(item.size.width);
-        let h = f32::from(item.size.height);
-        if w > 0.5 && h > 0.5 {
-            Some((x, y, w, h))
-        } else {
-            None
-        }
+        (item.size.width > gpui::px(0.5) && item.size.height > gpui::px(0.5))
+            .then(|| Bounds::new(item.origin - base.origin, item.size))
     }
 }
 
 /// ModStudio 应用根视图。
 pub struct ModStudioApp {
+    window_id: gpui::WindowId,
     focus_handle: FocusHandle,
     overlay_focus: FocusHandle,
     return_focus: Option<FocusHandle>,
@@ -135,6 +139,7 @@ pub struct ModStudioApp {
     titlebar_tooltip: PresenceTransition<TitlebarTooltip>,
     progress_presence: PresenceTransition<BusyActivity>,
     toast_revision: u64,
+    toast_pending: bool,
     toast: Option<ActionBanner>,
     pub(crate) drag_overlay: PresenceTransition<()>,
     file_drag: Option<shell::FileDragSession>,
@@ -144,7 +149,7 @@ pub struct ModStudioApp {
     fps_display: Option<usize>,
 }
 
-impl modstudio_ui_kit::motion::InteractionHost for ModStudioApp {
+impl crate::motion::InteractionHost for ModStudioApp {
     fn interactions(&mut self) -> &mut InteractionMotionBank {
         &mut self.interactions
     }
@@ -187,24 +192,24 @@ impl ModStudioApp {
                         }
                         page.open_first_on_scan = smoke_page.trim() == "mods-detail";
                     });
-                }
+                },
                 "workbench-assets" => {
                     initial_page = AppPage::Workbench;
                     pages.initial_tab = WorkbenchSubTab::Assets;
-                }
+                },
                 "workbench-spine" => {
                     initial_page = AppPage::Workbench;
                     pages.initial_tab = WorkbenchSubTab::Spine;
-                }
+                },
                 "workbench-projects" => {
                     initial_page = AppPage::Workbench;
                     pages.initial_tab = WorkbenchSubTab::Projects;
-                }
+                },
                 "gamebanana" => initial_page = AppPage::GameBanana,
                 "ayakamods" => initial_page = AppPage::AyakaMods,
                 "logs" => initial_page = AppPage::Logs,
                 "settings" => initial_page = AppPage::Settings,
-                _ => {}
+                _ => {},
             }
         }
 
@@ -214,35 +219,33 @@ impl ModStudioApp {
 
         // 订阅窗口可见性与激活状态，确保最小化／隐藏时零刷新。
         let mut subscriptions = Vec::with_capacity(8);
-        subscriptions.push(
-            cx.observe_window_visibility(window, |this, visibility, window, cx| {
-                let visible = matches!(visibility, WindowVisibility::Visible);
-                if this.window_visible == visible {
-                    return;
+        subscriptions.push(cx.observe_window_visibility(window, |this, visibility, window, cx| {
+            let visible = matches!(visibility, WindowVisibility::Visible);
+            if this.window_visible == visible {
+                return;
+            }
+            this.window_visible = visible;
+            this.sync_city_scroll(cx);
+            this.sync_pages(window, cx);
+            this.sync_webview_airspace(cx);
+            if !visible {
+                this.bg_suspended = true;
+                if let Some(handle) = &this.bg_handle {
+                    handle.set_suspended(true);
                 }
-                this.window_visible = visible;
-                this.sync_city_scroll(cx);
-                this.sync_pages(window, cx);
-                this.sync_webview_airspace(cx);
-                if !visible {
-                    this.bg_suspended = true;
+            } else {
+                if let Some(warning) = this.launch_warning.take() {
+                    this.show_toast(false, warning, cx);
+                }
+                if this.bg_suspended {
+                    this.bg_suspended = false;
                     if let Some(handle) = &this.bg_handle {
-                        handle.set_suspended(true);
+                        handle.set_suspended(false);
                     }
-                } else {
-                    if let Some(warning) = this.launch_warning.take() {
-                        this.show_toast(false, warning, cx);
-                    }
-                    if this.bg_suspended {
-                        this.bg_suspended = false;
-                        if let Some(handle) = &this.bg_handle {
-                            handle.set_suspended(false);
-                        }
-                    }
-                    cx.notify();
                 }
-            }),
-        );
+                cx.notify();
+            }
+        }));
         subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
             let active = window.is_window_active();
             if this.window_active == active {
@@ -274,7 +277,7 @@ impl ModStudioApp {
         let init_w = initial_window_state.width.round().max(1.0) as u32;
         let init_h = initial_window_state.height.round().max(1.0) as u32;
 
-        let motion = ThemeManager::current(cx).motion;
+        let motion = crate::themes::current(cx).motion;
         let mut header_mod_actions = PresenceTransition::new(motion.toolbar);
         let header_mod_actions_width = ScalarTransition::new(if initial_page == AppPage::Mods {
             1.0
@@ -286,6 +289,7 @@ impl ModStudioApp {
         }
 
         let mut app = Self {
+            window_id: window.window_handle().window_id(),
             focus_handle,
             overlay_focus: cx.focus_handle(),
             return_focus: None,
@@ -335,6 +339,7 @@ impl ModStudioApp {
             titlebar_tooltip: PresenceTransition::new(motion.tooltip),
             progress_presence: PresenceTransition::new(motion.panel),
             toast_revision: 0,
+            toast_pending: false,
             toast: None,
             drag_overlay: PresenceTransition::new(motion.overlay),
             file_drag: None,
@@ -418,16 +423,13 @@ impl ModStudioApp {
     /// 异步清理用户在清除缓存对话框中勾选的项目，完成后按原版语义关闭弹窗、弹出通知并刷新体积。
     pub(crate) fn start_clear_cache(&mut self, cx: &mut Context<Self>) {
         let selected = match self.modal.active_mut() {
-            Some(ActiveModal::ClearCache {
-                selection,
-                clearing,
-            }) => {
+            Some(ActiveModal::ClearCache { selection, clearing }) => {
                 if selection.is_empty() || *clearing {
                     return;
                 }
                 *clearing = true;
                 selection.clone()
-            }
+            },
             _ => return,
         };
         cx.notify();
@@ -472,15 +474,15 @@ impl ModStudioApp {
                             view.close_modal(cx);
                             view.show_toast(true, "已清理选中的缓存项目", cx);
                         }
-                    }
+                    },
                     Ok(Err(error)) => {
                         view.show_toast(false, format!("清除应用缓存失败：{error:#}"), cx);
                         view.refresh_cache_sizes(cx);
-                    }
+                    },
                     Err(error) => {
                         view.show_toast(false, format!("清除应用缓存失败：{error}"), cx);
                         view.refresh_cache_sizes(cx);
-                    }
+                    },
                 }
                 cx.notify();
             });
@@ -502,36 +504,24 @@ impl ModStudioApp {
                 }
                 self.apply_saved_config(next, window, cx);
                 true
-            }
+            },
             Err(error) => {
                 if let Some(page) = &self.pages.settings {
                     page.update(cx, |page, cx| {
-                        page.sync_from_config(
-                            &Session::config(cx).clone(),
-                            Some(&patch),
-                            window,
-                            cx,
-                        )
+                        page.sync_from_config(&Session::config(cx).clone(), Some(&patch), window, cx)
                     });
                 }
                 let message = format!("更新配置失败：{error:#}");
                 AppLogger::global().error(&message);
                 self.show_toast(false, message, cx);
                 false
-            }
+            },
         }
     }
 
-    pub(crate) fn apply_saved_config(
-        &mut self,
-        next: AppConfigData,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn apply_saved_config(&mut self, next: AppConfigData, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(page) = &self.pages.settings {
-            page.update(cx, |page, cx| {
-                page.sync_from_config(&next, None, window, cx)
-            });
+            page.update(cx, |page, cx| page.sync_from_config(&next, None, window, cx));
         }
         let before = std::mem::replace(&mut cx.global_mut::<Session>().config, next);
         let current = Session::config(cx);

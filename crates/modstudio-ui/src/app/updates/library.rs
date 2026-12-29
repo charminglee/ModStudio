@@ -1,7 +1,10 @@
 use std::rc::Rc;
 
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
+use modstudio_mods::ModInfo;
+use nyui::components::{Dialog, TextInput};
+use nyui::gpui::prelude::FluentBuilder as _;
+use nyui::gpui::{
+    self,
     Context,
     InteractiveElement as _,
     KeyDownEvent,
@@ -15,10 +18,6 @@ use gpui::{
     div,
     uniform_list,
 };
-use modstudio_mods::ModInfo;
-use modstudio_ui_kit::feedback::Dialog;
-use modstudio_ui_kit::form::TextInput;
-use modstudio_ui_kit::theme::ThemeManager;
 
 use super::{FileChoices, ModStudioApp, VersionTarget, community_id};
 use crate::app::modals::dialog_option_row;
@@ -101,8 +100,7 @@ impl LibraryPicker {
     }
 
     pub(super) fn render(&self, input: TextInput, interactive: bool, cx: &Context<ModStudioApp>) -> Dialog {
-
-        let theme = ThemeManager::current(cx);
+        let theme = &crate::themes::current(cx);
 
         let d = theme.dimensions;
 
@@ -160,8 +158,7 @@ impl LibraryPicker {
             "link-library-results",
             matches.len(),
             cx.processor(move |app, range: std::ops::Range<usize>, _, cx| {
-
-                let theme = ThemeManager::current(cx);
+                let theme = &crate::themes::current(cx);
 
                 let library = app.pages.library.read(cx);
 

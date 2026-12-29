@@ -4,7 +4,8 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use gpui_kit::{
+use modstudio_community::rich_html::{RichBlock, RichInline};
+use nyui::gpui::{
     AnyElement,
     Context,
     ElementId,
@@ -26,11 +27,10 @@ use gpui_kit::{
     img,
     px,
 };
-use modstudio_community::rich_html::{RichBlock, RichInline};
-use modstudio_ui_kit::{theme::ResolvedTheme, tokens::Colors};
 
 use crate::assets::svg_icon;
 use crate::open_external_url;
+use crate::themes::{Colors, ResolvedTheme};
 
 pub(crate) enum RichImageState {
     Ready(Arc<RenderImage>),
@@ -109,7 +109,7 @@ fn render_block<H: RichTextHost>(
                 .text_color(colors.inverse_heading)
                 .child(render_inlines(&colors, inlines, key))
                 .into_any_element()
-        }
+        },
         RichBlock::Paragraph(inlines) => div()
             .w_full()
             .min_w_0()
@@ -140,7 +140,7 @@ fn render_block<H: RichTextHost>(
                 ));
             }
             inner.into_any_element()
-        }
+        },
         RichBlock::List { ordered, items } => {
             let mut list = div()
                 .w_full()
@@ -179,7 +179,7 @@ fn render_block<H: RichTextHost>(
                 );
             }
             list.into_any_element()
-        }
+        },
         RichBlock::CodeBlock(code) => div()
             .w_full()
             .min_w_0()
@@ -256,7 +256,7 @@ fn render_block<H: RichTextHost>(
                 table = table.child(r_el);
             }
             table.into_any_element()
-        }
+        },
         RichBlock::Image { url, alt } => {
             let Some((app, cx)) = detail.as_mut() else {
                 let url = url.clone();
@@ -266,7 +266,13 @@ fn render_block<H: RichTextHost>(
                     .text_color(colors.inverse_link)
                     .underline()
                     .on_click(move |_, _, _| open_external_url(&url))
-                    .child(if alt.is_empty() { "查看图片".to_owned() } else { alt.clone() })
+                    .child(
+                        if alt.is_empty() {
+                            "查看图片".to_owned()
+                        } else {
+                            alt.clone()
+                        },
+                    )
                     .into_any_element();
             };
             match app.rich_image(url, cx) {
@@ -293,16 +299,18 @@ fn render_block<H: RichTextHost>(
                     .border_color(colors.inverse_rule)
                     .text_size(ty.caption)
                     .text_color(colors.inverse_text_muted)
-                    .child(if alt.is_empty() && matches!(state, RichImageState::Failed) {
-                        "图片加载失败".to_string()
-                    } else if alt.is_empty() {
-                        "正在加载图片……".to_string()
-                    } else {
-                        format!("图片：{alt}")
-                    })
+                    .child(
+                        if alt.is_empty() && matches!(state, RichImageState::Failed) {
+                            "图片加载失败".to_string()
+                        } else if alt.is_empty() {
+                            "正在加载图片……".to_string()
+                        } else {
+                            format!("图片：{alt}")
+                        },
+                    )
                     .into_any_element(),
             }
-        }
+        },
         RichBlock::YouTube { video_id, url } => {
             let open_url = url.clone();
             let link_url = url.clone();
@@ -372,7 +380,7 @@ fn render_block<H: RichTextHost>(
                         .child("在 YouTube 上观看"),
                 )
                 .into_any_element()
-        }
+        },
         RichBlock::Spoiler { summary, body } => {
             let mut heading = div()
                 .debug_selector(|| format!("spoiler-{key}"))
@@ -435,7 +443,7 @@ fn render_block<H: RichTextHost>(
                 container = container.child(inner);
             }
             container.into_any_element()
-        }
+        },
         RichBlock::UpdateChange { index, body } => {
             let category = update_categories
                 .and_then(|cats| cats.get(*index))
@@ -467,7 +475,7 @@ fn render_block<H: RichTextHost>(
                 ));
             }
             wrap.into_any_element()
-        }
+        },
         RichBlock::Divider => div()
             .my(px(4.0))
             .h(px(1.0))
@@ -514,7 +522,7 @@ fn render_inlines(colors: &Colors, inlines: &[RichInline], key: &str) -> AnyElem
                     link_ranges.push(range);
                     link_urls.push(url.clone());
                 }
-            }
+            },
             RichInline::Code(s) => {
                 let start = text.len();
                 text.push(' ');
@@ -531,7 +539,7 @@ fn render_inlines(colors: &Colors, inlines: &[RichInline], key: &str) -> AnyElem
                         },
                     ));
                 }
-            }
+            },
             RichInline::LineBreak => text.push('\n'),
         }
     }

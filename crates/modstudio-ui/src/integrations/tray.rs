@@ -1,7 +1,7 @@
 use std::mem::size_of;
 
 use anyhow::Result;
-use gpui::{Bounds, DevicePixels, DisplayId, Pixels, Window, point, px, size};
+use nyui::gpui::{self, Bounds, DevicePixels, DisplayId, Pixels, Window, point, px, size};
 use tokio::sync::mpsc::UnboundedSender;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};

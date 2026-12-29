@@ -1,26 +1,27 @@
+use modstudio_core::cache::format_bytes;
+use modstudio_core::config::{LayoutChange, SplitLayout};
+use modstudio_workbench::assets::AssetMode;
+use nyui::components::{Button, ButtonSize, ButtonVariant, InlineNotice, SplitPane, TextInput, Toggle, ToggleKind};
+use nyui::gpui::{
+    self,
+    Context,
+    InteractiveElement as _,
+    IntoElement,
+    ParentElement as _,
+    StatefulInteractiveElement as _,
+    Styled as _,
+    div,
+    px,
+};
+
 use super::{AssetBrowserState, AssetJob, WorkbenchPage, entry_key, render_preview_pane};
 use crate::app::Session;
 use crate::assets::svg_icon;
 use crate::features::workbench::WorkbenchEvent;
-use gpui::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px,
-};
-use modstudio_core::cache::format_bytes;
-use modstudio_core::config::{LayoutChange, SplitLayout};
-use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
-use modstudio_ui_kit::feedback::InlineNotice;
-use modstudio_ui_kit::form::{TextInput, Toggle, ToggleKind};
-use modstudio_ui_kit::motion::{content_in_offset_y, fade};
-use modstudio_ui_kit::split::SplitPane;
-use modstudio_ui_kit::theme::ThemeManager;
-use modstudio_workbench::assets::AssetMode;
+use crate::motion::{content_in_offset_y, fade};
 
-pub(crate) fn render_assets_toolbar(
-    app: &WorkbenchPage,
-    cx: &mut Context<WorkbenchPage>,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
+pub(crate) fn render_assets_toolbar(app: &WorkbenchPage, cx: &mut Context<WorkbenchPage>) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let d = theme.dimensions;
     let st = &app.assets;
     let next_mode = match st.mode {
@@ -96,12 +97,8 @@ pub(crate) fn render_assets_toolbar(
     row
 }
 
-fn render_asset_row(
-    st: &AssetBrowserState,
-    row: usize,
-    cx: &mut Context<WorkbenchPage>,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
+fn render_asset_row(st: &AssetBrowserState, row: usize, cx: &mut Context<WorkbenchPage>) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -183,11 +180,8 @@ fn render_asset_row(
         )
 }
 
-pub(crate) fn render_assets_view(
-    app: &WorkbenchPage,
-    cx: &mut Context<WorkbenchPage>,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
+pub(crate) fn render_assets_view(app: &WorkbenchPage, cx: &mut Context<WorkbenchPage>) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;

@@ -2,23 +2,34 @@ use std::collections::{HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
 use std::time::Instant;
 
-use super::description::render_mod_description_section;
-use super::view::modified_dot;
-use super::{LibraryEvent, LibraryPage, format_imported_at};
-use crate::app::updates::community_id;
-use crate::app::{Session, modals::ActiveModal};
-use crate::assets::{svg_icon, svg_icon_transformed};
-use gpui::base::motion::MotionReveal;
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Transformation, div, px, radians,
-};
 use modstudio_core::cache::format_bytes;
 use modstudio_mods::logic::{category_for_mod, normalize_categories};
 use modstudio_mods::{Installation, ModFileEntry};
-use modstudio_ui_kit::motion::{ScalarTransition, content_in_offset_y, fade};
-use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
+use nyui::gpui::base::motion::MotionReveal;
+use nyui::gpui::prelude::FluentBuilder as _;
+use nyui::gpui::{
+    self,
+    Context,
+    InteractiveElement as _,
+    IntoElement,
+    ParentElement as _,
+    StatefulInteractiveElement as _,
+    Styled as _,
+    Transformation,
+    div,
+    px,
+    radians,
+};
+
+use super::description::render_mod_description_section;
+use super::view::modified_dot;
+use super::{LibraryEvent, LibraryPage, format_imported_at};
+use crate::app::Session;
+use crate::app::modals::ActiveModal;
+use crate::app::updates::community_id;
+use crate::assets::{svg_icon, svg_icon_transformed};
+use crate::motion::{ScalarTransition, content_in_offset_y, fade};
+use crate::themes::ResolvedTheme;
 
 const DRAWER_WIDTH: f32 = 440.0;
 const GAMEBANANA_DRAWER_WIDTH: f32 = DRAWER_WIDTH + 100.0;
@@ -45,7 +56,7 @@ fn render_mod_detail_drawer(
     categories: &[String],
     cx: &mut Context<LibraryPage>,
 ) -> Option<impl IntoElement+use<>> {
-    let theme = &ThemeManager::snapshot(cx);
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -107,128 +118,115 @@ fn render_mod_detail_drawer(
         }))
     });
     let source_btn = item.source_url.clone().map(|url| {
-        header_button("drawer-mod-source", "icons/external-link.svg")
-            .when(interactive, |b| b.on_click(move |_, _, _| crate::open_external_url(&url)))
+        header_button("drawer-mod-source", "icons/external-link.svg").when(interactive, |b| {
+            b.on_click(move |_, _, _| crate::open_external_url(&url))
+        })
     });
 
     // 整合包子模组区
-    let bundle_section = item
-        .sub_mods
-        .as_ref()
-        .filter(|s| !s.is_empty())
-        .map(|subs| {
-            let mut list = div()
-                .p(d.small_gap)
-                .rounded(d.panel_radius)
-                .border(d.border)
-                .border_color(colors.inverse_panel_border)
-                .flex()
-                .flex_col()
-                .gap(d.compact_gap * 0.5);
-            for (idx, sub) in subs.iter().enumerate() {
-                let m_t = item.name.clone();
-                let c_t = sub.name.clone();
-                let next_en = !sub.enabled;
-                let m_r = item.name.clone();
-                let c_r = sub.name.clone();
-                list = list.child(
-                    div()
-                        .px(d.gap)
-                        .py(d.small_gap)
-                        .rounded(d.badge_radius)
-                        .hover(|s| s.bg(colors.inverse_subtle_hover))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(d.gap)
-                        .child(
-                            div()
-                                .id(("drawer-sub-toggle", idx))
-                                .flex_1()
-                                .min_w_0()
-                                .when(interactive, |b| {
-                                    b.cursor_pointer().on_click(cx.listener(move |_, _, _, cx| {
-                                        cx.emit(LibraryEvent::ToggleSubMod(
-                                            m_t.clone(),
-                                            c_t.clone(),
-                                            next_en,
+    let bundle_section = item.sub_mods.as_ref().filter(|s| !s.is_empty()).map(|subs| {
+        let mut list = div()
+            .p(d.small_gap)
+            .rounded(d.panel_radius)
+            .border(d.border)
+            .border_color(colors.inverse_panel_border)
+            .flex()
+            .flex_col()
+            .gap(d.compact_gap * 0.5);
+        for (idx, sub) in subs.iter().enumerate() {
+            let m_t = item.name.clone();
+            let c_t = sub.name.clone();
+            let next_en = !sub.enabled;
+            let m_r = item.name.clone();
+            let c_r = sub.name.clone();
+            list = list.child(
+                div()
+                    .px(d.gap)
+                    .py(d.small_gap)
+                    .rounded(d.badge_radius)
+                    .hover(|s| s.bg(colors.inverse_subtle_hover))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(d.gap)
+                    .child(
+                        div()
+                            .id(("drawer-sub-toggle", idx))
+                            .flex_1()
+                            .min_w_0()
+                            .when(interactive, |b| {
+                                b.cursor_pointer().on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.emit(LibraryEvent::ToggleSubMod(m_t.clone(), c_t.clone(), next_en));
+                                }))
+                            })
+                            .flex()
+                            .items_center()
+                            .gap(d.gap)
+                            .child(svg_icon(
+                                if sub.enabled {
+                                    "icons/check.svg"
+                                } else {
+                                    "icons/circle.svg"
+                                },
+                                14.0,
+                                if sub.enabled {
+                                    colors.inverse_success
+                                } else {
+                                    colors.inverse_text_muted
+                                },
+                            ))
+                            .when(app.modified.contains_child(&item.name, &sub.name), |row| {
+                                row.child(modified_dot(
+                                    format!("drawer-modified-{}", sub.name),
+                                    d.check_size,
+                                    colors.inverse_warning,
+                                ))
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(ty.label)
+                                    .text_color(colors.canvas)
+                                    .child(sub.name.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(ty.hint)
+                            .text_color(colors.inverse_text_muted)
+                            .child(format_bytes(sub.size_bytes)),
+                    )
+                    .child(
+                        div()
+                            .id(("drawer-sub-ren", idx))
+                            .p(px(3.0))
+                            .rounded(d.badge_radius)
+                            .when(interactive, |b| {
+                                b.cursor_pointer()
+                                    .hover(|s| s.bg(colors.inverse_control_hover))
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.emit(LibraryEvent::Modal(
+                                            Box::new(ActiveModal::RenameSubMod {
+                                                mod_name:   m_r.clone(),
+                                                child_name: c_r.clone(),
+                                            }),
+                                            Some(c_r.clone()),
                                         ));
                                     }))
-                                })
-                                .flex()
-                                .items_center()
-                                .gap(d.gap)
-                                .child(svg_icon(
-                                    if sub.enabled {
-                                        "icons/check.svg"
-                                    } else {
-                                        "icons/circle.svg"
-                                    },
-                                    14.0,
-                                    if sub.enabled {
-                                        colors.inverse_success
-                                    } else {
-                                        colors.inverse_text_muted
-                                    },
-                                ))
-                                .when(app.modified.contains_child(&item.name, &sub.name), |row| {
-                                    row.child(
-                                        modified_dot(
-                                            format!("drawer-modified-{}", sub.name),
-                                            d.check_size,
-                                            colors.inverse_warning,
-                                        ),
-                                    )
-                                })
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(ty.label)
-                                        .text_color(colors.canvas)
-                                        .child(sub.name.clone()),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_size(ty.hint)
-                                .text_color(colors.inverse_text_muted)
-                                .child(format_bytes(sub.size_bytes)),
-                        )
-                        .child(
-                            div()
-                                .id(("drawer-sub-ren", idx))
-                                .p(px(3.0))
-                                .rounded(d.badge_radius)
-                                .when(interactive, |b| {
-                                    b.cursor_pointer()
-                                        .hover(|s| s.bg(colors.inverse_control_hover))
-                                        .on_click(cx.listener(move |_, _, _, cx| {
-                                            cx.emit(LibraryEvent::Modal(
-                                                Box::new(ActiveModal::RenameSubMod {
-                                                    mod_name: m_r.clone(),
-                                                    child_name: c_r.clone(),
-                                                }),
-                                                Some(c_r.clone()),
-                                            ));
-                                        }))
-                                })
-                                .child(svg_icon(
-                                    "icons/pencil.svg",
-                                    13.0,
-                                    colors.inverse_text_muted,
-                                )),
-                        ),
-                );
-            }
-            div()
-                .mb(px(20.0))
-                .flex()
-                .flex_col()
-                .child(drawer_section_heading(theme, "子模组"))
-                .child(list)
-        });
+                            })
+                            .child(svg_icon("icons/pencil.svg", 13.0, colors.inverse_text_muted)),
+                    ),
+            );
+        }
+        div()
+            .mb(px(20.0))
+            .flex()
+            .flex_col()
+            .child(drawer_section_heading(theme, "子模组"))
+            .child(list)
+    });
 
     // 文件树面板（360ms 入场＋文件夹 240ms MotionReveal 展开收起与箭头 90° 旋转）
     let mut file_panel = div()
@@ -308,9 +306,8 @@ fn render_mod_detail_drawer(
     let mod_name = item.name.clone();
     let is_modified = app.modified.contains(&mod_name);
     let detail_scroll = app.detail_scroll.clone();
-    let description_section = linked_id.map(|id| {
-        render_mod_description_section(app, id, interactive, content_offset_y, content_alpha, cx)
-    });
+    let description_section =
+        linked_id.map(|id| render_mod_description_section(app, id, interactive, content_offset_y, content_alpha, cx));
 
     Some(
         div()
@@ -488,7 +485,7 @@ fn build_file_tree_elements(
     counter: &mut usize,
     cx: &mut Context<LibraryPage>,
 ) -> Vec<gpui::AnyElement> {
-    let theme = ThemeManager::current(cx);
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -650,12 +647,6 @@ fn build_file_tree_elements(
 fn count_files(entries: &[ModFileEntry]) -> usize {
     entries
         .iter()
-        .map(|e| {
-            if e.directory {
-                count_files(&e.children)
-            } else {
-                1
-            }
-        })
+        .map(|e| if e.directory { count_files(&e.children) } else { 1 })
         .sum()
 }

@@ -1,3 +1,5 @@
+use nyui::gpui;
+
 use super::*;
 
 #[gpui::test]
@@ -446,7 +448,9 @@ fn launch_attempts_the_launcher_after_a_partial_random_failure(cx: &mut gpui::Te
     let launch = cx.debug_bounds("hdr-launch-game").unwrap();
     let installed = paths.mods_dir.join("角色-B");
     fs::create_dir(&installed).unwrap();
-    window.edit(cx, |_, _, c| c.global_mut::<Session>().config.random_on_launch_enabled = false);
+    window.edit(cx, |_, _, c| {
+        c.global_mut::<Session>().config.random_on_launch_enabled = false
+    });
     cx.simulate_click(launch.center(), Modifiers::default());
     wait_for_mod_job(cx);
     assert!(installed.join("Mod_P.pak").is_file());
@@ -502,7 +506,7 @@ fn running_game_retry_cancels_after_library_change(cx: &mut gpui::TestAppContext
     let toast = cx.debug_bounds("toast-dismiss").unwrap();
     let retry = cx.debug_bounds("toast-stop-game-retry").unwrap();
     let inset = cx.update(|_, cx| {
-        let d = modstudio_ui_kit::theme::ThemeManager::current(cx).dimensions;
+        let d = crate::themes::current(cx).dimensions;
         d.gap * 2.0 + d.border
     });
     assert_eq!(toast.right() - retry.right(), inset);
@@ -724,17 +728,7 @@ fn context_menu_blocks_input_and_escape_closes_one_layer(cx: &mut gpui::TestAppC
     let row = cx.debug_bounds("mod-row-角色-组000-A").unwrap();
     cx.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::default());
     cx.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::default());
-    cx.update(|_, c| {
-        assert!(
-            window
-                .app
-                .read(c)
-                .pages
-                .library
-                .read(c)
-                .is_context_menu_open()
-        )
-    });
+    cx.update(|_, c| assert!(window.app.read(c).pages.library.read(c).is_context_menu_open()));
     window.settle(cx);
     assert!(cx.debug_bounds("ctx-detail").is_some());
     assert!(cx.debug_bounds("ctx-source").is_none());
@@ -747,17 +741,7 @@ fn context_menu_blocks_input_and_escape_closes_one_layer(cx: &mut gpui::TestAppC
     });
     cx.simulate_mouse_down(outside, MouseButton::Right, Modifiers::default());
     cx.simulate_mouse_up(outside, MouseButton::Right, Modifiers::default());
-    cx.update(|_, c| {
-        assert!(
-            !window
-                .app
-                .read(c)
-                .pages
-                .library
-                .read(c)
-                .is_context_menu_open()
-        )
-    });
+    cx.update(|_, c| assert!(!window.app.read(c).pages.library.read(c).is_context_menu_open()));
     assert_eq!(window.take_hits(cx), 0);
     window.edit(cx, |a, _, c| {
         a.pages.library.update(c, |page, c| {
@@ -830,8 +814,8 @@ fn context_menu_blocks_input_and_escape_closes_one_layer(cx: &mut gpui::TestAppC
 fn enter_renames_with_committed_text_only(cx: &mut gpui::TestAppContext) {
     use std::fs;
 
-    use gpui::EntityInputHandler as _;
     use modstudio_mods::scanner::scan_mod_library;
+    use nyui::gpui::EntityInputHandler as _;
 
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../.tmp")
@@ -896,9 +880,9 @@ fn cancelling_after_install_choices_preserves_selection(cx: &mut gpui::TestAppCo
     window.edit(cx, |a, _, c| {
         use modstudio_mods::operations::{BatchInstall, InstallConflict, InstallScope};
         let names: Vec<_> = (0..7).map(|i| format!("角色-组{}-{i}", i / 2)).collect();
-        a.pages.library.update(c, |page, _| {
-            page.selected_batch = names.iter().cloned().collect()
-        });
+        a.pages
+            .library
+            .update(c, |page, _| page.selected_batch = names.iter().cloned().collect());
         a.install_batch(
             BatchInstall {
                 conflicts: names

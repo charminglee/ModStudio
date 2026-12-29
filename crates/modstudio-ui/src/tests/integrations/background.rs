@@ -1,7 +1,8 @@
-use super::*;
-use modstudio_ui_kit::motion::Easing;
 use std::io::Cursor;
 use std::time::Duration;
+
+use super::*;
+use crate::motion::Easing;
 
 #[test]
 fn crops_reuse_pixels_and_fades_release_only_the_outgoing_image() {

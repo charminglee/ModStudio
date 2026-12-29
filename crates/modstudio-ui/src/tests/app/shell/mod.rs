@@ -7,20 +7,36 @@ mod navigation;
 mod settings;
 mod updates;
 
+use std::time::Duration;
+
+use modstudio_core::window_state::SavedWindowState;
+use nyui::gpui::{
+    self,
+    AppContext as _,
+    Context,
+    Entity,
+    Focusable as _,
+    InteractiveElement as _,
+    IntoElement,
+    Modifiers,
+    MouseButton,
+    ParentElement as _,
+    Render,
+    ScrollDelta,
+    ScrollEvent,
+    Styled as _,
+    VisualTestContext,
+    Window,
+    div,
+    point,
+    px,
+    size,
+};
+
 use super::{AppPage, ModStudioApp, Overlay};
 use crate::app::Session;
 use crate::app::modals::ActiveModal;
 use crate::features::settings::SettingsSection;
-use gpui::{
-    AppContext as _, Entity, Modifiers, MouseButton, Render, ScrollDelta, ScrollEvent,
-    VisualTestContext, point, px, size,
-};
-use gpui::{
-    Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    Window, div,
-};
-use modstudio_core::window_state::SavedWindowState;
-use std::time::Duration;
 
 struct Fixture {
     app: Entity<ModStudioApp>,
@@ -58,7 +74,6 @@ impl TestWindow {
             .build()
             .unwrap();
         cx.update(|cx| {
-            gpui::init(cx);
             Session::start(rt.handle().clone(), cx);
             let session = cx.global_mut::<Session>();
             session

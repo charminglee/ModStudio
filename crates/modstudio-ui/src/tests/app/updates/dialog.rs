@@ -1,8 +1,8 @@
 use std::time::Duration;
 
-use gpui::{ScrollDelta, ScrollEvent, point, size};
 use modstudio_community::GameBananaChangeItem;
 use modstudio_community::rich_html::RichInline;
+use nyui::gpui::{self, ScrollDelta, ScrollEvent, point, size};
 
 use super::*;
 use crate::app::Session;
@@ -115,9 +115,6 @@ fn release_history_fits_content_and_keeps_the_close_button_visible(cx: &mut gpui
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
 
     cx.update(|cx| {
-
-        gpui::init(cx);
-
         Session::start(runtime.handle().clone(), cx);
     });
 

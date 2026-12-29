@@ -1,18 +1,34 @@
+use std::rc::Rc;
+
+use nyui::gpui::prelude::FluentBuilder as _;
+use nyui::gpui::{
+    self,
+    App,
+    Bounds,
+    Context,
+    InteractiveElement as _,
+    IntoElement,
+    MouseButton,
+    ParentElement as _,
+    Pixels,
+    StatefulInteractiveElement as _,
+    Styled as _,
+    Transformation,
+    Window,
+    WindowControlArea,
+    canvas,
+    div,
+    img,
+    px,
+    size,
+};
+
 use super::navigation::AppIntent;
 use super::{AppPage, ModStudioApp, TitlebarTooltip};
 use crate::app::Session;
 use crate::assets::svg_icon_transformed;
 use crate::graphics::{brand_barcode, brand_slash};
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    App, Bounds, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Pixels, StatefulInteractiveElement as _, Styled as _, Transformation, Window,
-    WindowControlArea, canvas, div, img, px, size,
-};
-use modstudio_ui_kit::motion::InteractionHost as _;
-use modstudio_ui_kit::motion::{InteractionSample, fade, mix_color};
-use modstudio_ui_kit::theme::ThemeManager;
-use std::rc::Rc;
+use crate::motion::{InteractionHost as _, InteractionSample, fade, mix_color};
 
 impl ModStudioApp {
     pub(super) fn render_app_header(
@@ -20,8 +36,8 @@ impl ModStudioApp {
         window: &Window,
         has_fps: bool,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let theme = &ThemeManager::snapshot(cx);
+    ) -> impl IntoElement+use<> {
+        let theme = &crate::themes::current(cx);
         let ty = theme.typography;
         let d = theme.dimensions;
         let colors = theme.colors;
@@ -39,19 +55,10 @@ impl ModStudioApp {
         };
         let now = self.frame_now;
 
-        // 将测得的顶栏导航按钮几何同步到 240ms 滑块状态机。
-        let active_rect = self
-            .header_nav_bounds
-            .borrow()
-            .relative_rect(active_page.nav_key());
-        self.header_nav_highlight.sync_target(
-            Some(active_page.nav_key()),
-            active_rect,
-            ThemeManager::current(cx).motion.slide,
-            now,
-        );
-        let nav_highlight_rect = self.header_nav_highlight.sample(now);
-        let has_highlight_slider = nav_highlight_rect.is_some();
+        let highlight = self.header_nav_highlight.clone();
+        let active_rect = self.header_nav_bounds.borrow().relative_rect(active_page.nav_key());
+        let has_highlight_slider = active_rect.is_some();
+        let slide = theme.motion.slide.spec().transition();
 
         // 顶层 35px 品牌条（全屏隐藏；右侧预留 276px 供顶层悬浮 6 键窗口控制栏占位）
         let brand_strip = (!is_fullscreen).then(|| {
@@ -87,9 +94,7 @@ impl ModStudioApp {
                 .child(div().w(px(276.0)).h(px(35.0)).flex_shrink_0())
         });
 
-        let nav = |page, cx: &mut Context<Self>| {
-            self.toolbar_item(page, has_highlight_slider, nav_padding, cx)
-        };
+        let nav = |page, cx: &mut Context<Self>| self.toolbar_item(page, has_highlight_slider, nav_padding, cx);
 
         let action_button = |id: &'static str| {
             div()
@@ -129,11 +134,7 @@ impl ModStudioApp {
             let import_bg = mix_color(colors.accent, colors.accent_hover, import_sample.hover_fast);
             let import_inset = import_sample.press_inset();
             let import_scale = import_sample.press_scale();
-            let pkg_bg = mix_color(
-                colors.surface,
-                colors.surface_hover,
-                package_sample.hover_fast,
-            );
+            let pkg_bg = mix_color(colors.surface, colors.surface_hover, package_sample.hover_fast);
             let pkg_inset = package_sample.press_inset();
             let pkg_scale = package_sample.press_scale();
 
@@ -157,14 +158,8 @@ impl ModStudioApp {
                                 .when(interactive && library_ready, |b| {
                                     b.cursor_pointer()
                                         .on_hover(Self::bind_hover(cx, "hdr-import-mod"))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            Self::bind_press_down(cx, "hdr-import-mod"),
-                                        )
-                                        .on_mouse_up(
-                                            MouseButton::Left,
-                                            Self::bind_press_up(cx, "hdr-import-mod"),
-                                        )
+                                        .on_mouse_down(MouseButton::Left, Self::bind_press_down(cx, "hdr-import-mod"))
+                                        .on_mouse_up(MouseButton::Left, Self::bind_press_up(cx, "hdr-import-mod"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.pick_and_enqueue_archives(window, cx);
                                         }))
@@ -195,14 +190,8 @@ impl ModStudioApp {
                                 .when(interactive && package_ready, |b| {
                                     b.cursor_pointer()
                                         .on_hover(Self::bind_hover(cx, "hdr-package-mod"))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            Self::bind_press_down(cx, "hdr-package-mod"),
-                                        )
-                                        .on_mouse_up(
-                                            MouseButton::Left,
-                                            Self::bind_press_up(cx, "hdr-package-mod"),
-                                        )
+                                        .on_mouse_down(MouseButton::Left, Self::bind_press_down(cx, "hdr-package-mod"))
+                                        .on_mouse_up(MouseButton::Left, Self::bind_press_up(cx, "hdr-package-mod"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.pick_and_open_package_import(window, cx);
                                         }))
@@ -217,14 +206,9 @@ impl ModStudioApp {
                                         .border_color(colors.border),
                                 )
                                 .child(
-                                    action_content(
-                                        "hdr-package-content",
-                                        "icons/package.svg",
-                                        colors.text,
-                                        pkg_scale,
-                                    )
-                                    .font_weight(ty.semibold)
-                                    .child("打包"),
+                                    action_content("hdr-package-content", "icons/package.svg", colors.text, pkg_scale)
+                                        .font_weight(ty.semibold)
+                                        .child("打包"),
                                 ),
                         )
                         .child(toolbar_divider(colors.rule).debug_selector(|| "hdr-actions-divider".into())),
@@ -259,14 +243,8 @@ impl ModStudioApp {
             .when(!launch_disabled, |b| {
                 b.cursor_pointer()
                     .on_hover(Self::bind_hover(cx, "hdr-launch-game"))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        Self::bind_press_down(cx, "hdr-launch-game"),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        Self::bind_press_up(cx, "hdr-launch-game"),
-                    )
+                    .on_mouse_down(MouseButton::Left, Self::bind_press_down(cx, "hdr-launch-game"))
+                    .on_mouse_up(MouseButton::Left, Self::bind_press_up(cx, "hdr-launch-game"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.handle_game_button(running, window, cx);
                     }))
@@ -280,11 +258,10 @@ impl ModStudioApp {
                     .bg(launch_bg)
                     .border(d.border)
                     .border_color(colors.canvas)
-                    .child(self.city_scroll.render(
-                        colors.illustration,
-                        ambient,
-                        window.scale_factor(),
-                    )),
+                    .child(
+                        self.city_scroll
+                            .render(colors.illustration, ambient, window.scale_factor()),
+                    ),
             )
             .child(
                 action_content(
@@ -321,15 +298,12 @@ impl ModStudioApp {
                     .child(
                         canvas(
                             |_, _, _| (),
-                            move |bounds: Bounds<Pixels>, _, window, _| {
+                            move |bounds: Bounds<Pixels>, _, window, cx| {
                                 container_collector.borrow_mut().container = Some(bounds);
-                                if let Some(rect) = nav_highlight_rect {
-                                    crate::graphics::paint_nav_highlight(
-                                        window,
-                                        bounds,
-                                        rect,
-                                        colors.accent,
-                                    );
+                                if let Some(target) = active_rect {
+                                    let mut rect = highlight.sample(target, slide, window, cx).value;
+                                    rect.origin += bounds.origin;
+                                    crate::graphics::paint_nav_highlight(window, rect, d.control_radius, colors.accent);
                                 }
                             },
                         )
@@ -380,8 +354,8 @@ impl ModStudioApp {
         has_highlight_slider: bool,
         nav_padding: Pixels,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let theme = ThemeManager::current(cx);
+    ) -> impl IntoElement+use<> {
+        let theme = &crate::themes::current(cx);
         let ty = theme.typography;
         let d = theme.dimensions;
         let colors = theme.colors;
@@ -391,13 +365,8 @@ impl ModStudioApp {
         let bounds_collector = Rc::clone(&self.header_nav_bounds);
         let scale = sample.press_scale();
         let svg_icon = |path| {
-            svg_icon_transformed(
-                path,
-                19.0,
-                colors.canvas,
-                Transformation::scale(size(scale, scale)),
-            )
-            .into_any_element()
+            svg_icon_transformed(path, 19.0, colors.canvas, Transformation::scale(size(scale, scale)))
+                .into_any_element()
         };
         let brand_icon = |image| {
             div()
@@ -414,14 +383,8 @@ impl ModStudioApp {
         let (label, icon) = match target {
             AppPage::Mods => ("模组库", svg_icon("icons/package.svg")),
             AppPage::Workbench => ("工作台", svg_icon("icons/wrench.svg")),
-            AppPage::GameBanana => (
-                "GameBanana",
-                brand_icon(self.brand_images.gamebanana_icon.clone()),
-            ),
-            AppPage::AyakaMods => (
-                "AyakaMods",
-                brand_icon(self.brand_images.ayakamods_icon.clone()),
-            ),
+            AppPage::GameBanana => ("GameBanana", brand_icon(self.brand_images.gamebanana_icon.clone())),
+            AppPage::AyakaMods => ("AyakaMods", brand_icon(self.brand_images.ayakamods_icon.clone())),
             AppPage::Logs => ("运行日志", svg_icon("icons/file-text.svg")),
             AppPage::Settings => ("设置", svg_icon("icons/settings.svg")),
         };
@@ -516,7 +479,7 @@ pub(super) fn window_control_btn(
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
     cx: &mut Context<ModStudioApp>,
 ) -> impl IntoElement {
-    let colors = ThemeManager::current(cx).colors;
+    let colors = crate::themes::current(cx).colors;
     let target_bg = if is_close {
         colors.accent
     } else {
@@ -537,7 +500,7 @@ pub(super) fn window_control_btn(
         .cursor_pointer()
         .on_hover(cx.listener(move |this, &hovered: &bool, _, cx| {
             let now = cx.background_executor().now();
-            let motion = &ThemeManager::current(cx).motion;
+            let motion = &crate::themes::current(cx).motion;
             this.interactions
                 .set_hover(id, hovered, motion.hover, motion.slide, now);
             if hovered {

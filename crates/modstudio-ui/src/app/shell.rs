@@ -1,8 +1,11 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
+use modstudio_core::logger::AppLogger;
+use nyui::components::{Button, ButtonSize, ButtonVariant, Toast, ToastKind};
+use nyui::gpui::prelude::FluentBuilder as _;
+use nyui::gpui::{
+    self,
     App,
     Context,
     DragMoveEvent,
@@ -20,11 +23,6 @@ use gpui::{
     div,
     px,
 };
-use modstudio_core::logger::AppLogger;
-use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
-use modstudio_ui_kit::feedback::{Toast, ToastKind};
-use modstudio_ui_kit::motion::{InteractionHost as _, fade};
-use modstudio_ui_kit::theme::ThemeManager;
 
 use super::header::window_control_btn;
 use super::navigation::AppIntent;
@@ -35,6 +33,7 @@ use crate::assets::svg_icon;
 use crate::features::community::render_ayakamods_page;
 use crate::features::library::{ActionBanner, BusyActivity, is_importable_mod_path};
 use crate::graphics::{operation_progress_bar, titlebar_tooltip_bubble};
+use crate::motion::{InteractionHost as _, fade};
 
 #[cfg(test)]
 #[path = "../tests/app/shell/mod.rs"]
@@ -52,12 +51,7 @@ impl ModStudioApp {
     }
 
     /// 显示右下角 Toast 通知。
-    pub(crate) fn show_toast(
-        &mut self,
-        success: bool,
-        message: impl Into<String>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn show_toast(&mut self, success: bool, message: impl Into<String>, cx: &mut Context<Self>) {
         self.show_banner(
             ActionBanner {
                 success,
@@ -71,6 +65,7 @@ impl ModStudioApp {
     pub(crate) fn show_banner(&mut self, banner: ActionBanner, cx: &mut Context<Self>) {
         self.toast_revision = self.toast_revision.wrapping_add(1);
         self.toast = Some(banner);
+        self.toast_pending = true;
         cx.notify();
     }
 
@@ -105,21 +100,17 @@ impl ModStudioApp {
     }
 
     /// 更新顶栏后台操作进度条状态（带 240ms 入场／160ms 退场与确定进度平滑宽度）。
-    pub(crate) fn set_busy_activity(
-        &mut self,
-        activity: Option<BusyActivity>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn set_busy_activity(&mut self, activity: Option<BusyActivity>, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         match activity {
             Some(act) => {
                 cx.global_mut::<Session>().busy_activity = Some(act.clone());
                 self.progress_presence.open(act, now);
-            }
+            },
             None => {
                 cx.global_mut::<Session>().busy_activity = None;
                 self.progress_presence.close(now);
-            }
+            },
         }
         cx.notify();
     }
@@ -139,13 +130,8 @@ impl ModStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.modal.open_with_text(
-            modal,
-            initial_text,
-            cx.background_executor().now(),
-            window,
-            cx,
-        );
+        self.modal
+            .open_with_text(modal, initial_text, cx.background_executor().now(), window, cx);
         self.sync_webview_airspace(cx);
         cx.notify();
     }
@@ -166,11 +152,12 @@ impl ModStudioApp {
 
     fn release_presses(&mut self, _: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
-        let hover = ThemeManager::current(cx).motion.hover;
+        let hover = crate::themes::current(cx).motion.hover;
         let page_press = self.visible_page() == Some(AppPage::Mods)
-            && self.pages.library.update(cx, |page, _| {
-                page.interactions().release_all_press(hover, now)
-            });
+            && self
+                .pages
+                .library
+                .update(cx, |page, _| page.interactions().release_all_press(hover, now));
         if self.interactions.release_all_press(hover, now) || page_press {
             cx.notify();
         }
@@ -180,7 +167,7 @@ impl ModStudioApp {
         Session::config(cx).library_ready()
             && cx.global::<Session>().busy_activity.is_none()
             && self.top_overlay.is_none_or(|layer| layer == Overlay::Drag)
-            && !modstudio_ui_kit::dropdown::has_mounted_dropdown(cx)
+            && !nyui::components::select::has_mounted_select(self.window_id, cx)
     }
 
     fn close_drag_overlay(&mut self, cx: &mut Context<Self>) {
@@ -191,12 +178,7 @@ impl ModStudioApp {
         }
     }
 
-    fn handle_file_drag_move(
-        &mut self,
-        event: &DragMoveEvent<ExternalPaths>,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn handle_file_drag_move(&mut self, event: &DragMoveEvent<ExternalPaths>, _: &mut Window, cx: &mut Context<Self>) {
         let paths = event.drag(cx);
         let has_importable = match &self.file_drag {
             Some(session) if &session.paths == paths => !session.importable.is_empty(),
@@ -280,7 +262,6 @@ impl ModStudioApp {
         active |= self.mask_visibility.advance(now);
         active |= self.page_enter.advance(now);
         active |= self.interactions.advance(now);
-        active |= self.header_nav_highlight.advance(now);
         active |= self.header_mod_actions.advance(now);
         active |= self.header_mod_actions_width.advance(now);
         active |= self.titlebar_tooltip.advance(now);
@@ -294,13 +275,14 @@ impl ModStudioApp {
                     page.read(cx).is_drawer_mounted() && page.update(cx, |page, _| page.advance_motion(now, 1.))
                 });
                 library || drawer
-            }
+            },
             Some(AppPage::GameBanana | AppPage::AyakaMods) => {
                 let entry_progress = self.page_enter_progress();
-                self.pages.community.as_ref().is_some_and(|page| {
-                    page.update(cx, |page, _| page.advance_motion(now, entry_progress))
-                })
-            }
+                self.pages
+                    .community
+                    .as_ref()
+                    .is_some_and(|page| page.update(cx, |page, _| page.advance_motion(now, entry_progress)))
+            },
             Some(AppPage::Logs | AppPage::Settings | AppPage::Workbench) | None => false,
         };
 
@@ -333,7 +315,7 @@ impl Render for ModStudioApp {
 
         let fps = self.record_fps(now, cx);
 
-        let theme = ThemeManager::current(cx);
+        let theme = &crate::themes::current(cx);
         let ty = theme.typography;
         let d = theme.dimensions;
         let colors = theme.colors;
@@ -459,7 +441,7 @@ impl Render for ModStudioApp {
             .flatten()
             .map(|frame| {
                 titlebar_tooltip_bubble(
-                    ThemeManager::current(cx),
+                    &crate::themes::current(cx),
                     frame.value.text,
                     frame.value.right_offset,
                     frame.progress,
@@ -467,52 +449,55 @@ impl Render for ModStudioApp {
                 )
             });
 
-        let progress_overlay = self.progress_presence.sample(now).map(|frame| {
-            operation_progress_bar(
-                frame.value.message.clone(),
-                frame.value.percent,
-                frame.progress,
-                cx,
-            )
-        });
+        let progress_overlay = self
+            .progress_presence
+            .sample(now)
+            .map(|frame| operation_progress_bar(frame.value.message.clone(), frame.value.percent, frame.progress, cx));
 
-        let revision = self.toast_revision;
-        let toast_overlay = self.toast.as_ref().map(|banner| {
+        if std::mem::take(&mut self.toast_pending)
+            && let Some(banner) = &self.toast
+        {
+            let revision = self.toast_revision;
+            let owner = cx.weak_entity();
             let (kind, icon) = if banner.success {
                 (ToastKind::Success, "icons/circle-check.svg")
             } else {
                 (ToastKind::Error, "icons/circle-x.svg")
             };
-            let toast = Toast::new("toast-dismiss", kind, banner.message.clone())
-                .icon(icon)
-                .revision(revision)
-                .when_some(banner.retry.as_ref(), |toast, retry| {
-                    toast.action(
-                        Button::new(if retry.stop_first() { "toast-stop-game-retry" } else { "toast-retry" })
-                            .label(if retry.stop_first() { "结束进程并重试" } else { "重试" })
-                            .size(ButtonSize::Small)
-                            .variant(ButtonVariant::Secondary),
-                        cx.listener(move |this, _, window, cx| {
-                            if this.toast_revision == revision
-                                && let Some(retry) = this.toast.as_mut().and_then(|b| b.retry.take())
-                            {
-                                this.retry_action(retry, window, cx);
+            let message = gpui::SharedString::from(banner.message.clone());
+            let retry = banner.retry.as_ref().map(|retry| retry.stop_first());
+            nyui::overlay::show_toast(window, cx, move || {
+                let dismiss = owner.clone();
+                Toast::new("toast-dismiss", kind, message.clone())
+                    .icon(icon)
+                    .when_some(retry, |toast, stop| {
+                        let owner = owner.clone();
+                        toast.action(
+                            Button::new(if stop { "toast-stop-game-retry" } else { "toast-retry" })
+                                .label(if stop { "结束进程并重试" } else { "重试" })
+                                .size(ButtonSize::Small)
+                                .variant(ButtonVariant::Secondary),
+                            move |_, window, cx| {
+                                let _ = owner.update(cx, |app, cx| {
+                                    if app.toast_revision == revision
+                                        && let Some(retry) = app.toast.as_mut().and_then(|b| b.retry.take())
+                                    {
+                                        app.retry_action(retry, window, cx);
+                                    }
+                                });
+                            },
+                        )
+                    })
+                    .on_dismiss(move |_, cx| {
+                        let _ = dismiss.update(cx, |app, cx| {
+                            if app.toast_revision == revision {
+                                app.toast = None;
+                                cx.notify();
                             }
-                        }),
-                    )
-                })
-                .on_dismiss(cx.listener(move |this, _, _, cx| {
-                    if this.toast_revision == revision {
-                        this.toast = None;
-                        cx.notify();
-                    }
-                }));
-            div()
-                .absolute()
-                .right(px(20.0))
-                .bottom(px(20.0))
-                .child(toast)
-        });
+                        });
+                    })
+            });
+        }
 
         let drag_overlay = self.drag_overlay.sample(now).map(|frame| {
             let backdrop_alpha = fade(frame.progress);
@@ -579,11 +564,10 @@ impl Render for ModStudioApp {
 
         let (overlays, exiting) = self.render_overlays(drag_overlay, window, cx);
         let top = self.top_overlay;
-        let has_dropdown = modstudio_ui_kit::dropdown::has_mounted_dropdown(cx);
+        let has_dropdown = nyui::components::select::has_mounted_select(self.window_id, cx);
 
         // 汇总本帧视图构建期间新启动的过渡（例如顶栏／侧栏滑块、同分类筛选 FLIP 补间、交互悬停／按压）。
         need_fast_frame |= self.interactions.is_active(now);
-        need_fast_frame |= self.header_nav_highlight.is_active(now);
         need_fast_frame |= self.header_mod_actions_width.is_active(now);
         need_fast_frame |= self.titlebar_tooltip.is_animating(now);
         need_fast_frame |= match self.visible_page() {
@@ -592,10 +576,8 @@ impl Render for ModStudioApp {
                     page.read(cx)
                         .has_pending_motion(now, self.active_page == AppPage::GameBanana)
                 })
-            }
-            Some(AppPage::Logs | AppPage::Settings | AppPage::Workbench) | None => {
-                false
-            }
+            },
+            Some(AppPage::Logs | AppPage::Settings | AppPage::Workbench) | None => false,
         };
         if self.window_visible && (need_fast_frame || self.fps_counter_active(cx)) {
             window.request_animation_frame();
@@ -651,12 +633,6 @@ impl Render for ModStudioApp {
             )
             .text_color(colors.text)
             .track_focus(&self.focus_handle)
-            .when(exiting, |root| {
-                root.capture_key_down(|_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                })
-            })
             .when(top.is_some() && !exiting, |root| {
                 root.capture_key_down(cx.listener(Self::capture_overlay_key))
             })
@@ -715,9 +691,7 @@ impl Render for ModStudioApp {
                                 .w_full()
                                 .when_some(content_area, |body, area| body.child(area))
                                 .when_some(progress_overlay, |body, bar| {
-                                    body.child(
-                                        div().absolute().top_0().left_0().right_0().child(bar),
-                                    )
+                                    body.child(div().absolute().top_0().left_0().right_0().child(bar))
                                 }),
                         ),
                 )
@@ -742,14 +716,9 @@ impl Render for ModStudioApp {
                         .child(format!("{value} FPS")),
                 )
             })
-            .when_some(window_controls_overlay, |root, controls| {
-                root.child(controls)
-            })
+            .when_some(window_controls_overlay, |root, controls| root.child(controls))
             .when_some(titlebar_tooltip_overlay, |root, tip| root.child(tip))
             .children(overlays)
-            .when(exiting, |root| {
-                root.child(div().absolute().inset_0().occlude())
-            })
-            .when_some(toast_overlay, |root, toast| root.child(toast))
+            .map(|root| nyui::overlay::guard_layers(root, exiting))
     }
 }

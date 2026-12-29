@@ -1,8 +1,18 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
+use modstudio_community::download_marks::record_download_mark;
+use modstudio_community::gamebanana::download_file_streaming;
+use modstudio_community::{CommunityDownloadTask, DownloadSource, DownloadTaskStatus, GameBananaFile, GameBananaMod};
+use modstudio_core::cache::format_bytes;
+use modstudio_core::logger::AppLogger;
+use modstudio_core::paths::community_download_dir;
+use modstudio_mods::ModInfo;
+use modstudio_mods::repository::updates::{UpdateChoice, update_archive, update_baseline};
+use modstudio_mods::repository::{import_download, sanitize_directory_name};
+use nyui::components::{Button, ButtonSize, ProgressBar};
+use nyui::gpui::prelude::FluentBuilder as _;
+use nyui::gpui::{
     Context,
     InteractiveElement as _,
     IntoElement,
@@ -13,19 +23,6 @@ use gpui::{
     div,
     px,
 };
-use modstudio_community::download_marks::record_download_mark;
-use modstudio_community::gamebanana::download_file_streaming;
-use modstudio_community::{CommunityDownloadTask, DownloadSource, DownloadTaskStatus, GameBananaFile, GameBananaMod};
-use modstudio_core::cache::format_bytes;
-use modstudio_core::logger::AppLogger;
-use modstudio_core::paths::community_download_dir;
-use modstudio_mods::ModInfo;
-use modstudio_mods::repository::updates::{UpdateChoice, update_archive, update_baseline};
-use modstudio_mods::repository::{import_download, sanitize_directory_name};
-use modstudio_ui_kit::button::{Button, ButtonSize};
-use modstudio_ui_kit::motion::fade;
-use modstudio_ui_kit::progress::ProgressBar;
-use modstudio_ui_kit::theme::ThemeManager;
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -35,6 +32,7 @@ use crate::app::Session;
 use crate::app::modals::ActiveModal;
 use crate::app::updates::{Review, VersionDialog};
 use crate::integrations::webview::InterceptedDownload;
+use crate::motion::fade;
 
 #[cfg(test)]
 #[path = "../../tests/features/community/downloads.rs"]
@@ -430,11 +428,8 @@ impl CommunityPage {
     }
 }
 
-pub fn render_download_drawer(
-    app: &CommunityPage,
-    cx: &mut Context<CommunityPage>,
-) -> Option<impl IntoElement + use<>> {
-    let theme = ThemeManager::current(cx);
+pub fn render_download_drawer(app: &CommunityPage, cx: &mut Context<CommunityPage>) -> Option<impl IntoElement+use<>> {
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -506,10 +501,8 @@ pub fn render_download_drawer(
                         format_bytes(task.downloaded_bytes),
                         format_bytes(total)
                     )
-                }
-                _ if downloading && task.downloaded_bytes > 0 => {
-                    format_bytes(task.downloaded_bytes)
-                }
+                },
+                _ if downloading && task.downloaded_bytes > 0 => format_bytes(task.downloaded_bytes),
                 _ => String::new(),
             };
             let badge_color = match task.status {
@@ -578,11 +571,9 @@ pub fn render_download_drawer(
                     )
                     .when_some(ratio, |el, value| {
                         el.child(
-                            ProgressBar::new(
-                                format!("download-progress-{}", task.id),
-                                task.file_name.clone(),
-                            )
-                            .value(value),
+                            ProgressBar::new(format!("download-progress-{}", task.id), task.file_name.clone())
+                                .height(d.progress_height)
+                                .value(value),
                         )
                     })
                     .child(div().text_xs().text_color(colors.text_muted).child(

@@ -1,5 +1,6 @@
+use nyui::gpui::{self, ScrollStrategy, TestAppContext, size};
+
 use super::*;
-use gpui::{ScrollStrategy, TestAppContext, size};
 
 #[gpui::test]
 fn hidden_or_busy_editor_only_queues_the_latest_pose(cx: &mut TestAppContext) {
@@ -7,7 +8,6 @@ fn hidden_or_busy_editor_only_queues_the_latest_pose(cx: &mut TestAppContext) {
         .build()
         .unwrap();
     cx.update(|cx| {
-        gpui::init(cx);
         Session::start(runtime.handle().clone(), cx);
     });
     let (view, cx) = cx.add_window_view(|w, cx| WorkbenchPage::new(WorkbenchSubTab::Spine, w, cx));

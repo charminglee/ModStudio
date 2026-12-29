@@ -1,5 +1,7 @@
+use nyui::gpui;
+use nyui::gpui::NavigationDirection::{Back, Forward};
+
 use super::*;
-use gpui::NavigationDirection::{Back, Forward};
 
 #[gpui::test]
 fn side_buttons_follow_settings_and_workbench_sidebars(cx: &mut gpui::TestAppContext) {
@@ -207,9 +209,7 @@ fn background_mask_tracks_theme_and_chrome_visibility(cx: &mut gpui::TestAppCont
     for (hidden, expected) in [(false, 0.5), (true, 0.0), (false, 0.5)] {
         window.edit(cx, |a, _, c| {
             a.set_chrome_hidden(hidden, c);
-            let mask = modstudio_ui_kit::theme::ThemeManager::current(c)
-                .colors
-                .background_mask;
+            let mask = crate::themes::current(c).colors.background_mask;
             assert_eq!(
                 mask.opacity(
                     a.mask_visibility
@@ -412,9 +412,12 @@ fn navigation_returns_focus_and_uses_shared_window_actions(cx: &mut gpui::TestAp
 
 #[gpui::test]
 fn logs_are_cached_and_observed_only_while_visible(cx: &mut gpui::TestAppContext) {
-    use crate::features::logs::LogFilter;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
     use modstudio_core::logger::{LogEntry, LogLevel};
-    use std::{cell::Cell, rc::Rc};
+
+    use crate::features::logs::LogFilter;
     let (window, cx) = TestWindow::open(cx);
     cx.simulate_resize(size(px(1440.), px(850.)));
     let history = cx.update(|_, cx| {

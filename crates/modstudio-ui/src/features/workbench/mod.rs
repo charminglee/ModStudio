@@ -4,24 +4,32 @@ mod assets;
 mod projects;
 mod spine;
 
-use crate::app::{
-    Session,
-    sidebar::{SidebarMotionState, render_sidebar, sidebar_layout},
-};
-use crate::integrations::webview::WebViewSlot;
+use std::time::Instant;
+
 use assets::{AssetBrowserState, render_assets_toolbar, render_assets_view};
-use gpui::{
-    Context, EventEmitter, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    Task, Window, div, px,
-};
 use modstudio_core::config::LayoutChange;
-use modstudio_ui_kit::form::InputEvent;
-use modstudio_ui_kit::motion::{OneShotTransition, content_in_offset_y, fade};
-use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
-use modstudio_ui_kit::theme::ThemeManager;
+use nyui::components::{InputEvent, NavigationItem};
+use nyui::gpui::{
+    self,
+    Context,
+    EventEmitter,
+    IntoElement,
+    ParentElement as _,
+    Render,
+    Styled as _,
+    Subscription,
+    Task,
+    Window,
+    div,
+    px,
+};
 use projects::{ProjectsViewState, render_projects_toolbar, render_projects_view};
 use spine::{SpineEditorState, render_spine_editor_view, render_spine_toolbar};
-use std::time::Instant;
+
+use crate::app::Session;
+use crate::app::sidebar::{render_sidebar, sidebar_layout};
+use crate::integrations::webview::WebViewSlot;
+use crate::motion::{OneShotTransition, content_in_offset_y, fade};
 
 pub(crate) enum WorkbenchEvent {
     SelectTab(WorkbenchSubTab),
@@ -57,7 +65,6 @@ pub(crate) struct WorkbenchPage {
     pub(crate) model_webview: WebViewSlot,
     visible: bool,
     frame_now: Instant,
-    sidebar_motion: SidebarMotionState,
     sidebar_enter: OneShotTransition,
     content_enter: OneShotTransition,
     snapshots_read: Option<Task<()>>,
@@ -89,7 +96,6 @@ impl WorkbenchPage {
             model_webview: WebViewSlot::Empty,
             visible: false,
             frame_now: cx.background_executor().now(),
-            sidebar_motion: SidebarMotionState::new(),
             sidebar_enter: OneShotTransition::settled(),
             content_enter: OneShotTransition::settled(),
             snapshots_read: None,
@@ -171,19 +177,18 @@ impl WorkbenchPage {
 
     fn trigger_entry_motion(&mut self, cx: &gpui::App) {
         let now = cx.background_executor().now();
-        self.content_enter = OneShotTransition::start(now, ThemeManager::current(cx).motion.enter);
+        self.content_enter = OneShotTransition::start(now, crate::themes::current(cx).motion.enter);
     }
 
     fn has_pending_motion(&self, now: Instant) -> bool {
-        self.sidebar_motion.is_active(now)
-            || (self.tab == WorkbenchSubTab::Assets && self.assets.has_pending_motion(now))
+        self.tab == WorkbenchSubTab::Assets && self.assets.has_pending_motion(now)
     }
 
     fn advance_motion(&mut self, now: Instant) -> bool {
         if !self.visible {
             return false;
         }
-        let a = self.sidebar_motion.advance(now) | self.sidebar_enter.advance(now);
+        let a = self.sidebar_enter.advance(now);
         let b = self.content_enter.advance(now);
         let c = self.tab == WorkbenchSubTab::Assets && self.assets.advance_motion(now);
         a || b || c
@@ -208,11 +213,8 @@ impl Render for WorkbenchPage {
     }
 }
 
-fn render_workbench_page(
-    app: &mut WorkbenchPage,
-    cx: &mut Context<WorkbenchPage>,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
+fn render_workbench_page(app: &mut WorkbenchPage, cx: &mut Context<WorkbenchPage>) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -249,7 +251,7 @@ fn render_workbench_page(
         .map(|(id, label, icon_path, target)| {
             let on_select = cx.listener(move |_, _, _, cx| cx.emit(WorkbenchEvent::SelectTab(target)));
             NavigationItem::new(id, label)
-                .icon(NavigationIcon::Svg(icon_path))
+                .icon(icon_path)
                 .selected(active == target)
                 .on_select(on_select)
         })
@@ -261,8 +263,6 @@ fn render_workbench_page(
         Vec::new(),
         None,
         sidebar_enter,
-        now,
-        &mut app.sidebar_motion,
         cx,
     );
 

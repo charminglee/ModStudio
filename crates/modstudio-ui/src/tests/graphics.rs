@@ -43,7 +43,7 @@ fn group_heading_action_colors_stay_opaque_and_honor_disabled_across_themes() {
     };
 
     for id in registry.ids() {
-        let theme = registry.get(id).unwrap();
+        let theme = themes::resolve(&registry.get(id).unwrap());
 
         let (off_bg, off_fg) = group_heading_action_colors(&theme, false, false, idle);
         let (off_hover_bg, off_hover_fg) = group_heading_action_colors(&theme, false, false, hovered);

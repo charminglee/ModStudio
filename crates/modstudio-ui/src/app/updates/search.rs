@@ -1,8 +1,11 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
+use modstudio_community::gamebanana::{ModSearchHit, search_mods};
+use modstudio_core::logger::AppLogger;
+use nyui::components::{Button, ButtonSize};
+use nyui::gpui::prelude::FluentBuilder as _;
+use nyui::gpui::{
     Context,
     InteractiveElement as _,
     IntoElement,
@@ -13,10 +16,6 @@ use gpui::{
     div,
     px,
 };
-use modstudio_community::gamebanana::{ModSearchHit, search_mods};
-use modstudio_core::logger::AppLogger;
-use modstudio_ui_kit::button::{Button, ButtonSize};
-use modstudio_ui_kit::theme::ThemeManager;
 use uuid::Uuid;
 
 use super::{DetailRequest, FileChoices, ModStudioApp, Session, VersionTarget};
@@ -50,8 +49,7 @@ impl ModSearch {
     }
 
     pub(super) fn render(&self, interactive: bool, cx: &Context<ModStudioApp>) -> impl IntoElement+use<> {
-
-        let theme = ThemeManager::current(cx);
+        let theme = &crate::themes::current(cx);
 
         let d = theme.dimensions;
 

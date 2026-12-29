@@ -1,25 +1,27 @@
-use crate::motion::{Motion, PresenceMotion, Stagger, mix, mix_color};
-use gpui::{BoxShadow, FontWeight, Hsla, Pixels};
 use std::time::Duration;
 
-// 新增语义色时同步纳入过渡，避免遗漏某个通道。
-macro_rules! semantic_colors {
+use nyui::gpui::{BoxShadow, FontWeight, Hsla, Pixels, px};
+use nyui::motion::mix_color;
+
+use crate::motion::{Motion, PresenceMotion, Stagger};
+
+// 产品色只声明一次，新增字段自动参与换肤插值。
+macro_rules! product_colors {
     ($($name:ident),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq)]
-        #[cfg_attr(test, derive(Default))]
         pub struct Colors {
             $(pub $name: Hsla,)+
         }
 
         impl Colors {
-            pub(crate) fn blend(self, target: Self, t: f32) -> Self {
+            pub(super) fn blend(self, target: Self, t: f32) -> Self {
                 Self { $($name: mix_color(self.$name, target.$name, t),)+ }
             }
         }
     };
 }
 
-semantic_colors!(
+product_colors!(
     canvas,
     page,
     inverse_surface,
@@ -180,88 +182,128 @@ pub struct Dimensions {
 }
 
 impl Dimensions {
-    pub fn focus_ring(self, color: Hsla) -> Vec<gpui::BoxShadow> {
-        vec![
-            gpui::BoxShadow::new(gpui::px(0.0), gpui::px(0.0), color)
-                .spread_radius(self.border * 2.0),
-        ]
+    pub fn focus_ring(self, color: Hsla) -> Vec<BoxShadow> {
+        vec![BoxShadow::new(px(0.0), px(0.0), color).spread_radius(self.border * 2.0)]
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Elevation {
-    pub disabled_opacity: f32,
-    pub inverse_disabled_opacity: f32,
-    pub busy_opacity: f32,
-    pub menu_shadow: Hsla,
-    pub overlay_shadow: [BoxShadow; 2],
-}
+const UNIT: f32 = 4.0;
+const HAIRLINE: f32 = 1.0;
+const SMALL: f32 = 6.0;
+const MEDIUM: f32 = 8.0;
+const LARGE: f32 = 14.0;
 
-impl Elevation {
-    pub(crate) fn blend(&self, target: &Self, t: f32) -> Self {
-        Self {
-            disabled_opacity: mix(self.disabled_opacity, target.disabled_opacity, t),
-            inverse_disabled_opacity: mix(
-                self.inverse_disabled_opacity,
-                target.inverse_disabled_opacity,
-                t,
-            ),
-            busy_opacity: mix(self.busy_opacity, target.busy_opacity, t),
-            menu_shadow: mix_color(self.menu_shadow, target.menu_shadow, t),
-            overlay_shadow: std::array::from_fn(|i| {
-                let from = &self.overlay_shadow[i];
-                let to = &target.overlay_shadow[i];
-                let lerp = |a: Pixels, b: Pixels| a + (b - a) * t;
-                BoxShadow {
-                    color: mix_color(from.color, to.color, t),
-                    offset: gpui::point(
-                        lerp(from.offset.x, to.offset.x),
-                        lerp(from.offset.y, to.offset.y),
-                    ),
-                    blur_radius: lerp(from.blur_radius, to.blur_radius),
-                    spread_radius: lerp(from.spread_radius, to.spread_radius),
-                    inset: from.inset,
-                }
-            }),
-        }
-    }
-}
+pub(super) const TYPOGRAPHY: Typography = Typography {
+    family: "Microsoft YaHei UI",
+    mono_family: "Consolas",
+    base: px(4.0 * UNIT),
+    body: px(LARGE),
+    caption: px(3.0 * UNIT),
+    heading: px(7.0 * UNIT),
+    dialog_heading: px(6.0 * UNIT),
+    badge: px(2.5 * UNIT),
+    hint: px(11.),
+    label: px(13.),
+    emphasis: px(15.),
+    subtitle: px(17.),
+    section_heading: px(4.5 * UNIT),
+    empty_heading: px(19.),
+    article_heading: px(5.5 * UNIT),
+    preview_heading: px(6.5 * UNIT),
+    metric: px(25.),
+    compact_metric: px(20.),
+    metric_line: px(32.),
+    compact_metric_line: px(26.),
+    detail_heading_line: px(36.),
+    compact_detail_heading_line: px(29.),
+    wordmark: px(7.5 * UNIT),
+    display: px(10. * UNIT),
+    hint_line: px(17.),
+    caption_line: px(4.5 * UNIT),
+    label_line: px(21.),
+    empty_line: px(5.5 * UNIT),
+    subheading_line: px(23.),
+    section_line: px(6. * UNIT),
+    body_line: px(25.),
+    article_subtitle_line: px(27.),
+    article_heading_line: px(31.),
+    heading_line: px(34.),
+    display_line: px(11. * UNIT),
+    medium: FontWeight::MEDIUM,
+    semibold: FontWeight::SEMIBOLD,
+    bold: FontWeight::BOLD,
+    extrabold: FontWeight::EXTRA_BOLD,
+    black: FontWeight::BLACK,
+    mono: px(13.0),
+    editor_line: px(13.0 * 1.65),
+    line_height: px(5.0 * UNIT),
+};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) const DIMENSIONS: Dimensions = Dimensions {
+    gap: px(MEDIUM),
+    compact_gap: px(UNIT),
+    small_gap: px(SMALL),
+    inline_gap: px(9.),
+    control_gap: px(2.5 * UNIT),
+    block_gap: px(3. * UNIT),
+    section_gap: px(4.5 * UNIT),
+    group_gap: px(5.5 * UNIT),
+    field_gap: px(27.),
+    badge_radius: px(UNIT),
+    row_radius: px(5.),
+    padding: px(LARGE),
+    control_height: px(9.0 * UNIT),
+    navigation_height: px(12.0 * UNIT),
+    navigation_icon: px(5.0 * UNIT),
+    avatar: px(9.0 * UNIT - HAIRLINE),
+    icon: px(15.0),
+    switch_width: px(9.0 * UNIT),
+    switch_height: px(5.0 * UNIT),
+    check_size: px(4.0 * UNIT),
+    row_check_size: px(5.5 * UNIT),
+    control_radius: px(SMALL),
+    panel_radius: px(MEDIUM),
+    dialog_radius: px(3.0 * UNIT),
+    dialog_padding: px(7.5 * UNIT),
+    toast_width: px(90.0 * UNIT),
+    progress_height: px(UNIT),
+    progress_compact: px(3. * HAIRLINE),
+    border: px(HAIRLINE),
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MotionTokens {
-    pub fast: Motion,
-    pub normal: Motion,
-    pub slow: Motion,
-    pub hover: Motion,
-    pub press: Motion,
-    pub slide: Motion,
-    pub enter: Motion,
-    pub appear: Motion,
-    pub chrome: Motion,
-    pub mask: Motion,
-    pub progress: Motion,
-    pub sweep: Motion,
-    pub shell: Motion,
-    pub tint: Motion,
-    pub reorder: Motion,
-    pub accent_pop: Motion,
+    pub fast:        Motion,
+    pub normal:      Motion,
+    pub slow:        Motion,
+    pub hover:       Motion,
+    pub press:       Motion,
+    pub slide:       Motion,
+    pub enter:       Motion,
+    pub appear:      Motion,
+    pub chrome:      Motion,
+    pub mask:        Motion,
+    pub progress:    Motion,
+    pub sweep:       Duration,
+    pub shell:       Motion,
+    pub tint:        Motion,
+    pub reorder:     Motion,
     pub media_hover: Motion,
-    pub toolbar: PresenceMotion,
-    pub tooltip: PresenceMotion,
-    pub panel: PresenceMotion,
-    pub toast: PresenceMotion,
-    pub overlay: PresenceMotion,
-    pub dialog: PresenceMotion,
-    pub scrim: PresenceMotion,
-    pub drawer: PresenceMotion,
-    pub bar: PresenceMotion,
-    pub popover: PresenceMotion,
-    pub stagger: Stagger,
-    pub refresh: Duration,
-    pub ambient: Duration,
-    pub theme: Motion,
-    pub background: Motion,
-    pub ripple: Motion,
-    pub cycle: Duration,
-    pub spin: Duration,
+    pub toolbar:     PresenceMotion,
+    pub tooltip:     PresenceMotion,
+    pub panel:       PresenceMotion,
+    pub toast:       PresenceMotion,
+    pub overlay:     PresenceMotion,
+    pub dialog:      PresenceMotion,
+    pub scrim:       PresenceMotion,
+    pub drawer:      PresenceMotion,
+    pub bar:         PresenceMotion,
+    pub popover:     PresenceMotion,
+    pub stagger:     Stagger,
+    pub refresh:     Duration,
+    pub ambient:     Duration,
+    pub background:  Motion,
+    pub ripple:      Motion,
+    pub cycle:       Duration,
+    pub spin:        Duration,
 }

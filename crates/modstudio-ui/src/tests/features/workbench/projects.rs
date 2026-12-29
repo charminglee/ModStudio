@@ -1,6 +1,7 @@
+use nyui::gpui::{self, ScrollStrategy, TestAppContext, size};
+
 use super::*;
 use crate::features::workbench::WorkbenchSubTab;
-use gpui::{ScrollStrategy, TestAppContext, size};
 
 #[gpui::test]
 fn project_lists_virtualize_and_keep_their_own_position_while_building(cx: &mut TestAppContext) {
@@ -8,7 +9,6 @@ fn project_lists_virtualize_and_keep_their_own_position_while_building(cx: &mut 
         .build()
         .unwrap();
     cx.update(|cx| {
-        gpui::init(cx);
         Session::start(runtime.handle().clone(), cx);
     });
     let (view, cx) =

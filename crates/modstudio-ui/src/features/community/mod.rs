@@ -20,15 +20,23 @@ pub(crate) use detail::{
     render_gamebanana_lightbox_overlay,
 };
 pub(crate) use downloads::{DownloadFile, render_download_drawer};
-use gpui::{AppContext as _, Context, Entity, EventEmitter, RenderImage, ScrollHandle, Subscription, Window};
 use image::codecs::gif::GifDecoder;
 use image::{AnimationDecoder, DynamicImage, Frame, ImageDecoder, RgbaImage};
 use modstudio_community::image_cache::{CommunityImage, fetch_image};
 use modstudio_community::rich_html::{RichBlock, parse_safe_html};
 use modstudio_community::{CommunityDownloadTask, GameBananaComment, GameBananaMod, GameBananaUpdate};
-use modstudio_ui_kit::form::{InputEvent, InputState};
-use modstudio_ui_kit::motion::{InteractionMotionBank, InteractionSample, PresenceTransition, ScalarTransition};
-use modstudio_ui_kit::theme::ThemeManager;
+use nyui::components::{InputEvent, InputState};
+use nyui::gpui::{
+    self,
+    AppContext as _,
+    Context,
+    Entity,
+    EventEmitter,
+    RenderImage,
+    ScrollHandle,
+    Subscription,
+    Window,
+};
 pub(crate) use requests::GameBananaAccount;
 use requests::{PendingRead, ReadKey};
 pub(crate) use rich_text::{RichImageState, RichTextHost, render_rich_blocks};
@@ -39,6 +47,7 @@ pub(crate) use view::{render_ayakamods_page, render_card_menu};
 use crate::app::AppPage;
 use crate::assets::BrandImages;
 use crate::integrations::webview::InterceptedDownload;
+use crate::motion::{InteractionMotionBank, InteractionSample, PresenceTransition, ScalarTransition};
 
 pub(crate) enum CommunityEvent {
     Like(u64),
@@ -51,7 +60,7 @@ pub(crate) enum CommunityEvent {
 }
 impl EventEmitter<CommunityEvent> for CommunityPage {}
 
-impl modstudio_ui_kit::motion::InteractionHost for CommunityPage {
+impl crate::motion::InteractionHost for CommunityPage {
     fn interactions(&mut self) -> &mut InteractionMotionBank {
         &mut self.interactions
     }
@@ -186,7 +195,7 @@ impl CommunityPage {
                 cx.notify();
             }
         });
-        let motion = ThemeManager::current(cx).motion;
+        let motion = crate::themes::current(cx).motion;
         let mut page = Self {
             visible: None,
             brand_images,
@@ -364,7 +373,7 @@ impl CommunityPage {
             .or_insert_with(|| ScalarTransition::new(if was_open { 1.0 } else { 0.0 }));
         anim.set_target(
             if next_open { 1.0 } else { 0.0 },
-            ThemeManager::current(cx).motion.slide,
+            crate::themes::current(cx).motion.slide,
             now,
         );
     }

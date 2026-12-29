@@ -33,9 +33,7 @@ fn entering_a_page_retries_only_its_own_webview(cx: &mut gpui::TestAppContext) {
     window.edit(cx, |a, w, c| {
         a.webview_building = true;
         let workbench = a.workbench_page(w, c);
-        workbench.update(c, |p, _| {
-            p.model_webview = WebViewSlot::Failed("模型启动失败".into())
-        });
+        workbench.update(c, |p, _| p.model_webview = WebViewSlot::Failed("模型启动失败".into()));
         a.ayakamods_webview = WebViewSlot::Failed("社区启动失败".into());
         a.dispatch(AppIntent::Navigate(AppPage::AyakaMods), w, c);
         assert!(matches!(a.ayakamods_webview, WebViewSlot::Empty));
@@ -60,7 +58,7 @@ fn file_drop_filters_unsupported_formats_and_closes_overlay_on_submit_or_exit(
     use std::fs;
     use std::path::PathBuf;
 
-    use gpui::{ExternalPaths, FileDropEvent};
+    use nyui::gpui::{ExternalPaths, FileDropEvent};
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../.tmp")

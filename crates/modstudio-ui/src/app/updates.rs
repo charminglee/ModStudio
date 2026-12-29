@@ -8,7 +8,6 @@ use std::rc::Rc;
 use dialog::FileChoices;
 pub(super) use dialog::VersionTarget;
 pub(crate) use dialog::{Review, VersionDialog};
-use gpui::{App, Context, Window};
 use library::LibraryPicker;
 use modstudio_community::GameBananaMod;
 use modstudio_community::gamebanana::{get_mod, get_mod_updates};
@@ -19,6 +18,7 @@ use modstudio_mods::ModInfo;
 use modstudio_mods::manifest::load_manifest;
 use modstudio_mods::repository::RepoPaths;
 use modstudio_mods::repository::updates::{ignore_release, recover_updates, set_association};
+use nyui::gpui::{self, App, Context, Window};
 
 use super::modals::ActiveModal;
 use super::{ModStudioApp, Session};

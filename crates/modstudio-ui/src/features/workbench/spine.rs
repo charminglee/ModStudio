@@ -1,34 +1,47 @@
 //! 工作台 Spine 2D 编辑器：游戏内提取、UE 二进制解析、IceBone 骨骼姿态检查器与 wgpu 2D 实时离屏画布。
 
-use crate::app::Session;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{InteractiveElement as _, StyledImage as _};
-use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, RenderImage, Styled as _,
-    Window, div, img, px,
-};
 use image::{Frame, RgbaImage};
 use modstudio_core::cache::format_bytes;
 use modstudio_core::config::{LayoutChange, SplitLayout};
 use modstudio_core::logger::AppLogger;
 use modstudio_render::{SpineOffscreenRenderer, SpineVertex};
-use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
-use modstudio_ui_kit::feedback::InlineNotice;
-use modstudio_ui_kit::form::{InputState, TextInput};
-use modstudio_ui_kit::split::SplitPane;
 use modstudio_workbench::spine_native::{
-    SolvedBone, SpineFile, SpineJsonDocument, load_game_spine, load_local_spine, save_spine_files,
-    skeleton_files, solve_spine_json_pose,
+    SolvedBone,
+    SpineFile,
+    SpineJsonDocument,
+    load_game_spine,
+    load_local_spine,
+    save_spine_files,
+    skeleton_files,
+    solve_spine_json_pose,
+};
+use nyui::components::{Button, ButtonSize, ButtonVariant, InlineNotice, InputState, SplitPane, TextInput};
+use nyui::gpui::{
+    self,
+    AppContext as _,
+    Context,
+    Entity,
+    InteractiveElement as _,
+    IntoElement,
+    ParentElement as _,
+    RenderImage,
+    Styled as _,
+    StyledImage as _,
+    Window,
+    div,
+    img,
+    px,
 };
 use smallvec::smallvec;
 
 use super::{WorkbenchPage, WorkbenchSubTab};
+use crate::app::Session;
 use crate::assets::svg_icon;
-use modstudio_ui_kit::theme::ThemeManager;
-use modstudio_ui_kit::tokens::Colors;
+use crate::themes::Colors;
 
 struct SpineDocument {
     files: Arc<[SpineFile]>,
@@ -123,12 +136,12 @@ impl SpineEditorState {
                 self.last_render_ms = 0.;
                 self.render_error = None;
                 None
-            }
+            },
             Ok(SpineUpdate::Exported(directory)) => {
                 let message = format!("已导出 Spine 骨架至「{}」。", directory.display());
                 AppLogger::global().info(&message);
                 Some(message)
-            }
+            },
             Err(error) => {
                 let label = if job == Some(SpineJob::Export) {
                     "导出"
@@ -138,7 +151,7 @@ impl SpineEditorState {
                 let message = format!("{label}骨架失败：{error:#}");
                 AppLogger::global().error(&message);
                 Some(message)
-            }
+            },
         };
     }
 }
@@ -172,10 +185,7 @@ fn build_bone_vertices(bones: &[SolvedBone], zoom: f32, colors: Colors) -> Vec<S
         };
 
         // 骨根小三角
-        verts.push(SpineVertex {
-            pos: [sx, sy],
-            color,
-        });
+        verts.push(SpineVertex { pos: [sx, sy], color });
         verts.push(SpineVertex {
             pos: [mid_x + nx, mid_y + ny],
             color,
@@ -227,7 +237,7 @@ impl WorkbenchPage {
         st.render_error = None;
         let phase = st.anim_phase;
         let zoom = st.zoom;
-        let colors = ThemeManager::current(cx).colors;
+        let colors = crate::themes::current(cx).colors;
         let job = Session::runtime(cx).spawn_blocking(move || {
             let bones: Arc<[_]> = solve_spine_json_pose(&source, phase).into();
             let vertices = build_bone_vertices(&bones, zoom, colors);
@@ -263,7 +273,7 @@ impl WorkbenchPage {
                             st.solved_bones = bones;
                         }
                         frame
-                    }
+                    },
                     Err(error) => Err(error.into()),
                 };
                 if current {
@@ -273,9 +283,8 @@ impl WorkbenchPage {
                                 st.adapter_name = gpu.adapter_name().to_owned();
                             }
                             st.last_render_ms = elapsed;
-                            st.frame =
-                                Some(Arc::new(RenderImage::new(smallvec![Frame::new(image)])));
-                        }
+                            st.frame = Some(Arc::new(RenderImage::new(smallvec![Frame::new(image)])));
+                        },
                         Err(error) => {
                             let message = format!("wgpu 渲染骨骼帧失败：{error:#}");
                             AppLogger::global().error(&message);
@@ -283,7 +292,7 @@ impl WorkbenchPage {
                             st.last_render_ms = 0.;
                             st.adapter_name = "不可用".into();
                             st.render_error = Some(message);
-                        }
+                        },
                     }
                 }
                 page.resume_spine(cx);
@@ -405,11 +414,8 @@ impl WorkbenchPage {
     }
 }
 
-pub(super) fn render_spine_toolbar(
-    app: &WorkbenchPage,
-    cx: &mut Context<WorkbenchPage>,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
+pub(super) fn render_spine_toolbar(app: &WorkbenchPage, cx: &mut Context<WorkbenchPage>) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let d = theme.dimensions;
     let st = &app.spine;
     let busy = st.job.is_some();
@@ -441,17 +447,12 @@ pub(super) fn render_spine_toolbar(
                 .icon("icons/folder-open.svg")
                 .loading(st.job == Some(SpineJob::Import))
                 .disabled(busy)
-                .on_click(
-                    cx.listener(|this, _, window, cx| this.wb_spine_import_local(window, cx)),
-                ),
+                .on_click(cx.listener(|this, _, window, cx| this.wb_spine_import_local(window, cx))),
         )
 }
 
-pub(super) fn render_spine_editor_view(
-    app: &WorkbenchPage,
-    cx: &mut Context<WorkbenchPage>,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
+pub(super) fn render_spine_editor_view(app: &WorkbenchPage, cx: &mut Context<WorkbenchPage>) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -485,21 +486,21 @@ pub(super) fn render_spine_editor_view(
                         .text_size(ty.section_heading)
                         .font_weight(ty.bold)
                         .text_color(colors.text)
-                        .child(if st.job.is_some() {
-                            "正在载入骨架……"
-                        } else if st.notice.is_some() {
-                            "骨架载入失败"
-                        } else {
-                            "尚未载入骨架"
-                        }),
+                        .child(
+                            if st.job.is_some() {
+                                "正在载入骨架……"
+                            } else if st.notice.is_some() {
+                                "骨架载入失败"
+                            } else {
+                                "尚未载入骨架"
+                            },
+                        ),
                 )
                 .child(
                     div()
                         .text_size(ty.caption)
                         .text_color(colors.text_muted)
-                        .child(
-                            "从游戏载入，或打开 Spine 4.2 的 JSON、SKEL、配对的 .uasset 与 .uexp。",
-                        ),
+                        .child("从游戏载入，或打开 Spine 4.2 的 JSON、SKEL、配对的 .uasset 与 .uexp。"),
                 ),
         );
     };
@@ -528,13 +529,7 @@ pub(super) fn render_spine_editor_view(
                         .items_center()
                         .gap_2()
                         .child(svg_icon("icons/layers.svg", 18., colors.text_muted))
-                        .child(
-                            div()
-                                .flex_1()
-                                .font_weight(ty.semibold)
-                                .text_sm()
-                                .child("骨架文件"),
-                        )
+                        .child(div().flex_1().font_weight(ty.semibold).text_sm().child("骨架文件"))
                         .child(export_btn),
                 )
                 .children(document.files.iter().map(|file| {
@@ -590,50 +585,47 @@ pub(super) fn render_spine_editor_view(
         }));
 
     let solved = st.solved_bones.clone();
-    let bone_list =
-        gpui::uniform_list("wb-spine-bones-scroll", solved.len(), move |range, _, _| {
-            range
-                .map(|idx| {
-                    let bone = &solved[idx];
-                    div()
-                        .debug_selector(move || format!("wb-spine-bone-{idx}"))
-                        .w_full()
-                        .h(px(32.))
-                        .pb_1()
-                        .child(
-                            div()
-                                .size_full()
-                                .px_2()
-                                .rounded(d.badge_radius)
-                                .bg(colors.canvas)
-                                .border(d.border)
-                                .border_color(colors.rule)
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .text_xs()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .font_weight(ty.semibold)
-                                        .truncate()
-                                        .child(bone.name.clone()),
-                                )
-                                .child(div().flex_shrink_0().text_color(colors.text_muted).child(
-                                    format!(
-                                        "（{:.0}，{:.0}）{:.0}°",
-                                        bone.world_x, bone.world_y, bone.world_rotation
-                                    ),
-                                )),
-                        )
-                })
-                .collect()
-        })
-        .track_scroll(&st.scroll)
-        .flex_1()
-        .min_h_0()
-        .w_full();
+    let bone_list = gpui::uniform_list("wb-spine-bones-scroll", solved.len(), move |range, _, _| {
+        range
+            .map(|idx| {
+                let bone = &solved[idx];
+                div()
+                    .debug_selector(move || format!("wb-spine-bone-{idx}"))
+                    .w_full()
+                    .h(px(32.))
+                    .pb_1()
+                    .child(
+                        div()
+                            .size_full()
+                            .px_2()
+                            .rounded(d.badge_radius)
+                            .bg(colors.canvas)
+                            .border(d.border)
+                            .border_color(colors.rule)
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .font_weight(ty.semibold)
+                                    .truncate()
+                                    .child(bone.name.clone()),
+                            )
+                            .child(div().flex_shrink_0().text_color(colors.text_muted).child(format!(
+                                "（{:.0}，{:.0}）{:.0}°",
+                                bone.world_x, bone.world_y, bone.world_rotation
+                            ))),
+                    )
+            })
+            .collect()
+    })
+    .track_scroll(&st.scroll)
+    .flex_1()
+    .min_h_0()
+    .w_full();
 
     let info_line = format!(
         "骨骼 {} 根 ｜ 缩放 {:.2}× ｜ 单帧回读 {:.2} ms",
@@ -700,11 +692,13 @@ pub(super) fn render_spine_editor_view(
                         .truncate()
                         .text_xs()
                         .text_color(colors.text_muted)
-                        .child(if st.adapter_name.is_empty() {
-                            "wgpu".into()
-                        } else {
-                            format!("wgpu ｜ {}", st.adapter_name)
-                        }),
+                        .child(
+                            if st.adapter_name.is_empty() {
+                                "wgpu".into()
+                            } else {
+                                format!("wgpu ｜ {}", st.adapter_name)
+                            },
+                        ),
                 )
                 .child(
                     div()
@@ -741,11 +735,13 @@ pub(super) fn render_spine_editor_view(
                     None => div()
                         .text_xs()
                         .text_color(colors.inverse_text_muted)
-                        .child(if st.rendering {
-                            "正在渲染骨架……"
-                        } else {
-                            "暂无可显示的离屏骨骼帧"
-                        })
+                        .child(
+                            if st.rendering {
+                                "正在渲染骨架……"
+                            } else {
+                                "暂无可显示的离屏骨骼帧"
+                            },
+                        )
                         .into_any_element(),
                 }),
         )
@@ -757,9 +753,7 @@ pub(super) fn render_spine_editor_view(
                 .child(info_line),
         );
     let split = SplitPane::horizontal("workbench-spine", bones, preview)
-        .first_size(px(f32::from(
-            Session::config(cx).split_layout.spine_bones_width,
-        )))
+        .first_size(px(f32::from(Session::config(cx).split_layout.spine_bones_width)))
         .reset_size(px(f32::from(SplitLayout::default().spine_bones_width)))
         .minimums(px(f32::from(SplitLayout::BONES_MIN)), px(300.0))
         .on_resize(cx.listener(|_, &width, _, cx| {

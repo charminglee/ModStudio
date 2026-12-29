@@ -10,25 +10,23 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
-use gpui_kit::{App, AppContext as _, Entity, Window};
+pub(crate) use download::InterceptedDownload;
+pub(crate) use gamebanana::{GameBananaAction, GameBananaBrowser, GameBananaReply};
 use gpui_webview::WebView;
+use model::{ModelProtocol, ModelStore};
 use modstudio_core::logger::AppLogger;
 use modstudio_core::paths::config_root;
+use nyui::gpui::{self, App, AppContext as _, Entity, Window};
+pub(crate) use surface::{WebViewSurface, WebViewVisibility};
 use tokio::sync::mpsc;
 use tracing::warn;
-use webview2_com::{Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler};
+use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+use webview2_com::TrySuspendCompletedHandler;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostQuitMessage};
 use windows::core::{BOOL, HSTRING, Interface as _};
 use wry::WebViewExtWindows as _;
-use wry::raw_window_handle::{
-    HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
-};
-
-pub(crate) use download::InterceptedDownload;
-pub(crate) use gamebanana::{GameBananaAction, GameBananaBrowser, GameBananaReply};
-use model::{ModelProtocol, ModelStore};
-pub(crate) use surface::{WebViewSurface, WebViewVisibility};
+use wry::raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle};
 
 /// 独立持有的 Win32 父窗口句柄，用于在释放 GPUI `AppCell` 借用后再创建 WebView2 子窗口。
 #[derive(Clone, Copy)]
@@ -151,28 +149,25 @@ impl PendingWebView {
                     download::intercept(raw, download_tx, executor)?;
                 }
                 view
-            }
+            },
             PendingKind::OfflineModelViewer { protocol, executor } => {
                 wry::WebViewBuilder::new_with_web_context(&mut web_context)
                     .with_visible(false)
                     .with_focused(false)
-                    .with_asynchronous_custom_protocol(
-                        "modstudio".to_string(),
-                        move |_id, request, responder| {
-                            let protocol = protocol.clone();
-                            executor
-                                .spawn(async move {
-                                    responder.respond(protocol.response(request.uri().path()));
-                                })
-                                .detach();
-                        },
-                    )
+                    .with_asynchronous_custom_protocol("modstudio".to_string(), move |_id, request, responder| {
+                        let protocol = protocol.clone();
+                        executor
+                            .spawn(async move {
+                                responder.respond(protocol.response(request.uri().path()));
+                            })
+                            .detach();
+                    })
                     .with_url("http://modstudio.localhost/index.html")
                     .with_navigation_handler(|url| {
                         url == "about:blank" || url.starts_with("http://modstudio.localhost/")
                     })
                     .build_as_child(&self.parent)
-            }
+            },
         };
 
         let raw = match build_result {
@@ -184,7 +179,7 @@ impl PendingWebView {
                     unsafe { PostQuitMessage(0) };
                 }
                 return Err(err).context("初始化 WebView2 失败");
-            }
+            },
         };
 
         Ok(BuiltWebView {

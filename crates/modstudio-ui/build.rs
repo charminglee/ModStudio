@@ -2,9 +2,7 @@ use std::path::PathBuf;
 use std::{env, fs, io};
 
 fn main() -> io::Result<()> {
-
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../modstudio-ui/src/themes");
-
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/themes");
     println!("cargo:rerun-if-changed={}", dir.display());
 
     let mut paths = Vec::new();
@@ -12,9 +10,10 @@ fn main() -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
 
         let path = entry?.path();
-
-        if path.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
-
+        if path.file_stem().is_some_and(|stem| stem != "tokens")
+            && path.is_file()
+            && path.extension().is_some_and(|ext| ext == "rs")
+        {
             paths.push(path);
         }
     }
@@ -27,9 +26,7 @@ fn main() -> io::Result<()> {
 
         source.push_str(&format!("#[path = {path:?}] mod theme_{i};\r\n"));
     }
-
-    source.push_str("const DEFINITIONS: &[fn() -> modstudio_ui_kit::theme::ThemeDefinition] = &[\r\n");
-
+    source.push_str("const DEFINITIONS: &[fn() -> nyui::theme::ThemeDefinition] = &[\r\n");
     for i in 0..paths.len() {
 
         source.push_str(&format!("    theme_{i}::definition,\r\n"));

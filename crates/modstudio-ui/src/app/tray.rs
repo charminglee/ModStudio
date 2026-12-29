@@ -5,7 +5,11 @@ mod tests;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use gpui::{
+use modstudio_core::logger::AppLogger;
+use nyui::components::ContextMenu;
+use nyui::components::select::dismiss_select;
+use nyui::gpui::{
+    self,
     AnyWindowHandle,
     App,
     AppContext as _,
@@ -29,9 +33,6 @@ use gpui::{
     div,
     point,
 };
-use modstudio_core::logger::AppLogger;
-use modstudio_ui_kit::dropdown::{ContextMenu, dismiss_dropdown};
-use modstudio_ui_kit::theme::ThemeManager;
 use tokio::sync::mpsc::{self, UnboundedSender};
 
 use super::navigation::HistoryEntry;
@@ -164,7 +165,7 @@ impl ModStudioApp {
             window.minimize_window();
             return false;
         }
-        dismiss_dropdown(window, cx);
+        dismiss_select(window, cx);
         self.schedule_release(window, cx);
         false
     }
@@ -247,7 +248,7 @@ impl TrayMenu {
     const WIDTH: f32 = 160.;
 
     fn options(cx: &mut App) -> Option<(WindowOptions, Bounds<DevicePixels>)> {
-        let d = ThemeManager::current(cx).dimensions;
+        let d = crate::themes::current(cx).dimensions;
         let width = Self::WIDTH + f32::from(d.gap) * 2.;
         let height = f32::from(d.control_height + d.gap + d.compact_gap + d.border) * 2.;
         let (display, bounds, scale) = tray::menu_bounds(width, height, cx)?;
@@ -282,7 +283,7 @@ impl TrayMenu {
 
 impl Render for TrayMenu {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = ThemeManager::current(cx);
+        let theme = &crate::themes::current(cx);
         let d = theme.dimensions;
         let colors = theme.colors;
         let items = div().on_mouse_down_out(|_, window, _| window.remove_window()).children(

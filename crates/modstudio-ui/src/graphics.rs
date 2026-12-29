@@ -9,8 +9,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
+use nyui::components::{ProgressBar, ProgressTone};
+use nyui::gpui::prelude::FluentBuilder as _;
+use nyui::gpui::{
+    self,
     Bounds,
     ClickEvent,
     InteractiveElement as _,
@@ -35,12 +37,12 @@ use gpui_kit::{
     size,
     svg,
 };
-pub use modstudio_ui_kit::dropdown::{popup_menu_separator, popup_menu_surface};
-use modstudio_ui_kit::motion::{InteractionSample, content_in_offset_y, fade, mix_color, slide};
-use modstudio_ui_kit::progress::ProgressBar;
-use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 
 use crate::assets::{spinning_loader_icon, svg_icon};
+use crate::motion::{InteractionSample, content_in_offset_y, fade, mix_color, slide};
+use crate::themes::ResolvedTheme;
+
+pub const MENU_ICON_SIZE: f32 = 15.;
 
 /// 品牌条朱红斜杠：`6×21px`，严格等价于原版 `transform: skew(-28deg)`。
 pub fn brand_slash(color: gpui::Hsla) -> impl IntoElement + use<> {
@@ -127,12 +129,7 @@ pub struct GroupHeadingAction {
     pub on_click:      HeadingClick,
 }
 
-fn paint_right_trapezoid(
-    window: &mut gpui::Window,
-    bounds: Bounds<Pixels>,
-    color: gpui::Hsla,
-    left_overlap: f32,
-) {
+fn paint_right_trapezoid(window: &mut gpui::Window, bounds: Bounds<Pixels>, color: gpui::Hsla, left_overlap: f32) {
     let x0 = f32::from(bounds.origin.x) - left_overlap;
     let y0 = f32::from(bounds.origin.y);
     let w = f32::from(bounds.size.width) + left_overlap;
@@ -168,11 +165,7 @@ pub(crate) fn group_heading_action_colors(
         } else {
             colors.accent_hover
         };
-        let bg = mix_color(
-            mix_color(colors.accent, hover_bg, hover),
-            colors.accent_pressed,
-            press,
-        );
+        let bg = mix_color(mix_color(colors.accent, hover_bg, hover), colors.accent_pressed, press);
         let fg = if disabled {
             colors.on_accent.opacity(theme.elevation.disabled_opacity)
         } else {
@@ -196,11 +189,7 @@ pub(crate) fn group_heading_action_colors(
 /// 模组分组斜切墨黑梯形标签（精确 `polygon(0 0, 100% 0, calc(100% - 9px) 100%, 0 100%)` ＋ 底部通栏 1px 黑线）。
 ///
 /// 附带 `action` 时渲染为分体双仓一体梯形：左仓显示分组名，右仓承接斜切尾端并作为独立开关按钮。
-pub fn trapezoid_group_heading(
-    label: String,
-    action: Option<GroupHeadingAction>,
-    theme: &ResolvedTheme,
-) -> gpui::Div {
+pub fn trapezoid_group_heading(label: String, action: Option<GroupHeadingAction>, theme: &ResolvedTheme) -> gpui::Div {
     let colors = &theme.colors;
     let ty = theme.typography;
     let d = theme.dimensions;
@@ -254,14 +243,11 @@ pub fn trapezoid_group_heading(
                         .child(div().w(d.border).h(px(16.0)).bg(colors.inverse_separator)),
                 )
             })
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(svg_icon(action.icon, f32::from(d.icon), action_fg)),
-            )
+            .child(div().relative().flex().items_center().justify_center().child(svg_icon(
+                action.icon,
+                f32::from(d.icon),
+                action_fg,
+            )))
             .when(!action.disabled, |el| {
                 el.cursor_pointer()
                     .focusable()
@@ -353,21 +339,13 @@ impl CityScroll {
         let phase =
             |elapsed: Duration| (elapsed.as_secs_f64() / period.as_secs_f64()).fract() as f32;
         if let Some(stop) = self.paused_since {
-            -phase(
-                stop.saturating_duration_since(self.started)
-                    .saturating_sub(self.paused),
-            )
+            -phase(stop.saturating_duration_since(self.started).saturating_sub(self.paused))
         } else {
             phase(self.paused) - 1.
         }
     }
 
-    pub(crate) fn render(
-        &self,
-        color: gpui::Hsla,
-        period: Duration,
-        scale: f32,
-    ) -> impl IntoElement + use<> {
+    pub(crate) fn render(&self, color: gpui::Hsla, period: Duration, scale: f32) -> impl IntoElement+use<> {
         // 三个相同周期让起点可在前两个周期之间移动，暂停后接续时左右都不留空隙。
         const TRAVEL: f32 = 273.6;
         let icon = svg()
@@ -401,18 +379,9 @@ impl CityScroll {
 }
 
 // 布局和矩形绘制都会对齐到整像素，滑动中的高亮用路径保留小数位置。
-pub(crate) fn paint_nav_highlight(
-    window: &mut gpui_kit::Window,
-    bounds: Bounds<Pixels>,
-    (x, y, w, h): (f32, f32, f32, f32),
-    accent: gpui_kit::Hsla,
-) {
-    let left = bounds.left() + px(x);
-    let top = bounds.top() + px(y);
-    let right = left + px(w);
-    let bottom = top + px(h);
-    let r = px(6.0_f32.min(w * 0.5).min(h * 0.5));
-    let rect = Bounds::from_corners(point(left, top), point(right, bottom));
+pub(crate) fn paint_nav_highlight(window: &mut gpui::Window, rect: Bounds<Pixels>, radius: Pixels, accent: gpui::Hsla) {
+    let (left, top, right, bottom) = (rect.left(), rect.top(), rect.right(), rect.bottom());
+    let r = radius.min(rect.size.width * 0.5).min(rect.size.height * 0.5);
     if rect == window.pixel_snap_bounds(rect) {
         window.paint_quad(fill(rect, accent).corner_radii(r));
         return;
@@ -440,8 +409,8 @@ pub fn operation_progress_bar(
     percent: Option<u8>,
     presence_progress: f32,
     cx: &gpui::App,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
+) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -449,7 +418,8 @@ pub fn operation_progress_bar(
     let cream = colors.on_accent;
     let ink = colors.text;
     let progress = ProgressBar::new("operation-progress", message.clone())
-        .on_accent()
+        .tone(ProgressTone::OnAccent)
+        .height(d.progress_compact)
         .when_some(percent, |bar, p| bar.value(f32::from(p) / 100.));
     let opacity = fade(presence_progress);
     let offset_y = content_in_offset_y(presence_progress);
@@ -470,30 +440,14 @@ pub fn operation_progress_bar(
         .items_center()
         .justify_between()
         .gap(d.control_gap)
-        .when(is_indeterminate, |bar| {
-            bar.child(spinning_loader_icon(15.0, cream, cx))
-        })
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(ty.caption)
-                .child(message),
-        )
+        .when(is_indeterminate, |bar| bar.child(spinning_loader_icon(15.0, cream, cx)))
+        .child(div().flex_1().min_w_0().truncate().text_size(ty.caption).child(message))
         .child(
             div()
                 .text_size(ty.caption)
                 .child(percent.map(|p| format!("{p}％")).unwrap_or_default()),
         )
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .child(progress),
-        )
+        .child(div().absolute().left_0().right_0().bottom_0().child(progress))
 }
 
 /// 标题栏 6 键专用带进退场动画的悬浮提示气泡（1:1 对齐原版 `[role='tooltip']`：`140ms --motion-out` 弹入、`100ms ease-in` 退场）。
@@ -549,11 +503,7 @@ impl GroupBorders {
                 {
                     group.bounds = group.bounds.union(&bounds);
                 } else {
-                    groups.push(GroupBounds {
-                        index,
-                        bounds,
-                        opacity,
-                    });
+                    groups.push(GroupBounds { index, bounds, opacity });
                 }
             },
         )
@@ -561,11 +511,7 @@ impl GroupBorders {
         .inset_0()
     }
 
-    pub(crate) fn overlay(
-        self,
-        border: gpui::Hsla,
-        d: modstudio_ui_kit::tokens::Dimensions,
-    ) -> impl IntoElement {
+    pub(crate) fn overlay(self, border: gpui::Hsla, d: crate::themes::Dimensions) -> impl IntoElement {
         canvas(
             |_, _, _| (),
             move |viewport, _, window, _| {
@@ -573,13 +519,9 @@ impl GroupBorders {
                     let bounds = group.bounds.intersect(&viewport);
                     if bounds.size.height >= px(6.) && bounds.size.width > px(4.) {
                         window.paint_quad(
-                            gpui::outline(
-                                bounds,
-                                border.opacity(group.opacity),
-                                Default::default(),
-                            )
-                            .border_widths(d.border * 2.)
-                            .corner_radii(d.panel_radius),
+                            gpui::outline(bounds, border.opacity(group.opacity), Default::default())
+                                .border_widths(d.border * 2.)
+                                .corner_radii(d.panel_radius),
                         );
                     }
                 }

@@ -1,8 +1,15 @@
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
 
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
+use modstudio_community::rich_html::{RichBlock, build_update_translation_html, parse_safe_html};
+use modstudio_community::{GameBananaMod, GameBananaUpdate};
+use modstudio_core::cache::format_bytes;
+use modstudio_mods::ModInfo;
+use modstudio_mods::repository::updates::{UpdateChoice, set_association};
+use nyui::components::{Button, ButtonVariant, Dialog, TextInput};
+use nyui::gpui::prelude::FluentBuilder as _;
+use nyui::gpui::{
+    self,
     Context,
     InteractiveElement as _,
     ParentElement as _,
@@ -11,21 +18,13 @@ use gpui::{
     div,
     px,
 };
-use modstudio_community::rich_html::{RichBlock, build_update_translation_html, parse_safe_html};
-use modstudio_community::{GameBananaMod, GameBananaUpdate};
-use modstudio_core::cache::format_bytes;
-use modstudio_mods::ModInfo;
-use modstudio_mods::repository::updates::{UpdateChoice, set_association};
-use modstudio_ui_kit::button::{Button, ButtonVariant};
-use modstudio_ui_kit::feedback::Dialog;
-use modstudio_ui_kit::form::TextInput;
-use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 use uuid::Uuid;
 
 use super::search::ModSearch;
 use super::{DownloadFile, LibraryPicker, ModStudioApp, community_id};
 use crate::app::modals::dialog_option_row;
 use crate::features::community::{CommunityPage, DetailRequest, format_unix_timestamp, render_rich_blocks};
+use crate::themes::ResolvedTheme;
 
 #[cfg(test)]
 #[path = "../../tests/app/updates/dialog.rs"]
@@ -227,7 +226,7 @@ impl VersionDialog {
         cancel: Button,
         cx: &Context<ModStudioApp>,
     ) -> Dialog {
-        let theme = ThemeManager::current(cx);
+        let theme = &crate::themes::current(cx);
         let d = theme.dimensions;
         let colors = theme.colors;
         let ty = theme.typography;

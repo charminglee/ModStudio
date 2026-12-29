@@ -1,17 +1,26 @@
-use super::{AssetBrowserState, RenderedAssetPreview, WorkbenchPage};
-use crate::features::workbench::WorkbenchSubTab;
-use gpui::{
-    Context, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _,
-    ScrollStrategy, Styled as _, StyledText, Task, UniformListScrollHandle, div, px,
-};
-use modstudio_ui_kit::button::{Button, ButtonSize};
-use modstudio_ui_kit::form::TextInput;
-use modstudio_ui_kit::theme::ThemeManager;
-use modstudio_workbench::blueprint_lex::{
-    TokenKind, find_matching_lines, lex_blueprint_line, lex_json_line,
-};
 use std::sync::Arc;
 use std::time::Duration;
+
+use modstudio_workbench::blueprint_lex::{TokenKind, find_matching_lines, lex_blueprint_line, lex_json_line};
+use nyui::components::{Button, ButtonSize, TextInput};
+use nyui::gpui::{
+    self,
+    Context,
+    HighlightStyle,
+    InteractiveElement as _,
+    IntoElement,
+    ParentElement as _,
+    ScrollStrategy,
+    Styled as _,
+    StyledText,
+    Task,
+    UniformListScrollHandle,
+    div,
+    px,
+};
+
+use super::{AssetBrowserState, RenderedAssetPreview, WorkbenchPage};
+use crate::features::workbench::WorkbenchSubTab;
 
 pub(super) struct CodePreview {
     pub(super) name: String,
@@ -105,8 +114,8 @@ pub(super) fn render_code(
     code: &CodePreview,
     state: &AssetBrowserState,
     cx: &mut Context<WorkbenchPage>,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
+) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let d = theme.dimensions;
     let colors = theme.colors;
     let ty = theme.typography;

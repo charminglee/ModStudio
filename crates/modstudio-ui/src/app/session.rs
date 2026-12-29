@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
-use gpui::{App, Context, Global, Window};
 use modstudio_core::config::{AppConfigData, GameRules};
 use modstudio_core::logger::AppLogger;
 use modstudio_core::paths::{config_file_path, config_root};
 use modstudio_mods::repository::RepoPaths;
 use modstudio_mods::repository::packages::PackageCache;
 use modstudio_mods::repository::updates::recover_updates;
-use modstudio_ui_kit::theme::{ThemeId, ThemeManager};
+use nyui::gpui::{self, App, Context, Global, Window};
+use nyui::theme::ThemeId;
 use tokio::runtime::Handle;
 
 use crate::features::community::GameBananaAccount;
@@ -61,7 +61,7 @@ impl Session {
                     "unconfigured",
                     &format!(
                         "[Game]\r\nversion=1\r\nname=未配置游戏\r\ntheme={}",
-                        crate::themes::DEFAULT_THEME.0
+                        crate::themes::DEFAULT_THEME
                     ),
                 )
                 .expect("无法初始化空游戏配置"),
@@ -85,7 +85,7 @@ impl Session {
             .iter()
             .position(|rule| rule.id == config.game.id)
             .unwrap_or_default();
-        let icon_size = (modstudio_ui_kit::dropdown::MENU_ICON_SIZE * 2.) as u32;
+        let icon_size = (crate::graphics::MENU_ICON_SIZE * 2.) as u32;
         let games: Vec<_> = rules
             .into_iter()
             .map(|rules| GameChoice {
@@ -93,7 +93,7 @@ impl Session {
                 icon: rules
                     .builtin_icon()
                     .and_then(|bytes| crate::assets::decode_game_png(bytes, icon_size, icon_size)),
-                theme: registry.ids().find(|id| id.0 == rules.theme).unwrap(),
+                theme: ThemeId::from(rules.theme.clone()),
                 rules,
             })
             .collect();
@@ -108,7 +108,7 @@ impl Session {
             file_dialog_open: false,
             runtime,
         };
-        ThemeManager::install(registry, session.games[game].theme, cx).expect("无法应用游戏主题");
+        nyui::init(nyui::UiConfig::new(registry, session.games[game].theme.clone()), cx).expect("无法应用游戏主题");
 
         if !cfg!(test) {
 

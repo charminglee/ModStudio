@@ -1,18 +1,30 @@
-use super::{LibraryEvent, LibraryPage, mod_install_path};
-use crate::app::updates::{UpdateAction, VersionState, community_id};
-use crate::app::{Session, modals::ActiveModal};
-use crate::assets::svg_icon;
-use crate::graphics::{popup_menu_separator, popup_menu_surface};
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    Anchor, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, anchored, div, point, px,
-};
 use modstudio_mods::BatchModAction;
 use modstudio_mods::repository::RandomSetting;
-use modstudio_ui_kit::dropdown::{ContextMenu, MENU_ICON_SIZE};
-use modstudio_ui_kit::motion::{InteractionHost as _, InteractionSample, mix_color};
-use modstudio_ui_kit::theme::ThemeManager;
+use nyui::components::{ContextMenu, popup_menu_separator, popup_menu_surface};
+use nyui::gpui::prelude::FluentBuilder as _;
+use nyui::gpui::{
+    self,
+    Anchor,
+    Context,
+    InteractiveElement as _,
+    IntoElement,
+    ParentElement as _,
+    StatefulInteractiveElement as _,
+    Styled as _,
+    Window,
+    anchored,
+    div,
+    point,
+    px,
+};
+
+use super::{LibraryEvent, LibraryPage, mod_install_path};
+use crate::app::Session;
+use crate::app::modals::ActiveModal;
+use crate::app::updates::{UpdateAction, VersionState, community_id};
+use crate::assets::svg_icon;
+use crate::graphics::MENU_ICON_SIZE;
+use crate::motion::{InteractionHost as _, InteractionSample, mix_color};
 
 /// 渲染原版 `.menu-item`（140ms 平滑悬停淡入浅桃红高亮或危险红高亮）。
 #[allow(clippy::too_many_arguments)]
@@ -29,7 +41,7 @@ fn render_menu_item<F>(
 where
     F: Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 {
-    let theme = ThemeManager::current(cx);
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -70,9 +82,8 @@ pub(crate) fn render_mod_context_menu_overlay(
     cx: &mut Context<LibraryPage>,
 ) -> Option<impl IntoElement + use<>> {
     let now = app.frame_now;
-    let theme = ThemeManager::current(cx);
-    let colors = theme.colors;
-    let disabled_opacity = theme.elevation.disabled_opacity;
+    let menu_theme = nyui::theme::ThemeManager::current(cx);
+    let disabled_opacity = menu_theme.elevation.disabled_opacity;
     let frame = app.context_menu.sample(now)?;
     let ctx = frame.value.clone();
     let item = app.mods.iter().find(|m| m.name == ctx.mod_name)?;
@@ -231,7 +242,7 @@ pub(crate) fn render_mod_context_menu_overlay(
                 ));
             }
             if !actions.is_empty() {
-                menu = menu.child(popup_menu_separator(&colors));
+                menu = menu.child(popup_menu_separator(&menu_theme.colors));
             }
             for (id, icon, label, action) in actions {
                 menu = menu.child(render_menu_item(
@@ -256,36 +267,32 @@ pub(crate) fn render_mod_context_menu_overlay(
 
         let name = item.name.clone();
 
-        menu_items = menu_items.child(popup_menu_separator(&colors)).child(render_menu_item(
-            "ctx-install",
-            "icons/package-open.svg",
-            if installed {
-
-                "卸载"
-            } else if invalid {
-
-                "仍要安装"
-            } else {
-
-                "安装"
-            },
-            false,
-            interactive,
-            app.interaction_sample("ctx-install"),
-            cx.listener(move |this, _, _, cx| {
-
-                this.close_context_menu(cx.background_executor().now());
-
+        menu_items = menu_items
+            .child(popup_menu_separator(&menu_theme.colors))
+            .child(render_menu_item(
+                "ctx-install",
+                "icons/package-open.svg",
                 if installed {
-
-                    cx.emit(LibraryEvent::Uninstall(name.clone()));
+                    "卸载"
+                } else if invalid {
+                    "仍要安装"
                 } else {
+                    "安装"
+                },
+                false,
+                interactive,
+                app.interaction_sample("ctx-install"),
+                cx.listener(move |this, _, _, cx| {
+                    this.close_context_menu(cx.background_executor().now());
 
-                    cx.emit(LibraryEvent::Install(name.clone()));
-                }
-            }),
-            cx,
-        ));
+                    if installed {
+                        cx.emit(LibraryEvent::Uninstall(name.clone()));
+                    } else {
+                        cx.emit(LibraryEvent::Install(name.clone()));
+                    }
+                }),
+                cx,
+            ));
 
         if installed {
 
@@ -314,7 +321,7 @@ pub(crate) fn render_mod_context_menu_overlay(
         let exclude_name = item.name.clone();
 
         menu_items = menu_items
-            .child(popup_menu_separator(&colors))
+            .child(popup_menu_separator(&menu_theme.colors))
             .child(render_menu_item(
                 "ctx-random-pin",
                 if pinned { "icons/pin-off.svg" } else { "icons/pin.svg" },
@@ -359,7 +366,7 @@ pub(crate) fn render_mod_context_menu_overlay(
     }
 
     menu_items = menu_items
-        .child(popup_menu_separator(&colors))
+        .child(popup_menu_separator(&menu_theme.colors))
         .child(render_menu_item(
             "ctx-repack",
             "icons/package.svg",
@@ -412,7 +419,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             }),
             cx,
         ))
-        .child(popup_menu_separator(&colors))
+        .child(popup_menu_separator(&menu_theme.colors))
         .child(render_menu_item(
             "ctx-open-src",
             "icons/folder-open.svg",
@@ -446,7 +453,7 @@ pub(crate) fn render_mod_context_menu_overlay(
     }
 
     menu_items = menu_items
-        .child(popup_menu_separator(&colors))
+        .child(popup_menu_separator(&menu_theme.colors))
         .child(render_menu_item(
             "ctx-invalid",
             "icons/triangle-alert.svg",
@@ -464,7 +471,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             }),
             cx,
         ))
-        .child(popup_menu_separator(&colors))
+        .child(popup_menu_separator(&menu_theme.colors))
         .child(render_menu_item(
             "ctx-copy-name",
             "icons/copy.svg",
@@ -499,7 +506,7 @@ pub(crate) fn render_mod_context_menu_overlay(
             }),
             cx,
         ))
-        .child(popup_menu_separator(&colors))
+        .child(popup_menu_separator(&menu_theme.colors))
         .child(render_menu_item(
             "ctx-delete",
             "icons/trash.svg",
@@ -519,7 +526,10 @@ pub(crate) fn render_mod_context_menu_overlay(
             cx,
         ));
 
-    Some(ContextMenu::new("mod-context-scroll", point(px(ctx.x), px(ctx.y)), 196., menu_items).transition(&frame))
+    Some(
+        ContextMenu::new("mod-context-scroll", point(px(ctx.x), px(ctx.y)), 196., menu_items)
+            .progress(frame.progress, frame.exiting),
+    )
 }
 
 pub(crate) fn render_batch_menu_overlay(
@@ -570,7 +580,7 @@ pub(crate) fn render_batch_menu_overlay(
             .offset(point(px(0.), px(-8.)))
             .snap_to_window()
             .child(popup_menu_surface(
-                ThemeManager::current(cx),
+                &nyui::theme::ThemeManager::current(cx),
                 150.0,
                 frame.progress,
                 frame.exiting,

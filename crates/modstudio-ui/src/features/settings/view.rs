@@ -1,35 +1,49 @@
 use std::collections::HashSet;
 use std::time::Instant;
 
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    Context, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
-};
 use modstudio_community::youdao::clear_credentials;
 use modstudio_core::config::{AppConfigPatch, DefaultPage, MemoryRelease};
 use modstudio_core::logger::AppLogger;
-use modstudio_ui_kit::button::Button;
-use modstudio_ui_kit::dropdown::{Dropdown, DropdownMenu};
-use modstudio_ui_kit::editor::{CodeEditor, Syntax};
-use modstudio_ui_kit::form::{FormField, TextInput, Toggle, ToggleKind};
-use modstudio_ui_kit::motion::{content_in_offset_y, fade};
-use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
-use modstudio_ui_kit::theme::ThemeManager;
-
-use super::{
-    IniTarget, PathField, SettingsEvent, SettingsPage, SettingsSection, set_input_if_changed,
+use nyui::components::{
+    Button,
+    CodeEditor,
+    FormField,
+    NavigationItem,
+    Select,
+    SelectMenu,
+    SyntaxKind,
+    TextInput,
+    Toggle,
+    ToggleKind,
 };
+use nyui::gpui::prelude::FluentBuilder as _;
+use nyui::gpui::{
+    self,
+    Context,
+    InteractiveElement as _,
+    IntoElement,
+    KeyDownEvent,
+    ParentElement as _,
+    Render,
+    StatefulInteractiveElement as _,
+    Styled as _,
+    Window,
+    div,
+    px,
+};
+
+use super::{IniTarget, PathField, SettingsEvent, SettingsPage, SettingsSection, set_input_if_changed};
 use crate::app::Session;
 use crate::app::sidebar::{render_sidebar, sidebar_layout};
 use crate::integrations::webview::GameBananaAction;
+use crate::motion::{content_in_offset_y, fade};
 
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = cx.background_executor().now();
         let active = self.visible && self.advance_motion(now);
         let body = render_settings_view(self, now, window, cx);
-        if self.visible && (active || self.has_pending_motion(now)) {
+        if self.visible && active {
             window.request_animation_frame();
         }
         body
@@ -42,7 +56,7 @@ fn render_settings_view(
     window: &mut Window,
     cx: &mut Context<SettingsPage>,
 ) -> impl IntoElement+use<> {
-    let theme = ThemeManager::current(cx);
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -56,13 +70,13 @@ fn render_settings_view(
             "icons/sliders-horizontal.svg",
             SettingsSection::General,
         ),
-        (
-            "set-nav-preferences",
-            "icons/package.svg",
-            SettingsSection::Preferences,
-        ),
+        ("set-nav-preferences", "icons/package.svg", SettingsSection::Preferences),
         ("set-nav-community", "icons/users.svg", SettingsSection::Community),
-        ("set-nav-advanced", "icons/square-terminal.svg", SettingsSection::Advanced),
+        (
+            "set-nav-advanced",
+            "icons/square-terminal.svg",
+            SettingsSection::Advanced,
+        ),
     ];
 
     let sidebar_items: Vec<NavigationItem> = defs
@@ -70,7 +84,7 @@ fn render_settings_view(
         .map(|(id, icon_path, target)| {
             let on_select = cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::SelectSection(target)));
             NavigationItem::new(id, target.title())
-                .icon(NavigationIcon::Svg(icon_path))
+                .icon(icon_path)
                 .selected(active_section == target)
                 .on_select(on_select)
         })
@@ -82,8 +96,6 @@ fn render_settings_view(
         Vec::new(),
         None,
         sidebar_enter,
-        now,
-        &mut app.sidebar_motion,
         cx,
     );
 
@@ -139,7 +151,7 @@ fn render_settings_view(
 }
 
 fn settings_card(cx: &Context<SettingsPage>) -> gpui::Div {
-    let theme = ThemeManager::current(cx);
+    let theme = &crate::themes::current(cx);
     let d = theme.dimensions;
     let border_width = d.border * 2.;
     div()
@@ -155,7 +167,7 @@ fn settings_card(cx: &Context<SettingsPage>) -> gpui::Div {
 }
 
 fn settings_group(title: &'static str, content: impl IntoElement, cx: &Context<SettingsPage>) -> gpui::Div {
-    let theme = ThemeManager::current(cx);
+    let theme = &crate::themes::current(cx);
     div()
         .flex()
         .flex_col()
@@ -179,7 +191,7 @@ fn browse_button(id: &'static str, field: PathField, cx: &Context<SettingsPage>)
 }
 
 fn render_path_rows(app: &SettingsPage, cx: &Context<SettingsPage>) -> Vec<gpui::AnyElement> {
-    let d = ThemeManager::current(cx).dimensions;
+    let d = crate::themes::current(cx).dimensions;
     let bg_configured = !Session::config(cx).bg_service_exe.trim().is_empty();
     let bg_help = if !bg_configured {
         "当前状态：未配置路径（纯底色降级中）。配置 .exe 路径后，启动管理器时自动启动背景服务；留空则使用暖白纸面底色。"
@@ -192,14 +204,8 @@ fn render_path_rows(app: &SettingsPage, cx: &Context<SettingsPage>) -> Vec<gpui:
     app.section_paths()
         .map(|&(field, ref input)| {
             let (id, help) = match field {
-                PathField::Game => (
-                    "set-browse-game",
-                    "当前游戏的安装根目录。修改后不会联动其他路径。",
-                ),
-                PathField::Launcher => (
-                    "set-browse-launcher",
-                    "启动游戏时运行的可执行文件（.exe）。",
-                ),
+                PathField::Game => ("set-browse-game", "当前游戏的安装根目录。修改后不会联动其他路径。"),
+                PathField::Launcher => ("set-browse-launcher", "启动游戏时运行的可执行文件（.exe）。"),
                 PathField::Mods => ("set-browse-mods", "安装模组时，文件会复制到此目录。"),
                 PathField::Paks => ("set-browse-paks", "工作台从此目录读取游戏资源包。"),
                 PathField::Backups => ("set-browse-backups", "导入的模组保存在此目录。"),
@@ -230,7 +236,7 @@ fn render_path_rows(app: &SettingsPage, cx: &Context<SettingsPage>) -> Vec<gpui:
 }
 
 fn render_general_section(app: &SettingsPage, cx: &mut Context<SettingsPage>) -> impl IntoElement+use<> {
-    let theme = ThemeManager::current(cx);
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -355,7 +361,7 @@ fn render_general_section(app: &SettingsPage, cx: &mut Context<SettingsPage>) ->
 }
 
 fn render_community_section(app: &SettingsPage, cx: &Context<SettingsPage>) -> impl IntoElement+use<> {
-    let theme = ThemeManager::current(cx);
+    let theme = &crate::themes::current(cx);
     let d = theme.dimensions;
     let config = Session::config(cx);
     let account = &cx.global::<Session>().gamebanana_account;
@@ -426,40 +432,30 @@ fn render_community_section(app: &SettingsPage, cx: &Context<SettingsPage>) -> i
         .child(render_youdao_fields(app, cx))
 }
 
-fn render_preferences_section(
-    app: &SettingsPage,
-    cx: &mut Context<SettingsPage>,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
+fn render_preferences_section(app: &SettingsPage, cx: &mut Context<SettingsPage>) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let d = theme.dimensions;
     let config = Session::config(cx);
     let selected_count = config
         .exclusive_install_exempt_groups
         .iter()
-        .filter(|group| {
-            app.groups
-                .as_ref()
-                .is_none_or(|groups| groups.contains(group))
-        })
+        .filter(|group| app.groups.as_ref().is_none_or(|groups| groups.contains(group)))
         .collect::<HashSet<_>>()
         .len();
     let groups_available = app.groups.is_some();
     let label = format!("已选 {selected_count} 个分组");
-    let mut exempt_menu = DropdownMenu::multiple(
+    let mut exempt_menu = SelectMenu::multiple(
         "set-exempt-groups",
         config.exclusive_install_exempt_groups.clone(),
         cx.listener(|this, groups: &[String], _, cx| this.save_exempt_groups(groups.to_vec(), cx)),
     )
     .min_width(px(128.))
-    .clearable();
+    .clearable()
+    .close_on_clear(true);
     for group in app.groups.as_deref().unwrap_or_default() {
-        exempt_menu = exempt_menu.option(
-            format!("set-exempt-group::{group}"),
-            group.clone(),
-            group.clone(),
-        );
+        exempt_menu = exempt_menu.option(format!("set-exempt-group::{group}"), group.clone(), group.clone());
     }
-    let group_picker = Dropdown::new(
+    let group_picker = Select::new(
         Button::new("set-exempt-groups-trigger")
             .label(label.clone())
             .disabled(!groups_available),
@@ -553,11 +549,8 @@ fn render_preferences_section(
         .child(settings_group("工作台", workbench, cx))
 }
 
-fn render_youdao_fields(
-    app: &SettingsPage,
-    cx: &Context<SettingsPage>,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
+fn render_youdao_fields(app: &SettingsPage, cx: &Context<SettingsPage>) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -570,10 +563,10 @@ fn render_youdao_fields(
                     this.youdao_status = status;
                     set_input_if_changed(&this.youdao_id_input, "", window, cx);
                     set_input_if_changed(&this.youdao_secret_input, "", window, cx);
-                }
+                },
                 Err(error) => {
                     AppLogger::global().error(format!("清除有道凭据失败：{error:#}"));
-                }
+                },
             }
             cx.notify();
         }));
@@ -583,9 +576,7 @@ fn render_youdao_fields(
             div()
                 .text_size(ty.caption)
                 .text_color(colors.help)
-                .child(
-                    "尚未配置凭据。请填写有道智云大模型翻译应用 ID 与应用密钥（使用独立 DPAPI 文件加密保存）。",
-                )
+                .child("尚未配置凭据。请填写有道智云大模型翻译应用 ID 与应用密钥（使用独立 DPAPI 文件加密保存）。")
         }))
         .child(settings_field_row(
             "应用 ID",
@@ -605,8 +596,8 @@ fn render_advanced_section(
     app: &mut SettingsPage,
     window: &Window,
     cx: &mut Context<SettingsPage>,
-) -> impl IntoElement + use<> {
-    let d = ThemeManager::current(cx).dimensions;
+) -> impl IntoElement+use<> {
+    let d = crate::themes::current(cx).dimensions;
     let fps_enabled = Session::config(cx).fps_counter_enabled;
 
     let diagnostics = settings_card(cx).child(settings_toggle_row(
@@ -640,8 +631,8 @@ fn render_ini_panel(
     index: usize,
     window: &Window,
     cx: &mut Context<SettingsPage>,
-) -> Option<impl IntoElement + use<>> {
-    let theme = ThemeManager::current(cx);
+) -> Option<impl IntoElement+use<>> {
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -655,11 +646,13 @@ fn render_ini_panel(
     let loaded = ini.original.is_some();
     let editor_height = (f32::from(window.viewport_size().height) * 0.48).clamp(220.0, 460.0);
     let reload_ini = Button::new(reload_id)
-        .label(if ini.conflict && ini.dirty(cx) {
-            "放弃修改并重新加载"
-        } else {
-            "重新加载"
-        })
+        .label(
+            if ini.conflict && ini.dirty(cx) {
+                "放弃修改并重新加载"
+            } else {
+                "重新加载"
+            },
+        )
         .on_click(cx.listener(move |this, _, window, cx| {
             this.ini_editors[index].reload(window, cx);
             cx.notify();
@@ -691,7 +684,7 @@ fn render_ini_panel(
     Some(settings_group(title, panel, cx))
 }
 
-pub(super) fn ini_highlights(text: &str) -> Vec<(std::ops::Range<usize>, Syntax)> {
+pub(super) fn ini_highlights(text: &str) -> Vec<(std::ops::Range<usize>, SyntaxKind)> {
     let mut offset = 0;
     let mut decorations = Vec::new();
     for raw in text.split_inclusive('\n') {
@@ -703,23 +696,20 @@ pub(super) fn ini_highlights(text: &str) -> Vec<(std::ops::Range<usize>, Syntax)
         }
         let end = start + line.len();
         let style = if line.starts_with([';', '#']) {
-            Syntax::Comment
-        } else if line.starts_with('[')
-            && line.ends_with(']')
-            && !line[1..line.len() - 1].trim().is_empty()
-        {
-            Syntax::Keyword
+            SyntaxKind::Comment
+        } else if line.starts_with('[') && line.ends_with(']') && !line[1..line.len() - 1].trim().is_empty() {
+            SyntaxKind::Keyword
         } else if let Some((key, _)) = line.split_once('=')
             && !key.trim_end().is_empty()
         {
             let separator = start + key.len();
-            decorations.push((start..separator, Syntax::Property));
+            decorations.push((start..separator, SyntaxKind::Property));
             if separator + 1 < end {
-                decorations.push((separator + 1..end, Syntax::String));
+                decorations.push((separator + 1..end, SyntaxKind::String));
             }
             continue;
         } else {
-            Syntax::Invalid
+            SyntaxKind::Invalid
         };
         decorations.push((start..end, style));
     }
@@ -727,14 +717,8 @@ pub(super) fn ini_highlights(text: &str) -> Vec<(std::ops::Range<usize>, Syntax)
 }
 
 /// 原版 `.settings-field` 两列对齐表单行。
-fn settings_field_row(
-    label: &'static str,
-    help: &'static str,
-    control: impl IntoElement,
-) -> impl IntoElement {
-    FormField::new(label, control)
-        .help(help)
-        .label_width(px(320.0))
+fn settings_field_row(label: &'static str, help: &'static str, control: impl IntoElement) -> impl IntoElement {
+    FormField::new(label, control).help(help).label_width(px(320.0))
 }
 
 fn settings_choice_row<T: Copy+PartialEq+'static, const N: usize>(
@@ -746,11 +730,12 @@ fn settings_choice_row<T: Copy+PartialEq+'static, const N: usize>(
     patch: fn(T) -> AppConfigPatch,
     cx: &Context<SettingsPage>,
 ) -> impl IntoElement+use<T, N> {
-    let mut menu = DropdownMenu::single(
+    let mut menu = SelectMenu::single(
         id,
         current,
         cx.listener(move |_, &value, _, cx| cx.emit(SettingsEvent::Update(Box::new(patch(value))))),
     )
+    .radio()
     .min_width(px(144.));
     let mut label = "";
     for (index, (value, text)) in choices.into_iter().enumerate() {
@@ -759,7 +744,7 @@ fn settings_choice_row<T: Copy+PartialEq+'static, const N: usize>(
         }
         menu = menu.option(format!("{id}-{index}"), text, value);
     }
-    let control = Dropdown::new(Button::new(id).label(label), format!("{title}，{label}")).menu(menu);
+    let control = Select::new(Button::new(id).label(label), format!("{title}，{label}")).menu(menu);
     FormField::new(title, control).help(help)
 }
 

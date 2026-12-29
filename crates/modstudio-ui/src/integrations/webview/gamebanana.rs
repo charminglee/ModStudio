@@ -1,7 +1,10 @@
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail, ensure};
-use gpui::{
+use gpui_webview::WebView;
+use modstudio_core::paths::config_root;
+use nyui::gpui::{
+    self,
     AppContext as _,
     AsyncWindowContext,
     Bounds,
@@ -16,8 +19,6 @@ use gpui::{
     px,
     size,
 };
-use gpui_webview::WebView;
-use modstudio_core::paths::config_root;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use webview2_com::ClearBrowsingDataCompletedHandler;

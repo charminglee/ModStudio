@@ -1,5 +1,21 @@
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
+use modstudio_mods::BatchModAction;
+use modstudio_mods::logic::{ALL_CATEGORY, OTHER_CATEGORY};
+use modstudio_mods::repository::RandomSetting;
+use nyui::components::{
+    Button,
+    ButtonSize,
+    ButtonVariant,
+    HighlightEffect,
+    IconSource,
+    NavigationItem,
+    Ripple,
+    TextInput,
+    Toggle,
+    ToggleKind,
+};
+use nyui::gpui::prelude::FluentBuilder as _;
+use nyui::gpui::{
+    self,
     Context,
     InteractiveElement as _,
     IntoElement,
@@ -13,25 +29,17 @@ use gpui::{
     div,
     px,
 };
-use modstudio_mods::BatchModAction;
-use modstudio_mods::logic::{ALL_CATEGORY, OTHER_CATEGORY};
-use modstudio_mods::repository::RandomSetting;
-use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
-use modstudio_ui_kit::category::Ripple;
-use modstudio_ui_kit::form::{TextInput, Toggle, ToggleKind};
-use modstudio_ui_kit::motion::{InteractionHost as _, InteractionSample, content_in_offset_y, fade};
-use modstudio_ui_kit::navigation::{NavigationIcon, NavigationItem};
-use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
-use modstudio_ui_kit::tokens::Colors;
 
 use super::motion::ModStatusKind;
 use super::{ESTIMATED_GROUP_GAP, LibraryEvent, LibraryPage, StatusFilter};
 use crate::app::Session;
-use crate::app::updates::{UpdateAction, VersionState};
 use crate::app::modals::ActiveModal;
 use crate::app::sidebar::{render_sidebar, sidebar_layout};
+use crate::app::updates::{UpdateAction, VersionState};
 use crate::assets::svg_icon;
 use crate::graphics::{GroupBorders, GroupHeadingAction, trapezoid_group_heading};
+use crate::motion::{InteractionHost as _, InteractionSample, content_in_offset_y, fade};
+use crate::themes::{Colors, ResolvedTheme};
 
 impl Render for LibraryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -48,18 +56,13 @@ fn render_mod_library_view(
 ) -> impl IntoElement + use<> {
     let search_lower = app.search_input.read(cx).value().trim().to_lowercase();
     let now = app.frame_now;
-    app.ensure_derived_cache(
-        Session::config(cx),
-        ThemeManager::current(cx),
-        &search_lower,
-        now,
-    );
+    app.ensure_derived_cache(Session::config(cx), &crate::themes::current(cx), &search_lower, now);
 
     let sidebar = render_category_sidebar(app, cx);
     let library = if Session::config(cx).library_ready() {
         render_mod_list(app, &search_lower, cx).into_any_element()
     } else {
-        let theme = ThemeManager::current(cx);
+        let theme = &crate::themes::current(cx);
         let config = Session::config(cx);
         div()
             .flex_1()
@@ -97,13 +100,12 @@ fn render_category_sidebar(
             .preload(categories.iter().map(String::as_str), cx);
     }
     let ripple = app.ripple.as_ref();
-    let theme = ThemeManager::current(cx);
+    let theme = &crate::themes::current(cx);
     let entry = |id, name: &str, label: &str, icon| {
         let paint = theme.category(name);
         let target = name.to_owned();
-        let on_select = cx.listener(move |this, &origin: &gpui::Point<Pixels>, _, cx| {
-            let now = cx.background_executor().now();
-            this.ripple = paint.map(|_| (target.clone(), Ripple { origin, start: now }));
+        let on_select = cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+            this.ripple = paint.map(|_| (target.clone(), Ripple::from_click(event, cx)));
             cx.emit(LibraryEvent::SelectCategory(target.clone()));
             cx.notify();
         });
@@ -111,19 +113,17 @@ fn render_category_sidebar(
             .icon(icon)
             .count(app.index.category_counts.get(name).copied().unwrap_or(0))
             .selected(selected == name)
-            .when_some(paint, |item, paint| {
-                let ripple = ripple
-                    .filter(|(key, _)| key == name)
-                    .map(|(_, ripple)| *ripple);
-                item.category(paint, ripple)
+            .when_some(paint.filter(|_| selected == name), |item, paint| {
+                let ripple = ripple.filter(|(key, _)| key == name).map(|(_, ripple)| *ripple);
+                item.background_layer(HighlightEffect::new(paint).ripple(ripple))
             })
             .on_select(on_select)
     };
     let mut items = Vec::with_capacity(categories.len());
     for name in categories {
         let icon = match app.avatars.get(name) {
-            Some(img) => NavigationIcon::Avatar(img),
-            None => NavigationIcon::Svg("icons/blocks.svg"),
+            Some(img) => IconSource::Image(img),
+            None => IconSource::from("icons/blocks.svg"),
         };
         items.push(entry(format!("cat-item-{name}"), name, name, icon));
     }
@@ -133,13 +133,13 @@ fn render_category_sidebar(
             "cat-footer-other".to_owned(),
             OTHER_CATEGORY,
             OTHER_CATEGORY,
-            NavigationIcon::Svg("icons/blocks.svg"),
+            IconSource::from("icons/blocks.svg"),
         ),
         entry(
             "cat-footer-all".to_owned(),
             ALL_CATEGORY,
             "全部模组",
-            NavigationIcon::Svg("icons/blocks.svg"),
+            IconSource::from("icons/blocks.svg"),
         ),
     ];
 
@@ -149,18 +149,12 @@ fn render_category_sidebar(
         footer_items,
         Some("暂无角色分类"),
         enter_progress,
-        now,
-        &mut app.sidebar_motion,
         cx,
     )
 }
 
-fn render_mod_list(
-    app: &LibraryPage,
-    search: &str,
-    cx: &mut Context<LibraryPage>,
-) -> impl IntoElement + use<> {
-    let theme = &ThemeManager::snapshot(cx);
+fn render_mod_list(app: &LibraryPage, search: &str, cx: &mut Context<LibraryPage>) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let now = app.frame_now;
@@ -242,17 +236,9 @@ fn render_mod_list(
                        cx: &mut Context<LibraryPage>| {
         let active = status_filter == target;
         let bg = if active {
-            modstudio_ui_kit::motion::mix_color(
-                colors.accent,
-                colors.accent_hover,
-                sample.hover_fast,
-            )
+            crate::motion::mix_color(colors.accent, colors.accent_hover, sample.hover_fast)
         } else {
-            modstudio_ui_kit::motion::mix_color(
-                colors.surface_hover,
-                colors.surface_pressed,
-                sample.hover_fast,
-            )
+            crate::motion::mix_color(colors.surface_hover, colors.surface_pressed, sample.hover_fast)
         };
         let press_inset = sample.press_inset();
         div()
@@ -435,10 +421,8 @@ fn render_mod_list(
                 .min_h_0()
                 .child(
                     gpui::list(state.clone(), move |index, _, cx| {
-                        view.update(cx, |view, cx| {
-                            render_mod_row(view, index, segments.clone(), cx)
-                        })
-                        .unwrap_or_else(|_| div().into_any_element())
+                        view.update(cx, |view, cx| render_mod_row(view, index, segments.clone(), cx))
+                            .unwrap_or_else(|_| div().into_any_element())
                     })
                     .size_full(),
                 )
@@ -675,7 +659,7 @@ fn render_mod_row(
     borders: GroupBorders,
     cx: &mut Context<LibraryPage>,
 ) -> gpui::AnyElement {
-    let theme = ThemeManager::current(cx);
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -716,23 +700,22 @@ fn render_mod_row(
     let row_bg = if is_active || is_checked {
         colors.row_selected
     } else {
-        modstudio_ui_kit::motion::mix_color(colors.row, colors.row_hover, row_sample.hover_normal)
+        crate::motion::mix_color(colors.row, colors.row_hover, row_sample.hover_normal)
     };
 
     // 原版 `.mod-status` 状态变更 240ms 淡入与 140ms 颜色平滑过渡
     let status_kind = ModStatusKind::from_flags(item.installed, item.invalid);
     let (status_icon, status_text, target_status_color) = status_visual(&colors, status_kind);
-    let (status_color, status_alpha) = if let Some((prev_kind, color_t, fade_alpha)) =
-        app.status_tracker.sample(&item.name, now)
-    {
-        let (_, _, prev_color) = status_visual(&colors, prev_kind);
-        (
-            modstudio_ui_kit::motion::mix_color(prev_color, target_status_color, color_t),
-            fade_alpha,
-        )
-    } else {
-        (target_status_color, 1.0)
-    };
+    let (status_color, status_alpha) =
+        if let Some((prev_kind, color_t, fade_alpha)) = app.status_tracker.sample(&item.name, now) {
+            let (_, _, prev_color) = status_visual(&colors, prev_kind);
+            (
+                crate::motion::mix_color(prev_color, target_status_color, color_t),
+                fade_alpha,
+            )
+        } else {
+            (target_status_color, 1.0)
+        };
 
     let name_for_open = item.name.clone();
     let name_for_check = item.name.clone();
@@ -890,9 +873,7 @@ fn render_mod_row(
         .flex()
         .items_center()
         .gap(d.inline_gap)
-        .when(!is_last, |el| {
-            el.border_b(d.border).border_color(colors.rule)
-        })
+        .when(!is_last, |el| el.border_b(d.border).border_color(colors.rule))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
@@ -1078,11 +1059,7 @@ fn render_mod_row(
                     })),
                 }
             });
-            el.child(trapezoid_group_heading(
-                label,
-                action,
-                ThemeManager::current(cx),
-            ))
+            el.child(trapezoid_group_heading(label, action, &crate::themes::current(cx)))
         })
         .child(body)
         .when(row.last, |el| el.pb(px(ESTIMATED_GROUP_GAP)))

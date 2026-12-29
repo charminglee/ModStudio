@@ -8,7 +8,6 @@ mod view;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Context, Entity, EventEmitter, Subscription, Task, Window};
 use modstudio_community::YoudaoCredentialsStatus;
 use modstudio_community::youdao::{get_credentials_status, save_credentials};
 use modstudio_core::cache::{CacheKind, CacheSizes, format_bytes, measure_cache_sizes};
@@ -17,14 +16,13 @@ use modstudio_core::config::{
     save_game_config_file,
 };
 use modstudio_core::logger::AppLogger;
-use modstudio_ui_kit::editor::CodeDocument;
-use modstudio_ui_kit::form::{InputEvent, InputState};
+use nyui::components::{CodeDocument, InputEvent, InputState};
+use nyui::gpui::{self, AppContext as _, Context, Entity, EventEmitter, Subscription, Task, Window};
+use nyui::theme::ThemeManager;
+use view::ini_highlights;
 
 use crate::app::Session;
-use crate::app::sidebar::SidebarMotionState;
-use modstudio_ui_kit::motion::OneShotTransition;
-use modstudio_ui_kit::theme::ThemeManager;
-use view::ini_highlights;
+use crate::motion::OneShotTransition;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PathField {
@@ -193,7 +191,6 @@ pub(crate) struct SettingsPage {
     visible: bool,
     groups: Option<Vec<String>>,
     _subscriptions: Vec<Subscription>,
-    sidebar_motion: SidebarMotionState,
     sidebar_enter: OneShotTransition,
     section_enter: OneShotTransition,
 }
@@ -251,17 +248,11 @@ impl SettingsPage {
         });
 
         let mut on_commit = |input: &Entity<InputState>, section| {
-            cx.subscribe_in(
-                input,
-                window,
-                move |page, _, event: &InputEvent, window, cx| {
-                    if page.section == section
-                        && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. })
-                    {
-                        page.commit_section(window, cx);
-                    }
-                },
-            )
+            cx.subscribe_in(input, window, move |page, _, event: &InputEvent, window, cx| {
+                if page.section == section && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                    page.commit_section(window, cx);
+                }
+            })
         };
         let mut subscriptions: Vec<_> = path_inputs
             .iter()
@@ -281,28 +272,23 @@ impl SettingsPage {
             save_task: None,
         });
         for (index, ini) in ini_editors.iter().enumerate() {
-            subscriptions.push(cx.subscribe(
-                ini.document.input(),
-                move |this, editor, event, cx| {
-                    if !matches!(event, InputEvent::Change) {
-                        return;
-                    }
-                    let ini = &mut this.ini_editors[index];
-                    ini.document
-                        .set_highlights(ini_highlights(&editor.read(cx).value()));
-                    if !ini.conflict {
-                        ini.error = None;
-                        ini.save_task = ini.dirty(cx).then(|| {
-                            cx.spawn(async move |view, cx| {
-                                cx.background_executor().timer(INI_AUTOSAVE_DELAY).await;
-                                let _ =
-                                    view.update(cx, |this, cx| this.ini_editors[index].commit(cx));
-                            })
-                        });
-                    }
-                    cx.notify();
-                },
-            ));
+            subscriptions.push(cx.subscribe(ini.document.input(), move |this, editor, event, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let ini = &mut this.ini_editors[index];
+                ini.document.set_highlights(ini_highlights(&editor.read(cx).value()));
+                if !ini.conflict {
+                    ini.error = None;
+                    ini.save_task = ini.dirty(cx).then(|| {
+                        cx.spawn(async move |view, cx| {
+                            cx.background_executor().timer(INI_AUTOSAVE_DELAY).await;
+                            let _ = view.update(cx, |this, cx| this.ini_editors[index].commit(cx));
+                        })
+                    });
+                }
+                cx.notify();
+            }));
         }
 
         Self {
@@ -318,28 +304,19 @@ impl SettingsPage {
             visible: false,
             groups: None,
             _subscriptions: subscriptions,
-            sidebar_motion: SidebarMotionState::new(),
             sidebar_enter: OneShotTransition::settled(),
             section_enter: OneShotTransition::settled(),
         }
     }
 
     fn trigger_entry_motion(&mut self, cx: &gpui::App) {
-        let motion = &ThemeManager::current(cx).motion;
+        let motion = &crate::themes::current(cx).motion;
         let now = cx.background_executor().now();
         self.section_enter = OneShotTransition::start(now, motion.enter);
     }
 
-    fn has_pending_motion(&self, now: Instant) -> bool {
-        self.sidebar_motion.is_active(now)
-    }
-
     fn advance_motion(&mut self, now: Instant) -> bool {
-        let mut active = false;
-        active |= self.sidebar_motion.advance(now);
-        active |= self.sidebar_enter.advance(now);
-        active |= self.section_enter.advance(now);
-        active
+        self.sidebar_enter.advance(now) | self.section_enter.advance(now)
     }
 
     pub(crate) fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -374,7 +351,7 @@ impl SettingsPage {
             SettingsSection::General => self.refresh_cache_sizes(cx),
             SettingsSection::Advanced => self.refresh_ini_text(window, cx),
             SettingsSection::Preferences => self.prune_groups(cx),
-            _ => {}
+            _ => {},
         }
     }
 
@@ -468,12 +445,7 @@ impl SettingsPage {
     }
 }
 
-fn set_input_if_changed(
-    input: &Entity<InputState>,
-    target: &str,
-    window: &mut Window,
-    cx: &mut Context<SettingsPage>,
-) {
+fn set_input_if_changed(input: &Entity<InputState>, target: &str, window: &mut Window, cx: &mut Context<SettingsPage>) {
     if input.read(cx).value().as_ref() != target {
         input.update(cx, |s, cx| s.set_value(target.to_string(), window, cx));
     }
@@ -519,7 +491,7 @@ impl SettingsPage {
             }
         }
         match self.section {
-            SettingsSection::General => {}
+            SettingsSection::General => {},
             SettingsSection::Preferences => {
                 let aes = self.aes_key_input.read(cx).value().trim().to_string();
                 if aes == Session::config(cx).workbench_aes_key {
@@ -528,7 +500,7 @@ impl SettingsPage {
                     patch.workbench_aes_key = Some(aes);
                     changed = true;
                 }
-            }
+            },
             SettingsSection::Advanced => self.commit_ini_files(cx),
             SettingsSection::Community => self.commit_youdao_credentials(window, cx),
         }
@@ -563,19 +535,19 @@ impl SettingsPage {
                 set_input_if_changed(&self.youdao_id_input, &app_id, window, cx);
                 set_input_if_changed(&self.youdao_secret_input, "", window, cx);
                 cx.notify();
-            }
+            },
             Err(error) => {
                 AppLogger::global().error(format!("保存有道凭据失败：{error:#}"));
-            }
+            },
         }
     }
 }
 
 impl IniEditor {
     fn dirty(&self, cx: &gpui::App) -> bool {
-        self.original.as_deref().is_some_and(|original| {
-            self.document.input().read(cx).value().as_ref() != normalize_ini_text(original)
-        })
+        self.original
+            .as_deref()
+            .is_some_and(|original| self.document.input().read(cx).value().as_ref() != normalize_ini_text(original))
     }
 
     fn reload(&mut self, window: &mut Window, cx: &mut Context<SettingsPage>) {
@@ -600,12 +572,12 @@ impl IniEditor {
                         .input()
                         .update(cx, |editor, cx| editor.set_value(text, window, cx));
                 }
-            }
+            },
             Err(error) => {
                 let message = format!("读取{}失败：{error:#}", self.target.title());
                 AppLogger::global().error(&message);
                 self.error = Some(message);
-            }
+            },
         }
     }
 
@@ -631,13 +603,13 @@ impl IniEditor {
                 self.error = None;
                 cx.emit(SettingsEvent::IniSaved(Box::new(next)));
                 AppLogger::global().info(format!("已保存{}。", self.target.title()));
-            }
+            },
             Err(error) => {
                 let message = format!("保存{}失败：{error:#}", self.target.title());
                 self.conflict = error.is::<ConfigFileConflict>();
                 self.error = Some(message.clone());
                 AppLogger::global().error(message);
-            }
+            },
         }
         cx.notify();
     }

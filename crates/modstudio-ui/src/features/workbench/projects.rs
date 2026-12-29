@@ -1,25 +1,39 @@
 //! 工作台 UE 5.6 模组项目视图：项目创建／打开、引擎与工程绑定、资产清单、Files 素材库回收站与异步烘焙校验。
 
-use crate::app::Session;
-use modstudio_core::logger::AppLogger;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Window, div, px,
-};
-use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
-use modstudio_ui_kit::feedback::InlineNotice;
+use modstudio_core::logger::AppLogger;
 use modstudio_workbench::projects::{
-    WorkbenchProject, add_project_assets, bind_engine, bind_uproject, build_project,
-    create_project, import_project_files, open_project, remove_project_asset, trash_project_file,
+    WorkbenchProject,
+    add_project_assets,
+    bind_engine,
+    bind_uproject,
+    build_project,
+    create_project,
+    import_project_files,
+    open_project,
+    remove_project_asset,
+    trash_project_file,
+};
+use nyui::components::{Button, ButtonSize, ButtonVariant, InlineNotice};
+use nyui::gpui::prelude::FluentBuilder as _;
+use nyui::gpui::{
+    self,
+    Context,
+    InteractiveElement as _,
+    IntoElement,
+    ParentElement as _,
+    Styled as _,
+    Window,
+    div,
+    px,
 };
 use tokio::sync::mpsc;
 
 use super::WorkbenchPage;
+use crate::app::Session;
 use crate::assets::svg_icon;
-use modstudio_ui_kit::theme::ThemeManager;
 
 #[derive(Default)]
 pub(super) struct ProjectsViewState {
@@ -81,11 +95,8 @@ impl ProjectAction {
             Self::Build => {
                 let project = current()?;
                 let dir = build_project(&project, &mut progress)?;
-                return Ok((
-                    project,
-                    format!("构建成功并已通过容器校验：{}", dir.display()),
-                ));
-            }
+                return Ok((project, format!("构建成功并已通过容器校验：{}", dir.display())));
+            },
             edit => {
                 let mut project = current()?;
                 let next = Arc::make_mut(&mut project);
@@ -99,7 +110,7 @@ impl ProjectAction {
                     _ => unreachable!(),
                 }
                 project
-            }
+            },
         };
         Ok((next, format!("{label}成功。")))
     }
@@ -117,11 +128,13 @@ impl WorkbenchPage {
         let project = self.projects.project.clone();
         let label = action.label();
         let opening = matches!(action, ProjectAction::Create(_) | ProjectAction::Open(_));
-        self.projects.activity = Some(if matches!(action, ProjectAction::Build) {
-            Activity::Building
-        } else {
-            Activity::Editing
-        });
+        self.projects.activity = Some(
+            if matches!(action, ProjectAction::Build) {
+                Activity::Building
+            } else {
+                Activity::Editing
+            },
+        );
         let notice = format!("正在{label}……");
         AppLogger::global().info(&notice);
         self.projects.notice = Some(notice);
@@ -149,12 +162,12 @@ impl WorkbenchPage {
                 Ok((_, message)) => {
                     AppLogger::global().info(message);
                     message.clone()
-                }
+                },
                 Err(error) => {
                     let message = format!("{label}失败：{error:#}");
                     AppLogger::global().error(&message);
                     message
-                }
+                },
             };
             let _ = page.update(cx, |page, cx| {
                 page.projects.activity = None;
@@ -222,7 +235,7 @@ impl WorkbenchPage {
                 } else {
                     dialog
                 }
-            }
+            },
             ProjectList::Files => dialog.set_title("选择要导入项目 Files 目录的素材"),
         };
         Session::run_file_dialog(
@@ -246,8 +259,8 @@ fn render_project_list(
     project: &WorkbenchProject,
     state: &ProjectsViewState,
     cx: &mut Context<WorkbenchPage>,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
+) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -308,9 +321,7 @@ fn render_project_list(
                         .variant(ButtonVariant::Primary)
                         .size(ButtonSize::Small)
                         .label(add)
-                        .on_click(cx.listener(move |page, _, window, cx| {
-                            page.add_to_project(list, window, cx)
-                        })),
+                        .on_click(cx.listener(move |page, _, window, cx| page.add_to_project(list, window, cx))),
                 ),
         );
     if count == 0 {
@@ -346,9 +357,7 @@ fn render_project_list(
                                         .px_2()
                                         .gap_2()
                                         .text_xs()
-                                        .child(
-                                            div().truncate().flex_1().min_w_0().child(name.clone()),
-                                        )
+                                        .child(div().truncate().flex_1().min_w_0().child(name.clone()))
                                         .child(
                                             Button::new((prefix, idx))
                                                 .disabled(busy)
@@ -374,11 +383,8 @@ fn render_project_list(
     panel
 }
 
-pub fn render_projects_toolbar(
-    app: &WorkbenchPage,
-    cx: &mut Context<WorkbenchPage>,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
+pub fn render_projects_toolbar(app: &WorkbenchPage, cx: &mut Context<WorkbenchPage>) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let d = theme.dimensions;
     let st = &app.projects;
     let busy = st.activity.is_some();
@@ -412,12 +418,7 @@ pub fn render_projects_toolbar(
                     .size(ButtonSize::Small)
                     .label("绑定 UE 5.6")
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.pick_project_folder(
-                            "选择 UE 5.6 引擎安装目录",
-                            ProjectAction::BindEngine,
-                            window,
-                            cx,
-                        )
+                        this.pick_project_folder("选择 UE 5.6 引擎安装目录", ProjectAction::BindEngine, window, cx)
                     })),
             )
             .child(
@@ -434,20 +435,15 @@ pub fn render_projects_toolbar(
                     .label("烘焙并校验容器")
                     .loading(building)
                     .disabled(busy || !Session::config(cx).game.supports_packages())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.run_project_action(ProjectAction::Build, cx)
-                    })),
+                    .on_click(cx.listener(|this, _, _, cx| this.run_project_action(ProjectAction::Build, cx))),
             );
     }
 
     row.child(btn_open).child(btn_new)
 }
 
-pub fn render_projects_view(
-    app: &WorkbenchPage,
-    cx: &mut Context<WorkbenchPage>,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
+pub fn render_projects_view(app: &WorkbenchPage, cx: &mut Context<WorkbenchPage>) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -512,9 +508,7 @@ pub fn render_projects_view(
                 .spawn(async move {
                     match std::fs::create_dir_all(&directory) {
                         Ok(()) => crate::open_path_detached(directory),
-                        Err(error) => {
-                            AppLogger::global().error(format!("创建构建目录失败：{error}"))
-                        }
+                        Err(error) => AppLogger::global().error(format!("创建构建目录失败：{error}")),
                     }
                 })
                 .detach();
@@ -568,13 +562,7 @@ pub fn render_projects_view(
                                 }
                             ))),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(open_proj_btn)
-                            .child(open_builds_btn),
-                    ),
+                    .child(div().flex().gap_2().child(open_proj_btn).child(open_builds_btn)),
             )
             .child(
                 div()

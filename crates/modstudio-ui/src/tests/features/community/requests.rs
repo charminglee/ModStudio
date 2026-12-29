@@ -1,6 +1,9 @@
+use nyui::gpui;
+use nyui::gpui::TestAppContext;
+
 use super::*;
-use crate::{app::AppPage, assets::BrandImages};
-use gpui::TestAppContext;
+use crate::app::AppPage;
+use crate::assets::BrandImages;
 
 #[test]
 fn partial_likes_keep_previous_marks_until_complete_and_never_mix_accounts() {
@@ -103,7 +106,6 @@ fn account_prefers_member_ids_and_forgets_the_previous_user() {
 fn card_badges_follow_download_history_and_account_independently(cx: &mut TestAppContext) {
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     cx.update(|cx| {
-        gpui::init(cx);
         Session::start(runtime.handle().clone(), cx);
     });
     let (entity, cx) = cx.add_window_view(|w, cx| CommunityPage::new(BrandImages::load(), w, cx));
@@ -184,7 +186,6 @@ fn card_badges_follow_download_history_and_account_independently(cx: &mut TestAp
 fn new_badge_tracks_the_hovered_card_across_refreshes(cx: &mut TestAppContext) {
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     cx.update(|cx| {
-        gpui::init(cx);
         Session::start(runtime.handle().clone(), cx);
     });
     let (entity, cx) = cx.add_window_view(|w, cx| CommunityPage::new(BrandImages::load(), w, cx));
@@ -240,7 +241,6 @@ fn obsolete_reads_cannot_repopulate_a_detail_or_cleared_cache(cx: &mut TestAppCo
         .build()
         .unwrap();
     cx.update(|cx| {
-        gpui::init(cx);
         Session::start(runtime.handle().clone(), cx);
     });
     let (entity, cx) =
@@ -308,7 +308,6 @@ fn comment_pages_skip_repeats_and_stop_when_paging_does_not_advance(cx: &mut Tes
         .build()
         .unwrap();
     cx.update(|cx| {
-        gpui::init(cx);
         Session::start(runtime.handle().clone(), cx);
     });
     let (entity, cx) = cx.add_window_view(|w, cx| CommunityPage::new(BrandImages::load(), w, cx));
@@ -347,7 +346,6 @@ fn scrolling_appends_unique_mods_without_resetting_the_grid(cx: &mut TestAppCont
         .build()
         .unwrap();
     cx.update(|cx| {
-        gpui::init(cx);
         Session::start(runtime.handle().clone(), cx);
     });
     let (entity, cx) = cx.add_window_view(|w, cx| CommunityPage::new(BrandImages::load(), w, cx));

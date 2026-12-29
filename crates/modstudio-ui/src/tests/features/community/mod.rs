@@ -5,11 +5,10 @@ use super::*;
 
 #[gpui::test]
 fn community_card_info_wraps_upward_over_a_fixed_height_cover(cx: &mut gpui::TestAppContext) {
-    use gpui::{ScrollDelta, ScrollEvent, point, px, size};
+    use nyui::gpui::{ScrollDelta, ScrollEvent, point, px, size};
 
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     cx.update(|cx| {
-        gpui::init(cx);
         crate::app::Session::start(runtime.handle().clone(), cx);
     });
     let (_, cx) = cx.add_window_view(|window, cx| {
@@ -44,7 +43,7 @@ fn community_card_info_wraps_upward_over_a_fixed_height_cover(cx: &mut gpui::Tes
     let short_metrics = cx.debug_bounds("gb-card-metrics-4").unwrap();
     let next = cx.debug_bounds("gb-card-5").unwrap();
     let (ty, d) = cx.read(|cx| {
-        let theme = ThemeManager::current(cx);
+        let theme = &crate::themes::current(cx);
         (theme.typography, theme.dimensions)
     });
     assert_eq!(card.size.height, px(242.));
@@ -108,7 +107,6 @@ fn queued_review_animates_over_an_idle_download_drawer(cx: &mut gpui::TestAppCon
 
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     cx.update(|cx| {
-        gpui::init(cx);
         crate::app::Session::start(runtime.handle().clone(), cx);
     });
     let (app, cx) = cx.add_window_view(|window, cx| {
@@ -199,7 +197,6 @@ fn long_gif_keeps_every_frame_and_supports_cancellation() {
 fn closing_detail_releases_gif_before_exit_animation_ends(cx: &mut gpui::TestAppContext) {
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     cx.update(|cx| {
-        gpui::init(cx);
         crate::app::Session::start(runtime.handle().clone(), cx);
     });
     let (entity, cx) = cx.add_window_view(|w, cx| CommunityPage::new(BrandImages::load(), w, cx));

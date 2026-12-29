@@ -6,8 +6,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
-use gpui::{App, Entity};
-use gpui_kit::{Context, Window};
 use modstudio_core::config::AppConfigPatch;
 use modstudio_core::logger::AppLogger;
 use modstudio_mods::archive::is_supported_archive;
@@ -46,6 +44,7 @@ use modstudio_mods::repository::{
     uninstall,
 };
 use modstudio_mods::{BatchModAction, ModInfo, OperationResult};
+use nyui::gpui::{self, App, Context, Entity, Window};
 use tokio::sync::mpsc;
 
 use super::{LibraryEvent, LibraryPage, StatusFilter};
@@ -79,10 +78,7 @@ pub(crate) struct RetryAction {
 }
 
 impl RetryAction {
-    fn new(
-        cx: &App,
-        run: impl FnOnce(&mut ModStudioApp, &mut Window, &mut Context<ModStudioApp>) + 'static,
-    ) -> Self {
+    fn new(cx: &App, run: impl FnOnce(&mut ModStudioApp, &mut Window, &mut Context<ModStudioApp>)+'static) -> Self {
         let config = Session::config(cx);
         Self {
             game: config.game.id.clone(),
@@ -176,7 +172,7 @@ impl ModStudioApp {
                 self.sync_settings_groups(cx);
                 self.sync_update_states(cx);
                 self.filter_library_targets(cx);
-            }
+            },
             LibraryEvent::ProfileLoaded(profile) => self.accept_update_profile(profile.clone(), cx),
             LibraryEvent::Updates(action) => self.handle_update_action(action, window, cx),
             LibraryEvent::SelectCategory(name) => {
@@ -184,39 +180,29 @@ impl ModStudioApp {
                     self.record_navigation(cx);
                 }
                 self.apply_library_category(name, window, cx);
-            }
+            },
             LibraryEvent::PickArchives => self.pick_and_enqueue_archives(window, cx),
             LibraryEvent::Install(name) => self.start_install_mod(name.clone(), cx),
             LibraryEvent::Uninstall(name) => self.start_uninstall_mod(name.clone(), cx),
             LibraryEvent::Reinstall(name) => self.start_reinstall_mod(name.clone(), cx),
             LibraryEvent::Repackage(name) => self.start_repackage_mod(name.clone(), window, cx),
             LibraryEvent::AddArchive(name) => self.start_add_from_archive(name.clone(), window, cx),
-            LibraryEvent::ReplaceArchive(name) => {
-                self.start_replace_from_archive(name.clone(), window, cx)
-            }
+            LibraryEvent::ReplaceArchive(name) => self.start_replace_from_archive(name.clone(), window, cx),
             LibraryEvent::ExportZip(name) => self.start_export_zip(name.clone(), window, cx),
             LibraryEvent::CopyToClipboard(text, message) => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
                 self.show_toast(true, *message, cx);
-            }
-            LibraryEvent::ToggleInvalid(name, invalid) => {
-                self.start_toggle_invalid(name.clone(), *invalid, cx)
-            }
+            },
+            LibraryEvent::ToggleInvalid(name, invalid) => self.start_toggle_invalid(name.clone(), *invalid, cx),
             LibraryEvent::ToggleRandomOnLaunch(setting, enabled) => {
                 self.start_toggle_random(setting.clone(), *enabled, cx)
-            }
+            },
             LibraryEvent::ToggleSubMod(name, sub, enabled) => {
                 self.start_toggle_sub_mod(name.clone(), sub.clone(), *enabled, cx)
-            }
-            LibraryEvent::SetCategoryInstalled(install) => {
-                self.start_install_or_uninstall_all(*install, cx)
-            }
-            LibraryEvent::Batch(action, names) => {
-                self.start_batch_action(*action, names.clone(), cx)
-            }
-            LibraryEvent::Modal(modal, Some(text)) => {
-                self.open_modal_with_text((**modal).clone(), text, window, cx)
-            }
+            },
+            LibraryEvent::SetCategoryInstalled(install) => self.start_install_or_uninstall_all(*install, cx),
+            LibraryEvent::Batch(action, names) => self.start_batch_action(*action, names.clone(), cx),
+            LibraryEvent::Modal(modal, Some(text)) => self.open_modal_with_text((**modal).clone(), text, window, cx),
             LibraryEvent::Modal(modal, None) => self.open_modal((**modal).clone(), cx),
         }
     }
@@ -323,7 +309,7 @@ impl ModStudioApp {
             RetryStep::Run => (action.run)(self, window, cx),
             RetryStep::Stop(process) | RetryStep::RetryStop(process) => {
                 self.stop_for_action(process, action, window, cx);
-            }
+            },
             RetryStep::Recheck => {
                 // 原句柄不可用或操作上下文已变更，重新检测到的进程需要单独确认。
                 if let Some(current) = RunningGame::detect(&Session::config(cx).game) {
@@ -334,7 +320,7 @@ impl ModStudioApp {
                     self.game_running = false;
                     (action.run)(self, window, cx);
                 }
-            }
+            },
         }
     }
 
@@ -403,9 +389,9 @@ impl ModStudioApp {
         if let Some(action) = retry.batch && !result.failed_names.is_empty() {
             let failed: std::collections::HashSet<_> = result.failed_names.iter().collect();
             let library = self.pages.library.read(cx);
-            retry.items.extend(
-                library.mods.iter().filter(|item| failed.contains(&item.name)).cloned(),
-            );
+            retry
+                .items
+                .extend(library.mods.iter().filter(|item| failed.contains(&item.name)).cloned());
             retry.run = Box::new(move |app, _, cx| app.start_batch_action(action, result.failed_names, cx));
         }
         // 删除备份失败前可能已成功移除安装目录。
@@ -469,9 +455,9 @@ impl ModStudioApp {
     {
         let job = self.spawn_mod_job(initial_message, job, cx);
         cx.spawn(async move |this, cx| {
-            let (result, next_selected) = job.await.unwrap_or_else(|error| {
-                (OperationResult::err(format!("模组任务异常：{error}")), None)
-            });
+            let (result, next_selected) = job
+                .await
+                .unwrap_or_else(|error| (OperationResult::err(format!("模组任务异常：{error}")), None));
             let _ = this.update(cx, |view, cx| {
                 view.set_busy_activity(None, cx);
                 view.refresh_mod_library(next_selected, cx);
@@ -485,16 +471,8 @@ impl ModStudioApp {
     }
 
     /// 将拖拽或选择的文件／目录过滤后推入导入确认队列。
-    pub(crate) fn enqueue_imports(
-        &mut self,
-        paths: Vec<PathBuf>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let mut queue: VecDeque<PathBuf> = paths
-            .into_iter()
-            .filter(|p| is_importable_mod_path(p))
-            .collect();
+    pub(crate) fn enqueue_imports(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let mut queue: VecDeque<PathBuf> = paths.into_iter().filter(|p| is_importable_mod_path(p)).collect();
         let Some(first) = queue.pop_front() else {
             self.show_toast(false, "仅支持拖入 .zip、.rar、.7z 压缩包或模组文件夹。", cx);
             return;
@@ -540,7 +518,7 @@ impl ModStudioApp {
             Some(ActiveModal::ImportItem { remaining, .. }) => {
                 let first = remaining.pop_front();
                 first.map(|item| (item, remaining.clone()))
-            }
+            },
             _ => None,
         };
         if let Some((item, rest)) = next {
@@ -585,7 +563,9 @@ impl ModStudioApp {
         let retry = {
             let source = source.clone();
             let name = preferred_name.clone();
-            RetryAction::new(cx, move |app, _, cx| app.import_item(source, is_folder, keep_archive, name, cx))
+            RetryAction::new(cx, move |app, _, cx| {
+                app.import_item(source, is_folder, keep_archive, name, cx)
+            })
         };
         let paths = RepoPaths::from_config(Session::config(cx));
         let label = source
@@ -617,11 +597,7 @@ impl ModStudioApp {
         );
     }
 
-    pub(crate) fn pick_and_enqueue_archives(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn pick_and_enqueue_archives(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.guard_not_busy(cx) {
             return;
         }
@@ -642,11 +618,7 @@ impl ModStudioApp {
         );
     }
 
-    pub(crate) fn pick_and_open_package_import(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn pick_and_open_package_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.guard_not_busy(cx) {
             return;
         }
@@ -666,22 +638,12 @@ impl ModStudioApp {
                     .file_name()
                     .map(|n| sanitize_directory_name(&n.to_string_lossy()))
                     .unwrap_or_else(|| "新模组".to_string());
-                this.open_modal_with_text(
-                    ActiveModal::PackageImport { source_dir: dir },
-                    default_name,
-                    window,
-                    cx,
-                );
+                this.open_modal_with_text(ActiveModal::PackageImport { source_dir: dir }, default_name, window, cx);
             },
         );
     }
 
-    pub(crate) fn start_package_and_import(
-        &mut self,
-        source_dir: PathBuf,
-        mod_name: String,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn start_package_and_import(&mut self, source_dir: PathBuf, mod_name: String, cx: &mut Context<Self>) {
         if !self.guard_not_busy(cx) {
             return;
         }
@@ -702,15 +664,10 @@ impl ModStudioApp {
                     Ok(out) => out,
                     Err(error) => {
                         return (OperationResult::err(format!("封包失败：{error:#}")), None);
-                    }
+                    },
                 };
                 report("正在导入打包产物……", Some(90));
-                let res = import_packaged_mod(
-                    &paths,
-                    &mod_name,
-                    &packaged.output_dir,
-                    &game.rename_suffix,
-                );
+                let res = import_packaged_mod(&paths, &mod_name, &packaged.output_dir, &game.rename_suffix);
                 let sel = res.success.then_some(mod_name);
                 (res, sel)
             },
@@ -740,9 +697,9 @@ impl ModStudioApp {
     }
 
     pub(crate) fn start_uninstall_mod(&mut self, mod_name: String, cx: &mut Context<Self>) {
-        let Some((item, retry)) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
-            app.start_uninstall_mod(name, cx)
-        }) else {
+        let Some((item, retry)) =
+            self.editable_mod(&mod_name, cx, move |app, name, _, cx| app.start_uninstall_mod(name, cx))
+        else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -755,9 +712,9 @@ impl ModStudioApp {
     }
 
     pub(crate) fn start_reinstall_mod(&mut self, mod_name: String, cx: &mut Context<Self>) {
-        let Some((item, retry)) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
-            app.start_reinstall_mod(name, cx)
-        }) else {
+        let Some((item, retry)) =
+            self.editable_mod(&mod_name, cx, move |app, name, _, cx| app.start_reinstall_mod(name, cx))
+        else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -843,12 +800,7 @@ impl ModStudioApp {
         .detach();
     }
 
-    pub(crate) fn start_toggle_invalid(
-        &mut self,
-        mod_name: String,
-        invalid: bool,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn start_toggle_invalid(&mut self, mod_name: String, invalid: bool, cx: &mut Context<Self>) {
         let Some((item, retry)) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
             app.start_toggle_invalid(name, invalid, cx)
         }) else {
@@ -876,9 +828,9 @@ impl ModStudioApp {
     }
 
     pub(crate) fn start_remove_mod(&mut self, mod_name: String, cx: &mut Context<Self>) {
-        let Some((item, retry)) = self.editable_mod(&mod_name, cx, move |app, name, _, cx| {
-            app.start_remove_mod(name, cx)
-        }) else {
+        let Some((item, retry)) =
+            self.editable_mod(&mod_name, cx, move |app, name, _, cx| app.start_remove_mod(name, cx))
+        else {
             return;
         };
         let paths = RepoPaths::from_config(Session::config(cx));
@@ -890,12 +842,7 @@ impl ModStudioApp {
         );
     }
 
-    pub(crate) fn start_rename_mod(
-        &mut self,
-        old_name: String,
-        new_name: String,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn start_rename_mod(&mut self, old_name: String, new_name: String, cx: &mut Context<Self>) {
         let retry_new_name = new_name.clone();
         let Some((item, retry)) = self.editable_mod(&old_name, cx, move |app, name, _, cx| {
             app.start_rename_mod(name, retry_new_name, cx)
@@ -931,16 +878,8 @@ impl ModStudioApp {
         let paths = RepoPaths::from_config(Session::config(cx));
         self.run_mod_task(
             retry,
-            format!(
-                "正在{}子模组 {child_name}……",
-                if enabled { "启用" } else { "停用" }
-            ),
-            move |_| {
-                (
-                    set_sub_mod_enabled(&paths, &item, &child_name, enabled),
-                    None,
-                )
-            },
+            format!("正在{}子模组 {child_name}……", if enabled { "启用" } else { "停用" }),
+            move |_| (set_sub_mod_enabled(&paths, &item, &child_name, enabled), None),
             cx,
         );
     }
@@ -989,13 +928,7 @@ impl ModStudioApp {
             "正在重命名模组文件……",
             move |_| {
                 (
-                    rename_mod_file(
-                        &game.rename_suffix,
-                        &paths,
-                        &item,
-                        &rel_path,
-                        &new_file_name,
-                    ),
+                    rename_mod_file(&game.rename_suffix, &paths, &item, &rel_path, &new_file_name),
                     None,
                 )
             },
@@ -1003,12 +936,7 @@ impl ModStudioApp {
         );
     }
 
-    pub(crate) fn start_repackage_mod(
-        &mut self,
-        mod_name: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn start_repackage_mod(&mut self, mod_name: String, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(source) = resolve_reusable_packaging_source(Session::config(cx), &mod_name) {
             self.repackage_mod_from_path(mod_name, source, cx);
             return;
@@ -1054,12 +982,7 @@ impl ModStudioApp {
         );
     }
 
-    pub(crate) fn start_add_from_archive(
-        &mut self,
-        mod_name: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn start_add_from_archive(&mut self, mod_name: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.editable_mod(&mod_name, cx, Self::start_add_from_archive).is_none() {
             return;
         }
@@ -1091,13 +1014,11 @@ impl ModStudioApp {
         );
     }
 
-    pub(crate) fn start_replace_from_archive(
-        &mut self,
-        mod_name: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.editable_mod(&mod_name, cx, Self::start_replace_from_archive).is_none() {
+    pub(crate) fn start_replace_from_archive(&mut self, mod_name: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .editable_mod(&mod_name, cx, Self::start_replace_from_archive)
+            .is_none()
+        {
             return;
         }
         let dialog = rfd::AsyncFileDialog::new()
@@ -1155,12 +1076,7 @@ impl ModStudioApp {
         );
     }
 
-    pub(crate) fn start_export_zip(
-        &mut self,
-        mod_name: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn start_export_zip(&mut self, mod_name: String, window: &mut Window, cx: &mut Context<Self>) {
         if !self.guard_not_busy(cx) {
             return;
         }
@@ -1211,11 +1127,7 @@ impl ModStudioApp {
         );
     }
 
-    pub(crate) fn start_install_or_uninstall_all(
-        &mut self,
-        install_mode: bool,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn start_install_or_uninstall_all(&mut self, install_mode: bool, cx: &mut Context<Self>) {
         if !self.guard_not_busy(cx) {
             return;
         }
@@ -1285,7 +1197,7 @@ impl ModStudioApp {
                         }
                         view.refresh_mod_library(None, cx);
                         view.show_mod_result(result, retry, cx);
-                    }
+                    },
                     Err(error) => view.show_retry(format!("安装任务异常：{error}"), retry, cx),
                 }
             });
@@ -1293,12 +1205,7 @@ impl ModStudioApp {
         .detach();
     }
 
-    pub(crate) fn start_batch_action(
-        &mut self,
-        action: BatchModAction,
-        names: Vec<String>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn start_batch_action(&mut self, action: BatchModAction, names: Vec<String>, cx: &mut Context<Self>) {
         if action == BatchModAction::Install && !names.is_empty() {
             self.install_batch(
                 BatchInstall {

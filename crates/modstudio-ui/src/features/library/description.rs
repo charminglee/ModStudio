@@ -1,16 +1,24 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui::prelude::FluentBuilder as _;
-use gpui::{AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div, px};
 use modstudio_community::GameBananaMod;
 use modstudio_community::gamebanana::get_mod;
 use modstudio_community::rich_html::extract_translatable_text;
 use modstudio_community::translation_cache::translate_section;
 use modstudio_core::logger::AppLogger;
-use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
-use modstudio_ui_kit::theme::ThemeManager;
-use modstudio_ui_kit::tokens::ButtonOverride;
+use nyui::components::{Button, ButtonOverride, ButtonSize, ButtonVariant};
+use nyui::gpui::prelude::FluentBuilder as _;
+use nyui::gpui::{
+    self,
+    AnyElement,
+    Context,
+    InteractiveElement as _,
+    IntoElement,
+    ParentElement as _,
+    Styled as _,
+    div,
+    px,
+};
 
 use super::{LibraryEvent, LibraryPage};
 use crate::app::Session;
@@ -491,8 +499,7 @@ pub(super) fn render_mod_description_section(
     content_alpha: f32,
     cx: &mut Context<LibraryPage>,
 ) -> impl IntoElement+use<> {
-
-    let theme = ThemeManager::snapshot(cx);
+    let theme = crate::themes::current(cx);
 
     let ty = theme.typography;
 
@@ -727,8 +734,7 @@ fn render_translation_button(
     }
 
     let button = if is_translated {
-
-        let colors = ThemeManager::current(cx).colors;
+        let colors = crate::themes::current(cx).colors;
 
         button
             .icon_only("icons/globe.svg", "显示原文")
@@ -764,8 +770,7 @@ fn render_translated_body(
     source_html: &str,
     cx: &mut Context<LibraryPage>,
 ) -> impl IntoElement+use<> {
-
-    let theme = ThemeManager::snapshot(cx);
+    let theme = crate::themes::current(cx);
 
     let ty = theme.typography;
 

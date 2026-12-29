@@ -2,10 +2,22 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
-use gpui::{
-    App, Context, Entity, IntoElement, ObjectFit, Render, RenderImage, Styled as _, StyledImage as _, Task, Window, img,
-};
 use gpui_webview::WebView;
+use nyui::gpui::{
+    self,
+    App,
+    Context,
+    Entity,
+    IntoElement,
+    ObjectFit,
+    Render,
+    RenderImage,
+    Styled as _,
+    StyledImage as _,
+    Task,
+    Window,
+    img,
+};
 use tokio::sync::oneshot;
 use tracing::warn;
 use webview2_com::CapturePreviewCompletedHandler;

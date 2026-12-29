@@ -1,3 +1,7 @@
+use modstudio_core::config::{AppConfigData, AppConfigPatch, LayoutChange, normalize_path_input};
+use modstudio_core::logger::AppLogger;
+use nyui::gpui::{self, App, AppContext as _, Context, Entity, Window};
+
 use super::navigation::HistoryEntry;
 use super::sidebar::SidebarResize;
 use super::{AppPage, ModStudioApp};
@@ -7,9 +11,6 @@ use crate::features::logs::{LogHistory, LogsPage};
 use crate::features::settings::{CacheSizesState, PathField, SettingsEvent, SettingsPage};
 use crate::features::workbench::{WorkbenchEvent, WorkbenchPage, WorkbenchSubTab};
 use crate::integrations::webview::GameBananaAction;
-use gpui::{App, AppContext as _, Context, Entity, Window};
-use modstudio_core::config::{AppConfigData, AppConfigPatch, LayoutChange, normalize_path_input};
-use modstudio_core::logger::AppLogger;
 
 impl gpui::EventEmitter<SidebarResize> for LibraryPage {}
 impl gpui::EventEmitter<SidebarResize> for WorkbenchPage {}
@@ -81,24 +82,24 @@ impl ModStudioApp {
                 if let Some(page) = &self.pages.community {
                     page.update(cx, |page, _| page.hide());
                 }
-            }
+            },
             Some(AppPage::Mods) => self.pages.library.update(cx, |page, cx| page.hide(cx)),
             Some(AppPage::Logs) => {
                 if let Some(logs) = &self.pages.logs {
                     logs.update(cx, |page, _| page.hide());
                 }
-            }
+            },
             Some(AppPage::Settings) => {
                 if let Some(settings) = &self.pages.settings {
                     settings.update(cx, |page, _| page.hide());
                 }
-            }
+            },
             Some(AppPage::Workbench) => {
                 if let Some(page) = &self.pages.workbench {
                     page.update(cx, |page, _| page.hide());
                 }
-            }
-            None => {}
+            },
+            None => {},
         }
     }
 
@@ -110,41 +111,35 @@ impl ModStudioApp {
             Some(route @ (AppPage::GameBanana | AppPage::AyakaMods)) => {
                 self.community_page(window, cx)
                     .update(cx, |page, cx| page.show(route, cx));
-            }
+            },
             Some(AppPage::Mods) => self.pages.library.update(cx, |page, cx| page.show(cx)),
             Some(AppPage::Logs) => {
-                let logs = self.pages.logs.get_or_insert_with(|| {
-                    cx.new(|cx| LogsPage::new(self.pages.history.clone(), window, cx))
-                });
+                let logs = self
+                    .pages
+                    .logs
+                    .get_or_insert_with(|| cx.new(|cx| LogsPage::new(self.pages.history.clone(), window, cx)));
                 logs.update(cx, |page, cx| page.show(cx));
-            }
+            },
             Some(AppPage::Settings) => {
                 let settings = self.settings_page(window, cx);
                 self.sync_settings_groups(cx);
                 settings.update(cx, |page, cx| page.show(window, cx));
-            }
+            },
             Some(AppPage::Workbench) => {
-                self.workbench_page(window, cx)
-                    .update(cx, |page, cx| page.show(cx));
-            }
-            None => {}
+                self.workbench_page(window, cx).update(cx, |page, cx| page.show(cx));
+            },
+            None => {},
         }
     }
 
-    pub(super) fn workbench_page(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<WorkbenchPage> {
+    pub(super) fn workbench_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<WorkbenchPage> {
         self.pages
             .workbench
             .get_or_insert_with(|| {
                 let page = cx.new(|cx| WorkbenchPage::new(self.pages.initial_tab, window, cx));
-                self.pages.subscriptions.push(cx.subscribe_in(
-                    &page,
-                    window,
-                    Self::on_sidebar_resize,
-                ));
+                self.pages
+                    .subscriptions
+                    .push(cx.subscribe_in(&page, window, Self::on_sidebar_resize));
                 self.pages.subscriptions.push(cx.subscribe_in(
                     &page,
                     window,
@@ -154,10 +149,8 @@ impl ModStudioApp {
                                 this.record_navigation(cx);
                                 page.update(cx, |page, cx| page.select_tab(*tab, cx));
                             }
-                        }
-                        WorkbenchEvent::Layout(change) => {
-                            this.save_split_layout(*change, window, cx)
-                        }
+                        },
+                        WorkbenchEvent::Layout(change) => this.save_split_layout(*change, window, cx),
                         WorkbenchEvent::AssetsExported(directory) => {
                             let path = normalize_path_input(&directory.to_string_lossy());
                             if path != super::Session::config(cx).last_asset_export_directory {
@@ -170,13 +163,13 @@ impl ModStudioApp {
                                     cx,
                                 );
                             }
-                        }
+                        },
                         WorkbenchEvent::ModelChanged => {
                             if this.visible_page() == Some(AppPage::Workbench) {
                                 this.sync_webview_airspace(cx);
                                 cx.notify();
                             }
-                        }
+                        },
                     },
                 ));
                 page
@@ -194,12 +187,7 @@ impl ModStudioApp {
         self.save_split_layout(LayoutChange::Sidebar(resize.0), window, cx);
     }
 
-    fn save_split_layout(
-        &mut self,
-        change: LayoutChange,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn save_split_layout(&mut self, change: LayoutChange, window: &mut Window, cx: &mut Context<Self>) {
         AppLogger::global().info("正在保存分栏布局。");
         self.apply_config_patch(
             AppConfigPatch {
@@ -216,22 +204,19 @@ impl ModStudioApp {
             .community
             .get_or_insert_with(|| {
                 let page = cx.new(|cx| CommunityPage::new(self.brand_images.clone(), window, cx));
+                self._subscriptions.push(cx.observe(&page, |this, entity, cx| {
+                    if this.pages.community.as_ref() != Some(&entity) {
+                        return;
+                    }
+                    if matches!(
+                        this.visible_page(),
+                        Some(AppPage::GameBanana | AppPage::AyakaMods | AppPage::Mods)
+                    ) {
+                        cx.notify();
+                    }
+                }));
                 self._subscriptions
-                    .push(cx.observe(&page, |this, entity, cx| {
-                        if this.pages.community.as_ref() != Some(&entity) {
-                            return;
-                        }
-                        if matches!(
-                            this.visible_page(),
-                            Some(AppPage::GameBanana | AppPage::AyakaMods | AppPage::Mods)
-                        ) {
-                            cx.notify();
-                        }
-                    }));
-                self._subscriptions.push(cx.subscribe_in(
-                    &page,
-                    window,
-                    |this, entity, event, window, cx| {
+                    .push(cx.subscribe_in(&page, window, |this, entity, event, window, cx| {
                         if this.pages.community.as_ref() != Some(entity) {
                             return;
                         }
@@ -267,37 +252,28 @@ impl ModStudioApp {
                                     window,
                                     cx,
                                 )
-                            }
+                            },
                             CommunityEvent::Imported => this.refresh_mod_library(None, cx),
                         }
-                    },
-                ));
+                    }));
                 page
             })
             .clone()
     }
 
-    pub(super) fn settings_page(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<SettingsPage> {
+    pub(super) fn settings_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<SettingsPage> {
         self.pages
             .settings
             .get_or_insert_with(|| {
                 let page = cx.new(|cx| SettingsPage::new(window, cx));
-                self.pages.subscriptions.push(cx.subscribe_in(
-                    &page,
-                    window,
-                    Self::on_sidebar_resize,
-                ));
                 self.pages
                     .subscriptions
-                    .push(cx.observe(&page, |this, _, cx| {
-                        if this.visible_page() == Some(AppPage::Settings) {
-                            cx.notify();
-                        }
-                    }));
+                    .push(cx.subscribe_in(&page, window, Self::on_sidebar_resize));
+                self.pages.subscriptions.push(cx.observe(&page, |this, _, cx| {
+                    if this.visible_page() == Some(AppPage::Settings) {
+                        cx.notify();
+                    }
+                }));
                 self.pages.subscriptions.push(cx.subscribe_in(
                     &page,
                     window,
@@ -312,13 +288,11 @@ impl ModStudioApp {
                                 this.record_navigation(cx);
                             }
                             page.update(cx, |page, cx| page.select_section(*section, window, cx));
-                        }
+                        },
                         SettingsEvent::Update(patch) => {
                             this.apply_config_patch((**patch).clone(), window, cx);
-                        }
-                        SettingsEvent::IniSaved(config) => {
-                            this.apply_saved_config((**config).clone(), window, cx)
-                        }
+                        },
+                        SettingsEvent::IniSaved(config) => this.apply_saved_config((**config).clone(), window, cx),
                         SettingsEvent::Browse(field) => this.browse_setting(*field, window, cx),
                         SettingsEvent::ClearCache => this.open_clear_cache_modal(cx),
                     },
@@ -337,11 +311,7 @@ impl ModStudioApp {
         }
     }
 
-    pub(super) fn flush_current_settings_section(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub(super) fn flush_current_settings_section(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // 窗口关闭时不会再分派窗口事件，先同步写回本次编辑。
         if let Some(settings) = &self.pages.settings
             && let Some(patch) = settings.update(cx, |page, cx| page.flush(window, cx))
@@ -389,11 +359,9 @@ impl ModStudioApp {
             cx,
             || async move {
                 match field {
-                    PathField::Game
-                    | PathField::Mods
-                    | PathField::Paks
-                    | PathField::Backups
-                    | PathField::Exports => dialog.pick_folder().await,
+                    PathField::Game | PathField::Mods | PathField::Paks | PathField::Backups | PathField::Exports => {
+                        dialog.pick_folder().await
+                    },
                     _ => dialog.pick_file().await,
                 }
             },

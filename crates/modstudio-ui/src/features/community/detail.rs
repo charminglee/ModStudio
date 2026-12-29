@@ -5,8 +5,15 @@ use std::collections::hash_map::DefaultHasher;
 use std::f32::consts::FRAC_PI_2;
 use std::hash::{Hash as _, Hasher as _};
 
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
+use modstudio_community::rich_html::{build_update_translation_html, extract_translatable_text};
+use modstudio_community::updates::{UpdateStatus, compare_release};
+use modstudio_community::{GameBananaAuthor, GameBananaComment, GameBananaFile, GameBananaMod, GameBananaUpdate};
+use modstudio_core::cache::format_bytes;
+use modstudio_mods::repository::sanitize_directory_name;
+use nyui::components::{Button, ButtonOverride, ButtonSize, ButtonVariant};
+use nyui::gpui::prelude::FluentBuilder as _;
+use nyui::gpui::{
+    self,
     AnyElement,
     Context,
     ElementId,
@@ -26,22 +33,15 @@ use gpui_kit::{
     px,
     radians,
 };
-use modstudio_community::rich_html::{build_update_translation_html, extract_translatable_text};
-use modstudio_community::{GameBananaAuthor, GameBananaComment, GameBananaFile, GameBananaMod, GameBananaUpdate};
-use modstudio_core::cache::format_bytes;
-use modstudio_mods::repository::sanitize_directory_name;
-use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
-use modstudio_ui_kit::motion::fade;
-use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
-use modstudio_ui_kit::tokens::ButtonOverride;
 
 use super::{CommunityEvent, CommunityPage, DetailRequest, DownloadFile, render_rich_blocks};
 use crate::app::Session;
-use crate::app::updates::{UpdateAction,community_id};
-use crate::features::library::LibraryPage;
-use modstudio_community::updates::{compare_release,UpdateStatus};
+use crate::app::updates::{UpdateAction, community_id};
 use crate::assets::{spinning_loader_icon, svg_icon, svg_icon_transformed};
+use crate::features::library::LibraryPage;
+use crate::motion::fade;
 use crate::open_external_url;
+use crate::themes::ResolvedTheme;
 
 /// 按 Windows 本地时区将 Unix 秒时间戳格式化为 `YYYY/M/D HH:MM:SS`（对齐 JS `toLocaleString('zh-CN', { hour12: false })`）。
 pub(crate) fn format_unix_timestamp(timestamp: u64) -> String {
@@ -108,7 +108,7 @@ pub fn render_gamebanana_detail_overlay(
     vh: f32,
     cx: &mut Context<CommunityPage>,
 ) -> Option<impl IntoElement+use<>> {
-    let theme = &ThemeManager::snapshot(cx);
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -226,11 +226,13 @@ pub fn render_gamebanana_detail_overlay(
                                 .debug_selector(|| "gb-detail-title".into())
                                 .min_w_0()
                                 .text_size(if narrow { ty.article_heading } else { ty.heading })
-                                .line_height(if narrow {
-                                    ty.compact_detail_heading_line
-                                } else {
-                                    ty.detail_heading_line
-                                })
+                                .line_height(
+                                    if narrow {
+                                        ty.compact_detail_heading_line
+                                    } else {
+                                        ty.detail_heading_line
+                                    },
+                                )
                                 .font_weight(ty.semibold)
                                 .text_color(colors.canvas)
                                 .child(item.name.clone()),
@@ -280,11 +282,7 @@ pub fn render_gamebanana_detail_overlay(
                 .justify_center()
                 .gap(d.block_gap)
                 .text_color(colors.inverse_body)
-                .child(svg_icon(
-                    "icons/triangle-alert.svg",
-                    28.0,
-                    colors.inverse_body,
-                ))
+                .child(svg_icon("icons/triangle-alert.svg", 28.0, colors.inverse_body))
                 .child(
                     div()
                         .text_size(ty.base)
@@ -309,10 +307,10 @@ pub fn render_gamebanana_detail_overlay(
                         .on_click(cx.listener(|this, _, _, cx| this.retry_gamebanana_profile(cx))),
                 )
                 .into_any_element()
-        }
+        },
         DetailRequest::Ready(detail) => {
             render_detail_ready_body(app, library, detail, narrow, interactive, cx).into_any_element()
-        }
+        },
     };
 
     Some(
@@ -365,8 +363,8 @@ fn render_detail_ready_body(
     narrow: bool,
     interactive: bool,
     cx: &mut Context<CommunityPage>,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
+) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let updates_state = app.detail_updates.clone();
     let has_updates = matches!(&updates_state, DetailRequest::Ready(list) if !list.is_empty());
     let show_updates_section =
@@ -391,32 +389,14 @@ fn render_detail_ready_body(
         }));
 
     // 1. 模组信息概览（作者、4 格数据条、上传／修改／更新时间）
-    scroll = scroll.child(render_overview_section(
-        app,
-        detail,
-        has_updates,
-        narrow,
-        cx,
-    ));
+    scroll = scroll.child(render_overview_section(app, detail, has_updates, narrow, cx));
 
     // 2. 模组截图（3 列网格，点击打开灯箱）
-    scroll = scroll.child(render_screenshots_section(
-        app,
-        detail,
-        narrow,
-        interactive,
-        cx,
-    ));
+    scroll = scroll.child(render_screenshots_section(app, detail, narrow, interactive, cx));
 
     // 3. 更新信息（加载中／错误／非空时展示；确认无更新时整块隐藏）
     if show_updates_section {
-        scroll = scroll.child(render_updates_section(
-            app,
-            detail.id,
-            &updates_state,
-            interactive,
-            cx,
-        ));
+        scroll = scroll.child(render_updates_section(app, detail.id, &updates_state, interactive, cx));
     }
 
     // 4. 模组介绍 ＋ 可选安装说明
@@ -426,13 +406,7 @@ fn render_detail_ready_body(
     scroll = scroll.child(render_files_section(app, library, detail, narrow, interactive, cx));
 
     // 6. 用户评论（含递归嵌套回复与下滑自动加载）
-    scroll = scroll.child(render_comments_section(
-        app,
-        detail,
-        narrow,
-        interactive,
-        cx,
-    ));
+    scroll = scroll.child(render_comments_section(app, detail, narrow, interactive, cx));
 
     scroll
 }
@@ -444,7 +418,7 @@ fn render_overview_section(
     narrow: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement+use<> {
-    let theme = ThemeManager::current(cx);
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -527,12 +501,7 @@ fn render_overview_section(
                             .text_color(colors.inverse_text_subtle)
                             .child(label),
                     )
-                    .child(
-                        div()
-                            .text_size(ty.caption)
-                            .text_color(colors.inverse_body)
-                            .child(value),
-                    ),
+                    .child(div().text_size(ty.caption).text_color(colors.inverse_body).child(value)),
             );
         }
         col
@@ -553,12 +522,7 @@ fn render_overview_section(
                             .text_color(colors.inverse_text_subtle)
                             .child(label),
                     )
-                    .child(
-                        div()
-                            .text_size(ty.caption)
-                            .text_color(colors.inverse_body)
-                            .child(value),
-                    ),
+                    .child(div().text_size(ty.caption).text_color(colors.inverse_body).child(value)),
             );
         }
         for _ in count..3 {
@@ -585,7 +549,7 @@ fn render_author(
     id_suffix: &str,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement+use<> {
-    let theme = &ThemeManager::snapshot(cx);
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -682,16 +646,11 @@ fn render_screenshots_section(
     narrow: bool,
     interactive: bool,
     cx: &mut Context<CommunityPage>,
-) -> impl IntoElement + use<> {
-    let theme = &ThemeManager::snapshot(cx);
+) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let d = theme.dimensions;
     let colors = theme.colors;
-    let heading = render_section_heading(
-        theme,
-        "模组截图",
-        Some(detail.screenshots.len().to_string()),
-        None,
-    );
+    let heading = render_section_heading(theme, "模组截图", Some(detail.screenshots.len().to_string()), None);
 
     let content: AnyElement = if detail.screenshots.is_empty() {
         render_empty_text(theme, "作者没有提供截图。").into_any_element()
@@ -710,7 +669,7 @@ fn render_screenshots_section(
                 });
                 let shot_key = format!("gb-detail-shot::{}::{idx}", detail.id);
                 let shot_t = app.interaction_sample(&shot_key).hover_fast;
-                let border_color = modstudio_ui_kit::motion::mix_color(
+                let border_color = crate::motion::mix_color(
                     colors.inverse_panel_border,
                     colors.inverse_emphasis,
                     if interactive { shot_t } else { 0.0 },
@@ -734,7 +693,7 @@ fn render_screenshots_section(
                     .when(interactive, |el| {
                         el.cursor_pointer()
                             .on_hover(cx.listener(move |this, &hovered: &bool, _, cx| {
-                                let hover = ThemeManager::current(cx).motion.media_hover;
+                                let hover = crate::themes::current(cx).motion.media_hover;
                                 this.interactions.set_hover(
                                     &shot_key_hover,
                                     hovered,
@@ -753,16 +712,14 @@ fn render_screenshots_section(
                     .justify_center()
                     .child(match image {
                         Some(img_data) => div()
-                            .w(gpui_kit::relative(img_scale))
-                            .h(gpui_kit::relative(img_scale))
+                            .w(gpui::relative(img_scale))
+                            .h(gpui::relative(img_scale))
                             .flex()
                             .items_center()
                             .justify_center()
                             .child(img(img_data).size_full().object_fit(ObjectFit::Contain))
                             .into_any_element(),
-                        None => {
-                            spinning_loader_icon(20.0, colors.inverse_border, cx).into_any_element()
-                        }
+                        None => spinning_loader_icon(20.0, colors.inverse_border, cx).into_any_element(),
                     });
                 row = row.child(tile);
             }
@@ -783,8 +740,8 @@ fn render_updates_section(
     updates_state: &DetailRequest<Vec<GameBananaUpdate>>,
     interactive: bool,
     cx: &mut Context<CommunityPage>,
-) -> impl IntoElement + use<> {
-    let theme = &ThemeManager::snapshot(cx);
+) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let d = theme.dimensions;
     let colors = theme.colors;
     let count_badge = match updates_state {
@@ -839,26 +796,13 @@ fn render_updates_section(
                     badges.push(render_accent_badge(theme, "最新").into_any_element());
                 }
 
-                let trans_btn = render_translation_button(
-                    app,
-                    mod_id,
-                    &section_key,
-                    updated_at,
-                    &combined_html,
-                    interactive,
-                    cx,
-                );
+                let trans_btn =
+                    render_translation_button(app, mod_id, &section_key, updated_at, &combined_html, interactive, cx);
 
                 let has_body = !update.description.trim().is_empty() || !update.changes.is_empty();
                 let body_el: AnyElement = if has_body {
-                    render_translated_html_body(
-                        app,
-                        &section_key,
-                        &combined_html,
-                        Some(&categories),
-                        cx,
-                    )
-                    .into_any_element()
+                    render_translated_html_body(app, &section_key, &combined_html, Some(&categories), cx)
+                        .into_any_element()
                 } else {
                     render_empty_text(theme, "作者没有填写更新说明。").into_any_element()
                 };
@@ -878,7 +822,7 @@ fn render_updates_section(
                 ));
             }
             list.into_any_element()
-        }
+        },
     };
 
     render_detail_section(colors.inverse_rule, heading, content)
@@ -889,8 +833,8 @@ fn render_description_section(
     detail: &GameBananaMod,
     interactive: bool,
     cx: &mut Context<CommunityPage>,
-) -> impl IntoElement + use<> {
-    let theme = &ThemeManager::snapshot(cx);
+) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -987,7 +931,7 @@ fn render_local_versions(
     if count == 0 {
         return None;
     }
-    let theme = ThemeManager::current(cx);
+    let theme = &crate::themes::current(cx);
     let colors = theme.colors;
     let d = theme.dimensions;
     let ty = theme.typography;
@@ -1072,7 +1016,12 @@ fn render_local_versions(
                     .text_color(colors.inverse_body)
                     .child(item.name.clone()),
             )
-            .child(div().text_color(colors.inverse_text_subtle).text_size(ty.hint).child(meta));
+            .child(
+                div()
+                    .text_color(colors.inverse_text_subtle)
+                    .text_size(ty.hint)
+                    .child(meta),
+            );
         rows = rows.child(
             file_list_row(theme, position, count)
                 .when(narrow, |row| row.flex_col().gap(d.gap))
@@ -1103,8 +1052,8 @@ fn render_files_section(
     narrow: bool,
     interactive: bool,
     cx: &mut Context<CommunityPage>,
-) -> impl IntoElement + use<> {
-    let theme = &ThemeManager::snapshot(cx);
+) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let total_files = detail.files.len() + detail.archived_files.len();
     let heading = render_section_heading(theme, "模组文件", Some(total_files.to_string()), None);
     let last_downloaded_file_id = app.download_marks.get(&detail.id).map(String::as_str);
@@ -1115,7 +1064,14 @@ fn render_files_section(
         .flex()
         .flex_col()
         .gap(theme.dimensions.group_gap)
-        .children(render_local_versions(app, library.read(cx), detail, narrow, interactive, cx));
+        .children(render_local_versions(
+            app,
+            library.read(cx),
+            detail,
+            narrow,
+            interactive,
+            cx,
+        ));
     if total_files == 0 {
         stack = stack.child(render_empty_text(theme, "暂无可下载文件。"));
     }
@@ -1179,8 +1135,8 @@ fn render_file_list(
     group_tag: &str,
     interactive: bool,
     cx: &mut Context<CommunityPage>,
-) -> impl IntoElement + use<> {
-    let theme = &ThemeManager::snapshot(cx);
+) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -1214,7 +1170,10 @@ fn render_file_list(
             .variant(ButtonVariant::Primary)
             .disabled(!interactive || file.download_url.is_empty())
             .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(CommunityEvent::ConfirmDownload(download.clone(), mod_name_for_modal.clone()));
+                cx.emit(CommunityEvent::ConfirmDownload(
+                    download.clone(),
+                    mod_name_for_modal.clone(),
+                ));
             }));
 
         let mut info = div()
@@ -1283,16 +1242,11 @@ fn render_comments_section(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement+use<> {
-    let theme = &ThemeManager::snapshot(cx);
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
-    let heading = render_section_heading(
-        theme,
-        "用户评论",
-        Some(format_number_zh(detail.comments)),
-        None,
-    );
+    let heading = render_section_heading(theme, "用户评论", Some(format_number_zh(detail.comments)), None);
 
     let comments = app.detail_comments.clone();
     let next_page = app.detail_comments_next_page;
@@ -1301,40 +1255,23 @@ fn render_comments_section(
 
     let mut content = div().w_full().min_w_0().flex().flex_col();
     if !comments.is_empty() {
-        content = content.child(render_comment_thread(
-            app,
-            detail,
-            &comments,
-            narrow,
-            interactive,
-            cx,
-        ));
+        content = content.child(render_comment_thread(app, detail, &comments, narrow, interactive, cx));
     }
 
     if let Some(err_msg) = error {
-        let label = if comments.is_empty() {
-            "评论"
-        } else {
-            "更多评论"
-        };
-        content = content.child(
-            div()
-                .mt(if comments.is_empty() {
-                    px(0.0)
-                } else {
-                    px(16.0)
-                })
-                .child(render_section_error(
-                    theme,
-                    label,
-                    &err_msg,
-                    "gb-retry-comments",
-                    interactive,
-                    cx.listener(|this, _, _, cx| {
-                        this.retry_gamebanana_comments(cx);
-                    }),
-                )),
-        );
+        let label = if comments.is_empty() { "评论" } else { "更多评论" };
+        content = content.child(div().mt(if comments.is_empty() { px(0.0) } else { px(16.0) }).child(
+            render_section_error(
+                theme,
+                label,
+                &err_msg,
+                "gb-retry-comments",
+                interactive,
+                cx.listener(|this, _, _, cx| {
+                    this.retry_gamebanana_comments(cx);
+                }),
+            ),
+        ));
     } else if next_page.is_none() {
         if comments.is_empty() {
             content = content.child(render_empty_text(theme, "暂无评论。"));
@@ -1390,7 +1327,7 @@ fn render_comment_thread(
     interactive: bool,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement+use<> {
-    let theme = ThemeManager::current(cx);
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -1511,8 +1448,8 @@ fn render_collapsible(
     interactive: bool,
     body: AnyElement,
     cx: &Context<CommunityPage>,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
+) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -1643,7 +1580,7 @@ fn render_translation_button(
     }
 
     let button = if is_translated {
-        let colors = ThemeManager::current(cx).colors;
+        let colors = crate::themes::current(cx).colors;
         button
             .icon_only("icons/globe.svg", "显示原文")
             .token_override(ButtonOverride {
@@ -1670,8 +1607,8 @@ fn render_translated_html_body(
     source_html: &str,
     update_categories: Option<&[String]>,
     cx: &mut Context<CommunityPage>,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::snapshot(cx);
+) -> impl IntoElement+use<> {
+    let theme = crate::themes::current(cx);
     let ty = theme.typography;
     let colors = theme.colors;
     let error = app
@@ -1706,11 +1643,7 @@ fn render_translated_html_body(
     ))
 }
 
-fn render_detail_section(
-    rule: gpui::Hsla,
-    heading: impl IntoElement,
-    content: AnyElement,
-) -> impl IntoElement {
+fn render_detail_section(rule: gpui::Hsla, heading: impl IntoElement, content: AnyElement) -> impl IntoElement {
     div()
         .w_full()
         .min_w_0()
@@ -1740,13 +1673,7 @@ fn render_section_heading(
         .flex()
         .items_center()
         .gap(d.control_gap)
-        .child(
-            div()
-                .w(px(3.0))
-                .h(px(17.0))
-                .flex_shrink_0()
-                .bg(colors.inverse_accent),
-        )
+        .child(div().w(px(3.0)).h(px(17.0)).flex_shrink_0().bg(colors.inverse_accent))
         .child(
             div()
                 .text_size(ty.subtitle)
@@ -1821,7 +1748,7 @@ fn render_section_error<F>(
     on_retry: F,
 ) -> impl IntoElement + use<F>
 where
-    F: Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+    F: Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App)+'static,
 {
     let d = theme.dimensions;
     div()
@@ -1831,10 +1758,7 @@ where
         .flex_col()
         .items_start()
         .gap(d.control_gap)
-        .child(render_empty_text(
-            theme,
-            &format!("{label}加载失败：{message}"),
-        ))
+        .child(render_empty_text(theme, &format!("{label}加载失败：{message}")))
         .child(
             Button::new(btn_id)
                 .label(format!("重试{label}"))
@@ -1850,8 +1774,8 @@ pub fn render_gamebanana_lightbox_overlay(
     vw: f32,
     vh: f32,
     cx: &mut Context<CommunityPage>,
-) -> Option<impl IntoElement + use<>> {
-    let theme = &ThemeManager::snapshot(cx);
+) -> Option<impl IntoElement+use<>> {
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;

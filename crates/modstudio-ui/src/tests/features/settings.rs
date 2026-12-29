@@ -1,5 +1,7 @@
+use nyui::gpui;
+use nyui::gpui::TestAppContext;
+
 use super::*;
-use gpui::TestAppContext;
 
 #[gpui::test]
 fn settings_flush_only_active_section_and_reset_only_failed_edits(cx: &mut TestAppContext) {
@@ -7,7 +9,6 @@ fn settings_flush_only_active_section_and_reset_only_failed_edits(cx: &mut TestA
         .build()
         .unwrap();
     cx.update(|cx| {
-        gpui::init(cx);
         Session::start(runtime.handle().clone(), cx);
     });
     let (page, cx) = cx.add_window_view(SettingsPage::new);
@@ -75,7 +76,7 @@ fn settings_flush_only_active_section_and_reset_only_failed_edits(cx: &mut TestA
 
 #[test]
 fn ini_highlights_follow_utf8_offsets_and_leave_whitespace_unstyled() {
-    use modstudio_ui_kit::editor::Syntax;
+    use nyui::components::SyntaxKind;
     let text = "  ; 说明\r\n[偏好]\n\n  名称=值=二  \nempty=\n[]\n=bad\n# 尾注";
     let actual: Vec<_> = ini_highlights(text)
         .into_iter()
@@ -84,14 +85,14 @@ fn ini_highlights_follow_utf8_offsets_and_leave_whitespace_unstyled() {
     assert_eq!(
         actual,
         [
-            ("; 说明", Syntax::Comment),
-            ("[偏好]", Syntax::Keyword),
-            ("名称", Syntax::Property),
-            ("值=二", Syntax::String),
-            ("empty", Syntax::Property),
-            ("[]", Syntax::Invalid),
-            ("=bad", Syntax::Invalid),
-            ("# 尾注", Syntax::Comment),
+            ("; 说明", SyntaxKind::Comment),
+            ("[偏好]", SyntaxKind::Keyword),
+            ("名称", SyntaxKind::Property),
+            ("值=二", SyntaxKind::String),
+            ("empty", SyntaxKind::Property),
+            ("[]", SyntaxKind::Invalid),
+            ("=bad", SyntaxKind::Invalid),
+            ("# 尾注", SyntaxKind::Comment),
         ]
     );
 }

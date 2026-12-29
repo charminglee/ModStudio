@@ -99,7 +99,7 @@ function Invoke-Maintenance {
         ($size / 1GB), ($release / 1GB), ((Get-TreeSize $temp) / 1GB))
     if ($Action -eq 'Status') { return }
 
-    $running = Get-Process modstudio, modstudio-ui-gallery -ErrorAction SilentlyContinue |
+    $running = Get-Process modstudio, nyui-gallery -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -and $_.Path.StartsWith("$build\", [StringComparison]::OrdinalIgnoreCase) }
     if (!$DryRun -and ($running -or (Get-Process cargo, rustc -ErrorAction SilentlyContinue))) {
         if ($manual) { throw '构建或应用正在运行，请稍后重试。' }
@@ -148,7 +148,7 @@ try {
     [string[]]$command = switch ($Action) {
         Build   { 'build' }
         Run     { 'run' }
-        Gallery { 'run', '-p', 'modstudio-ui-gallery' }
+        Gallery { 'run', '--manifest-path', (Join-Path $PSScriptRoot '../NyUI/Cargo.toml'), '-p', 'nyui-gallery' }
         Test    { 'test', '--workspace' }
         Release { 'build', '--release' }
         default { return }

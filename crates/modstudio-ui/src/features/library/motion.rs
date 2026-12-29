@@ -1,7 +1,8 @@
-use modstudio_ui_kit::motion::{Motion, fade, slide};
-use modstudio_ui_kit::tokens::MotionTokens;
 use std::collections::HashMap;
 use std::time::Instant;
+
+use crate::motion::{Motion, fade, slide};
+use crate::themes::MotionTokens;
 
 const MAX_TRAVEL: f32 = 32.;
 

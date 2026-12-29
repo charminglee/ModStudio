@@ -1,6 +1,6 @@
-use gpui::{Modifiers, TestAppContext, px, size};
 use modstudio_core::config::{AppConfigData, DefaultPage, MemoryRelease};
 use modstudio_core::window_state::SavedWindowState;
+use nyui::gpui::{self, Modifiers, TestAppContext, px, size};
 
 use super::*;
 
@@ -27,7 +27,6 @@ fn tray_release_cancels_on_wake_and_rebuilds_after_busy_work(cx: &mut TestAppCon
         .build()
         .unwrap();
     let executor = cx.update(|cx| {
-        gpui::init(cx);
         Session::start(runtime.handle().clone(), cx);
         cx.set_global(Tray {
             icon:     None,
@@ -109,18 +108,17 @@ fn tray_release_cancels_on_wake_and_rebuilds_after_busy_work(cx: &mut TestAppCon
 fn tray_menu_dispatches_both_commands_at_popup_size(cx: &mut TestAppContext) {
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
     cx.update(|cx| {
-        gpui::init(cx);
         Session::start(runtime.handle().clone(), cx);
     });
     for (id, show) in [("tray-show", true), ("tray-exit", false)] {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let (_, cx) = cx.add_window_view(|window, cx| TrayMenu::new(tx, window, cx));
-        let d = cx.update(|_, cx| ThemeManager::current(cx).dimensions);
+        let d = cx.update(|_, cx| crate::themes::current(cx).dimensions);
         let height = (d.control_height + d.gap + d.compact_gap + d.border) * 2.;
         cx.simulate_resize(size(px(TrayMenu::WIDTH) + d.gap * 2., height));
         cx.run_until_parked();
         cx.update(|window, cx| {
-            let theme = ThemeManager::current(cx);
+            let theme = &crate::themes::current(cx);
             let quads = window.painted_quads();
             assert!(quads.iter().any(|quad| quad.background.as_solid() == Some(theme.colors.surface)));
             assert!(quads.iter().all(|quad| quad.background.as_solid() != Some(theme.elevation.menu_shadow)));

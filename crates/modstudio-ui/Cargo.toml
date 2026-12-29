@@ -6,12 +6,11 @@ license.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
-gpui-kit = { workspace = true }
 gpui-webview = { workspace = true }
 image = { workspace = true, features = ["gif"] }
 modstudio-community = { path = "../modstudio-community" }
 modstudio-core = { path = "../modstudio-core" }
-modstudio-ui-kit = { workspace = true }
+nyui = { workspace = true }
 modstudio-mods = { path = "../modstudio-mods" }
 modstudio-render = { path = "../modstudio-render" }
 modstudio-workbench = { path = "../modstudio-workbench" }
@@ -32,4 +31,4 @@ windows = { workspace = true, features = [
 wry = { workspace = true }
 
 [dev-dependencies]
-gpui-kit = { workspace = true, features = ["test-support"] }
+nyui = { workspace = true, features = ["test-support"] }

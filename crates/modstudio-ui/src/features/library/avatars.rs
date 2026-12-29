@@ -4,12 +4,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use image::imageops::FilterType;
+use image::{Frame, RgbaImage};
+use modstudio_core::logger::AppLogger;
+use nyui::gpui::{Context, RenderImage, Task};
+use smallvec::smallvec;
+
 use super::LibraryPage;
 use crate::app::Session;
-use gpui::{Context, RenderImage, Task};
-use image::{Frame, RgbaImage, imageops::FilterType};
-use modstudio_core::logger::AppLogger;
-use smallvec::smallvec;
 
 #[cfg(test)]
 #[path = "../../tests/features/library/avatars.rs"]

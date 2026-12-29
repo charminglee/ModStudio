@@ -1,12 +1,10 @@
-//! 内嵌应用矢量图标源与品牌位图资源（组合 `gpui_kit::assets::AllAssets` 全套 Lucide 图标与原版窗口控制 SVG）。
+//! 应用矢量图标与品牌位图资源。
 
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use gpui_kit::{
-    AssetSource, Hsla, IntoElement, RenderImage, Result, SharedString, Styled as _, px, svg,
-};
 use image::{Frame, RgbaImage};
+use nyui::gpui::{self, AssetSource, Hsla, IntoElement, RenderImage, Result, SharedString, Styled as _, px, svg};
 use smallvec::smallvec;
 
 const GAMEBANANA_ICON_PNG: &[u8] = include_bytes!("../../../assets/ui/gamebanana.png");
@@ -36,11 +34,10 @@ const SVG_WIN_CLOSE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox
 /// 原版 `app-header.tsx` 1:1 城市天际线剪影（两份 720×100 无缝拼接为 1440×100，用于 GPUI Scene 级零重绘卷动）。
 const SVG_LAUNCH_CITY: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 2160 100" fill="none"><g id="skyline"><g fill="currentColor"><path d="M0 95h720v5H0zM6 78h24v17H6zM36 64h23v31H36zM64 82h18v13H64zM88 46h27v49H88zM95 28h13v20H95zM99 12h5v20h-5zM123 73h24v22h-24zM154 57h24v38h-24zM161 39h10v19h-10zM183 80h16v15h-16zM206 28h8v67h-8zM203 44h14v4h-14zM207 14h6v18h-6zM209 2h2v14h-2zM227 62h29v33h-29zM264 74h18v21h-18z"/><path d="M288 75h70v4h-70zM300 35h4v60h-4zM340 35h4v60h-4z"/><path d="M365 81h25v14h-25zM397 60h22v35h-22zM403 46h10v14h-10zM427 72h18v23h-18zM453 35h30v60h-30zM459 26h18v9h-18zM467 12h3v14h-3zM491 77h23v18h-23zM522 55h26v40h-26zM529 43h12v12h-12zM556 69h20v26h-20zM584 47h29v48h-29zM590 37h17v10h-17zM620 78h20v17h-20zM650 57h24v38h-24zM657 41h10v16h-10zM683 73h25v22h-25z"/></g><path d="M288 75Q296 66 302 37Q322 83 342 37Q348 66 358 75M294 65v10M310 52v23M318 59v16M326 59v16M334 52v23M352 67v8" stroke="currentColor" stroke-width="2"/></g><use xlink:href="#skyline" x="720"/><use xlink:href="#skyline" x="1440"/></svg>"##;
 
-/// 合并原版标题栏自定义 SVG 与 `gpui_kit::assets::AllAssets` 全量 Lucide 图标集。
 #[derive(Clone, Copy, Debug, Default)]
-pub struct ModStudioAssets;
+pub struct ModStudioCustomAssets;
 
-impl AssetSource for ModStudioAssets {
+impl AssetSource for ModStudioCustomAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let custom: Option<&'static [u8]> = match path {
             "custom/liked.svg" => Some(SVG_LIKED),
@@ -56,14 +53,11 @@ impl AssetSource for ModStudioAssets {
             "custom/launch-city.svg" => Some(SVG_LAUNCH_CITY),
             _ => None,
         };
-        if let Some(bytes) = custom {
-            return Ok(Some(Cow::Borrowed(bytes)));
-        }
-        gpui_kit::assets::AllAssets.load(path)
+        Ok(custom.map(Cow::Borrowed))
     }
 
-    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        gpui_kit::assets::AllAssets.list(path)
+    fn list(&self, _path: &str) -> Result<Vec<SharedString>> {
+        Ok(Vec::new())
     }
 }
 
@@ -134,8 +128,8 @@ pub fn svg_icon_transformed(
     path: &'static str,
     size_px: f32,
     color: Hsla,
-    transformation: gpui_kit::Transformation,
-) -> impl IntoElement + use<> {
+    transformation: gpui::Transformation,
+) -> impl IntoElement+use<> {
     svg()
         .path(path)
         .w(px(size_px))
@@ -146,10 +140,8 @@ pub fn svg_icon_transformed(
 }
 
 /// GPUI 在场景中旋转加载图标，无需每帧重新布局。
-pub fn spinning_loader_icon(size_px: f32, color: Hsla, cx: &gpui::App) -> impl IntoElement + use<> {
-    let spin = modstudio_ui_kit::theme::ThemeManager::current(cx)
-        .motion
-        .spin;
+pub fn spinning_loader_icon(size_px: f32, color: Hsla, cx: &gpui::App) -> impl IntoElement+use<> {
+    let spin = crate::themes::current(cx).motion.spin;
     svg()
         .path("icons/loader-circle.svg")
         .size(px(size_px))

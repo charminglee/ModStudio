@@ -5,10 +5,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use gpui::App;
 use modstudio_core::logger::AppLogger;
-use modstudio_ui_kit::theme::ThemeManager;
 use modstudio_workbench::tools::locate_model_viewer_assets_dir;
+use nyui::gpui;
+use nyui::gpui::App;
 use uuid::Uuid;
 use wry::http::Response;
 
@@ -44,9 +44,8 @@ pub(super) struct ModelProtocol {
 
 impl ModelProtocol {
     pub(super) fn new(store: ModelStore, cx: &App) -> Result<Self> {
-        let assets = locate_model_viewer_assets_dir()
-            .context("缺少离线模型预览资源，请检查 model-viewer 目录。")?;
-        let theme = ThemeManager::current(cx);
+        let assets = locate_model_viewer_assets_dir().context("缺少离线模型预览资源，请检查 model-viewer 目录。")?;
+        let theme = &crate::themes::current(cx);
         let colors = theme.colors;
         let css = |color: gpui::Hsla| format!("#{:08x}", u32::from(color.to_rgb()));
         let html = include_str!("model.html")
@@ -70,11 +69,8 @@ impl ModelProtocol {
         let asset = match path {
             "/" | "/index.html" => {
                 return build_response("text/html; charset=utf-8", self.html.as_bytes().to_vec());
-            }
-            "/model-viewer.min.js" => Some((
-                "application/javascript; charset=utf-8",
-                "model-viewer.min.js",
-            )),
+            },
+            "/model-viewer.min.js" => Some(("application/javascript; charset=utf-8", "model-viewer.min.js")),
             "/light.hdr" => Some(("application/octet-stream", "workbench-model-light.hdr")),
             "/sky.jpg" => Some(("image/jpeg", "workbench-model-sky.jpg")),
             _ => None,
@@ -95,9 +91,7 @@ impl ModelProtocol {
             });
             match result {
                 Ok(bytes) => return build_response(mime, bytes),
-                Err(error) => {
-                    AppLogger::global().error(format!("读取模型预览资源「{file}」失败：{error}"))
-                }
+                Err(error) => AppLogger::global().error(format!("读取模型预览资源「{file}」失败：{error}")),
             }
         }
         // 只在读取当前快照时持锁。大模型的响应副本在后台生成，下一次选择不必等待。

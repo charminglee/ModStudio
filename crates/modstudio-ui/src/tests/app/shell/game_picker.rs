@@ -1,3 +1,5 @@
+use nyui::gpui;
+
 use super::*;
 
 #[test]
@@ -92,7 +94,7 @@ fn pending_launch_blocks_repeated_clicks(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::TestAppContext) {
-    use modstudio_ui_kit::theme::{ThemeId, ThemeManager};
+    use nyui::theme::{ThemeId, ThemeManager};
     let (window, cx) = TestWindow::open(cx);
     let click = |id: &'static str, cx: &mut VisualTestContext| {
         let bounds = cx
@@ -144,7 +146,7 @@ fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::Test
         assert_eq!(Session::config(c).game.id, "demo");
         assert!(!Session::config(c).library_ready());
         assert!(Session::config(c).game_launcher.is_empty());
-        assert_eq!(ThemeManager::target(c), ThemeId("SP"));
+        assert_eq!(ThemeManager::target(c), ThemeId::from("SP"));
         assert!(!gpui::base::GlobalState::is_in_deferred_context(c));
     });
     assert!(cx.debug_bounds("game-options").is_none());
@@ -161,7 +163,7 @@ fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::Test
     cx.simulate_keystrokes("up enter");
     window.settle(cx);
     cx.update(|_, c| {
-        assert_eq!(ThemeManager::target(c), ThemeId("NTE"));
+        assert_eq!(ThemeManager::target(c), ThemeId::from("NTE"));
         assert_eq!(Session::config(c).game.id, "nte");
         assert!(Session::config(c).game.supports_library());
         let defaults = modstudio_core::config::AppConfigData::default();
@@ -172,7 +174,8 @@ fn game_logo_switches_context_and_blocks_unconfigured_routes(cx: &mut gpui::Test
 
 #[gpui::test]
 fn switch_waits_for_writes_then_leaves_unavailable_page(cx: &mut gpui::TestAppContext) {
-    use modstudio_community::{CommunityDownloadTask, DownloadSource, DownloadTaskStatus::*};
+    use modstudio_community::DownloadTaskStatus::*;
+    use modstudio_community::{CommunityDownloadTask, DownloadSource};
     let (window, cx) = TestWindow::open(cx);
     window.edit(cx, |app, w, c| {
         app.switch_page(AppPage::GameBanana, w, c);

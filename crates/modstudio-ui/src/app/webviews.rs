@@ -1,5 +1,5 @@
-use gpui::{App, Context, Window};
 use modstudio_core::logger::AppLogger;
+use nyui::gpui::{App, Context, Window};
 use tracing::warn;
 
 use super::{AppPage, ModStudioApp};
@@ -31,7 +31,7 @@ impl ModStudioApp {
             _ => return WebViewVisibility::Hidden,
         };
         if drawer
-            || modstudio_ui_kit::dropdown::has_mounted_dropdown(cx)
+            || nyui::components::select::has_mounted_select(self.window_id, cx)
             || self.modal.is_mounted()
             || self.drag_overlay.is_mounted()
         {
@@ -85,7 +85,7 @@ impl ModStudioApp {
                     return;
                 };
                 HostedWebView::prepare_ayakamods(window, cx, url, tx)
-            }
+            },
             WebViewTarget::Model => {
                 let Some(page) = &self.pages.workbench else {
                     return;
@@ -100,19 +100,19 @@ impl ModStudioApp {
                             }
                         });
                         return;
-                    }
+                    },
                     WebViewSlot::Failed(_) => return,
                     WebViewSlot::Empty if self.webview_building => return,
                     WebViewSlot::Empty => HostedWebView::prepare_offline_model_viewer(window, cx),
                 }
-            }
+            },
         };
         let pending = match prepared {
             Ok(pending) => pending,
             Err(error) => {
                 self.webview_failed(target, error, cx);
                 return;
-            }
+            },
         };
         self.webview_building = true;
         let weak = cx.weak_entity();
@@ -141,7 +141,7 @@ impl ModStudioApp {
                                 let host = view.attach(window, cx);
                                 app.set_webview(target, WebViewSlot::Ready(host), cx);
                                 app.sync_webview_airspace(cx);
-                            }
+                            },
                             Err(error) => app.webview_failed(target, error, cx),
                         }
                         app.ensure_active_webview(window, cx);
@@ -152,12 +152,7 @@ impl ModStudioApp {
             .detach();
     }
 
-    fn webview_failed(
-        &mut self,
-        target: WebViewTarget,
-        error: anyhow::Error,
-        cx: &mut Context<Self>,
-    ) {
+    fn webview_failed(&mut self, target: WebViewTarget, error: anyhow::Error, cx: &mut Context<Self>) {
         let label = match target {
             WebViewTarget::Ayaka => "AyakaMods",
             WebViewTarget::Model => "离线 3D",
@@ -179,7 +174,11 @@ impl ModStudioApp {
                         cx.notify();
                     });
                 }
-            }
+            },
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/app/webviews.rs"]
+mod tests;

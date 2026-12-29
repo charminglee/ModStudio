@@ -1,5 +1,8 @@
-use super::*;
 use std::time::Duration;
+
+use nyui::gpui;
+
+use super::*;
 
 #[gpui::test]
 fn inactive_tabs_and_hidden_pages_do_not_drive_motion(cx: &mut gpui::TestAppContext) {
@@ -7,7 +10,6 @@ fn inactive_tabs_and_hidden_pages_do_not_drive_motion(cx: &mut gpui::TestAppCont
         .build()
         .unwrap();
     cx.update(|cx| {
-        gpui::init(cx);
         Session::start(runtime.handle().clone(), cx);
     });
     let (page, cx) =

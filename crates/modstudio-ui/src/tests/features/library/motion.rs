@@ -1,13 +1,12 @@
+use std::time::Duration;
+
 use super::*;
 
 use crate::themes;
-use std::time::Duration;
 #[test]
 fn mod_list_flip_clamps_travel_and_resets_across_categories() {
     let t0 = Instant::now();
-    let reorder = themes::registry()
-        .get(themes::DEFAULT_THEME)
-        .unwrap()
+    let reorder = themes::resolve(&themes::registry().get(&themes::DEFAULT_THEME.into()).unwrap())
         .motion
         .reorder;
     let mut flip = ModListFlipTracker::new(reorder);
@@ -33,10 +32,7 @@ fn mod_list_flip_clamps_travel_and_resets_across_categories() {
 #[test]
 fn mod_status_tracker_triggers_only_on_status_change() {
     let t0 = Instant::now();
-    let motion = themes::registry()
-        .get(themes::DEFAULT_THEME)
-        .unwrap()
-        .motion;
+    let motion = themes::resolve(&themes::registry().get(&themes::DEFAULT_THEME.into()).unwrap()).motion;
     let mut tracker = ModStatusTransitionTracker::new(&motion);
     tracker.sync_mods(vec![("m1".into(), ModStatusKind::Uninstalled)], t0);
     assert!(tracker.sample("m1", t0).is_none());

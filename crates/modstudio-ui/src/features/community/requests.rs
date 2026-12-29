@@ -5,13 +5,13 @@ mod tests;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gpui::{Context, point, px};
 use modstudio_community::gamebanana::{get_mod, get_mod_comments, get_mod_updates, list_liked_mods, list_mods};
 use modstudio_community::rich_html::extract_translatable_text;
 use modstudio_community::translation_cache::translate_section;
 use modstudio_community::view_marks::{load_view_marks, record_view};
 use modstudio_community::{GameBananaAuthor, GameBananaMod};
 use modstudio_core::logger::AppLogger;
+use nyui::gpui::{self, Context, point, px};
 
 use super::detail::hash_html;
 use super::{CommunityPage, DetailRequest};
@@ -245,10 +245,12 @@ impl CommunityPage {
         self.request(
             ReadKey::Marks,
             async move {
-                Ok(tokio::task::spawn_blocking(move || {
-                    modstudio_community::download_marks::load_download_marks(&root)
-                })
-                .await?)
+                Ok(
+                    tokio::task::spawn_blocking(move || {
+                        modstudio_community::download_marks::load_download_marks(&root)
+                    })
+                    .await?,
+                )
             },
             cx,
             |page, result, _| match result {
@@ -256,7 +258,7 @@ impl CommunityPage {
                     for (id, file) in marks {
                         page.download_marks.entry(id).or_insert(file);
                     }
-                }
+                },
                 Err(err) => AppLogger::global().warning(format!("读取下载标记失败：{err:#}")),
             },
         );
@@ -352,7 +354,7 @@ impl CommunityPage {
                 AppLogger::global().warning(format!("加载 GameBanana 列表失败：{msg}"));
                 self.list_error = Some(msg);
                 return;
-            }
+            },
         };
         if target == 1 {
             self.card_menu.dismiss();
@@ -375,11 +377,7 @@ impl CommunityPage {
     }
 
     /// 打开单个 GameBanana 模组详情居中模态弹窗（立刻展示初始标题，同时并发拉取资料、更新日志与第 1 页评论）。
-    pub(crate) fn open_gamebanana_detail(
-        &mut self,
-        initial: GameBananaMod,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn open_gamebanana_detail(&mut self, initial: GameBananaMod, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         self.release_gifs(cx);
         self.reset_detail_content();
@@ -436,11 +434,11 @@ impl CommunityPage {
                     let detail = Rc::new(detail);
                     cx.emit(super::CommunityEvent::ProfileLoaded(detail.clone()));
                     DetailRequest::Ready(detail)
-                }
+                },
                 Err(error) => {
                     AppLogger::global().warning(format!("加载模组详情失败：{error:#}"));
                     DetailRequest::Error(format!("{error:#}"))
-                }
+                },
             };
         });
     }
@@ -451,20 +449,15 @@ impl CommunityPage {
         };
         self.detail_updates = DetailRequest::Loading;
         cx.notify();
-        self.request(
-            ReadKey::Updates,
-            get_mod_updates(mod_id),
-            cx,
-            |page, result, _| {
-                page.detail_updates = match result {
-                    Ok(updates) => DetailRequest::Ready(Rc::new(updates)),
-                    Err(error) => {
-                        AppLogger::global().warning(format!("加载模组更新信息失败：{error:#}"));
-                        DetailRequest::Error(format!("{error:#}"))
-                    }
-                };
-            },
-        );
+        self.request(ReadKey::Updates, get_mod_updates(mod_id), cx, |page, result, _| {
+            page.detail_updates = match result {
+                Ok(updates) => DetailRequest::Ready(Rc::new(updates)),
+                Err(error) => {
+                    AppLogger::global().warning(format!("加载模组更新信息失败：{error:#}"));
+                    DetailRequest::Error(format!("{error:#}"))
+                },
+            };
+        });
     }
 
     pub(crate) fn load_next_gamebanana_comments(&mut self, cx: &mut Context<Self>) {
@@ -489,28 +482,20 @@ impl CommunityPage {
                 match result {
                     Ok(comments) => {
                         page.append_comments(next, comments);
-                    }
+                    },
                     Err(error) => {
                         AppLogger::global().warning(format!("加载模组评论失败：{error:#}"));
                         page.detail_comments_error = Some(format!("{error:#}"));
-                    }
+                    },
                 }
             },
         );
     }
 
-    fn append_comments(
-        &mut self,
-        next: u32,
-        comments: modstudio_community::GameBananaCommentsPage,
-    ) {
+    fn append_comments(&mut self, next: u32, comments: modstudio_community::GameBananaCommentsPage) {
         let mut ids: HashSet<_> = self.detail_comments.iter().map(|c| c.id.clone()).collect();
-        Rc::make_mut(&mut self.detail_comments).extend(
-            comments
-                .comments
-                .into_iter()
-                .filter(|c| ids.insert(c.id.clone())),
-        );
+        Rc::make_mut(&mut self.detail_comments)
+            .extend(comments.comments.into_iter().filter(|c| ids.insert(c.id.clone())));
         self.detail_comments_next_page = comments.next_page.filter(|n| *n > next);
     }
 
@@ -566,18 +551,13 @@ impl CommunityPage {
         self.request(
             ReadKey::Translation(section_key.clone()),
             async move {
-                let translated = translate_section(
-                    mod_id,
-                    &section_for_req,
-                    &source_html,
-                    updated_at,
-                    bypass_cache,
-                )
-                .await?;
+                let translated =
+                    translate_section(mod_id, &section_for_req, &source_html, updated_at, bypass_cache).await?;
                 let normalized = extract_translatable_text(&translated);
-                Ok((!normalized.is_empty()
-                    && normalized != extract_translatable_text(&source_html))
-                .then_some(translated))
+                Ok(
+                    (!normalized.is_empty() && normalized != extract_translatable_text(&source_html))
+                        .then_some(translated),
+                )
             },
             cx,
             move |page, result, _| {
@@ -592,15 +572,15 @@ impl CommunityPage {
                         entry.show_translation = true;
                         entry.error = None;
                         entry.cached_trans_key = None;
-                    }
+                    },
                     Ok(None) => {
                         entry.unchanged_source_hash = Some(source_hash);
                         entry.error = Some("译文没有改变正文，请重试翻译。".to_string());
-                    }
+                    },
                     Err(error) => {
                         AppLogger::global().warning(format!("翻译模组内容失败：{error:#}"));
                         entry.error = Some(format!("{error:#}"));
-                    }
+                    },
                 }
             },
         );

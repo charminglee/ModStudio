@@ -1,22 +1,33 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use modstudio_mods::repository::sanitize_directory_name;
+use nyui::components::{Button, ButtonSize, ContextMenu, TextInput, popup_menu_separator, popup_menu_surface};
+use nyui::gpui::prelude::FluentBuilder as _;
+use nyui::gpui::{
+    self,
+    Context,
+    InteractiveElement as _,
+    IntoElement,
+    ObjectFit,
+    ParentElement as _,
+    Render,
+    StatefulInteractiveElement as _,
+    Styled as _,
+    StyledImage as _,
+    Window,
+    div,
+    img,
+    px,
+};
+
 use super::{CardMenu, CommunityEvent, CommunityPage, DownloadFile};
 use crate::ModStudioApp;
 use crate::app::Session;
 use crate::assets::{spinning_loader_icon, svg_icon};
+use crate::graphics::MENU_ICON_SIZE;
 use crate::integrations::webview::WebViewSlot;
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    Context, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px,
-};
-use modstudio_mods::repository::sanitize_directory_name;
-use modstudio_ui_kit::button::{Button, ButtonSize};
-use modstudio_ui_kit::dropdown::{ContextMenu, MENU_ICON_SIZE, popup_menu_separator, popup_menu_surface};
-use modstudio_ui_kit::form::TextInput;
-use modstudio_ui_kit::motion::{InteractionHost as _, content_in_offset_y, fade, mix_color};
-use modstudio_ui_kit::theme::ThemeManager;
+use crate::motion::{InteractionHost as _, content_in_offset_y, fade, mix_color};
 
 const COMMUNITY_TITLE_HEIGHT: f32 = 32.0;
 const COMMUNITY_CARD_HEIGHT: f32 = 242.0;
@@ -28,7 +39,7 @@ impl Render for CommunityPage {
 }
 /// 渲染独立 GameBanana 社区页（严格对齐原版：像素字标 ＋ 始终 4 列纵卡网格，详情弹窗与下载抽屉由统一浮层栈挂载）。
 pub fn render_gamebanana_page(app: &mut CommunityPage, cx: &mut Context<CommunityPage>) -> impl IntoElement+use<> {
-    let theme = ThemeManager::current(cx);
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -137,11 +148,8 @@ pub fn render_gamebanana_page(app: &mut CommunityPage, cx: &mut Context<Communit
 }
 
 /// 渲染独立 AyakaMods 社区页（严格对齐原版 `step_29.png`）。
-pub fn render_ayakamods_page(
-    app: &ModStudioApp,
-    cx: &mut Context<ModStudioApp>,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
+pub fn render_ayakamods_page(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -149,9 +157,7 @@ pub fn render_ayakamods_page(
         .icon_only("icons/download.svg", "下载任务")
         .on_click(cx.listener(|this, _, _, cx| {
             if let Some(page) = &this.pages.community {
-                page.update(cx, |page, cx| {
-                    page.toggle_drawer(cx.background_executor().now())
-                });
+                page.update(cx, |page, cx| page.toggle_drawer(cx.background_executor().now()));
             }
             this.sync_webview_airspace(cx);
             cx.notify();
@@ -199,9 +205,7 @@ pub fn render_ayakamods_page(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when_some(ayaka_icon, |box_el, ico| {
-                        box_el.child(img(ico).w(px(32.0)).h(px(32.0)))
-                    }),
+                    .when_some(ayaka_icon, |box_el, ico| box_el.child(img(ico).w(px(32.0)).h(px(32.0)))),
             )
             .child(
                 div()
@@ -317,11 +321,8 @@ pub fn render_ayakamods_page(
         )
 }
 
-fn render_gamebanana_list(
-    app: &mut CommunityPage,
-    cx: &mut Context<CommunityPage>,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
+fn render_gamebanana_list(app: &mut CommunityPage, cx: &mut Context<CommunityPage>) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -496,8 +497,9 @@ pub(crate) fn render_card_menu(app: &CommunityPage, cx: &mut Context<CommunityPa
         ("icons/heart.svg", "点赞")
     };
     let like_disabled = account.pending.is_some() || account.is_me(&item.author);
-    let theme = &ThemeManager::snapshot(cx);
+    let theme = &crate::themes::current(cx);
     let d = theme.dimensions;
+    let menu_theme = nyui::theme::ThemeManager::current(cx);
     let colors = theme.colors;
     let mut items = div().flex().flex_col();
     let anchor = Rc::new(Cell::new(gpui::Bounds::default()));
@@ -520,7 +522,7 @@ pub(crate) fn render_card_menu(app: &CommunityPage, cx: &mut Context<CommunityPa
         ("gb-menu-link-library", "icons/link.svg", "关联至模组库", Action::LinkLibrary),
     ] {
         if matches!(action, Action::Like | Action::CopyId | Action::LinkLibrary) {
-            items = items.child(popup_menu_separator(&colors));
+            items = items.child(popup_menu_separator(&menu_theme.colors));
         }
         let submenu = matches!(action, Action::Download) && count > 1;
         let disabled = match action {
@@ -555,7 +557,9 @@ pub(crate) fn render_card_menu(app: &CommunityPage, cx: &mut Context<CommunityPa
             .text_color(fg)
             .child(svg_icon(icon, MENU_ICON_SIZE, fg))
             .child(div().flex_1().child(label))
-            .when(submenu, |row| row.child(svg_icon("icons/chevron-right.svg", MENU_ICON_SIZE, fg)))
+            .when(submenu, |row| {
+                row.child(svg_icon("icons/chevron-right.svg", MENU_ICON_SIZE, fg))
+            })
             .when(disabled, |row| row.on_click(|_, _, cx| cx.stop_propagation()))
             .when(!frame.exiting, |row| {
                 row.on_mouse_move(cx.listener(move |this, _, _, cx| {
@@ -590,10 +594,9 @@ pub(crate) fn render_card_menu(app: &CommunityPage, cx: &mut Context<CommunityPa
                         };
                         match action {
                             Action::Like => cx.emit(CommunityEvent::Like(id)),
-                            Action::CopyId => cx.emit(CommunityEvent::CopyToClipboard(
-                                id.to_string(),
-                                "已复制模组 ID。",
-                            )),
+                            Action::CopyId => {
+                                cx.emit(CommunityEvent::CopyToClipboard(id.to_string(), "已复制模组 ID。"))
+                            },
                             Action::CopyLink => {
                                 let url = match item.profile_url.trim() {
                                     "" => format!("https://gamebanana.com/mods/{id}"),
@@ -632,7 +635,7 @@ pub(crate) fn render_card_menu(app: &CommunityPage, cx: &mut Context<CommunityPa
             items.child(row)
         };
     }
-    let main = ContextMenu::new("gb-card-menu", menu.position, 160., items).transition(&frame);
+    let main = ContextMenu::new("gb-card-menu", menu.position, 160., items).progress(frame.progress, frame.exiting);
     Some(div().child(main).when_some(menu.files_anchor, |layer, bounds| {
         let mut list = div()
             .id("gb-download-files")
@@ -656,7 +659,9 @@ pub(crate) fn render_card_menu(app: &CommunityPage, cx: &mut Context<CommunityPa
                     .gap(d.gap)
                     .text_size(theme.typography.label)
                     .child(div().flex_1().min_w_0().truncate().child(file.name.clone()))
-                    .when(file.archived, |row| row.child(div().text_size(theme.typography.hint).child("归档")))
+                    .when(file.archived, |row| {
+                        row.child(div().text_size(theme.typography.hint).child("归档"))
+                    })
                     .when(!frame.exiting, |row| {
                         row.cursor_pointer()
                             .hover(|s| s.bg(colors.highlight).text_color(colors.on_highlight))
@@ -672,7 +677,13 @@ pub(crate) fn render_card_menu(app: &CommunityPage, cx: &mut Context<CommunityPa
         layer.child(
             gpui::anchored()
                 .attach(bounds, gpui::Anchor::TopRight)
-                .child(popup_menu_surface(theme, 300.0, frame.progress, frame.exiting, list)),
+                .child(popup_menu_surface(
+                    &menu_theme,
+                    300.0,
+                    frame.progress,
+                    frame.exiting,
+                    list,
+                )),
         )
     }))
 }
@@ -683,7 +694,7 @@ fn render_card(
     window: &mut Window,
     cx: &mut Context<CommunityPage>,
 ) -> impl IntoElement+use<> {
-    let theme = ThemeManager::current(cx);
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;

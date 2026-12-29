@@ -1,14 +1,15 @@
-use super::{ModStudioApp, Session};
-use crate::integrations::background::decode_debug_overlay;
-use gpui::{Context, RenderImage};
-use modstudio_core::background_client::{BackgroundClientEvent, spawn_background_client};
-use modstudio_core::logger::AppLogger;
-use modstudio_ui_kit::theme::ThemeManager;
-use smart_background_protocol::ViewportSize;
 use std::os::windows::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+
+use modstudio_core::background_client::{BackgroundClientEvent, spawn_background_client};
+use modstudio_core::logger::AppLogger;
+use nyui::gpui::{Context, RenderImage};
+use smart_background_protocol::ViewportSize;
+
+use super::{ModStudioApp, Session};
+use crate::integrations::background::decode_debug_overlay;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -38,7 +39,7 @@ impl ModStudioApp {
                     Ok(Some(_)) | Err(_) => {
                         self.bg_service_process = None;
                         self.bg_service_launched_exe = None;
-                    }
+                    },
                 },
                 None => return,
             }
@@ -81,13 +82,13 @@ impl ModStudioApp {
                         "自动启动 SmartBackground 背景服务失败（{exe_owned}）：{error}"
                     ));
                     None
-                }
+                },
                 Err(error) => {
                     AppLogger::global().warning(format!(
                         "自动启动 SmartBackground 背景服务任务异常（{exe_owned}）：{error}"
                     ));
                     None
-                }
+                },
             };
 
             let _ = this.update(cx, |view, _| {
@@ -197,22 +198,22 @@ impl ModStudioApp {
                         "显著性降级"
                     }
                 ));
-            }
+            },
             BackgroundClientEvent::Disconnected => {
                 cx.global_mut::<Session>().bg_connected = false;
-            }
+            },
             BackgroundClientEvent::Cleared => {
                 self.bg_layer.clear();
-            }
+            },
             BackgroundClientEvent::Frame(frame) => {
                 cx.global_mut::<Session>().bg_connected = true;
                 return self.bg_layer.apply_frame(
                     frame,
                     overlay,
                     cx.background_executor().now(),
-                    ThemeManager::current(cx).motion.background,
+                    crate::themes::current(cx).motion.background,
                 );
-            }
+            },
         }
         true
     }

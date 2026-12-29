@@ -1,31 +1,48 @@
 //! 工作台原生资源浏览器：CUE4Parse 百万级目录索引、快照差异对比、四合一预览（贴图／离线 3D／JSON／蓝图高亮）与批量导出。
 
-use crate::app::Session;
-use crate::integrations::webview::WebViewSlot;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::StyledImage as _;
-use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, RenderImage, Styled as _,
-    Window, div, img, px,
-};
 use image::{Frame, RgbaImage};
 use modstudio_core::logger::AppLogger;
-use modstudio_ui_kit::button::{Button, ButtonSize, ButtonVariant};
-use modstudio_ui_kit::form::InputState;
 use modstudio_workbench::assets::{
-    AssetDirectory, AssetEntry, AssetIndexCache, AssetMode, AssetPreview, AssetPreviewFormat,
-    AssetPreviewMode, AssetQuery, export_assets, list_snapshots, preview_asset,
+    AssetDirectory,
+    AssetEntry,
+    AssetIndexCache,
+    AssetMode,
+    AssetPreview,
+    AssetPreviewFormat,
+    AssetPreviewMode,
+    AssetQuery,
+    export_assets,
+    list_snapshots,
+    preview_asset,
+};
+use nyui::components::{Button, ButtonSize, ButtonVariant, InputState};
+use nyui::gpui::{
+    self,
+    AppContext as _,
+    Context,
+    Entity,
+    IntoElement,
+    ParentElement as _,
+    RenderImage,
+    Styled as _,
+    StyledImage as _,
+    Window,
+    div,
+    img,
+    px,
 };
 use smallvec::smallvec;
 
 use super::WorkbenchPage;
+use crate::app::Session;
 use crate::assets::svg_icon;
-use modstudio_ui_kit::motion::{OneShotTransition, content_in_offset_y, fade};
-use modstudio_ui_kit::theme::ThemeManager;
+use crate::integrations::webview::WebViewSlot;
+use crate::motion::{OneShotTransition, content_in_offset_y, fade};
 
 mod code;
 mod tree;
@@ -43,14 +60,8 @@ enum RenderedAssetPreview {
     Empty,
     Loading,
     Failed(String),
-    Texture {
-        name: String,
-        image: Arc<RenderImage>,
-    },
-    Model {
-        name: String,
-        pending: Option<Vec<u8>>,
-    },
+    Texture { name: String, image: Arc<RenderImage> },
+    Model { name: String, pending: Option<Vec<u8>> },
     Code(code::CodePreview),
 }
 
@@ -151,11 +162,11 @@ impl AssetBrowserState {
     }
 
     pub fn trigger_list_enter(&mut self, now: Instant, cx: &gpui::App) {
-        self.list_enter = OneShotTransition::start(now, ThemeManager::current(cx).motion.slide);
+        self.list_enter = OneShotTransition::start(now, crate::themes::current(cx).motion.slide);
     }
 
     pub fn trigger_preview_enter(&mut self, now: Instant, cx: &gpui::App) {
-        self.preview_enter = OneShotTransition::start(now, ThemeManager::current(cx).motion.slide);
+        self.preview_enter = OneShotTransition::start(now, crate::themes::current(cx).motion.slide);
     }
 
     pub fn advance_motion(&mut self, now: Instant) -> bool {
@@ -258,11 +269,7 @@ impl WorkbenchPage {
         self.run_asset_job(
             AssetJob::Snapshot,
             cx,
-            move |cfg| {
-                index
-                    .save_snapshot(&cfg)
-                    .map(|name| (name, list_snapshots(&cfg)))
-            },
+            move |cfg| index.save_snapshot(&cfg).map(|name| (name, list_snapshots(&cfg))),
             |page, (name, snapshots), cx| {
                 page.snapshots_read = None;
                 let state = &mut page.assets;
@@ -285,12 +292,9 @@ impl WorkbenchPage {
             .set_parent(window)
             .set_title("选择资源导出目录");
         let config = Session::config(cx);
-        if let Some(directory) = [
-            &config.last_asset_export_directory,
-            &config.workbench_exports,
-        ]
-        .into_iter()
-        .find(|path| !path.is_empty() && std::path::Path::new(path).is_dir())
+        if let Some(directory) = [&config.last_asset_export_directory, &config.workbench_exports]
+            .into_iter()
+            .find(|path| !path.is_empty() && std::path::Path::new(path).is_dir())
         {
             dlg = dlg.set_directory(directory);
         }
@@ -309,9 +313,7 @@ impl WorkbenchPage {
                     move |cfg| export_assets(&cfg, &targets, &dest_dir),
                     |page, report, cx| {
                         if report.exported > 0 {
-                            cx.emit(super::WorkbenchEvent::AssetsExported(
-                                report.directory.clone(),
-                            ));
+                            cx.emit(super::WorkbenchEvent::AssetsExported(report.directory.clone()));
                         }
                         let message = if report.failures.is_empty() {
                             format!(
@@ -378,13 +380,13 @@ impl WorkbenchPage {
                             .tree_scroll
                             .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
                         state.trigger_list_enter(cx.background_executor().now(), cx);
-                    }
+                    },
                     Err(error) => {
                         let message = format!("查询失败：{error:#}");
                         AppLogger::global().warning(&message);
                         state.directory_view = AssetDirectory::default();
                         state.query_error = Some(message);
-                    }
+                    },
                 }
                 cx.notify();
             });
@@ -441,11 +443,7 @@ impl WorkbenchPage {
         .detach();
     }
 
-    fn finish_preview(
-        &mut self,
-        result: anyhow::Result<RenderedAssetPreview>,
-        cx: &mut Context<Self>,
-    ) {
+    fn finish_preview(&mut self, result: anyhow::Result<RenderedAssetPreview>, cx: &mut Context<Self>) {
         let state = &mut self.assets;
         state.preview_running = false;
         if state.preview_pending {
@@ -470,11 +468,7 @@ impl WorkbenchPage {
 impl TryFrom<AssetPreview> for RenderedAssetPreview {
     type Error = anyhow::Error;
     fn try_from(preview: AssetPreview) -> anyhow::Result<Self> {
-        let AssetPreview {
-            name,
-            format,
-            bytes,
-        } = preview;
+        let AssetPreview { name, format, bytes } = preview;
         Ok(match format {
             AssetPreviewFormat::Texture => Self::Texture {
                 name,
@@ -501,7 +495,7 @@ impl TryFrom<AssetPreview> for RenderedAssetPreview {
                     lines,
                     longest,
                 })
-            }
+            },
         })
     }
 }
@@ -521,11 +515,8 @@ fn decode_png_to_render_image(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(smallvec![Frame::new(buf)])))
 }
 
-fn render_preview_pane(
-    app: &WorkbenchPage,
-    cx: &mut Context<WorkbenchPage>,
-) -> impl IntoElement + use<> {
-    let theme = ThemeManager::current(cx);
+fn render_preview_pane(app: &WorkbenchPage, cx: &mut Context<WorkbenchPage>) -> impl IntoElement+use<> {
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let colors = theme.colors;
@@ -533,26 +524,24 @@ fn render_preview_pane(
     let mode = st.preview_mode;
     let active_entry = st.active_entry.clone();
 
-    let pmode_btn = |id: &'static str,
-                     label: &'static str,
-                     target: AssetPreviewMode,
-                     cx: &mut Context<WorkbenchPage>| {
-        let entry_opt = active_entry.clone();
-        let b = Button::new(id).size(ButtonSize::Small).label(label);
-        let b = if mode == target {
-            b.variant(ButtonVariant::Primary)
-        } else {
-            b
-        };
-        b.on_click(cx.listener(move |this, _, _, cx| {
-            this.assets.preview_mode = target;
-            if let Some(entry) = &entry_opt {
-                this.preview_entry(entry.clone(), target, cx);
+    let pmode_btn =
+        |id: &'static str, label: &'static str, target: AssetPreviewMode, cx: &mut Context<WorkbenchPage>| {
+            let entry_opt = active_entry.clone();
+            let b = Button::new(id).size(ButtonSize::Small).label(label);
+            let b = if mode == target {
+                b.variant(ButtonVariant::Primary)
             } else {
-                cx.notify();
-            }
-        }))
-    };
+                b
+            };
+            b.on_click(cx.listener(move |this, _, _, cx| {
+                this.assets.preview_mode = target;
+                if let Some(entry) = &entry_opt {
+                    this.preview_entry(entry.clone(), target, cx);
+                } else {
+                    cx.notify();
+                }
+            }))
+        };
 
     let b_auto = pmode_btn("wb-pm-auto", "自动预览", AssetPreviewMode::Auto, cx);
     let b_json = pmode_btn("wb-pm-json", "JSON", AssetPreviewMode::Json, cx);
@@ -667,7 +656,7 @@ fn render_preview_pane(
                     .child(format!("正在初始化离线 3D 预览宿主以加载 {name}……"))
                     .into_any_element()
             }
-        }
+        },
         RenderedAssetPreview::Code(code) => code::render_code(code, st, cx).into_any_element(),
     };
 

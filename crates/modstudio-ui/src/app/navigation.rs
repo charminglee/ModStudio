@@ -1,13 +1,12 @@
-use gpui::{App, Context, KeyDownEvent, NavigationDirection, Window};
 use modstudio_core::config::{AppConfigData, DefaultPage};
 use modstudio_core::logger::AppLogger;
 use modstudio_mods::logic::{ALL_CATEGORY, OTHER_CATEGORY};
-use modstudio_ui_kit::motion::OneShotTransition;
-use modstudio_ui_kit::theme::ThemeManager;
+use nyui::gpui::{App, Context, KeyDownEvent, NavigationDirection, Window};
 
 use super::ModStudioApp;
 use crate::features::settings::SettingsSection;
 use crate::features::workbench::WorkbenchSubTab;
+use crate::motion::OneShotTransition;
 use crate::open_path_detached;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,12 +87,7 @@ impl ModStudioApp {
         (self.window_visible && !self.chrome_hidden).then_some(self.active_page)
     }
 
-    pub(super) fn dispatch(
-        &mut self,
-        intent: AppIntent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn dispatch(&mut self, intent: AppIntent, window: &mut Window, cx: &mut Context<Self>) {
         match intent {
             AppIntent::Navigate(page) => self.switch_page(page, window, cx),
             AppIntent::ToggleChrome => self.set_chrome_hidden(!self.chrome_hidden, cx),
@@ -105,21 +99,16 @@ impl ModStudioApp {
                     handle.set_debug_overlay(self.debug_overlay_enabled);
                 }
                 cx.notify();
-            }
+            },
             AppIntent::NextBackground => {
                 if let Some(handle) = &self.bg_handle {
                     handle.next_background();
                 }
-            }
+            },
         }
     }
 
-    pub(super) fn handle_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn handle_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let intent = match event.keystroke.key.as_str() {
             "f9" => AppIntent::ToggleChrome,
             "f10" => AppIntent::OpenBackground,
@@ -141,12 +130,12 @@ impl ModStudioApp {
         self.sync_city_scroll(cx);
         self.shell_opacity.set_target(
             if hidden { 0.0 } else { 1.0 },
-            ThemeManager::current(cx).motion.chrome,
+            crate::themes::current(cx).motion.chrome,
             now,
         );
         self.mask_visibility.set_target(
             if hidden { 0.0 } else { 1.0 },
-            ThemeManager::current(cx).motion.mask,
+            crate::themes::current(cx).motion.mask,
             now,
         );
         self.sync_webview_airspace(cx);
@@ -167,12 +156,7 @@ impl ModStudioApp {
         open_path_detached(path);
     }
 
-    pub(super) fn switch_page(
-        &mut self,
-        page: AppPage,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn switch_page(&mut self, page: AppPage, window: &mut Window, cx: &mut Context<Self>) {
         let config = super::Session::config(cx);
         if self.active_page == page || !page.available(config) {
             return;
@@ -219,9 +203,9 @@ impl ModStudioApp {
             }
             return;
         }
-        if modstudio_ui_kit::dropdown::has_mounted_dropdown(cx) {
+        if nyui::components::select::has_mounted_select(self.window_id, cx) {
             if direction == NavigationDirection::Back {
-                modstudio_ui_kit::dropdown::dismiss_dropdown(window, cx);
+                nyui::components::select::dismiss_select(window, cx);
             }
             return;
         }
@@ -256,18 +240,18 @@ impl ModStudioApp {
             match target {
                 HistoryEntry::Category(name) if self.pages.library.read(cx).selected_category != name => {
                     self.apply_library_category(&name, window, cx);
-                }
+                },
                 HistoryEntry::Settings(section) => {
                     let settings = self.settings_page(window, cx);
                     if settings.read(cx).section != section {
                         settings.update(cx, |page, cx| page.select_section(section, window, cx));
                     }
-                }
+                },
                 HistoryEntry::Workbench(tab) => {
                     self.workbench_page(window, cx)
                         .update(cx, |page, cx| page.select_tab(tab, cx));
-                }
-                _ => {}
+                },
+                _ => {},
             }
             break;
         }
@@ -278,25 +262,19 @@ impl ModStudioApp {
             self.flush_current_settings_section(window, cx);
         }
         let now = cx.background_executor().now();
-        if self.top_overlay.is_none() && !modstudio_ui_kit::dropdown::has_mounted_dropdown(cx) {
+        if self.top_overlay.is_none() && !nyui::components::select::has_mounted_select(self.window_id, cx) {
             window.focus(&self.focus_handle, cx);
         }
         self.active_page = page;
-        self.page_enter = OneShotTransition::start(now, ThemeManager::current(cx).motion.enter);
+        self.page_enter = OneShotTransition::start(now, crate::themes::current(cx).motion.enter);
         if page == AppPage::Mods {
             self.header_mod_actions.open((), now);
-            self.header_mod_actions_width.set_target(
-                1.0,
-                ThemeManager::current(cx).motion.appear,
-                now,
-            );
+            self.header_mod_actions_width
+                .set_target(1.0, crate::themes::current(cx).motion.appear, now);
         } else {
             self.header_mod_actions.close(now);
-            self.header_mod_actions_width.set_target(
-                0.0,
-                ThemeManager::current(cx).motion.appear,
-                now,
-            );
+            self.header_mod_actions_width
+                .set_target(0.0, crate::themes::current(cx).motion.appear, now);
         }
         match page {
             AppPage::AyakaMods => self.ayakamods_webview.retry(),
@@ -304,8 +282,8 @@ impl ModStudioApp {
                 if let Some(workbench) = &self.pages.workbench {
                     workbench.update(cx, |p, _| p.model_webview.retry());
                 }
-            }
-            _ => {}
+            },
+            _ => {},
         }
         self.sync_webview_airspace(cx);
         self.ensure_active_webview(window, cx);

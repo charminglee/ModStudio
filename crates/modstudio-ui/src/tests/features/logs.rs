@@ -1,12 +1,15 @@
+use nyui::gpui::{self, ListOffset, Modifiers, TestAppContext, VisualTestContext, size};
+
 use super::*;
-use gpui::{ListOffset, Modifiers, TestAppContext, VisualTestContext, size};
-use modstudio_ui_kit::theme::ThemeManager;
 
 #[gpui::test]
 fn newest_first_follow_and_pause_preserve_the_reading_anchor(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        gpui::init(cx);
-        ThemeManager::install(crate::themes::registry(), crate::themes::DEFAULT_THEME, cx).unwrap();
+        nyui::init(
+            nyui::UiConfig::new(crate::themes::registry(), crate::themes::DEFAULT_THEME),
+            cx,
+        )
+        .unwrap();
     });
     let history = cx.new(LogHistory::new);
     let (page, cx) = cx.add_window_view(|w, cx| {
@@ -63,12 +66,7 @@ fn newest_first_follow_and_pause_preserve_the_reading_anchor(cx: &mut TestAppCon
     let offset = list.logical_scroll_top();
     assert_eq!(offset.item_ix, 39);
     assert_eq!(offset.offset_in_item, px(3.));
-    cx.update(|_, cx| {
-        assert!(Rc::ptr_eq(
-            &previous,
-            &page.read(cx).cached_visible[offset.item_ix]
-        ))
-    });
+    cx.update(|_, cx| assert!(Rc::ptr_eq(&previous, &page.read(cx).cached_visible[offset.item_ix])));
     clicked(cx);
     assert_eq!(list.logical_scroll_top(), ListOffset::default());
 }

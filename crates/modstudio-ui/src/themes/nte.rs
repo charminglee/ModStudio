@@ -1,59 +1,72 @@
+use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{BoxShadow, FontWeight, hsla, px, rgb, rgba};
+use nyui::components::HighlightPaint;
+use nyui::gpui::{BoxShadow, Hsla, hsla, px, rgb, rgba};
+use nyui::theme::{ThemeBuilder, ThemeDefinition};
+use nyui::tokens::Elevation;
 
-use modstudio_ui_kit::motion::{Easing, Motion, PresenceMotion, Stagger};
-use modstudio_ui_kit::theme::{ThemeDefinition, ThemeId};
-use modstudio_ui_kit::tokens::{
-    ButtonOverride, CategoryPaint, Colors, Dimensions, Elevation, MotionTokens, Typography,
-    primitive::*,
-};
+use super::tokens::{DIMENSIONS, TYPOGRAPHY};
+use super::{Colors, MotionTokens, ResolvedTheme};
+use crate::motion::{Easing, Motion, PresenceMotion, Stagger};
 
-pub const ID: ThemeId = ThemeId("NTE");
+const PAPER: u32 = 0xF3EFE6;
+const CREAM: u32 = 0xFFFCF6;
+const WHITE: u32 = 0xFFFFFF;
+const INK: u32 = 0x20201E;
+const CHARCOAL: u32 = 0x3A3A37;
+const UMBER: u32 = 0x655C50;
+const SAND_100: u32 = 0xE7E2D8;
+const SAND_200: u32 = 0xE7DFD1;
+const SAND_300: u32 = 0xDAD0BF;
+const SAND_400: u32 = 0xD4CCBF;
+const SAND_500: u32 = 0xBDB5A7;
+const PEACH: u32 = 0xF4E3DE;
+const RED_500: u32 = 0xCE3E35;
+const RED_600: u32 = 0xB93028;
+const RED_700: u32 = 0xB3322A;
+const RED_800: u32 = 0x9F2720;
+const RED_900: u32 = 0x9B2720;
+const JADE: u32 = 0x376552;
+const AMBER: u32 = 0x9B5C0B;
 
 pub fn definition() -> ThemeDefinition {
     let categories = [
-        ("娜娜莉", [0xf56b85, 0xbf254c, 0xfff1e4, 0xa298a7]),
-        ("九原", [0x9789ec, 0x645b7a, 0xf0d8cf, 0x8b879b]),
-        ("薄荷", [0x62d5e1, 0x1e8faa, 0x89feff, 0xd8aeb8]),
-        ("伊洛伊", [0x71d6b7, 0x65938c, 0xbcdbc7, 0xa8727f]),
-        ("安魂曲", [0xdc76aa, 0xad0b39, 0xd8d3eb, 0x917686]),
-        ("主角", [0xc3c1cc, 0x7a7283, 0xe5e5ea, 0x9a98a7]),
-        ("哈尼娅", [0xda65ac, 0xbf4b8f, 0xf597d8, 0xd0c0bf]),
-        ("哈索尔", [0xf5e2d9, 0x908e8f, 0xdfdee0, 0xb0b2b7]),
-        ("小吱", [0xc27a98, 0xa9637f, 0xe3aec0, 0x8f92a1]),
-        ("早雾", [0x97b4ce, 0xbd3436, 0xfdece2, 0xc6c1cb]),
-        ("明音凛", [0xd8967a, 0x8c8897, 0xfcdfbb, 0xc0896f]),
-        ("曳尔沐", [0x8793b5, 0x726f8c, 0xd8deee, 0xf4e0da]),
-        ("残虹", [0xc1c7dc, 0x8489a1, 0xf8e6e2, 0x7f7983]),
-        ("法帝娅", [0x987cc2, 0x7d1240, 0xe6d5e0, 0x7152a4]),
-        ("浔", [0xc57578, 0x8d7779, 0xf6e3df, 0xd2a5aa]),
-        ("海月", [0xea84ad, 0x5d67aa, 0xffdce6, 0x89577e]),
-        ("灵可", [0x7ecabe, 0xc774aa, 0xf0c3e0, 0x76a4ac]),
-        ("真红", [0xdc5b9a, 0x575b7c, 0xf6dcdd, 0x9d5582]),
-        ("达芙蒂尔", [0x6d94d5, 0x254394, 0xa1cbee, 0xe0d1d4]),
-        ("黑羽", [0xdcb55d, 0x697c8a, 0xf0d4bd, 0x9d7326]),
+        ("娜娜莉", [0xF56B85, 0xBF254C, 0xFFF1E4, 0xA298A7]),
+        ("九原", [0x9789EC, 0x645B7A, 0xF0D8CF, 0x8B879B]),
+        ("薄荷", [0x62D5E1, 0x1E8FAA, 0x89FEFF, 0xD8AEB8]),
+        ("伊洛伊", [0x71D6B7, 0x65938C, 0xBCDBC7, 0xA8727F]),
+        ("安魂曲", [0xDC76AA, 0xAD0B39, 0xD8D3EB, 0x917686]),
+        ("主角", [0xC3C1CC, 0x7A7283, 0xE5E5EA, 0x9A98A7]),
+        ("哈尼娅", [0xDA65AC, 0xBF4B8F, 0xF597D8, 0xD0C0BF]),
+        ("哈索尔", [0xF5E2D9, 0x908E8F, 0xDFDEE0, 0xB0B2B7]),
+        ("小吱", [0xC27A98, 0xA9637F, 0xE3AEC0, 0x8F92A1]),
+        ("早雾", [0x97B4CE, 0xBD3436, 0xFDECE2, 0xC6C1CB]),
+        ("明音凛", [0xD8967A, 0x8C8897, 0xFCDFBB, 0xC0896F]),
+        ("曳尔沐", [0x8793B5, 0x726F8C, 0xD8DEEE, 0xF4E0DA]),
+        ("残虹", [0xC1C7DC, 0x8489A1, 0xF8E6E2, 0x7F7983]),
+        ("法帝娅", [0x987CC2, 0x7D1240, 0xE6D5E0, 0x7152A4]),
+        ("浔", [0xC57578, 0x8D7779, 0xF6E3DF, 0xD2A5AA]),
+        ("海月", [0xEA84AD, 0x5D67AA, 0xFFDCE6, 0x89577E]),
+        ("灵可", [0x7ECABE, 0xC774AA, 0xF0C3E0, 0x76A4AC]),
+        ("真红", [0xDC5B9A, 0x575B7C, 0xF6DCDD, 0x9D5582]),
+        ("达芙蒂尔", [0x6D94D5, 0x254394, 0xA1CBEE, 0xE0D1D4]),
+        ("黑羽", [0xDCB55D, 0x697C8A, 0xF0D4BD, 0x9D7326]),
     ]
     .into_iter()
-    .map(|(name, palette)| {
-        (
-            name,
-            CategoryPaint::Cycle(palette.map(|hex| rgb(hex).into())),
-        )
-    })
+    .map(|(name, palette)| (name, HighlightPaint::Cycle(palette.map(|hex| rgb(hex).into()))))
     .collect();
 
-    ThemeDefinition {
-        id: ID,
-        colors: Colors {
+    ResolvedTheme {
+        colors:       Colors {
             canvas: rgb(PAPER).into(),
             page: rgba((PAPER << 8) | 0x66).into(),
-            inverse_surface: rgba((INK << 8) | 0xa6).into(),
-            inverse_text_muted: rgb(0xc2b9aa).into(),
-            inverse_text_subtle: rgb(0xb3aa9c).into(),
-            inverse_danger: rgb(0xff9a88).into(),
-            inverse_separator: rgb(0x554f44).into(),
-            inverse_header_rule: rgb(0x867d6e).into(),
+            inverse_surface: rgba((INK << 8) | 0xA6).into(),
+            inverse_text_muted: rgb(0xC2B9AA).into(),
+            inverse_text_subtle: rgb(0xB3AA9C).into(),
+            inverse_danger: rgb(0xFF9A88).into(),
+            inverse_separator: rgb(0x554F44).into(),
+            inverse_header_rule: rgb(0x867D6E).into(),
             surface: rgb(CREAM).into(),
             inverse: rgb(INK).into(),
             text: rgb(INK).into(),
@@ -63,7 +76,7 @@ pub fn definition() -> ThemeDefinition {
             input: rgb(CHARCOAL).into(),
             focus: rgb(RED_500).into(),
             accent: rgb(RED_500).into(),
-            accent_hover: rgba((RED_500 << 8) | 0xe6).into(),
+            accent_hover: rgba((RED_500 << 8) | 0xE6).into(),
             accent_pressed: rgb(RED_700).into(),
             on_accent: rgb(CREAM).into(),
             highlight: rgb(PEACH).into(),
@@ -73,138 +86,64 @@ pub fn definition() -> ThemeDefinition {
             surface_hover: rgb(SAND_200).into(),
             surface_pressed: rgb(SAND_300).into(),
             danger: rgb(RED_600).into(),
-            danger_hover: rgba((RED_600 << 8) | 0xe6).into(),
+            danger_hover: rgba((RED_600 << 8) | 0xE6).into(),
             danger_pressed: rgb(RED_800).into(),
             success: rgb(JADE).into(),
             warning: rgb(AMBER).into(),
-            help: rgb(0x514a42).into(),
-            inverse_hover: rgb(0x35342f).into(),
+            help: rgb(0x514A42).into(),
+            inverse_hover: rgb(0x35342F).into(),
             inverse_panel: rgb(0x272623).into(),
-            inverse_header: rgb(0x302d28).into(),
-            inverse_footer: rgb(0x24231f).into(),
-            inverse_rule: rgb(0x59544c).into(),
-            inverse_footer_rule: rgb(0x514b42).into(),
-            inverse_warning: rgb(0xefbf69).into(),
-            inverse_border: rgb(0x82796c).into(),
-            inverse_track: gpui::Hsla::from(rgb(PAPER)).opacity(0.22),
+            inverse_header: rgb(0x302D28).into(),
+            inverse_footer: rgb(0x24231F).into(),
+            inverse_rule: rgb(0x59544C).into(),
+            inverse_footer_rule: rgb(0x514B42).into(),
+            inverse_warning: rgb(0xEFBF69).into(),
+            inverse_border: rgb(0x82796C).into(),
+            inverse_track: Hsla::from(rgb(PAPER)).opacity(0.22),
             switch_track: rgba((INK << 8) | 0x26).into(),
             switch_thumb: rgb(WHITE).into(),
-            background_mask: gpui::Hsla::from(rgb(INK)).opacity(0.5),
-            overlay: rgba(0x11100ec7).into(),
-            inverse_brand_rule: rgb(0x65635b).into(),
+            background_mask: Hsla::from(rgb(INK)).opacity(0.5),
+            overlay: rgba(0x11100EC7).into(),
+            inverse_brand_rule: rgb(0x65635B).into(),
             inverse_navigation_hover: rgb(0x393832).into(),
-            drop_overlay: gpui::Hsla::from(rgb(0x11100e)).opacity(0.72),
-            illustration: gpui::Hsla::from(rgb(0x8b8376)).opacity(0.28),
+            drop_overlay: Hsla::from(rgb(0x11100E)).opacity(0.72),
+            illustration: Hsla::from(rgb(0x8B8376)).opacity(0.28),
             surface_translucent: rgba((CREAM << 8) | 0x99).into(),
-            syntax_comment: rgb(0x625b51).into(),
-            syntax_keyword: rgb(0x9c362c).into(),
-            syntax_property: rgb(0x244e76).into(),
+            syntax_comment: rgb(0x625B51).into(),
+            syntax_keyword: rgb(0x9C362C).into(),
+            syntax_property: rgb(0x244E76).into(),
             syntax_string: rgb(0x316149).into(),
-            syntax_function: rgb(0x6e417f).into(),
-            syntax_number: rgb(0x79532e).into(),
-            inverse_surface_muted: rgb(0x3a3935).into(),
-            inverse_body: rgb(0xd5c8b4).into(),
-            inverse_link: rgb(0xf1b197).into(),
-            inverse_emphasis: rgb(0xd6a084).into(),
+            syntax_function: rgb(0x6E417F).into(),
+            syntax_number: rgb(0x79532E).into(),
+            inverse_surface_muted: rgb(0x3A3935).into(),
+            inverse_body: rgb(0xD5C8B4).into(),
+            inverse_link: rgb(0xF1B197).into(),
+            inverse_emphasis: rgb(0xD6A084).into(),
             inverse_badge: rgb(0x554335).into(),
-            inverse_alert: rgb(0x402a24).into(),
-            inverse_media: rgb(0x1d1c1a).into(),
+            inverse_alert: rgb(0x402A24).into(),
+            inverse_media: rgb(0x1D1C1A).into(),
             lightbox: rgb(0x121210).into(),
             row: rgba((CREAM << 8) | 0x66).into(),
-            row_hover: rgba(0xf4ede299).into(),
-            row_selected: rgba((PEACH << 8) | 0x9e).into(),
-            card_border: rgb(0x886b50).into(),
-            icon_border: rgb(0x655f54).into(),
-            inverse_panel_border: rgb(0x726c61).into(),
-            inverse_accent: rgb(0xce725a).into(),
-            inverse_heading: rgb(0xf3e9dc).into(),
-            inverse_success: rgb(0x7ac79b).into(),
-            inverse_subtle_hover: rgba((WHITE << 8) | 0x0d).into(),
+            row_hover: rgba(0xF4EDE299).into(),
+            row_selected: rgba((PEACH << 8) | 0x9E).into(),
+            card_border: rgb(0x886B50).into(),
+            icon_border: rgb(0x655F54).into(),
+            inverse_panel_border: rgb(0x726C61).into(),
+            inverse_accent: rgb(0xCE725A).into(),
+            inverse_heading: rgb(0xF3E9DC).into(),
+            inverse_success: rgb(0x7AC79B).into(),
+            inverse_subtle_hover: rgba((WHITE << 8) | 0x0D).into(),
             inverse_control_hover: rgba((WHITE << 8) | 0x20).into(),
             drawer_overlay: rgba(0x00000047).into(),
-            placeholder_icon: rgb(0x9a8d7a).into(),
+            placeholder_icon: rgb(0x9A8D7A).into(),
         },
-        typography: Typography {
-            family: "Microsoft YaHei UI",
-            mono_family: "Consolas",
-            base: px(4.0 * UNIT),
-            body: px(LARGE),
-            caption: px(3.0 * UNIT),
-            heading: px(7.0 * UNIT),
-            dialog_heading: px(6.0 * UNIT),
-            badge: px(2.5 * UNIT),
-            hint: px(11.),
-            label: px(13.),
-            emphasis: px(15.),
-            subtitle: px(17.),
-            section_heading: px(4.5 * UNIT),
-            empty_heading: px(19.),
-            article_heading: px(5.5 * UNIT),
-            preview_heading: px(6.5 * UNIT),
-            metric: px(25.),
-            compact_metric: px(20.),
-            metric_line: px(32.),
-            compact_metric_line: px(26.),
-            detail_heading_line: px(36.),
-            compact_detail_heading_line: px(29.),
-            wordmark: px(7.5 * UNIT),
-            display: px(10. * UNIT),
-            hint_line: px(17.),
-            caption_line: px(4.5 * UNIT),
-            label_line: px(21.),
-            empty_line: px(5.5 * UNIT),
-            subheading_line: px(23.),
-            section_line: px(6. * UNIT),
-            body_line: px(25.),
-            article_subtitle_line: px(27.),
-            article_heading_line: px(31.),
-            heading_line: px(34.),
-            display_line: px(11. * UNIT),
-            medium: FontWeight::MEDIUM,
-            semibold: FontWeight::SEMIBOLD,
-            bold: FontWeight::BOLD,
-            extrabold: FontWeight::EXTRA_BOLD,
-            black: FontWeight::BLACK,
-            mono: px(13.0),
-            editor_line: px(13.0 * 1.65),
-            line_height: px(5.0 * UNIT),
-        },
-        dimensions: Dimensions {
-            gap: px(MEDIUM),
-            compact_gap: px(UNIT),
-            small_gap: px(SMALL),
-            inline_gap: px(9.),
-            control_gap: px(2.5 * UNIT),
-            block_gap: px(3. * UNIT),
-            section_gap: px(4.5 * UNIT),
-            group_gap: px(5.5 * UNIT),
-            field_gap: px(27.),
-            badge_radius: px(UNIT),
-            row_radius: px(5.),
-            padding: px(LARGE),
-            control_height: px(9.0 * UNIT),
-            navigation_height: px(12.0 * UNIT),
-            navigation_icon: px(5.0 * UNIT),
-            avatar: px(9.0 * UNIT - HAIRLINE),
-            icon: px(15.0),
-            switch_width: px(9.0 * UNIT),
-            switch_height: px(5.0 * UNIT),
-            check_size: px(4.0 * UNIT),
-            row_check_size: px(5.5 * UNIT),
-            control_radius: px(SMALL),
-            panel_radius: px(MEDIUM),
-            dialog_radius: px(3.0 * UNIT),
-            dialog_padding: px(7.5 * UNIT),
-            toast_width: px(90.0 * UNIT),
-            progress_height: px(UNIT),
-            progress_compact: px(3. * HAIRLINE),
-            border: px(HAIRLINE),
-        },
-        elevation: Elevation {
+        typography:   TYPOGRAPHY,
+        dimensions:   DIMENSIONS,
+        busy_opacity: 0.6,
+        elevation:    Elevation {
             disabled_opacity: 0.5,
             inverse_disabled_opacity: 0.45,
-            busy_opacity: 0.6,
-            menu_shadow: gpui::Hsla::from(rgb(INK)).opacity(0.135),
+            menu_shadow: Hsla::from(rgb(INK)).opacity(0.135),
             overlay_shadow: [
                 BoxShadow::new(px(0.), px(20.), hsla(0., 0., 0., 0.1))
                     .blur_radius(px(25.))
@@ -214,7 +153,7 @@ pub fn definition() -> ThemeDefinition {
                     .spread_radius(px(-6.)),
             ],
         },
-        motion: {
+        motion:       {
             let exit = Motion::new(160, Easing::EaseIn);
             let hover = Motion::new(140, Easing::CssEaseOut);
             let slide = Motion::new(240, Easing::Standard);
@@ -229,19 +168,18 @@ pub fn definition() -> ThemeDefinition {
                 chrome: Motion::new(240, Easing::Ease),
                 mask: Motion::new(360, Easing::Ease),
                 progress: Motion::new(140, Easing::Linear),
-                sweep: Motion::new(1400, Easing::SineInOut),
+                sweep: Duration::from_millis(1400),
                 shell: Motion::new(360, Easing::CssEaseOut),
                 tint: Motion::new(240, Easing::CssEaseOut),
                 reorder: Motion::new(260, Easing::Standard),
-                accent_pop: Motion::new(280, Easing::Emphasized),
                 media_hover: Motion::new(180, Easing::Ease),
                 toolbar: PresenceMotion {
                     enter: hover,
-                    exit: Motion::new(140, Easing::EaseIn),
+                    exit:  Motion::new(140, Easing::EaseIn),
                 },
                 tooltip: PresenceMotion {
                     enter: appear,
-                    exit: Motion::new(100, Easing::EaseIn),
+                    exit:  Motion::new(100, Easing::EaseIn),
                 },
                 panel: PresenceMotion { enter: slide, exit },
                 toast: PresenceMotion {
@@ -259,7 +197,7 @@ pub fn definition() -> ThemeDefinition {
                 },
                 drawer: PresenceMotion {
                     enter: Motion::new(180, Easing::SlideIn),
-                    exit: Motion::new(150, Easing::SlideOut),
+                    exit:  Motion::new(150, Easing::SlideOut),
                 },
                 bar: PresenceMotion {
                     enter: Motion::new(300, Easing::Emphasized),
@@ -267,27 +205,26 @@ pub fn definition() -> ThemeDefinition {
                 },
                 popover: PresenceMotion {
                     enter: Motion::new(200, Easing::Standard),
-                    exit: Motion::new(120, Easing::EaseIn),
+                    exit:  Motion::new(120, Easing::EaseIn),
                 },
                 stagger: Stagger {
-                    item: Motion::new(300, Easing::Standard),
-                    step: Duration::from_millis(24),
+                    item:      Motion::new(300, Easing::Standard),
+                    step:      Duration::from_millis(24),
                     max_delay: Duration::from_millis(72),
-                    limit: 6,
+                    limit:     6,
                 },
                 refresh: Duration::from_millis(450),
                 ambient: Duration::from_secs(40),
                 fast: Motion::new(140, Easing::EaseOut),
                 normal: Motion::new(240, Easing::EaseOut),
                 slow: Motion::new(360, Easing::EaseOut),
-                theme: Motion::new(500, Easing::EaseInOut),
                 background: Motion::new(900, Easing::EaseInOut),
                 ripple: Motion::new(620, Easing::EaseOut),
                 cycle: Duration::from_secs(6),
                 spin: Duration::from_secs(1),
             }
         },
-        primary_button: ButtonOverride::default(),
-        categories,
+        categories:   Rc::new(categories),
     }
+    .build(ThemeBuilder::light("NTE"))
 }

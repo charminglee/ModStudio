@@ -4,13 +4,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{IntoElement, ParentElement as _, RenderImage, Styled as _, div, img, px};
 use image::{Frame, RgbaImage};
 use modstudio_core::background_client::DecodedBackgroundFrame;
 use modstudio_core::logger::AppLogger;
-use modstudio_ui_kit::motion::{Motion, ScalarTransition};
+use nyui::gpui::{IntoElement, ParentElement as _, RenderImage, Styled as _, div, img, px};
 use smallvec::smallvec;
 use smart_background_protocol::BackgroundRect;
+
+use crate::motion::{Motion, ScalarTransition};
 
 struct BackgroundSlot {
     generation: u64,

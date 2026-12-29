@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use modstudio_community::{GameBananaFile, GameBananaMod};
+use nyui::gpui;
 
 use super::*;
 use crate::app::updates::{UpdateAction, VersionDialog, VersionState};
@@ -277,7 +278,7 @@ fn card_link_results_fit_up_to_five_rows_before_scrolling(cx: &mut gpui::TestApp
 
     cx.simulate_input("组");
 
-    let d = cx.update(|_, c| modstudio_ui_kit::theme::ThemeManager::current(c).dimensions);
+    let d = cx.update(|_, c| crate::themes::current(c).dimensions);
 
     for (count, rows) in [(6, 5.), (5, 5.), (2, 2.), (1, 1.)] {
 

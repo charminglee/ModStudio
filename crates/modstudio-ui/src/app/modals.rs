@@ -8,8 +8,14 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
+use modstudio_core::cache::{CacheKind, format_bytes};
+use modstudio_core::config::AppConfigPatch;
+use modstudio_mods::BatchModAction;
+use modstudio_mods::operations::RunningGame;
+use nyui::components::{Button, ButtonVariant, Dialog, InputEvent, InputState, Surface, TextInput, Toggle, ToggleKind};
+use nyui::gpui::prelude::FluentBuilder as _;
+use nyui::gpui::{
+    self,
     App,
     AppContext as _,
     Context,
@@ -28,20 +34,13 @@ use gpui_kit::{
     div,
     px,
 };
-use modstudio_core::cache::{CacheKind, format_bytes};
-use modstudio_core::config::AppConfigPatch;
-use modstudio_mods::BatchModAction;
-use modstudio_mods::operations::RunningGame;
-use modstudio_ui_kit::button::{Button, ButtonVariant};
-use modstudio_ui_kit::feedback::Dialog;
-use modstudio_ui_kit::form::{ControlSurface, InputEvent, InputState, TextInput, Toggle, ToggleKind};
-use modstudio_ui_kit::motion::{PresenceTransition, fade};
-use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
 
 use super::Session;
 use super::updates::{VersionDialog, VersionTarget};
 use crate::ModStudioApp;
 use crate::features::community::DownloadFile;
+use crate::motion::{PresenceTransition, fade};
+use crate::themes::ResolvedTheme;
 
 /// 当前打开的模态对话框种类。
 #[derive(Debug, Clone)]
@@ -63,9 +62,13 @@ pub enum ActiveModal {
         remaining: VecDeque<PathBuf>,
     },
     /// 原生封包后导入新模组。
-    PackageImport { source_dir: PathBuf },
+    PackageImport {
+        source_dir: PathBuf,
+    },
     /// 重命名模组。
-    RenameMod { mod_name: String },
+    RenameMod {
+        mod_name: String,
+    },
     /// 重命名整合包子模组。
     RenameSubMod {
         mod_name: String,
@@ -77,9 +80,13 @@ pub enum ActiveModal {
         is_package_file: bool,
     },
     /// 确认永久删除单个模组。
-    ConfirmDeleteMod { mod_name: String },
+    ConfirmDeleteMod {
+        mod_name: String,
+    },
     /// 确认批量永久删除多个模组。
-    ConfirmBatchDelete { mod_names: Vec<String> },
+    ConfirmBatchDelete {
+        mod_names: Vec<String>,
+    },
     /// 社区下载（GameBanana 与 AyakaMods 共享）命名与自动安装确认。
     CommunityDownload {
         file: DownloadFile,
@@ -153,7 +160,7 @@ impl ModalState {
             }
         })
         .detach();
-        let motion = ThemeManager::current(cx).motion;
+        let motion = crate::themes::current(cx).motion;
         Self {
             presence: PresenceTransition::new(motion.dialog),
             overlay_presence: PresenceTransition::new(motion.scrim),
@@ -316,7 +323,7 @@ impl ModStudioApp {
 }
 
 pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -> Option<impl IntoElement+use<>> {
-    let theme = ThemeManager::current(cx);
+    let theme = &crate::themes::current(cx);
     let ty = theme.typography;
     let d = theme.dimensions;
     let now = app.frame_now;
@@ -330,7 +337,7 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
         .map(|_| "当前有后台模组任务正在执行，请稍候……");
     let dialog_input = || {
         TextInput::new(&app.modal.text_input)
-            .surface(ControlSurface::Inverse)
+            .surface(Surface::Inverse)
             .disabled(!interactive)
     };
     let colors = theme.colors;
@@ -513,7 +520,7 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                 .when_some(busy_notice, Dialog::notice)
                 .action(cancel_button())
                 .action(confirm)
-        }
+        },
         ActiveModal::ConfirmDeleteMod { mod_name } => {
             let desc =
                 format!("将永久删除“{mod_name}”的备份文件及已安装的模组文件。此操作无法撤销。");
@@ -523,7 +530,7 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                 .when_some(busy_notice, Dialog::notice)
                 .action(cancel_button())
                 .action(confirm)
-        }
+        },
         ActiveModal::InstallChoice { request, selection } => {
             let (index, group) = request.pending()?;
             let count = request.conflicts.len();
@@ -558,11 +565,10 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                     .items_center()
                     .gap(d.gap)
                     .when(interactive, |el| {
-                        el.on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(ActiveModal::InstallChoice { selection, .. }) =
-                                this.modal.active_mut()
-                            {
+                        el.on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some(ActiveModal::InstallChoice { selection, .. }) = this.modal.active_mut() {
                                 *selection = Some(idx);
+                                window.focus(&this.overlay_focus, cx);
                                 cx.notify();
                             }
                         }))
@@ -588,7 +594,7 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
             .body(options)
             .action(cancel_button())
             .action(confirm)
-        }
+        },
         ActiveModal::ConfirmBatchDelete { mod_names } => {
             let preview = mod_names
                 .iter()
@@ -606,7 +612,7 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                 .when_some(busy_notice, Dialog::notice)
                 .action(cancel_button())
                 .action(confirm)
-        }
+        },
         ActiveModal::CommunityDownload { file, auto_install } => {
 
             let source = file.source();
@@ -658,10 +664,7 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                 .action(cancel_button())
                 .action(confirm)
         },
-        ActiveModal::ClearCache {
-            selection,
-            clearing,
-        } => {
+        ActiveModal::ClearCache { selection, clearing } => {
             let mut list = div().flex().flex_col();
             for (idx, kind) in CacheKind::ALL.into_iter().enumerate() {
                 let checked = selection.contains(&kind);
@@ -683,11 +686,11 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                     }
                 };
                 let checkbox = Toggle::new(
-                    gpui_kit::SharedString::from(format!("modal-cache-check-{idx}")),
+                    gpui::SharedString::from(format!("modal-cache-check-{idx}")),
                     ToggleKind::Checkbox,
                     kind.label(),
                 )
-                .surface(ControlSurface::Inverse)
+                .surface(Surface::Inverse)
                 .checked(checked)
                 .disabled(!row_interactive)
                 .on_change(cx.listener(move |this, _, _, cx| toggle(this, cx)));
@@ -704,7 +707,7 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                             .border_color(colors.inverse_rule)
                     })
                     .when(idx + 1 < CacheKind::ALL.len(), |r| r.pb(px(12.0)))
-                    .when(*clearing, |r| r.opacity(theme.elevation.busy_opacity))
+                    .when(*clearing, |r| r.opacity(theme.busy_opacity))
                     .when(row_interactive, |r| {
                         r.cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -743,7 +746,7 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                 .body(list)
                 .action(cancel_button())
                 .action(confirm)
-        }
+        },
     };
 
     Some(
@@ -764,7 +767,7 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                     .relative()
                     .top(px(panel_offset_y))
                     .opacity(progress)
-                    .child(panel),
+                    .child(panel.surface(Surface::Inverse).into_panel()),
             ),
     )
 }
@@ -814,7 +817,7 @@ fn dialog_switch_row<F>(
     on_change: F,
 ) -> impl IntoElement + use<F>
 where
-    F: Fn(&bool, &mut Window, &mut gpui_kit::App) + 'static,
+    F: Fn(&bool, &mut Window, &mut gpui::App)+'static,
 {
     let colors = &theme.colors;
     let d = theme.dimensions;
@@ -829,7 +832,7 @@ where
         .child(div().text_color(colors.canvas).child(label))
         .child(
             Toggle::new(id, ToggleKind::Switch, label)
-                .surface(ControlSurface::Inverse)
+                .surface(Surface::Inverse)
                 .checked(checked)
                 .disabled(!interactive)
                 .on_change(on_change),

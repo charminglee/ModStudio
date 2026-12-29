@@ -1,3 +1,5 @@
+use nyui::gpui;
+
 use super::*;
 
 #[test]

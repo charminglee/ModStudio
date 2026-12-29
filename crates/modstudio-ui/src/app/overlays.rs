@@ -1,18 +1,27 @@
+use nyui::gpui::base::FocusTrapElement as _;
+use nyui::gpui::prelude::FluentBuilder as _;
+use nyui::gpui::{
+    self,
+    AnyElement,
+    Context,
+    Focusable as _,
+    InteractiveElement as _,
+    IntoElement,
+    KeyDownEvent,
+    ParentElement as _,
+    StatefulInteractiveElement as _,
+    Styled as _,
+    Window,
+    div,
+};
+use smallvec::SmallVec;
+
 use crate::app::modals::render_active_modal;
 use crate::features::community::{
     render_card_menu, render_download_drawer, render_gamebanana_detail_overlay, render_gamebanana_lightbox_overlay,
 };
-use crate::features::library::{
-    render_batch_menu_overlay, render_mod_context_menu_overlay, render_mod_detail_overlay,
-};
+use crate::features::library::{render_batch_menu_overlay, render_mod_context_menu_overlay, render_mod_detail_overlay};
 use crate::{AppPage, ModStudioApp};
-use gpui::base::FocusTrapElement as _;
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    AnyElement, Context, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
-};
-use smallvec::SmallVec;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Overlay {
@@ -28,12 +37,7 @@ pub(super) enum Overlay {
 }
 
 impl ModStudioApp {
-    fn sync_overlay_focus(
-        &mut self,
-        top: Option<Overlay>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn sync_overlay_focus(&mut self, top: Option<Overlay>, window: &mut Window, cx: &mut Context<Self>) {
         if self.top_overlay.is_none() && top.is_some() {
             self.return_focus = window.focused(cx);
             window.release_pointer();
@@ -47,13 +51,7 @@ impl ModStudioApp {
                 }
             }
         } else if self.top_overlay.is_some() {
-            window.focus(
-                self.return_focus
-                    .take()
-                    .as_ref()
-                    .unwrap_or(&self.focus_handle),
-                cx,
-            );
+            window.focus(self.return_focus.take().as_ref().unwrap_or(&self.focus_handle), cx);
         }
         self.top_overlay = top;
     }
@@ -67,28 +65,25 @@ impl ModStudioApp {
                     page.update(cx, |page, _| page.close_drawer(now));
                 }
                 self.sync_webview_airspace(cx);
-            }
+            },
             Some(Overlay::GameBananaLightbox) => {
                 if let Some(page) = &self.pages.community {
                     page.update(cx, |page, cx| page.close_gamebanana_lightbox(cx));
                 }
                 return;
-            }
+            },
             Some(Overlay::GameBananaCardMenu) => {
                 if let Some(page) = &self.pages.community {
                     page.update(cx, |page, _| page.card_menu.close(now));
                 }
-            }
+            },
             Some(Overlay::GameBananaDetail) => {
                 if let Some(page) = &self.pages.community {
                     page.update(cx, |page, cx| page.close_gamebanana_detail(cx));
                 }
                 return;
-            }
-            Some(Overlay::ContextMenu) => self
-                .pages
-                .library
-                .update(cx, |page, _| page.close_context_menu(now)),
+            },
+            Some(Overlay::ContextMenu) => self.pages.library.update(cx, |page, _| page.close_context_menu(now)),
             Some(Overlay::BatchMenu) => self
                 .pages
                 .library
@@ -126,7 +121,7 @@ impl ModStudioApp {
                     window.prevent_default();
                     cx.stop_propagation();
                     return;
-                }
+                },
                 "right" => {
                     if let Some(page) = &self.pages.community {
                         page.update(cx, |page, cx| page.step_gamebanana_lightbox(1, cx));
@@ -134,8 +129,8 @@ impl ModStudioApp {
                     window.prevent_default();
                     cx.stop_propagation();
                     return;
-                }
-                _ => {}
+                },
+                _ => {},
             }
         }
         if event.keystroke.key != "escape" {
@@ -167,11 +162,7 @@ impl ModStudioApp {
         if !self.chrome_hidden && self.active_page == AppPage::Mods {
             self.pages.library.update(cx, |page, cx| {
                 if let Some(detail) = render_mod_detail_overlay(page, cx) {
-                    layers.push((
-                        Overlay::ModDetail,
-                        !page.is_detail_open(),
-                        detail.into_any_element(),
-                    ));
+                    layers.push((Overlay::ModDetail, !page.is_detail_open(), detail.into_any_element()));
                 }
                 if let Some(menu) = render_batch_menu_overlay(page, cx) {
                     layers.push((
@@ -221,27 +212,15 @@ impl ModStudioApp {
                     }
                 }
                 if let Some(drawer) = render_download_drawer(page, cx) {
-                    layers.push((
-                        Overlay::Downloads,
-                        !page.is_drawer_open(),
-                        drawer.into_any_element(),
-                    ));
+                    layers.push((Overlay::Downloads, !page.is_drawer_open(), drawer.into_any_element()));
                 }
             });
         }
         if let Some(drag) = drag_overlay {
-            layers.push((
-                Overlay::Drag,
-                !self.drag_overlay.is_open(),
-                drag.into_any_element(),
-            ));
+            layers.push((Overlay::Drag, !self.drag_overlay.is_open(), drag.into_any_element()));
         }
         if let Some(modal) = render_active_modal(self, cx) {
-            layers.push((
-                Overlay::Modal,
-                !self.modal.is_open(),
-                modal.into_any_element(),
-            ));
+            layers.push((Overlay::Modal, !self.modal.is_open(), modal.into_any_element()));
         }
         let top = layers.last().map(|(kind, _, _)| *kind);
         let exiting = layers.last().is_some_and(|(_, exiting, _)| *exiting);
@@ -264,9 +243,7 @@ impl ModStudioApp {
                         |layer| {
                             layer
                                 .on_click(cx.listener(|this, _, _, cx| this.dismiss_overlay(cx)))
-                                .on_aux_click(
-                                    cx.listener(|this, _, _, cx| this.dismiss_overlay(cx)),
-                                )
+                                .on_aux_click(cx.listener(|this, _, _, cx| this.dismiss_overlay(cx)))
                         },
                     )
                     .child(content);
@@ -278,10 +255,7 @@ impl ModStudioApp {
                         .focus_handle(self.overlay_focus.clone())
                         .close_on_escape(false)
                         .close_on_backdrop_press(false)
-                        .popup(
-                            layer
-                                .when(exiting, |el| el.child(div().absolute().inset_0().occlude())),
-                        )
+                        .popup(layer)
                         .into_any_element();
                 }
                 layer

@@ -2,20 +2,32 @@ mod history;
 #[cfg(test)]
 #[path = "../../tests/features/logs.rs"]
 mod tests;
-pub(crate) use history::LogHistory;
-
-use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ListAlignment,
-    ListState, ParentElement as _, Render, Styled as _, Subscription, Window, div, list, px,
-};
-use modstudio_core::logger::{LogEntry, LogLevel};
-use modstudio_ui_kit::button::Button;
-use modstudio_ui_kit::dropdown::{Dropdown, DropdownMenu};
-use modstudio_ui_kit::form::{InputEvent, InputState, TextInput};
-use modstudio_ui_kit::motion::{OneShotTransition, content_in_offset_y, fade};
-use modstudio_ui_kit::theme::ThemeManager;
 use std::rc::Rc;
 use std::time::Instant;
+
+pub(crate) use history::LogHistory;
+use modstudio_core::logger::{LogEntry, LogLevel};
+use nyui::components::{Button, InputEvent, InputState, Select, SelectMenu, TextInput};
+use nyui::gpui::{
+    self,
+    AppContext as _,
+    Context,
+    Entity,
+    InteractiveElement as _,
+    IntoElement,
+    ListAlignment,
+    ListState,
+    ParentElement as _,
+    Render,
+    Styled as _,
+    Subscription,
+    Window,
+    div,
+    list,
+    px,
+};
+
+use crate::motion::{OneShotTransition, content_in_offset_y, fade};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogFilter {
@@ -27,6 +39,8 @@ pub enum LogFilter {
 }
 
 impl LogFilter {
+    const OPTIONS: [Self; 5] = [Self::All, Self::Debug, Self::Info, Self::Warning, Self::Error];
+
     fn label(self) -> &'static str {
         match self {
             Self::All => "全部级别",
@@ -36,14 +50,6 @@ impl LogFilter {
             Self::Error => "ERROR",
         }
     }
-
-    const OPTIONS: [Self; 5] = [
-        Self::All,
-        Self::Debug,
-        Self::Info,
-        Self::Warning,
-        Self::Error,
-    ];
 }
 
 pub(crate) struct LogsPage {
@@ -97,7 +103,7 @@ impl LogsPage {
             was_empty: false,
             empty_enter: OneShotTransition::start(
                 cx.background_executor().now(),
-                ThemeManager::current(cx).motion.slide,
+                crate::themes::current(cx).motion.slide,
             ),
             refresh_spin_until: None,
         }
@@ -105,10 +111,7 @@ impl LogsPage {
 
     pub(crate) fn show(&mut self, cx: &mut Context<Self>) {
         self.cache_valid = false;
-        self.entry = OneShotTransition::start(
-            cx.background_executor().now(),
-            ThemeManager::current(cx).motion.enter,
-        );
+        self.entry = OneShotTransition::start(cx.background_executor().now(), crate::themes::current(cx).motion.enter);
         self.changes = Some(cx.observe(&self.history, |page, _, cx| {
             page.cache_valid = false;
             cx.notify();
@@ -123,7 +126,7 @@ impl LogsPage {
 
     fn trigger_refresh_spin(&mut self, cx: &gpui::App) {
         let now = cx.background_executor().now();
-        self.refresh_spin_until = Some(now + ThemeManager::current(cx).motion.refresh);
+        self.refresh_spin_until = Some(now + crate::themes::current(cx).motion.refresh);
     }
 
     fn is_refresh_spinning(&self, now: Instant) -> bool {
@@ -187,8 +190,7 @@ impl LogsPage {
         self.cached_visible = visible;
         let now_empty = self.cached_visible.is_empty();
         if now_empty && !self.was_empty {
-            self.empty_enter =
-                OneShotTransition::start(now, ThemeManager::current(cx).motion.slide);
+            self.empty_enter = OneShotTransition::start(now, crate::themes::current(cx).motion.slide);
         }
         self.was_empty = now_empty;
         self.cached_filter = filter;
@@ -199,7 +201,7 @@ impl LogsPage {
 
 impl Render for LogsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = ThemeManager::current(cx);
+        let theme = &crate::themes::current(cx);
         let c = theme.colors;
         let d = theme.dimensions;
         let ty = theme.typography;
@@ -226,18 +228,19 @@ impl Render for LogsPage {
             .flex()
             .min_w_0()
             .child(TextInput::new(&self.search_input).leading_icon("icons/search.svg"));
-        let mut levels = DropdownMenu::single(
+        let mut levels = SelectMenu::single(
             "log-level",
             filter,
             cx.listener(|page, &level, _, cx| {
                 page.filter = level;
                 cx.notify();
             }),
-        );
+        )
+        .radio();
         for level in LogFilter::OPTIONS {
             levels = levels.option(format!("log-level-{}", level.label()), level.label(), level);
         }
-        let level_select = Dropdown::new(
+        let level_select = Select::new(
             Button::new("log-level-trigger").label(filter.label()),
             format!("日志级别，{}", filter.label()),
         )

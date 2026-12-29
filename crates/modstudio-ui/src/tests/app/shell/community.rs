@@ -1,3 +1,5 @@
+use nyui::gpui;
+
 use super::*;
 
 #[gpui::test]
@@ -5,7 +7,7 @@ fn community_card_menu_targets_clicked_mod_and_dismisses(cx: &mut gpui::TestAppC
     let (window, cx) = TestWindow::open(cx);
     window.edit(cx, |app, w, c| {
         app.active_page = AppPage::GameBanana;
-        app.page_enter = modstudio_ui_kit::motion::OneShotTransition::settled();
+        app.page_enter = crate::motion::OneShotTransition::settled();
         app.community_page(w, c).update(c, |page, c| {
             page.show(AppPage::GameBanana, c);
             page.mods = vec![modstudio_community::GameBananaMod {
@@ -208,7 +210,7 @@ fn community_card_download_confirms_single_or_selected_archived_file(cx: &mut gp
     for multiple in [false, true] {
         window.edit(cx, |app, w, c| {
             app.active_page = AppPage::GameBanana;
-            app.page_enter = modstudio_ui_kit::motion::OneShotTransition::settled();
+            app.page_enter = crate::motion::OneShotTransition::settled();
             app.community_page(w, c).update(c, |page, c| {
                 page.show(AppPage::GameBanana, c);
                 let mut item = GameBananaMod {
@@ -284,7 +286,7 @@ fn community_grid_virtualizes_and_filters_names_and_authors(cx: &mut gpui::TestA
     cx.simulate_resize(size(px(940.), px(660.)));
     window.edit(cx, |app, w, c| {
         app.active_page = AppPage::GameBanana;
-        app.page_enter = modstudio_ui_kit::motion::OneShotTransition::settled();
+        app.page_enter = crate::motion::OneShotTransition::settled();
         app.community_page(w, c).update(c, |page, c| {
             page.mods = (1..=2000)
                 .map(|id| modstudio_community::GameBananaMod {
@@ -375,7 +377,8 @@ fn both_communities_reuse_the_same_drawer_and_search_state(cx: &mut gpui::TestAp
 
 #[gpui::test]
 fn clearing_download_history_preserves_active_tasks(cx: &mut gpui::TestAppContext) {
-    use modstudio_community::{CommunityDownloadTask, DownloadSource, DownloadTaskStatus::*};
+    use modstudio_community::DownloadTaskStatus::*;
+    use modstudio_community::{CommunityDownloadTask, DownloadSource};
     let (window, cx) = TestWindow::open(cx);
     window.edit(cx, |a, w, c| {
         a.active_page = AppPage::GameBanana;
@@ -680,8 +683,9 @@ fn gamebanana_marks_own_mod_and_comments_including_nested_replies(cx: &mut gpui:
 
 #[gpui::test]
 fn gamebanana_detail_and_lightbox_stack_and_handle_keys(cx: &mut gpui::TestAppContext) {
-    use crate::features::community::DetailRequest;
     use modstudio_community::{GameBananaAuthor, GameBananaMod, GameBananaScreenshot};
+
+    use crate::features::community::DetailRequest;
 
     let (window, cx) = TestWindow::open(cx);
 

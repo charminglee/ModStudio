@@ -1,6 +1,7 @@
+use nyui::gpui::{self, Modifiers, TestAppContext, VisualTestContext, size};
+
 use super::*;
 use crate::features::workbench::WorkbenchSubTab;
-use gpui::{Modifiers, TestAppContext, VisualTestContext, size};
 
 fn entry(archive: &str, path: &str) -> AssetEntry {
     AssetEntry {
@@ -25,7 +26,6 @@ fn open(
         .build()
         .unwrap();
     cx.update(|cx| {
-        gpui::init(cx);
         Session::start(runtime.handle().clone(), cx);
     });
     let (page, cx) =
@@ -193,7 +193,7 @@ fn late_previews_cannot_restore_a_different_model(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn code_find_scrolls_past_the_old_limit_preserves_case_and_wraps(cx: &mut TestAppContext) {
-    use gpui::Focusable as _;
+    use nyui::gpui::Focusable as _;
     let timer = cx.background_executor.clone();
     let (_runtime, view, cx) = open(cx);
     let mut lines = vec!["    \"计数\": 123,"; 2001];

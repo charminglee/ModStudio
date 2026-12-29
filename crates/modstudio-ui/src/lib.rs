@@ -1,25 +1,24 @@
 //! ModStudio 桌面入口与系统窗口。
 
-extern crate gpui_kit as gpui;
-
 mod app;
 mod assets;
 mod features;
 mod graphics;
 mod integrations;
+mod motion;
 mod themes;
 
 use std::path::Path;
 use std::time::Duration;
 
 pub use app::{AppPage, ModStudioApp};
-use assets::ModStudioAssets;
-use gpui::component::TitleBar;
-use gpui::{AppContext as _, WindowBounds, WindowOptions, px, size};
+use assets::ModStudioCustomAssets;
 pub use integrations::launcher::run_launcher_click_helper;
 pub use integrations::tray::wake_instance;
 use modstudio_core::logger::AppLogger;
 use modstudio_core::window_state::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, load_window_state};
+use nyui::CompositeAssets;
+use nyui::gpui::{self, AppContext as _, WindowBounds, WindowOptions, px, size};
 
 /// 主窗口和托盘使用的标题。
 pub const WINDOW_TITLE: &str = "Mod Studio";
@@ -44,9 +43,14 @@ fn open_main_window(
         display_id,
         window_bounds: Some(WindowBounds::Windowed(normal)),
         window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))),
-        ..TitleBar::window_options()
+        titlebar: Some(gpui::TitlebarOptions {
+            appears_transparent: true,
+            ..Default::default()
+        }),
+        app_owns_titlebar_drag: true,
+        ..Default::default()
     };
-    gpui::open_window(options, cx, move |window, cx| {
+    nyui::open_window(options, cx, move |window, cx| {
         app::window_placement::apply_size(window, bounds);
         cx.new(|cx| ModStudioApp::new(window, cx, saved_state))
     })
@@ -55,9 +59,8 @@ fn open_main_window(
 /// 启动 ModStudio 桌面会话，主窗口可在托盘驻留期间释放和重建。
 pub fn run_app(runtime: tokio::runtime::Handle, instance: String) {
     gpui::application()
-        .with_assets(ModStudioAssets)
+        .with_assets(CompositeAssets::with_custom(ModStudioCustomAssets))
         .run(move |cx| {
-            gpui::init(cx);
             app::Session::start(runtime, cx);
 
             app::tray::start(&instance, cx);
@@ -66,9 +69,7 @@ pub fn run_app(runtime: tokio::runtime::Handle, instance: String) {
                 && let Ok(seconds) = secs.parse::<u64>()
             {
                 cx.spawn(async move |cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_secs(seconds))
-                        .await;
+                    cx.background_executor().timer(Duration::from_secs(seconds)).await;
                     cx.update(|cx| cx.quit());
                 })
                 .detach();
@@ -144,7 +145,7 @@ impl ShellTarget {
             Self::Path(path) => {
                 let abs = std::path::absolute(&path).unwrap_or(path);
                 normalize_windows_shell_path(&abs)
-            }
+            },
             Self::Url(address) => address.into(),
         }
     }
@@ -156,7 +157,10 @@ fn open_shell_detached(target: ShellTarget) {
         .name("modstudio-shell-open".to_string())
         .spawn(move || {
             use windows::Win32::System::Com::{
-                COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+                COINIT_APARTMENTTHREADED,
+                COINIT_DISABLE_OLE1DDE,
+                CoInitializeEx,
+                CoUninitialize,
             };
             use windows::Win32::UI::Shell::ShellExecuteW;
             use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -167,8 +171,7 @@ fn open_shell_detached(target: ShellTarget) {
             let wide: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
 
             unsafe {
-                let com_ok =
-                    CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
+                let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
 
                 let result = ShellExecuteW(
                     None,
@@ -183,9 +186,7 @@ fn open_shell_detached(target: ShellTarget) {
                     let message = if is_url {
                         format!("调用系统默认浏览器失败（ShellExecuteW 返回码 {code}）")
                     } else {
-                        format!(
-                            "调用系统默认程序打开路径失败（ShellExecuteW 返回码 {code}）：{target}"
-                        )
+                        format!("调用系统默认程序打开路径失败（ShellExecuteW 返回码 {code}）：{target}")
                     };
                     AppLogger::global().error(message);
                 }

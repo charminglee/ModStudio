@@ -1,5 +1,7 @@
+use nyui::gpui;
+use nyui::gpui::TestAppContext;
+
 use super::*;
-use gpui::TestAppContext;
 
 #[gpui::test]
 fn scan_reconciles_batch_items_and_discards_stale_popups(cx: &mut TestAppContext) {
@@ -7,7 +9,6 @@ fn scan_reconciles_batch_items_and_discards_stale_popups(cx: &mut TestAppContext
         .build()
         .unwrap();
     cx.update(|cx| {
-        gpui::init(cx);
         Session::start(runtime.handle().clone(), cx);
     });
     let config = AppConfigData::default();
@@ -68,7 +69,6 @@ fn index_matches_category_search_status_and_grouping_rules(cx: &mut TestAppConte
         .build()
         .unwrap();
     cx.update(|cx| {
-        gpui::init(cx);
         Session::start(runtime.handle().clone(), cx);
     });
     let mut config = AppConfigData {
@@ -132,27 +132,16 @@ fn index_matches_category_search_status_and_grouping_rules(cx: &mut TestAppConte
                             StatusFilter::Updates,
                         ] {
                             page.status_filter = status;
-                            page.ensure_derived_cache(
-                                &config,
-                                ThemeManager::current(cx),
-                                query,
-                                now,
-                            );
-                            assert_eq!(
-                                page.index.category_counts,
-                                count_by_category(&page.mods, &normalized)
-                            );
+                            page.ensure_derived_cache(&config, &crate::themes::current(cx), query, now);
+                            assert_eq!(page.index.category_counts, count_by_category(&page.mods, &normalized));
                             let cache = &page.cache;
                             assert_eq!(cache.count_all, searched.len());
-                            assert_eq!(cache.count_updates, searched.iter().filter(|m| m.name == updated).count());
                             assert_eq!(
-                                cache.count_installed,
-                                searched.iter().filter(|m| m.installed).count()
+                                cache.count_updates,
+                                searched.iter().filter(|m| m.name == updated).count()
                             );
-                            assert_eq!(
-                                cache.count_invalid,
-                                searched.iter().filter(|m| m.invalid).count()
-                            );
+                            assert_eq!(cache.count_installed, searched.iter().filter(|m| m.installed).count());
+                            assert_eq!(cache.count_invalid, searched.iter().filter(|m| m.invalid).count());
                             assert_eq!(
                                 cache.count_not_installed,
                                 searched
@@ -217,8 +206,8 @@ fn mod_install_path_targets_mod_directory() {
 fn obsolete_description_reads_and_gif_cleanup_follow_drawer_lifecycle(cx: &mut TestAppContext) {
     use std::sync::Arc;
 
-    use gpui::RenderImage;
     use image::{Frame, RgbaImage};
+    use nyui::gpui::RenderImage;
     use smallvec::smallvec;
 
     use super::description::DescriptionReadKey;
@@ -229,7 +218,6 @@ fn obsolete_description_reads_and_gif_cleanup_follow_drawer_lifecycle(cx: &mut T
         .build()
         .unwrap();
     cx.update(|cx| {
-        gpui::init(cx);
         Session::start(runtime.handle().clone(), cx);
     });
     let config = AppConfigData::default();
@@ -271,12 +259,9 @@ fn obsolete_description_reads_and_gif_cleanup_follow_drawer_lifecycle(cx: &mut T
                 },
             ];
             page.open_detail("关联甲".into(), now, cx);
-            page.request_description_read(
-                DescriptionReadKey::Profile,
-                async { Ok(101_u64) },
-                cx,
-                |_, _, _| panic!("已切换模组的旧介绍请求不应回写"),
-            );
+            page.request_description_read(DescriptionReadKey::Profile, async { Ok(101_u64) }, cx, |_, _, _| {
+                panic!("已切换模组的旧介绍请求不应回写")
+            });
             page.request_description_read(
                 DescriptionReadKey::Translation("description"),
                 async { Ok(()) },

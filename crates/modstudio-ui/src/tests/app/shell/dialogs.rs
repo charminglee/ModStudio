@@ -1,3 +1,5 @@
+use nyui::gpui;
+
 use super::*;
 
 fn simulate_pointer_input(cx: &mut VisualTestContext) {
@@ -31,17 +33,7 @@ fn rename_traps_input_and_restores_focus(cx: &mut gpui::TestAppContext) {
             c,
         )
     });
-    cx.update(|w, c| {
-        assert!(
-            window
-                .app
-                .read(c)
-                .modal
-                .text_input
-                .focus_handle(c)
-                .is_focused(w)
-        )
-    });
+    cx.update(|w, c| assert!(window.app.read(c).modal.text_input.focus_handle(c).is_focused(w)));
     for key in ["tab", "shift-tab", "f9"] {
         cx.simulate_keystrokes(key);
         cx.update(|w, c| {

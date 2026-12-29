@@ -1,9 +1,9 @@
 use std::time::Duration;
 
-use gpui::{App, Bounds, Context, DisplayId, Pixels, Size, Window, WindowBounds, point, px, size};
 use modstudio_core::window_state::{
     MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, SavedWindowState, WindowPosition, save_window_state,
 };
+use nyui::gpui::{App, Bounds, Context, DisplayId, Pixels, Size, Window, WindowBounds, point, px, size};
 
 use super::ModStudioApp;
 

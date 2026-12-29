@@ -12,14 +12,18 @@ mod motion;
 mod tests;
 mod view;
 
-pub(crate) use actions::{ActionBanner, BusyActivity, is_importable_mod_path};
-pub(crate) use detail::render_mod_detail_overlay;
-pub(crate) use menus::{render_batch_menu_overlay, render_mod_context_menu_overlay};
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Instant;
 
-use gpui::{
-    AppContext as _, Bounds, Context, Entity, EventEmitter, Pixels, ScrollHandle, Subscription, Window, point, px,
-};
+pub(crate) use actions::{ActionBanner, BusyActivity, is_importable_mod_path};
+use avatars::AvatarCache;
+use description::ModDescriptionState;
+pub(crate) use detail::render_mod_detail_overlay;
 use index::LibraryIndex;
+pub(crate) use menus::{render_batch_menu_overlay, render_mod_context_menu_overlay};
 use modstudio_community::GameBananaMod;
 use modstudio_core::config::AppConfigData;
 use modstudio_core::logger::AppLogger;
@@ -34,24 +38,35 @@ use modstudio_mods::repository::RandomSetting;
 use modstudio_mods::repository::packages::ModifiedMods;
 use modstudio_mods::scanner::{LibraryScan, scan_for_display};
 use modstudio_mods::{BatchModAction, ModInfo};
-use modstudio_ui_kit::category::Ripple;
-use modstudio_ui_kit::form::{InputEvent, InputState};
-use modstudio_ui_kit::theme::{ResolvedTheme, ThemeManager};
-use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::time::Instant;
-
-use crate::app::updates::community_id;
-use crate::app::{Session, modals::ActiveModal, sidebar::SidebarMotionState};
-use avatars::AvatarCache;
-use description::ModDescriptionState;
-use modstudio_ui_kit::motion::{
-    InteractionHost, InteractionMotionBank, InteractionSample, OneShotTransition,
-    PresenceTransition, ScalarTransition,
-};
 use motion::{ModListFlipTracker, ModStatusKind, ModStatusTransitionTracker};
+use nyui::components::{InputEvent, InputState, Ripple};
+use nyui::gpui::{
+    self,
+    AppContext as _,
+    Bounds,
+    Context,
+    Entity,
+    EventEmitter,
+    Pixels,
+    ScrollHandle,
+    Subscription,
+    Window,
+    point,
+    px,
+};
+
+use crate::app::Session;
+use crate::app::modals::ActiveModal;
+use crate::app::updates::community_id;
+use crate::motion::{
+    InteractionHost,
+    InteractionMotionBank,
+    InteractionSample,
+    OneShotTransition,
+    PresenceTransition,
+    ScalarTransition,
+};
+use crate::themes::ResolvedTheme;
 
 pub(crate) enum LibraryEvent {
     Scanned,
@@ -162,7 +177,6 @@ pub(crate) struct LibraryPage {
     data_epoch: u64,
     index: LibraryIndex,
     cache: ModLibraryDerivedCache,
-    sidebar_motion: SidebarMotionState,
     header_enter: OneShotTransition,
     list_enter: OneShotTransition,
     empty_enter: OneShotTransition,
@@ -183,11 +197,7 @@ pub(crate) struct LibraryPage {
 }
 
 impl LibraryPage {
-    pub(crate) fn refresh_mod_library(
-        &mut self,
-        selection: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn refresh_mod_library(&mut self, selection: Option<String>, cx: &mut Context<Self>) {
         self.scan_generation = self.scan_generation.wrapping_add(1);
         if !Session::config(cx).library_ready() {
             return;
@@ -381,11 +391,7 @@ impl LibraryPage {
         self.interactions.sample(key, self.frame_now)
     }
 
-    pub(crate) fn new(
-        config: &AppConfigData,
-        window: &mut Window,
-        cx: &mut Context<LibraryPage>,
-    ) -> Self {
+    pub(crate) fn new(config: &AppConfigData, window: &mut Window, cx: &mut Context<LibraryPage>) -> Self {
         let now = cx.background_executor().now();
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("搜索当前分类的模组"));
@@ -404,7 +410,7 @@ impl LibraryPage {
                 }
             }
         });
-        let motion = ThemeManager::current(cx).motion;
+        let motion = crate::themes::current(cx).motion;
         Self {
             avatars: AvatarCache::default(),
             interactions: InteractionMotionBank::default(),
@@ -436,7 +442,6 @@ impl LibraryPage {
             data_epoch: 0,
             index: LibraryIndex::default(),
             cache: ModLibraryDerivedCache::default(),
-            sidebar_motion: SidebarMotionState::new(),
             header_enter: OneShotTransition::start(now, motion.enter),
             list_enter: OneShotTransition::staggered(now, motion.stagger),
             empty_enter: OneShotTransition::start(now, motion.slide),
@@ -481,9 +486,9 @@ impl LibraryPage {
                 for warning in &warnings {
                     AppLogger::global().warning(warning);
                 }
-                self.scan_warning = warnings.first().map(|warning| {
-                    format!("扫描不完整，安装和批量操作已暂停。{warning}。请排除问题后重新扫描。")
-                });
+                self.scan_warning = warnings
+                    .first()
+                    .map(|warning| format!("扫描不完整，安装和批量操作已暂停。{warning}。请排除问题后重新扫描。"));
                 let count = list.len();
                 self.mods = list;
                 self.random_groups = random_groups;
@@ -498,12 +503,9 @@ impl LibraryPage {
                     self.selected_mod_name = Some(name);
                 }
                 self.status_tracker.sync_mods(
-                    self.mods.iter().map(|m| {
-                        (
-                            m.name.clone(),
-                            ModStatusKind::from_flags(m.installed, m.invalid),
-                        )
-                    }),
+                    self.mods
+                        .iter()
+                        .map(|m| (m.name.clone(), ModStatusKind::from_flags(m.installed, m.invalid))),
                     now,
                 );
                 self.backups_unavailable = false;
@@ -529,7 +531,7 @@ impl LibraryPage {
                     "模组库扫描完成：共 {} 个模组（目录：{}）",
                     count, config.backups_directory
                 ));
-            }
+            },
             Err(error) => {
                 self.dismiss_detail(cx);
                 self.scan_warning = Some(format!("{error:#}"));
@@ -541,17 +543,14 @@ impl LibraryPage {
                 self.reset_batch();
                 self.backups_unavailable = true;
                 self.selected_mod_name = None;
-                AppLogger::global().warning(format!(
-                    "模组库扫描失败：{}，{error:#}",
-                    config.backups_directory
-                ));
-            }
+                AppLogger::global().warning(format!("模组库扫描失败：{}，{error:#}", config.backups_directory));
+            },
         }
     }
 
     /// 触发页面／分类切入时的标题与列表错峰入场动画。
     pub fn trigger_entry_motion(&mut self, cx: &gpui::App) {
-        let motion = &ThemeManager::current(cx).motion;
+        let motion = &crate::themes::current(cx).motion;
         let now = cx.background_executor().now();
         self.header_enter = OneShotTransition::start(now, motion.enter);
         self.list_enter = OneShotTransition::staggered(now, motion.stagger);
@@ -598,7 +597,7 @@ impl LibraryPage {
     }
 
     pub fn trigger_rescan_spin(&mut self, now: Instant, cx: &gpui::App) {
-        self.rescan_spin_until = Some(now + ThemeManager::current(cx).motion.refresh);
+        self.rescan_spin_until = Some(now + crate::themes::current(cx).motion.refresh);
     }
 
     pub fn is_rescan_spinning(&self, now: Instant) -> bool {
@@ -616,8 +615,7 @@ impl LibraryPage {
         self.context_menu.close(now);
         self.batch_invalid_menu.close(now);
         if !was_open || switched_mod {
-            self.detail_content_enter =
-                OneShotTransition::start(now, ThemeManager::current(cx).motion.enter);
+            self.detail_content_enter = OneShotTransition::start(now, crate::themes::current(cx).motion.enter);
         }
         if switched_mod {
             self.detail_scroll.set_offset(point(px(0.0), px(0.0)));
@@ -693,14 +691,13 @@ impl LibraryPage {
             .dir_reveal
             .entry(key)
             .or_insert_with(|| ScalarTransition::new(initial));
-        entry.set_target(target, ThemeManager::current(cx).motion.slide, now);
+        entry.set_target(target, crate::themes::current(cx).motion.slide, now);
     }
 
     pub fn has_pending_motion(&self, now: Instant) -> bool {
         self.interactions.is_active(now)
             || self.flip_tracker.is_active(now)
             || self.status_tracker.is_active(now)
-            || self.sidebar_motion.is_active(now)
             || self.empty_enter.is_active(now)
             || self.list_enter.is_active(now)
             || self.context_menu.is_animating(now)
@@ -720,7 +717,6 @@ impl LibraryPage {
                 active = true;
             }
         }
-        active |= self.sidebar_motion.advance(now);
         active |= self.header_enter.advance(now);
         active |= self.list_enter.advance(now);
         active |= self.empty_enter.advance(now);
