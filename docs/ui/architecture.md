@@ -19,6 +19,14 @@ ModStudio 从相邻仓库的 `../NyUI/crates/nyui` 引入组件库，通过 `nyu
 3. [页面缓存](../../crates/modstudio-ui/src/app/pages.rs)保留已访问的页面实体和订阅。[窗口主壳](../../crates/modstudio-ui/src/app/shell.rs)挂载当前页并绘制全局反馈。切页、隐藏窗口和切换游戏对缓存的影响见[状态管理](state-management.md)。
 4. 页面通过强类型事件请求跨页操作。例如模组库发出 `LibraryEvent`，窗口协调忙碌状态和模组任务，再把结果反馈给页面或通知。按钮只报告点击，重试时的游戏与路径校验由[模组操作模块](../../crates/modstudio-ui/src/features/library/actions.rs)执行。
 
+## Windows 窗口与托盘
+
+主程序按数据目录生成单实例锁名称。重复启动时，通过 `nyui::windows_shell::instance` 通知同名托盘消息窗。若托盘不可用，尝试恢复标题为「Mod Studio」的窗口。
+
+[窗口位置](../../crates/modstudio-ui/src/app/window_placement.rs)保留原来的显示器标识、相对位置和客户区宽高。还原时使用 `plan_restore` 与 `with_client_size()`，交给 NyUI 按目标屏幕的实际边框校准。最大化时继续保存上次普通窗口的客户区大小。
+
+[托盘](../../crates/modstudio-ui/src/app/tray.rs)保留隐藏、释放主窗口、恢复页面和退出的业务逻辑。NyUI 管理图标、资源管理器重建通知、菜单定位与首帧去边框。主窗口释放后消息窗继续接收唤醒。应用自绘的六个标题栏按钮继续处理背景、全屏、界面显隐和关闭到托盘。
+
 ## 按改动定位源码
 
 以下路径相对于 [modstudio-ui/src](../../crates/modstudio-ui/src)。
