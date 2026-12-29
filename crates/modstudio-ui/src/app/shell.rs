@@ -465,11 +465,13 @@ impl Render for ModStudioApp {
                 (ToastKind::Error, "icons/circle-x.svg")
             };
             let message = gpui::SharedString::from(banner.message.clone());
+            let icon_motion = theme.motion.accent_pop;
             let retry = banner.retry.as_ref().map(|retry| retry.stop_first());
             nyui::overlay::show_toast(window, cx, move || {
                 let dismiss = owner.clone();
                 Toast::new("toast-dismiss", kind, message.clone())
                     .icon(icon)
+                    .icon_motion(icon_motion.spec())
                     .when_some(retry, |toast, stop| {
                         let owner = owner.clone();
                         toast.action(

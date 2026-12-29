@@ -172,6 +172,7 @@ pub fn definition() -> ThemeDefinition {
                 shell: Motion::new(360, Easing::CssEaseOut),
                 tint: Motion::new(240, Easing::CssEaseOut),
                 reorder: Motion::new(260, Easing::Standard),
+                accent_pop: Motion::new(280, Easing::Emphasized),
                 media_hover: Motion::new(180, Easing::Ease),
                 toolbar: PresenceMotion {
                     enter: hover,
@@ -218,6 +219,7 @@ pub fn definition() -> ThemeDefinition {
                 fast: Motion::new(140, Easing::EaseOut),
                 normal: Motion::new(240, Easing::EaseOut),
                 slow: Motion::new(360, Easing::EaseOut),
+                theme: Motion::new(500, Easing::EaseInOut),
                 background: Motion::new(900, Easing::EaseInOut),
                 ripple: Motion::new(620, Easing::EaseOut),
                 cycle: Duration::from_secs(6),

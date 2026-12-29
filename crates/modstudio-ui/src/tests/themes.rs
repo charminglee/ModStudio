@@ -29,6 +29,8 @@ fn game_palettes_preserve_role_cycles_and_product_colors() {
     assert_eq!(sp.colors.canvas, rgb(0xE6E6EC).into());
     assert_eq!(sp.colors.focus, rgb(0xB08A3E).into());
     assert_ne!(sp.colors.accent, sp.colors.focus);
+    assert_eq!(warm.motion.accent_pop.duration, Duration::from_millis(280));
+    assert_eq!(cool.motion.accent_pop.duration, Duration::from_millis(320));
     assert_eq!(nte.motion.cycle, Duration::from_secs(6));
     assert_eq!(sp.motion.cycle, Duration::from_secs(7));
     assert_eq!(nte.motion.ripple.duration, Duration::from_millis(620));

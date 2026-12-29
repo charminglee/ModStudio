@@ -7,8 +7,6 @@ use nyui::motion::Interpolate;
 use nyui::theme::{ThemeBuilder, ThemeDefinition, ThemeExtension, ThemeManager, ThemeRegistry};
 use nyui::tokens::Elevation;
 
-use crate::motion::{Easing, Motion};
-
 mod tokens;
 
 use tokens::Typography;
@@ -177,7 +175,7 @@ impl ResolvedTheme {
                 m.popover = motion.popover.spec();
                 m.dialog = motion.dialog.spec();
                 m.toast = motion.toast.spec();
-                m.theme = Motion::new(500, Easing::EaseInOut).spec();
+                m.theme = motion.theme.spec();
                 m.progress = motion.progress.spec();
                 m.ripple = motion.ripple.spec();
                 m.sweep = motion.sweep;
