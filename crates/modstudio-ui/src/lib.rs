@@ -14,11 +14,10 @@ use std::time::Duration;
 pub use app::{AppPage, ModStudioApp};
 use assets::ModStudioCustomAssets;
 pub use integrations::launcher::run_launcher_click_helper;
-pub use integrations::tray::wake_instance;
 use modstudio_core::logger::AppLogger;
 use modstudio_core::window_state::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, load_window_state};
 use nyui::CompositeAssets;
-use nyui::gpui::{self, AppContext as _, WindowBounds, WindowOptions, px, size};
+use nyui::gpui::{self, AppContext as _, WindowOptions, px, size};
 
 /// 主窗口和托盘使用的标题。
 pub const WINDOW_TITLE: &str = "Mod Studio";
@@ -35,13 +34,13 @@ fn open_main_window(
         saved_state.maximized = false;
     }
 
-    let (display_id, bounds) = app::window_placement::restore(saved_state, cx);
-    let normal = bounds.get_bounds();
+    let restored = app::window_placement::restore(saved_state, cx);
+    let normal = restored.bounds.get_bounds();
     saved_state.width = f32::from(normal.size.width);
     saved_state.height = f32::from(normal.size.height);
     let options = WindowOptions {
-        display_id,
-        window_bounds: Some(WindowBounds::Windowed(normal)),
+        display_id: restored.display_id,
+        window_bounds: Some(restored.bounds),
         window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))),
         titlebar: Some(gpui::TitlebarOptions {
             appears_transparent: true,
@@ -51,7 +50,7 @@ fn open_main_window(
         ..Default::default()
     };
     nyui::open_window(options, cx, move |window, cx| {
-        app::window_placement::apply_size(window, bounds);
+        nyui::windows_shell::placement::apply_after_open(restored, window, cx);
         cx.new(|cx| ModStudioApp::new(window, cx, saved_state))
     })
 }

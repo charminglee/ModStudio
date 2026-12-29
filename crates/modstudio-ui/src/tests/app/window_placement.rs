@@ -1,57 +1,58 @@
-use nyui::gpui;
+use nyui::gpui::{self, DisplayId, point};
 
 use super::*;
 
-#[test]
-fn old_state_keeps_size_and_maximization_and_opens_centered() {
+#[gpui::test]
+fn old_state_keeps_size_and_opens_centered(cx: &mut gpui::TestAppContext) {
     let state: SavedWindowState = serde_json::from_str(r#"{"width":1200,"height":800,"maximized":true}"#).unwrap();
     assert!(state.maximized);
     assert!(state.position.is_none());
-    let area = Bounds::new(point(px(0.), px(0.)), size(px(1920.), px(1040.)));
-    let bounds = fit_window(state, Some([1; 16]), area);
-    assert_eq!(bounds.origin, point(px(360.), px(120.)));
-    assert_eq!(bounds.size, size(px(1200.), px(800.)));
+    cx.read(|cx| {
+        let bounds = restore(state, cx).bounds.get_bounds();
+        assert_eq!(bounds.center(), cx.primary_display().unwrap().visible_bounds().center());
+        assert_eq!(bounds.size, size(px(1200.), px(800.)));
+    });
 }
 
 #[test]
-fn relative_position_follows_rearranged_display_with_negative_coordinates() {
-    let state = SavedWindowState {
-        position: Some(WindowPosition {
-            display: [2; 16],
-            x: 120.5,
-            y: 65.25,
-        }),
-        width: 1100.,
-        height: 700.,
-        maximized: false,
+fn captured_state_preserves_uuid_and_fractional_work_area_offset() {
+    let captured = SavedPlacement {
+        display_uuid: Some(Uuid::from_bytes([2; 16]).to_string()),
+        x:            120.5,
+        y:            65.25,
+        width:        1100.,
+        height:       700.,
+        maximized:    false,
     };
+    let mut state = SavedWindowState::default();
+    update_state(&mut state, captured, size(px(1084.), px(692.)));
     let json = serde_json::to_string(&state).unwrap();
-    let saved = serde_json::from_str(&json).unwrap();
-    assert_eq!(state, saved);
-    for origin in [point(px(-1600.), px(0.)), point(px(0.), px(-900.))] {
-        let area = Bounds::new(origin, size(px(1600.), px(860.)));
-        let bounds = fit_window(saved, Some([2; 16]), area);
-        assert_eq!(bounds.origin, origin + point(px(120.5), px(65.25)));
-    }
+    let saved: SavedWindowState = serde_json::from_str(&json).unwrap();
+    assert_eq!(saved, state);
+    assert_eq!(
+        saved.position,
+        Some(WindowPosition {
+            display: [2; 16],
+            x:       120.5,
+            y:       65.25,
+        })
+    );
+    assert_eq!((saved.width, saved.height, saved.maximized), (1084., 692., false));
 }
 
-#[test]
-fn missing_display_centers_on_primary_and_shrinking_work_area_clamps_position() {
-    let state = SavedWindowState {
-        position: Some(WindowPosition {
-            display: [2; 16],
-            x: 700.,
-            y: -40.,
-        }),
-        width: 1050.,
-        ..Default::default()
-    };
-    let area = Bounds::new(point(px(0.), px(0.)), size(px(1280.), px(720.)));
-    let primary = fit_window(state, Some([1; 16]), area);
-    assert_eq!(primary.origin, point(px(115.), px(0.)));
-    assert_eq!(primary.size, size(px(1050.), px(720.)));
-    let resized = fit_window(state, Some([2; 16]), area);
-    assert_eq!(resized.origin, point(px(230.), px(0.)));
+#[gpui::test]
+fn stored_dimensions_respect_product_minimum_and_primary_work_area(cx: &mut gpui::TestAppContext) {
+    cx.read(|cx| {
+        let state = SavedWindowState {
+            width: 1.,
+            height: 4000.,
+            ..Default::default()
+        };
+        let work = cx.primary_display().unwrap().visible_bounds();
+        let bounds = restore(state, cx).bounds.get_bounds();
+        assert_eq!(bounds.center(), work.center());
+        assert_eq!(bounds.size, size(px(MIN_WINDOW_WIDTH), work.size.height));
+    });
 }
 
 #[gpui::test]
@@ -59,39 +60,49 @@ fn maximized_window_targets_saved_display_until_disconnected(cx: &mut gpui::Test
     let secondary = DisplayId::new(2);
     cx.simulate_display_added(secondary, None);
     let state = cx.read(|cx| {
-        let display = cx.displays().into_iter().find(|item| item.id() == secondary).unwrap();
+        let display = cx.find_display(secondary).unwrap();
         SavedWindowState {
             position: Some(WindowPosition {
                 display: display.uuid().unwrap().into_bytes(),
-                x: 100.,
-                y: 50.,
+                x:       100.,
+                y:       50.,
             }),
             maximized: true,
             ..Default::default()
         }
     });
-    let (id, bounds) = cx.read(|cx| restore(state, cx));
-    assert_eq!(id, Some(secondary));
-    assert!(matches!(bounds, WindowBounds::Maximized(_)));
-    assert_eq!(bounds.get_bounds().origin, point(px(100.), px(50.)));
+    let restored = cx.read(|cx| restore(state, cx));
+    assert_eq!(restored.display_id, Some(secondary));
+    assert_eq!(restored.bounds.get_bounds().origin, point(px(100.), px(50.)));
 
     cx.simulate_display_removed(secondary);
     cx.read(|cx| {
         let primary = cx.primary_display().unwrap();
-        let (id, bounds) = restore(state, cx);
-        assert_eq!(id, Some(primary.id()));
-        assert!(matches!(bounds, WindowBounds::Maximized(_)));
-        assert_eq!(bounds.get_bounds().center(), primary.visible_bounds().center());
+        let restored = restore(state, cx);
+        assert_eq!(restored.display_id, Some(primary.id()));
+        assert_eq!(restored.bounds.get_bounds().center(), primary.visible_bounds().center());
     });
 }
 
 #[test]
-fn mixed_dpi_reopen_compensates_for_cached_frame_without_size_drift() {
-    let target = size(px(1000.), px(800.));
-    let actual = size(px(1252.), px(1000.8));
-    let reported = size(px(1253.6), px(1001.6));
-    let request = resize_request(target, actual, reported).to_device_pixels(1.25);
-    assert_eq!(request.width.0 - 2, 1250);
-    assert_eq!(request.height.0 - 1, 1000);
-    assert_eq!(resize_request(target, actual, actual), target);
+fn missing_display_id_preserves_normal_size_and_maximization() {
+    let mut saved = SavedWindowState {
+        width: 1024.,
+        height: 660.,
+        ..Default::default()
+    };
+    update_state(
+        &mut saved,
+        SavedPlacement {
+            display_uuid: None,
+            x:            110.,
+            y:            35.,
+            width:        1040.,
+            height:       668.,
+            maximized:    true,
+        },
+        size(px(1920.), px(1080.)),
+    );
+    assert!(saved.position.is_none());
+    assert_eq!((saved.width, saved.height, saved.maximized), (1024., 660., true));
 }

@@ -5085,10 +5085,10 @@ dependencies = [
  "anyhow",
  "modstudio-core",
  "modstudio-ui",
+ "nyui",
  "tokio",
  "tracing",
  "tracing-subscriber",
- "windows 0.62.2",
  "winresource",
 ]
 
@@ -5599,10 +5599,18 @@ dependencies = [
 name = "nyui"
 version = "0.1.0"
 dependencies = [
- "async-channel",
  "gpui-kit",
+ "nyui-win32",
  "raw-window-handle",
  "serde",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "nyui-win32"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
  "windows 0.62.2",
 ]
 

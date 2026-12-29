@@ -4,7 +4,6 @@ mod tests;
 
 use std::time::Duration;
 
-use anyhow::Context as _;
 use modstudio_core::logger::AppLogger;
 use nyui::components::ContextMenu;
 use nyui::components::select::dismiss_select;
@@ -26,21 +25,27 @@ use nyui::gpui::{
     Styled as _,
     WeakEntity,
     Window,
-    WindowBackgroundAppearance,
-    WindowBounds,
-    WindowKind,
     WindowOptions,
     div,
     point,
+    px,
 };
+use nyui::windows_shell::tray::{self, TrayConfig, TrayEvent, TrayHandle, TrayWindow};
 use tokio::sync::mpsc::{self, UnboundedSender};
 
 use super::navigation::HistoryEntry;
 use super::{AppPage, ModStudioApp, Session};
-use crate::integrations::tray::{self, TrayEvent, TrayIcon};
+use crate::WINDOW_TITLE;
+
+#[derive(Clone, Copy)]
+enum TrayCommand {
+    Show,
+    Menu,
+    Exit,
+}
 
 struct Tray {
-    icon:     Option<TrayIcon>,
+    icon:     Option<TrayHandle>,
     location: Option<HistoryEntry>,
 }
 
@@ -53,9 +58,18 @@ pub(super) fn take_location(cx: &mut App) -> Option<HistoryEntry> {
 
 pub(crate) fn start(instance: &str, cx: &mut App) {
     let (sender, mut events) = mpsc::unbounded_channel();
-    let icon = TrayIcon::new(instance, sender.clone())
-        .inspect_err(|error| AppLogger::global().warning(format!("创建托盘图标失败：{error:#}")))
-        .ok();
+    let (icon, native) = match TrayHandle::create(TrayConfig::new(instance, WINDOW_TITLE)) {
+        Ok((icon, native)) => {
+            if !icon.is_registered() {
+                AppLogger::global().warning("添加托盘图标失败，隐藏前将重试。");
+            }
+            (Some(icon), Some(native))
+        },
+        Err(error) => {
+            AppLogger::global().warning(format!("创建托盘图标失败：{error:#}"));
+            (None, None)
+        },
+    };
     cx.set_global(Tray { icon, location: None });
     cx.set_quit_mode(QuitMode::Explicit);
     cx.on_app_quit(|cx| {
@@ -64,17 +78,34 @@ pub(crate) fn start(instance: &str, cx: &mut App) {
     })
     .detach();
 
-    let _ = sender.send(TrayEvent::Show);
+    let _ = sender.send(TrayCommand::Show);
     cx.spawn(async move |cx| {
         // 串行处理唤起请求。只保留弱引用，释放窗口后不再持有页面或 WebView。
         let mut main: Option<(AnyWindowHandle, WeakEntity<ModStudioApp>)> = None;
         let mut menu: Option<AnyWindowHandle> = None;
-        while let Some(event) = events.recv().await {
+        loop {
+            let event = tokio::select! {
+                biased;
+                Some(command) = events.recv() => command,
+                Some(event) = async { native.as_ref()?.recv().await.ok() } => match event {
+                    TrayEvent::PrimaryClick | TrayEvent::WakeRequested => TrayCommand::Show,
+                    TrayEvent::ContextMenu => TrayCommand::Menu,
+                    TrayEvent::TaskbarCreated => {
+                        if cx.update(|cx| cx.global::<Tray>().icon.as_ref().is_some_and(TrayHandle::is_registered)) {
+                            continue;
+                        }
+                        AppLogger::global().warning("恢复托盘图标失败，重新显示主窗口。");
+                        TrayCommand::Show
+                    },
+                    _ => continue,
+                },
+                else => break,
+            };
             if let Some(handle) = menu.take() {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
             }
             match event {
-                TrayEvent::Menu => {
+                TrayCommand::Menu => {
                     let Some((options, bounds)) = cx.update(TrayMenu::options) else {
                         continue;
                     };
@@ -87,9 +118,8 @@ pub(crate) fn start(instance: &str, cx: &mut App) {
                     match task.await {
                         Ok(handle) => {
                             let result = handle
-                                .update(cx, |_, window, _| tray::hwnd(window))
-                                .and_then(|hwnd| hwnd.context("无法获取托盘菜单窗口句柄"))
-                                .and_then(|hwnd| tray::show_menu(hwnd, bounds));
+                                .update(cx, |_, window, _| TrayWindow::capture(window))
+                                .and_then(|target| Ok(target?.show_popup_menu(bounds)?));
                             if let Err(error) = result {
                                 let _ = handle.update(cx, |_, window, _| window.remove_window());
                                 AppLogger::global().error(format!("显示托盘菜单失败：{error:#}"));
@@ -101,7 +131,7 @@ pub(crate) fn start(instance: &str, cx: &mut App) {
                     }
                     continue;
                 },
-                TrayEvent::Exit => {
+                TrayCommand::Exit => {
                     if let Some((handle, app)) = &main {
                         let _ = handle.update(cx, |_, window, cx| {
                             let _ = app.update(cx, |app, cx| app.prepare_close(window, cx));
@@ -110,22 +140,18 @@ pub(crate) fn start(instance: &str, cx: &mut App) {
                     cx.update(|cx| cx.quit());
                     break;
                 },
-                TrayEvent::TaskbarCreated => {
-                    if cx.update(|cx| cx.global::<Tray>().icon.as_ref().is_some_and(TrayIcon::ensure_icon)) {
-                        continue;
-                    }
-                    AppLogger::global().warning("恢复托盘图标失败，重新显示主窗口。");
-                },
-                TrayEvent::Show => {},
+                TrayCommand::Show => {},
             }
 
             if let Some((handle, app)) = &main
-                && let Ok(Some(hwnd)) = handle.update(cx, |_, window, cx| {
+                && let Ok(Ok(target)) = handle.update(cx, |_, window, cx| {
                     let _ = app.update(cx, |app, cx| app.restore_from_tray(window, cx));
-                    tray::hwnd(window)
+                    TrayWindow::capture(window)
                 })
             {
-                tray::show(hwnd);
+                if !target.show() {
+                    AppLogger::global().warning("恢复主窗口失败。");
+                }
                 continue;
             }
             match cx.update(crate::open_main_window).await {
@@ -160,7 +186,7 @@ impl ModStudioApp {
             cx.quit();
             return true;
         }
-        if !cx.global::<Tray>().icon.as_ref().is_some_and(TrayIcon::ensure_icon) || !tray::hide(window) {
+        if !cx.global::<Tray>().icon.as_ref().is_some_and(TrayHandle::ensure_icon) || !tray::hide_window(window) {
             self.show_toast(false, "无法隐藏到托盘，已最小化到任务栏。", cx);
             window.minimize_window();
             return false;
@@ -240,7 +266,7 @@ impl ModStudioApp {
 }
 
 struct TrayMenu {
-    sender: UnboundedSender<TrayEvent>,
+    sender: UnboundedSender<TrayCommand>,
     focus:  gpui::FocusHandle,
 }
 
@@ -249,26 +275,12 @@ impl TrayMenu {
 
     fn options(cx: &mut App) -> Option<(WindowOptions, Bounds<DevicePixels>)> {
         let d = crate::themes::current(cx).dimensions;
-        let width = Self::WIDTH + f32::from(d.gap) * 2.;
-        let height = f32::from(d.control_height + d.gap + d.compact_gap + d.border) * 2.;
-        let (display, bounds, scale) = tray::menu_bounds(width, height, cx)?;
-        let options = WindowOptions {
-            show: false,
-            focus: false,
-            display_id: Some(display),
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: None,
-            kind: WindowKind::PopUp,
-            window_background: WindowBackgroundAppearance::Transparent,
-            is_resizable: false,
-            is_minimizable: false,
-            is_movable: false,
-            ..Default::default()
-        };
-        Some((options, bounds.to_device_pixels(scale)))
+        let width = px(Self::WIDTH) + d.gap * 2.;
+        let height = (d.control_height + d.gap + d.compact_gap + d.border) * 2.;
+        tray::popup_menu_options(width, height, cx)
     }
 
-    fn new(sender: UnboundedSender<TrayEvent>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(sender: UnboundedSender<TrayCommand>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         cx.observe_window_activation(window, |_, window, _| {
@@ -288,8 +300,8 @@ impl Render for TrayMenu {
         let colors = theme.colors;
         let items = div().on_mouse_down_out(|_, window, _| window.remove_window()).children(
             [
-                ("tray-show", "显示主界面", TrayEvent::Show),
-                ("tray-exit", "退出", TrayEvent::Exit),
+                ("tray-show", "显示主界面", TrayCommand::Show),
+                ("tray-exit", "退出", TrayCommand::Exit),
             ]
             .into_iter()
             .map(|(id, label, event)| {

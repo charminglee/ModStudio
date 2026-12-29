@@ -55,7 +55,7 @@ modstudio-ui = { path = "crates/modstudio-ui" }
 tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-windows = { workspace = true }
+nyui = { workspace = true }
 
 [build-dependencies]
 winresource = "0.1"

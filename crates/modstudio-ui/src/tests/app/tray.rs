@@ -120,8 +120,16 @@ fn tray_menu_dispatches_both_commands_at_popup_size(cx: &mut TestAppContext) {
         cx.update(|window, cx| {
             let theme = &crate::themes::current(cx);
             let quads = window.painted_quads();
-            assert!(quads.iter().any(|quad| quad.background.as_solid() == Some(theme.colors.surface)));
-            assert!(quads.iter().all(|quad| quad.background.as_solid() != Some(theme.elevation.menu_shadow)));
+            assert!(
+                quads
+                    .iter()
+                    .any(|quad| quad.background.as_solid() == Some(theme.colors.surface))
+            );
+            assert!(
+                quads
+                    .iter()
+                    .all(|quad| quad.background.as_solid() != Some(theme.elevation.menu_shadow))
+            );
         });
         let bounds = cx.debug_bounds(id).unwrap();
         assert!(bounds.bottom() <= height - d.gap && bounds.top() >= d.gap);
@@ -130,7 +138,7 @@ fn tray_menu_dispatches_both_commands_at_popup_size(cx: &mut TestAppContext) {
         let event = rx.try_recv().unwrap();
         assert!(matches!(
             (show, event),
-            (true, TrayEvent::Show) | (false, TrayEvent::Exit)
+            (true, TrayCommand::Show) | (false, TrayCommand::Exit)
         ));
     }
 }
