@@ -5,51 +5,139 @@ mod tests;
 use std::time::Duration;
 
 use modstudio_core::logger::AppLogger;
-use nyui::components::ContextMenu;
+use modstudio_mods::operations::detect_running_game_process;
 use nyui::components::select::dismiss_select;
+use nyui::components::{ContextMenu, IconSource, popup_menu_separator};
+use nyui::gpui::prelude::FluentBuilder as _;
 use nyui::gpui::{
     self,
     AnyWindowHandle,
     App,
     AppContext as _,
-    Bounds,
     Context,
-    DevicePixels,
     Global,
     InteractiveElement as _,
     IntoElement,
     ParentElement as _,
+    Pixels,
     QuitMode,
     Render,
+    Size,
     StatefulInteractiveElement as _,
     Styled as _,
     WeakEntity,
     Window,
-    WindowOptions,
     div,
     point,
     px,
+    size,
 };
+use nyui::theme::ThemeManager;
+use nyui::tokens::Metrics;
 use nyui::windows_shell::tray::{self, TrayConfig, TrayEvent, TrayHandle, TrayWindow};
 use tokio::sync::mpsc::{self, UnboundedSender};
 
+use super::launch::{GameLaunch, LaunchUpdate};
 use super::navigation::HistoryEntry;
+use super::session::GameChoice;
 use super::{AppPage, ModStudioApp, Session};
 use crate::WINDOW_TITLE;
+use crate::features::library::BusyActivity;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TrayCommand {
     Show,
     Menu,
+    Launch(usize),
     Exit,
 }
 
+#[derive(Default)]
 struct Tray {
     icon:     Option<TrayHandle>,
     location: Option<HistoryEntry>,
+    main:     Option<(AnyWindowHandle, WeakEntity<ModStudioApp>)>,
 }
 
 impl Global for Tray {}
+
+impl Tray {
+    fn launch(index: usize, cx: &mut App) {
+        let session = cx.global::<Session>();
+        let Some(choice) = session.games.get(index) else {
+            return;
+        };
+        let title = format!("启动{}", choice.rules.name);
+        let notify = move |message: &str, cx: &App| {
+            AppLogger::global().warning(format!("{title}：{message}"));
+            if let Some(icon) = &cx.global::<Tray>().icon {
+                icon.notify(&title, message);
+            }
+        };
+        if session.busy_activity.is_some() {
+            notify("请等待当前操作完成后再启动游戏。", cx);
+            return;
+        }
+        if detect_running_game_process(&choice.rules).is_some() {
+            notify("游戏已在运行。", cx);
+            return;
+        }
+        // 只读取目标游戏的路径和规则，避免切换主窗口或写回上次选择。
+        let mut config = session.config.clone();
+        if index != session.game {
+            config.game = choice.rules.clone();
+            config = match config.reload() {
+                Ok(config) => config,
+                Err(error) => {
+                    notify(&format!("读取游戏配置失败：{error:#}"), cx);
+                    return;
+                },
+            };
+        }
+        let launch = match GameLaunch::new(config, cx) {
+            Ok(launch) => launch,
+            Err(message) => {
+                notify(&message, cx);
+                return;
+            },
+        };
+        Self::set_launch_activity(Some(launch.initial_activity()), cx);
+        cx.spawn(async move |cx| {
+            let result = launch
+                .run(|update| {
+                    cx.update(|cx| match update {
+                        LaunchUpdate::Progress(activity) => Self::set_launch_activity(Some(activity), cx),
+                        LaunchUpdate::Prepared { .. } => {
+                            if index == cx.global::<Session>().game
+                                && let Some((_, app)) = cx.global::<Tray>().main.clone()
+                            {
+                                let _ = app.update(cx, |app, cx| app.refresh_mod_library(None, cx));
+                            }
+                        },
+                    });
+                })
+                .await;
+            cx.update(|cx| {
+                Self::set_launch_activity(None, cx);
+                match result {
+                    Ok((_, Some(warning))) | Err(warning) => notify(&warning, cx),
+                    Ok((success, None)) => AppLogger::global().info(success),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn set_launch_activity(activity: Option<BusyActivity>, cx: &mut App) {
+        if let Some((_, view)) = &cx.global::<Tray>().main
+            && let Some(app) = view.upgrade()
+        {
+            app.update(cx, |app, cx| app.set_busy_activity(activity, cx));
+        } else {
+            cx.global_mut::<Session>().busy_activity = activity;
+        }
+    }
+}
 
 pub(super) fn take_location(cx: &mut App) -> Option<HistoryEntry> {
     cx.try_global::<Tray>()?;
@@ -70,7 +158,10 @@ pub(crate) fn start(instance: &str, cx: &mut App) {
             (None, None)
         },
     };
-    cx.set_global(Tray { icon, location: None });
+    cx.set_global(Tray {
+        icon,
+        ..Default::default()
+    });
     cx.set_quit_mode(QuitMode::Explicit);
     cx.on_app_quit(|cx| {
         cx.global_mut::<Tray>().icon = None;
@@ -81,7 +172,6 @@ pub(crate) fn start(instance: &str, cx: &mut App) {
     let _ = sender.send(TrayCommand::Show);
     cx.spawn(async move |cx| {
         // 串行处理唤起请求。只保留弱引用，释放窗口后不再持有页面或 WebView。
-        let mut main: Option<(AnyWindowHandle, WeakEntity<ModStudioApp>)> = None;
         let mut menu: Option<AnyWindowHandle> = None;
         loop {
             let event = tokio::select! {
@@ -104,9 +194,17 @@ pub(crate) fn start(instance: &str, cx: &mut App) {
             if let Some(handle) = menu.take() {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
             }
+            let main = cx.update(|cx| cx.global::<Tray>().main.clone());
             match event {
+                TrayCommand::Launch(index) => {
+                    cx.update(|cx| Tray::launch(index, cx));
+                    continue;
+                },
                 TrayCommand::Menu => {
-                    let Some((options, bounds)) = cx.update(TrayMenu::options) else {
+                    let Some((options, bounds)) = cx.update(|cx| {
+                        let size = TrayMenu::size(cx);
+                        tray::popup_menu_options(size.width, size.height, cx)
+                    }) else {
                         continue;
                     };
                     let sender = sender.clone();
@@ -155,7 +253,9 @@ pub(crate) fn start(instance: &str, cx: &mut App) {
                 continue;
             }
             match cx.update(crate::open_main_window).await {
-                Ok((handle, view)) => main = Some((handle, view.downgrade())),
+                Ok((handle, view)) => {
+                    cx.update(|cx| cx.global_mut::<Tray>().main = Some((handle, view.downgrade())));
+                },
                 Err(error) => {
                     AppLogger::global().error(format!("打开主窗口失败：{error:#}"));
                     if main.is_none() {
@@ -273,11 +373,31 @@ struct TrayMenu {
 impl TrayMenu {
     const WIDTH: f32 = 160.;
 
-    fn options(cx: &mut App) -> Option<(WindowOptions, Bounds<DevicePixels>)> {
-        let d = crate::themes::current(cx).dimensions;
-        let width = px(Self::WIDTH) + d.gap * 2.;
-        let height = (d.control_height + d.gap + d.compact_gap + d.border) * 2.;
-        tray::popup_menu_options(width, height, cx)
+    fn games(cx: &App) -> impl Iterator<Item=(usize, &GameChoice)> {
+        cx.global::<Session>()
+            .games
+            .iter()
+            .enumerate()
+            .filter(|(_, game)| game.rules.id != "unconfigured" || game.rules.config_path().is_some())
+    }
+
+    fn row_height(m: &Metrics) -> Pixels {
+        (m.control_height - m.spacing.xxs * 2.).max(m.control_height_sm)
+    }
+
+    fn size(cx: &App) -> Size<Pixels> {
+        let m = ThemeManager::current(cx).metrics;
+        let games = Self::games(cx).count();
+        let padding = (m.spacing.md + m.spacing.xs + m.border) * 2.;
+        let separators = if games == 0 {
+            px(0.)
+        } else {
+            (m.spacing.xs * 2. + m.border) * 2.
+        };
+        size(
+            px(Self::WIDTH) + m.spacing.md * 2.,
+            Self::row_height(&m) * (games + 2) as f32 + padding + separators,
+        )
     }
 
     fn new(sender: UnboundedSender<TrayCommand>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -295,37 +415,75 @@ impl TrayMenu {
 
 impl Render for TrayMenu {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = &crate::themes::current(cx);
-        let d = theme.dimensions;
+        let theme = ThemeManager::current(cx);
+        let m = theme.metrics;
         let colors = theme.colors;
-        let items = div().on_mouse_down_out(|_, window, _| window.remove_window()).children(
-            [
-                ("tray-show", "显示主界面", TrayCommand::Show),
-                ("tray-exit", "退出", TrayCommand::Exit),
-            ]
-            .into_iter()
-            .map(|(id, label, event)| {
-                div()
-                    .id(id)
-                    .debug_selector(move || id.to_owned())
-                    .role(gpui::Role::MenuItem)
-                    .aria_label(label)
-                    .flex()
-                    .items_center()
-                    .h(d.control_height)
-                    .mx(d.compact_gap)
-                    .px(d.gap)
-                    .rounded(d.control_radius)
-                    .text_size(theme.typography.label)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(colors.highlight).text_color(colors.on_highlight))
-                    .child(label)
-                    .on_click(cx.listener(move |this, _, window, _| {
-                        let _ = this.sender.send(event);
-                        window.remove_window();
-                    }))
-            }),
-        );
+        let item = |id: String, label: String, icon: Option<IconSource>, event| {
+            let id = gpui::SharedString::from(id);
+            div()
+                .id(id.clone())
+                .debug_selector(|| id.to_string())
+                .role(gpui::Role::MenuItem)
+                .aria_label(label.clone())
+                .flex()
+                .items_center()
+                .gap(m.spacing.md)
+                .h(Self::row_height(&m))
+                .mx(m.spacing.xs)
+                .px(m.spacing.md)
+                .rounded(m.radius.sm)
+                .text_size(theme.typography.label.size)
+                .line_height(theme.typography.label.line_height)
+                .cursor_pointer()
+                .hover(|s| s.bg(colors.highlight).text_color(colors.on_highlight))
+                .when_some(icon, |row, icon| {
+                    row.group("tray-game").child(
+                        div()
+                            .debug_selector(|| format!("{id}-icon"))
+                            .size(m.icon_size)
+                            .flex_shrink_0()
+                            .child(match icon {
+                                IconSource::Path(path) => gpui::svg()
+                                    .path(path)
+                                    .size(m.icon_size)
+                                    .text_color(colors.text)
+                                    .group_hover("tray-game", |s| s.text_color(colors.on_highlight))
+                                    .into_any_element(),
+                                icon => icon.render(m.icon_size, colors.text),
+                            }),
+                    )
+                })
+                .child(
+                    div()
+                        .debug_selector(|| format!("{id}-label"))
+                        .min_w_0()
+                        .flex_grow(1.)
+                        .truncate()
+                        .child(label),
+                )
+                .on_click(cx.listener(move |this, _, window, _| {
+                    let _ = this.sender.send(event);
+                    window.remove_window();
+                }))
+        };
+        let mut items = div()
+            .on_mouse_down_out(|_, window, _| window.remove_window())
+            .child(item("tray-show".into(), "显示主界面".into(), None, TrayCommand::Show));
+        let mut games = Self::games(cx).peekable();
+        if games.peek().is_some() {
+            items = items
+                .child(popup_menu_separator(&colors))
+                .children(games.map(|(index, game)| {
+                    item(
+                        format!("tray-launch-{}", game.rules.id),
+                        format!("启动{}", game.rules.name),
+                        Some(game.menu_icon()),
+                        TrayCommand::Launch(index),
+                    )
+                }))
+                .child(popup_menu_separator(&colors));
+        }
+        let items = items.child(item("tray-exit".into(), "退出".into(), None, TrayCommand::Exit));
         div()
             .size_full()
             .track_focus(&self.focus)
@@ -334,6 +492,6 @@ impl Render for TrayMenu {
                     window.remove_window();
                 }
             })
-            .child(ContextMenu::new("tray-menu", point(d.gap, d.gap), Self::WIDTH, items).shadow(false))
+            .child(ContextMenu::new("tray-menu", point(m.spacing.md, m.spacing.md), Self::WIDTH, items).shadow(false))
     }
 }

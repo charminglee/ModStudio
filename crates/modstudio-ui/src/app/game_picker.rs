@@ -1,7 +1,7 @@
 use modstudio_community::DownloadTaskStatus;
 use modstudio_core::config::AppConfigData;
 use modstudio_core::logger::AppLogger;
-use nyui::components::{Button, Select, SelectMenu};
+use nyui::components::{Button, IconSource, Select, SelectMenu};
 use nyui::gpui::assets::IconName;
 use nyui::gpui::{
     self,
@@ -30,6 +30,13 @@ use crate::integrations::webview::WebViewSlot;
 use crate::motion::{InteractionHost as _, mix_color};
 
 impl GameChoice {
+    pub(super) fn menu_icon(&self) -> IconSource {
+        match &self.icon {
+            Some(icon) => icon.clone().into(),
+            None => "icons/gamepad-2.svg".into(),
+        }
+    }
+
     fn logo(&self, scale: f32, cx: &gpui::App) -> gpui::Div {
         let colors = crate::themes::current(cx).colors;
         div().flex().items_center().justify_center().child(match &self.logo {
@@ -67,10 +74,7 @@ impl ModStudioApp {
         for (index, choice) in session.games.iter().enumerate() {
             let id = format!("game-{}", choice.rules.id);
             let name = choice.rules.name.clone();
-            menu = match &choice.icon {
-                Some(icon) => menu.option_with_icon(id, name, index, icon.clone()),
-                None => menu.option_with_icon(id, name, index, "icons/gamepad-2.svg"),
-            };
+            menu = menu.option_with_icon(id, name, index, choice.menu_icon());
         }
         let on_hover = Self::bind_hover(cx, "hdr-switch-game");
         let on_down = Self::bind_press_down(cx, "hdr-switch-game");
