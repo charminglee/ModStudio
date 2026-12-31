@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use modstudio_core::logger::AppLogger;
-use nyui::components::{Button, ButtonSize, ButtonVariant, Toast, ToastKind};
+use nyui::components::{Button, ButtonSize, ButtonVariant, Toast, ToastKind, on_mouse_navigation};
 use nyui::gpui::prelude::FluentBuilder as _;
 use nyui::gpui::{
     self,
@@ -590,22 +590,11 @@ impl Render for ModStudioApp {
             .relative()
             .size_full()
             .bg(colors.canvas)
-            // 原生 WebView2 子窗口自行处理侧键。主窗口在捕获阶段接收其余区域的事件，包括遮挡命中测试的控件。
+            .child(on_mouse_navigation(cx.listener(Self::navigate_history)))
             .child(
                 gpui::canvas(
                     |_, _, _| (),
                     move |_, _, window, _| {
-                        let nav_app = app.clone();
-                        window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
-                            if phase.capture()
-                                && let MouseButton::Navigate(direction) = event.button
-                            {
-                                cx.stop_propagation();
-                                if !exiting {
-                                    let _ = nav_app.update(cx, |app, cx| app.navigate_history(direction, window, cx));
-                                }
-                            }
-                        });
                         let drop_app = app.clone();
                         window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
                             if phase.capture()

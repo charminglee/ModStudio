@@ -134,6 +134,14 @@ fn side_buttons_restore_character_selection_across_pages(cx: &mut gpui::TestAppC
     navigate(cx, Forward, OTHER_CATEGORY);
     navigate(cx, Back, "角色甲");
     navigate(cx, Forward, OTHER_CATEGORY);
+    window.edit(cx, |_, _, c| {
+        c.global_mut::<Session>()
+            .config
+            .categories
+            .retain(|name| name != "角色甲");
+    });
+    navigate(cx, Back, ALL_CATEGORY);
+    navigate(cx, Forward, OTHER_CATEGORY);
 }
 
 #[gpui::test]

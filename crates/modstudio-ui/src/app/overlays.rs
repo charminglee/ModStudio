@@ -1,3 +1,4 @@
+use nyui::components::on_mouse_navigation;
 use nyui::gpui::base::FocusTrapElement as _;
 use nyui::gpui::prelude::FluentBuilder as _;
 use nyui::gpui::{
@@ -8,6 +9,7 @@ use nyui::gpui::{
     InteractiveElement as _,
     IntoElement,
     KeyDownEvent,
+    NavigationDirection,
     ParentElement as _,
     StatefulInteractiveElement as _,
     Styled as _,
@@ -56,7 +58,7 @@ impl ModStudioApp {
         self.top_overlay = top;
     }
 
-    pub(super) fn dismiss_overlay(&mut self, cx: &mut Context<Self>) {
+    fn dismiss_overlay(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         match self.top_overlay {
             Some(Overlay::Modal) => self.close_modal(cx),
@@ -246,6 +248,13 @@ impl ModStudioApp {
                                 .on_aux_click(cx.listener(|this, _, _, cx| this.dismiss_overlay(cx)))
                         },
                     )
+                    .when(Some(kind) == top, |layer| {
+                        layer.child(on_mouse_navigation(cx.listener(|this, &direction, _, cx| {
+                            if direction == NavigationDirection::Back {
+                                this.dismiss_overlay(cx);
+                            }
+                        })))
+                    })
                     .child(content);
                 if Some(kind) != top {
                     return layer.into_any_element();

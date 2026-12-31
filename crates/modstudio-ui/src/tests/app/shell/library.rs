@@ -734,6 +734,11 @@ fn context_menu_blocks_input_and_escape_closes_one_layer(cx: &mut gpui::TestAppC
     assert!(cx.debug_bounds("ctx-source").is_none());
     window.take_hits(cx);
     let outside = point(px(32.), px(540.));
+    let forward = MouseButton::Navigate(gpui::NavigationDirection::Forward);
+    cx.simulate_mouse_down(outside, forward, Modifiers::default());
+    cx.simulate_mouse_up(outside, forward, Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|_, c| assert!(window.app.read(c).pages.library.read(c).is_context_menu_open()));
     cx.simulate_event(ScrollEvent {
         position: outside,
         delta: ScrollDelta::Lines(point(0., -1.)),

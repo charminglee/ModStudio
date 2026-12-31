@@ -178,6 +178,7 @@ fn switch_waits_for_writes_then_leaves_unavailable_page(cx: &mut gpui::TestAppCo
     use modstudio_community::{CommunityDownloadTask, DownloadSource};
     let (window, cx) = TestWindow::open(cx);
     window.edit(cx, |app, w, c| {
+        app.switch_page(AppPage::Logs, w, c);
         app.switch_page(AppPage::GameBanana, w, c);
         c.global_mut::<Session>().file_dialog_open = true;
     });
@@ -219,10 +220,16 @@ fn switch_waits_for_writes_then_leaves_unavailable_page(cx: &mut gpui::TestAppCo
                 assert_eq!(app.active_page, AppPage::Mods);
                 assert_eq!(Session::config(c).game.id, "demo");
                 assert!(app.pages.community.is_none());
-                assert!(app.pages.back_stack.is_empty());
-                assert!(app.pages.forward_stack.is_empty());
             }
         });
+    }
+    for direction in [gpui::NavigationDirection::Back, gpui::NavigationDirection::Forward] {
+        let button = MouseButton::Navigate(direction);
+        let position = cx.debug_bounds("nav-set").unwrap().center();
+        cx.simulate_mouse_down(position, button, Modifiers::default());
+        cx.simulate_mouse_up(position, button, Modifiers::default());
+        window.settle(cx);
+        cx.update(|_, c| assert_eq!(window.app.read(c).active_page, AppPage::Mods));
     }
     activate_game_button(cx, "enter");
     window.settle(cx);

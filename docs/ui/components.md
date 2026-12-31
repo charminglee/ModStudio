@@ -48,7 +48,7 @@ Select::new(Button::new("sort-trigger").label(["名称", "修改时间"][self.so
 
 - 单选的当前项右侧显示圆点，选中后收起。多选用 `SelectMenu::multiple`，回调收到完整的下一组选中值切片。`clearable()` 提供清空入口，需要清空后收起菜单时再设置 `close_on_clear(true)`。见[设置页](../../crates/modstudio-ui/src/features/settings/view.rs)。
 - `option_with_icon` 同时支持 SVG 与位图。产品菜单图标为 15 个逻辑像素，图文间距为 8 个逻辑像素。需要自定义触发器时可组合 `anchor`、`focus_handle` 和 `trigger_with`，见[游戏选择器](../../crates/modstudio-ui/src/app/game_picker.rs)。
-- 方向键、Home 和 End 移动选项，回车确认，Esc 关闭。通过 `nyui::components::select::has_mounted_select(window_id, cx)` 检查当前窗口的菜单，退场期间仍为真。[原生网页](../../crates/modstudio-ui/src/app/webviews.rs) 据此保持避让。处理返回侧键时用 `dismiss_select(window, cx)` 收起菜单。
+- 方向键、Home 和 End 移动选项，回车确认，Esc 关闭。通过 `nyui::components::select::has_mounted_select(window_id, cx)` 检查当前窗口的菜单，退场期间仍为真。[原生网页](../../crates/modstudio-ui/src/app/webviews.rs) 据此保持避让。NyUI 的 `on_mouse_navigation` 在捕获阶段处理侧键，返回收起菜单，前进不切页。
 - [模组右键菜单](../../crates/modstudio-ui/src/features/library/menus.rs) 使用 `ContextMenu::new(id, position, min_width, content)`，再传入 `.progress(frame.progress, frame.exiting)`。菜单按内容展开，在窗口边缘移位，内容超高时可滚动。[托盘弹窗](../../crates/modstudio-ui/src/app/tray.rs) 使用 `.shadow(false)` 关闭菜单阴影。
 
 ## 表单
@@ -130,6 +130,8 @@ let busy = ProgressBar::new("operation", "正在写入").tone(ProgressTone::OnAc
 [侧栏布局](../../crates/modstudio-ui/src/app/sidebar.rs) 使用 `edge_divider()` 去掉分栏留白，`reset_size` 指定双击恢复值。`on_resize` 回传首栏尺寸，宿主在尺寸变化时发出事件并保存偏好。
 
 ## 导航与角色特效
+
+[主窗口](../../crates/modstudio-ui/src/app/shell.rs) 和顶层浮层通过 NyUI 的 `on_mouse_navigation` 接收侧键，原生 WebView2 子窗口自行处理网页历史。[页面导航](../../crates/modstudio-ui/src/app/navigation.rs) 在切换和回放前用 `NavigationHistory::record` 记录当前位置，保留同一帧内的多次切换。切换游戏时随页面缓存重置历史。
 
 `NavList` 管理普通选中项的滑动高亮。侧栏用 `Surface::Inverse`，图标通过 `IconSource` 传入。角色的特殊配色来自[产品主题](themes.md#分类样式)，只给当前选中的角色加背景层。
 

@@ -1,5 +1,6 @@
 use modstudio_core::config::{AppConfigData, AppConfigPatch, LayoutChange, normalize_path_input};
 use modstudio_core::logger::AppLogger;
+use nyui::components::NavigationHistory;
 use nyui::gpui::{self, App, AppContext as _, Context, Entity, Window};
 
 use super::navigation::HistoryEntry;
@@ -22,8 +23,7 @@ pub(crate) struct PageCache {
     pub(super) workbench: Option<Entity<WorkbenchPage>>,
     pub(super) initial_tab: WorkbenchSubTab,
     visible: Option<AppPage>,
-    pub(super) back_stack: Vec<HistoryEntry>,
-    pub(super) forward_stack: Vec<HistoryEntry>,
+    pub(super) navigation: NavigationHistory<HistoryEntry>,
     subscriptions: Vec<gpui::Subscription>,
     pub(super) logs: Option<Entity<LogsPage>>,
     pub(super) history: Entity<LogHistory>,
@@ -51,8 +51,7 @@ impl PageCache {
             library,
             subscriptions,
             visible: None,
-            back_stack: Vec::new(),
-            forward_stack: Vec::new(),
+            navigation: NavigationHistory::default(),
             workbench: None,
             initial_tab: WorkbenchSubTab::Assets,
             community: None,

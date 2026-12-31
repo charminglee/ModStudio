@@ -19,7 +19,7 @@ pub enum AppPage {
     Settings,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum HistoryEntry {
     Page(AppPage),
     Category(String),
@@ -186,74 +186,49 @@ impl ModStudioApp {
 
     pub(crate) fn record_navigation(&mut self, cx: &App) {
         if self.active_page.available(super::Session::config(cx)) {
-            self.pages.back_stack.push(self.current_location(cx));
+            self.pages.navigation.record(self.current_location(cx));
         }
-        self.pages.forward_stack.clear();
     }
 
     pub(super) fn navigate_history(
         &mut self,
-        direction: NavigationDirection,
+        direction: &NavigationDirection,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.top_overlay.is_some() {
-            if direction == NavigationDirection::Back {
-                self.dismiss_overlay(cx);
-            }
-            return;
-        }
-        if nyui::components::select::has_mounted_select(self.window_id, cx) {
-            if direction == NavigationDirection::Back {
-                nyui::components::select::dismiss_select(window, cx);
-            }
-            return;
-        }
         if self.visible_page().is_none() {
             return;
         }
-        let current = self.current_location(cx);
+        self.record_navigation(cx);
         let config = super::Session::config(cx);
-        let pages = &mut self.pages;
-        let (from, to) = match direction {
-            NavigationDirection::Back => (&mut pages.back_stack, &mut pages.forward_stack),
-            NavigationDirection::Forward => (&mut pages.forward_stack, &mut pages.back_stack),
+        let Some(target) = self.pages.navigation.navigate(*direction, |entry| match entry {
+            HistoryEntry::Category(name) => {
+                matches!(name.as_str(), ALL_CATEGORY | OTHER_CATEGORY)
+                    || config.categories.iter().any(|item| item.trim() == name)
+            },
+            _ => entry.page().available(config),
+        }) else {
+            return;
         };
-        while let Some(target) = from.pop() {
-            if target == current {
-                continue;
-            }
-            let page = target.page();
-            if !page.available(config) {
-                continue;
-            }
-            if let HistoryEntry::Category(name) = &target
-                && !matches!(name.as_str(), ALL_CATEGORY | OTHER_CATEGORY)
-                && !config.categories.iter().any(|item| item.trim() == name)
-            {
-                continue;
-            }
-            to.push(current);
-            if page != self.active_page {
-                self.activate_page(page, window, cx);
-            }
-            match target {
-                HistoryEntry::Category(name) if self.pages.library.read(cx).selected_category != name => {
-                    self.apply_library_category(&name, window, cx);
-                },
-                HistoryEntry::Settings(section) => {
-                    let settings = self.settings_page(window, cx);
-                    if settings.read(cx).section != section {
-                        settings.update(cx, |page, cx| page.select_section(section, window, cx));
-                    }
-                },
-                HistoryEntry::Workbench(tab) => {
-                    self.workbench_page(window, cx)
-                        .update(cx, |page, cx| page.select_tab(tab, cx));
-                },
-                _ => {},
-            }
-            break;
+        let page = target.page();
+        if page != self.active_page {
+            self.activate_page(page, window, cx);
+        }
+        match target {
+            HistoryEntry::Category(name) if self.pages.library.read(cx).selected_category != name => {
+                self.apply_library_category(&name, window, cx);
+            },
+            HistoryEntry::Settings(section) => {
+                let settings = self.settings_page(window, cx);
+                if settings.read(cx).section != section {
+                    settings.update(cx, |page, cx| page.select_section(section, window, cx));
+                }
+            },
+            HistoryEntry::Workbench(tab) => {
+                self.workbench_page(window, cx)
+                    .update(cx, |page, cx| page.select_tab(tab, cx));
+            },
+            _ => {},
         }
     }
 
