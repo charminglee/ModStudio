@@ -7,11 +7,65 @@ use std::time::Instant;
 use image::{Frame, RgbaImage};
 use modstudio_core::background_client::DecodedBackgroundFrame;
 use modstudio_core::logger::AppLogger;
-use nyui::gpui::{IntoElement, ParentElement as _, RenderImage, Styled as _, div, img, px};
+use nyui::gpui::{App, IntoElement, ParentElement as _, RenderImage, Styled as _, div, img, px};
 use smallvec::smallvec;
 use smart_background_protocol::BackgroundRect;
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClassNameW,
+    GetDesktopWindow,
+    GetForegroundWindow,
+    GetShellWindow,
+    GetWindowInfo,
+    GetWindowThreadProcessId,
+    WINDOWINFO,
+    WS_MINIMIZE,
+    WS_VISIBLE,
+};
 
 use crate::motion::{Motion, ScalarTransition};
+
+/// 切换前台窗口时可能暂时无法取到窗口信息，此时保留原有的服务状态。
+pub(crate) fn other_app_is_fullscreen() -> Option<bool> {
+    let mut process_id = 0;
+    let mut class = [0u16; 256];
+    let mut window = WINDOWINFO {
+        cbSize: size_of::<WINDOWINFO>() as u32,
+        ..Default::default()
+    };
+    let mut monitor = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let len = unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() {
+            return None;
+        }
+        if hwnd == GetDesktopWindow() || hwnd == GetShellWindow() {
+            return Some(false);
+        }
+        GetWindowThreadProcessId(hwnd, Some(&mut process_id));
+        let screen = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
+        if GetWindowInfo(hwnd, &mut window).is_err() || !GetMonitorInfoW(screen, &mut monitor).as_bool() {
+            return None;
+        }
+        GetClassNameW(hwnd, &mut class) as usize
+    };
+    let class = String::from_utf16_lossy(&class[..len]);
+    Some(is_fullscreen_app(process_id, &class, &window, monitor.rcMonitor))
+}
+
+fn is_fullscreen_app(process_id: u32, class: &str, window: &WINDOWINFO, monitor: RECT) -> bool {
+    process_id != 0
+        && process_id != std::process::id()
+        && !matches!(class, "" | "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+        && window.dwStyle.contains(WS_VISIBLE)
+        && !window.dwStyle.contains(WS_MINIMIZE)
+        // 客户区按屏幕坐标与整块显示器比较，避免把最大化窗口的外边框算作全屏。
+        && window.rcClient == monitor
+}
 
 struct BackgroundSlot {
     generation: u64,
@@ -83,8 +137,14 @@ impl BackgroundLayerState {
         true
     }
 
-    pub(crate) fn clear(&mut self) {
-        *self = Self::default();
+    pub(crate) fn clear(&mut self, cx: &mut App) {
+        let layer = std::mem::take(self);
+        for slot in layer.current.into_iter().chain(layer.previous) {
+            cx.drop_image(slot.image, None);
+            if let Some(overlay) = slot.debug_overlay {
+                cx.drop_image(overlay, None);
+            }
+        }
     }
 
     pub(crate) fn tick_fade(&mut self, now: Instant) -> bool {

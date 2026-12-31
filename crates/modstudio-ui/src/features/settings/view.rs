@@ -195,6 +195,8 @@ fn render_path_rows(app: &SettingsPage, cx: &Context<SettingsPage>) -> Vec<gpui:
     let bg_configured = !Session::config(cx).bg_service_exe.trim().is_empty();
     let bg_help = if !bg_configured {
         "当前状态：未配置路径（纯底色降级中）。配置 .exe 路径后，启动管理器时自动启动背景服务；留空则使用暖白纸面底色。"
+    } else if cx.global::<Session>().bg_exited_for_fullscreen {
+        "当前状态：其他应用程序正在全屏显示，SmartBackground 已退出。"
     } else if cx.global::<Session>().bg_connected {
         "当前状态：已连接 SmartBackground 服务。启动管理器时自动启动此程序；留空则使用暖白纸面底色。"
     } else {
@@ -246,8 +248,21 @@ fn render_general_section(app: &SettingsPage, cx: &mut Context<SettingsPage>) ->
         .label("清除缓存")
         .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ClearCache)));
 
-    let paths = settings_card(cx).children(render_path_rows(app, cx));
     let config = Session::config(cx);
+    let paths = settings_card(cx)
+        .children(render_path_rows(app, cx))
+        .child(settings_toggle_row(
+            "set-toggle-bg-exit-on-fullscreen",
+            "全屏时退出 SmartBackground",
+            "其他应用程序全屏时退出 SmartBackground 并释放资源。",
+            config.bg_exit_on_fullscreen,
+            cx.listener(|_, &next: &bool, _, cx| {
+                cx.emit(SettingsEvent::Update(Box::new(AppConfigPatch {
+                    bg_exit_on_fullscreen: Some(next),
+                    ..Default::default()
+                })));
+            }),
+        ));
     let behavior = settings_card(cx)
         .child(settings_toggle_row(
             "set-toggle-background-follow-mouse",

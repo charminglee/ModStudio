@@ -1,11 +1,42 @@
 use std::io::Cursor;
 use std::time::Duration;
 
+use nyui::gpui;
+
 use super::*;
 use crate::motion::Easing;
 
 #[test]
-fn crops_reuse_pixels_and_fades_release_only_the_outgoing_image() {
+fn fullscreen_requires_a_visible_external_client_covering_its_monitor() {
+    let monitor = RECT {
+        left:   -1920,
+        top:    0,
+        right:  0,
+        bottom: 1080,
+    };
+    let mut window = WINDOWINFO {
+        dwStyle: WS_VISIBLE,
+        rcClient: monitor,
+        ..Default::default()
+    };
+    let external = std::process::id() + 1;
+    assert!(is_fullscreen_app(external, "Game", &window, monitor));
+    assert!(!is_fullscreen_app(std::process::id(), "ModStudio", &window, monitor));
+    for shell in ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"] {
+        assert!(!is_fullscreen_app(external, shell, &window, monitor));
+    }
+    window.dwStyle = WS_VISIBLE | WS_MINIMIZE;
+    assert!(!is_fullscreen_app(external, "Game", &window, monitor));
+    window.dwStyle = Default::default();
+    assert!(!is_fullscreen_app(external, "Game", &window, monitor));
+    window.dwStyle = WS_VISIBLE;
+    window.rcWindow = monitor;
+    window.rcClient.bottom -= 48;
+    assert!(!is_fullscreen_app(external, "Game", &window, monitor));
+}
+
+#[gpui::test]
+fn crops_reuse_pixels_and_fades_release_only_the_outgoing_image(cx: &mut gpui::TestAppContext) {
     let mut layer = BackgroundLayerState::default();
     let frame = |generation, x, pixels| DecodedBackgroundFrame {
         path: PathBuf::from("背景.png"),
@@ -56,7 +87,7 @@ fn crops_reuse_pixels_and_fades_release_only_the_outgoing_image() {
     assert!(layer.previous.is_none());
     assert_eq!(layer.current.as_ref().unwrap().crop.x, 1);
     assert_eq!(layer.incoming_opacity(at(900)), 1.);
-    layer.clear();
+    cx.update(|cx| layer.clear(cx));
     assert!(layer.current_path().is_none());
     assert!(!layer.apply_frame(frame(2, 1, None), None, at(901), motion));
 }

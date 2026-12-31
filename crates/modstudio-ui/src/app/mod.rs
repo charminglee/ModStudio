@@ -379,6 +379,7 @@ impl ModStudioApp {
                     .spawn(async move { detect_running_game_process(&rules).is_some() })
                     .await;
                 let updated = this.update(cx, |app, cx| {
+                    app.sync_background(false, cx);
                     if app.game_running != running {
                         app.game_running = running;
                         cx.notify();
@@ -397,7 +398,7 @@ impl ModStudioApp {
         let initial_page = self.active_page;
         self.check_startup_updates(cx);
         self.refresh_mod_library(None, cx);
-        self.reconnect_background(cx);
+        self.sync_background(true, cx);
         if initial_page == AppPage::AyakaMods {
             self.ensure_active_webview(window, cx);
         }
@@ -530,7 +531,8 @@ impl ModStudioApp {
         let assets_changed = before.paks_directory != current.paks_directory
             || before.workbench_mapping != current.workbench_mapping
             || before.workbench_aes_key != current.workbench_aes_key;
-        let background_changed = before.bg_service_exe != current.bg_service_exe;
+        let background_path_changed = before.bg_service_exe != current.bg_service_exe;
+        let fullscreen_setting_changed = before.bg_exit_on_fullscreen != current.bg_exit_on_fullscreen;
         if library_changed {
             self.pages
                 .library
@@ -542,8 +544,8 @@ impl ModStudioApp {
             page.update(cx, |page, cx| page.invalidate_index(cx));
             self.sync_webview_airspace(cx);
         }
-        if background_changed && !cfg!(test) {
-            self.reconnect_background(cx);
+        if (background_path_changed || fullscreen_setting_changed) && !cfg!(test) {
+            self.sync_background(background_path_changed, cx);
         }
         cx.notify();
     }

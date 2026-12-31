@@ -337,6 +337,7 @@ fn global_config_shares_preferences_and_isolates_game_paths() {
     assert_eq!(games[0].id, "nte");
     let prefs = root.join("config.ini");
     let nte = AppConfigData::load(&prefs, &games).unwrap();
+    assert!(nte.bg_exit_on_fullscreen);
     assert!(nte.random_on_launch_enabled);
     assert!(nte.verify_mods_on_launch);
     assert!(nte.minimize_after_game_launch);
@@ -351,6 +352,7 @@ fn global_config_shares_preferences_and_isolates_game_paths() {
             paks_directory: Some("F:/Paks".into()),
             workbench_mapping: Some("G:/Mapping.usmap".into()),
             bg_service_exe: Some("D:/Background.exe".into()),
+            bg_exit_on_fullscreen: Some(false),
             restore_last_category: Some(true),
             random_on_launch_enabled: Some(false),
             verify_mods_on_launch: Some(false),
@@ -367,6 +369,7 @@ fn global_config_shares_preferences_and_isolates_game_paths() {
     let sp = AppConfigData::load(&prefs, std::slice::from_ref(sp_rules)).unwrap();
     assert_eq!(sp.config_path, nte.config_path);
     assert_eq!(sp.bg_service_exe, nte.bg_service_exe);
+    assert!(!sp.bg_exit_on_fullscreen);
     assert!(sp.restore_last_category);
     assert!(!sp.random_on_launch_enabled);
     assert!(!sp.verify_mods_on_launch);

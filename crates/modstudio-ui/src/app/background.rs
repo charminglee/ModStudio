@@ -9,7 +9,11 @@ use nyui::gpui::{Context, RenderImage};
 use smart_background_protocol::ViewportSize;
 
 use super::{ModStudioApp, Session};
-use crate::integrations::background::decode_debug_overlay;
+use crate::integrations::background::{decode_debug_overlay, other_app_is_fullscreen};
+
+#[cfg(test)]
+#[path = "../tests/app/background.rs"]
+mod tests;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -112,20 +116,35 @@ impl ModStudioApp {
         .detach();
     }
 
-    /// 按当前配置启动或停止 SmartBackground 背景服务，并重新连接命名管道客户端。
-    pub(crate) fn reconnect_background(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_background(&mut self, path_changed: bool, cx: &mut Context<Self>) {
+        let session = cx.global::<Session>();
+        let exit_for_fullscreen = session.config.bg_exit_on_fullscreen
+            && !session.config.bg_service_exe.trim().is_empty()
+            && other_app_is_fullscreen().unwrap_or(session.bg_exited_for_fullscreen);
+        if path_changed || session.bg_exited_for_fullscreen != exit_for_fullscreen {
+            self.reconnect_background(exit_for_fullscreen, cx);
+        }
+    }
+
+    fn reconnect_background(&mut self, exit_for_fullscreen: bool, cx: &mut Context<Self>) {
         self.bg_epoch = self.bg_epoch.wrapping_add(1);
         let epoch = self.bg_epoch;
         self.bg_handle = None;
-        cx.global_mut::<Session>().bg_connected = false;
         self.bg_image_count = 0;
+        let session = cx.global_mut::<Session>();
+        session.bg_connected = false;
+        session.bg_exited_for_fullscreen = exit_for_fullscreen;
+        let exe = session.config.bg_service_exe.trim().to_string();
+        cx.notify();
 
-        let exe = Session::config(cx).bg_service_exe.trim().to_string();
-        if exe.is_empty() {
+        if exe.is_empty() || exit_for_fullscreen {
             self.stop_managed_bg_service();
-            self.bg_layer.clear();
-            AppLogger::global().info("未配置 SmartBackground 服务路径，主界面使用暖白底色");
-            cx.notify();
+            self.bg_layer.clear(cx);
+            if exit_for_fullscreen {
+                AppLogger::global().info("其他应用程序正在全屏显示，已断开 SmartBackground 并清空背景。");
+            } else {
+                AppLogger::global().info("未配置 SmartBackground 服务路径，主界面使用暖白底色");
+            }
             return;
         }
 
@@ -203,7 +222,7 @@ impl ModStudioApp {
                 cx.global_mut::<Session>().bg_connected = false;
             },
             BackgroundClientEvent::Cleared => {
-                self.bg_layer.clear();
+                self.bg_layer.clear(cx);
             },
             BackgroundClientEvent::Frame(frame) => {
                 cx.global_mut::<Session>().bg_connected = true;

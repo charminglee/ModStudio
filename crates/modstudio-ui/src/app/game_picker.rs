@@ -175,7 +175,7 @@ impl ModStudioApp {
         if let Some(page) = self.pages.community.take() {
             self.communities.insert(session.config.game.id.clone(), page);
         }
-        let background_changed = config.bg_service_exe != session.config.bg_service_exe;
+        let background_path_changed = config.bg_service_exe != session.config.bg_service_exe;
         session.game = index;
         session.config = config.clone();
         self.pages = PageCache::new(&config, self.pages.history.clone(), window, cx);
@@ -186,9 +186,7 @@ impl ModStudioApp {
         if !cfg!(test) {
             self.watch_game_process(cx);
             self.refresh_mod_library(None, cx);
-            if background_changed {
-                self.reconnect_background(cx);
-            }
+            self.sync_background(background_path_changed, cx);
             AppLogger::global().info(format!("已切换到「{}」。", config.game.name));
         }
         cx.notify();

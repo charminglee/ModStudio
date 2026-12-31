@@ -68,6 +68,8 @@ pub struct AppConfigData {
     pub backups_directory: String,
     pub game_launcher: String,
     pub bg_service_exe: String,
+    #[serde(default = "default_exit_on_fullscreen")]
+    pub bg_exit_on_fullscreen: bool,
     pub workbench_aes_key: String,
     pub workbench_mapping: String,
     pub workbench_exports: String,
@@ -105,6 +107,7 @@ pub struct AppConfigPatch {
     pub paks_directory: Option<String>,
     pub backups_directory: Option<String>,
     pub bg_service_exe: Option<String>,
+    pub bg_exit_on_fullscreen: Option<bool>,
     pub workbench_aes_key: Option<String>,
     pub workbench_mapping: Option<String>,
     pub workbench_exports: Option<String>,
@@ -211,10 +214,15 @@ fn migrate_export_paths(game: &GameRules, global: &mut IniFile, local: &mut IniF
     Ok(())
 }
 
+fn default_exit_on_fullscreen() -> bool {
+    true
+}
+
 fn default_ini() -> IniFile {
     let mut ini = IniFile::default();
     ini.set("Preferences", "last_game", games::DEFAULT_GAME_ID);
     ini.set("BgService", "exe_path", "");
+    ini.set("BgService", "exit_on_fullscreen", "1");
     ini.set("Preferences", "auto_use_last_packaging_path", "1");
     ini.set("Preferences", "gamebanana_install_after_download", "0");
     ini.set("Preferences", "gamebanana_username", "");
@@ -486,6 +494,7 @@ fn build_config_from_ini(ini: &IniFile, local: &IniFile, path: PathBuf, game: Ar
             .get("BgService", "exe_path")
             .map(|v| normalize_path_input(&unquote(v)))
             .unwrap_or_default(),
+        bg_exit_on_fullscreen: get_bool(ini, "BgService", "exit_on_fullscreen", default_exit_on_fullscreen()),
         workbench_aes_key: local
             .get("Workbench", "aes_key")
             .map(unquote)
@@ -576,6 +585,9 @@ pub fn update_config(current: &AppConfigData, patch: AppConfigPatch) -> Result<A
     migrate_game_paths(&mut local)?;
     if let Some(exe) = patch.bg_service_exe {
         ini.set("BgService", "exe_path", normalize_path_input(&exe));
+    }
+    if let Some(enabled) = patch.bg_exit_on_fullscreen {
+        ini.set("BgService", "exit_on_fullscreen", if enabled { "1" } else { "0" });
     }
     remove_obsolete_keys(&mut ini);
     if let Some(aes) = patch.workbench_aes_key {

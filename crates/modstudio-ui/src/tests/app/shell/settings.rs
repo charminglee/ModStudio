@@ -410,6 +410,7 @@ fn general_and_merged_settings_save_preferences_independently(cx: &mut gpui::Tes
     window.edit(cx, |app, w, c| {
         c.global_mut::<Session>().config = AppConfigData::load(&path, &games).unwrap();
         assert!(Session::config(c).minimize_after_game_launch);
+        assert!(Session::config(c).bg_exit_on_fullscreen);
         assert!(Session::config(c).background_follow_mouse);
         assert!(Session::config(c).verify_mods_on_launch);
         app.switch_page(AppPage::Settings, w, c);
@@ -418,9 +419,20 @@ fn general_and_merged_settings_save_preferences_independently(cx: &mut gpui::Tes
     let toggle = cx.debug_bounds("set-toggle-minimize-after-launch").unwrap();
     assert!(cx.debug_bounds("set-toggle-verify-mods-on-launch").is_none());
     let follow = cx.debug_bounds("set-toggle-background-follow-mouse").unwrap();
-    assert!(follow.top() > cx.debug_bounds("set-browse-bg-exe").unwrap().bottom());
+    let fullscreen = cx.debug_bounds("set-toggle-bg-exit-on-fullscreen").unwrap();
+    assert!(fullscreen.top() > cx.debug_bounds("set-browse-bg-exe").unwrap().bottom());
+    assert!(fullscreen.bottom() < cx.debug_bounds("窗口行为").unwrap().top());
+    assert!(follow.top() > fullscreen.bottom());
     assert!(toggle.top() > follow.bottom());
     assert!(toggle.bottom() < cx.debug_bounds("set-clear-cache").unwrap().top());
+    for expected in [false, true] {
+        cx.simulate_click(fullscreen.center(), Modifiers::default());
+        window.settle(cx);
+        let saved = AppConfigData::load(&path, &games).unwrap();
+        assert_eq!(saved.bg_exit_on_fullscreen, expected);
+        assert!(saved.background_follow_mouse);
+        cx.update(|_, c| assert_eq!(Session::config(c).bg_exit_on_fullscreen, expected));
+    }
     for expected in [false, true] {
         cx.simulate_click(follow.center(), Modifiers::default());
         window.settle(cx);
