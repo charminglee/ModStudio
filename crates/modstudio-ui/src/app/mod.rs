@@ -4,6 +4,7 @@ mod background;
 mod game_picker;
 mod gamebanana;
 mod header;
+mod launch;
 pub(crate) mod modals;
 mod navigation;
 mod overlays;

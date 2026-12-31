@@ -3,7 +3,6 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::rc::Rc;
 
 use modstudio_core::config::AppConfigPatch;
@@ -17,7 +16,6 @@ use modstudio_mods::operations::{
     RunningGame,
     execute_install,
     install_mod_exclusively,
-    prepare_mods_for_launch,
     repackage_mod,
     resolve_reusable_packaging_source,
     run_batch_mod_action,
@@ -52,7 +50,6 @@ use crate::ModStudioApp;
 use crate::app::Session;
 use crate::app::modals::ActiveModal;
 use crate::app::updates::{Review, VersionDialog};
-use crate::integrations::launcher::GameLauncher;
 
 /// 正在执行的后台写操作进度状态。
 #[derive(Debug, Clone)]
@@ -1264,112 +1261,6 @@ impl ModStudioApp {
         } else {
             self.launch_game(window, cx);
         }
-    }
-
-    pub(crate) fn launch_game(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if cx.global::<Session>().busy_activity.is_some() {
-            return;
-        }
-        let config = Session::config(cx);
-        let launcher = PathBuf::from(&config.game_launcher);
-        if !launcher.is_file() {
-            let msg = format!("找不到游戏启动器：{}", launcher.display());
-            AppLogger::global().warning(msg.clone());
-            self.show_toast(false, msg, cx);
-            cx.notify();
-            return;
-        }
-        if !config.library_ready() || (!config.random_on_launch_enabled && !config.verify_mods_on_launch) {
-            self.start_launcher(launcher, None, window, cx);
-            return;
-        }
-        let config = config.clone();
-        let job = self.spawn_mod_job(
-            "正在准备游戏模组……",
-            move |report| prepare_mods_for_launch(&config, |msg, pct| report(msg, Some(pct))),
-            cx,
-        );
-        cx.spawn_in(window, async move |this, cx| {
-            let result = match job.await {
-                Ok(result) => result,
-                Err(error) => OperationResult::err(format!("模组任务异常：{error}")),
-            };
-            let _ = this.update_in(cx, |app, window, cx| {
-                if !result.message.is_empty() {
-                    app.refresh_mod_library(None, cx);
-                }
-                if result.blocking_game.is_some() {
-                    app.game_running = true;
-                    app.set_busy_activity(None, cx);
-                    AppLogger::global().warning(&result.message);
-                    app.show_toast(false, result.message, cx);
-                    return;
-                }
-                let warning = (!result.success).then(|| {
-                    AppLogger::global().warning(&result.message);
-                    let detail = if let Some((first, _)) = result.message.split_once('\n') {
-                        format!("{first}，其余详情见日志。")
-                    } else {
-                        result.message
-                    };
-                    let warning = format!("{detail}\n继续启动游戏。");
-                    app.show_toast(false, &warning, cx);
-                    warning
-                });
-                app.start_launcher(launcher, warning, window, cx);
-            });
-        })
-        .detach();
-    }
-
-    fn start_launcher(
-        &mut self,
-        launcher: PathBuf,
-        warning: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let official = GameLauncher::detect(&Session::config(cx).game.id, &launcher);
-        let runtime = Session::runtime(cx);
-        let (message, success) = if let Some(game) = official {
-            let name = game.name();
-            (
-                format!("正在通过官方启动器启动{name}…"),
-                format!("已检测到{name}游戏进程。"),
-            )
-        } else {
-            ("正在启动游戏……".to_owned(), "已启动游戏启动器。".to_owned())
-        };
-        self.set_busy_activity(Some(BusyActivity { message, percent: None }), cx);
-        AppLogger::global().info(format!("正在启动游戏：{}", launcher.display()));
-        cx.spawn_in(window, async move |this, cx| {
-            let result = runtime
-                .spawn_blocking(move || {
-                    if let Some(game) = official {
-                        game.launch(&launcher)
-                    } else {
-                        Command::new(launcher).spawn()?;
-                        Ok(())
-                    }
-                })
-                .await
-                .map_err(|error| format!("启动游戏启动器任务异常：{error}"))
-                .and_then(|result| result.map_err(|error| format!("启动游戏失败：{error:#}")));
-            let _ = this.update_in(cx, |app, window, cx| {
-                app.set_busy_activity(None, cx);
-                match result {
-                    Ok(()) => app.on_game_launched(success, warning, window, cx),
-                    Err(mut message) => {
-                        AppLogger::global().error(&message);
-                        if let Some(warning) = warning {
-                            message = format!("{warning}\n{message}");
-                        }
-                        app.show_toast(false, message, cx);
-                    },
-                }
-            });
-        })
-        .detach();
     }
 }
 
