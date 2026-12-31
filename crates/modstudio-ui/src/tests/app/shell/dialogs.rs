@@ -86,6 +86,62 @@ fn enter_respects_a_focused_cancel_button(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn download_dialog_preserves_typography_and_keeps_actions_visible_in_both_themes(cx: &mut gpui::TestAppContext) {
+    use modstudio_community::GameBananaFile;
+    use nyui::theme::ThemeManager;
+
+    use crate::features::community::DownloadFile;
+    use crate::features::library::BusyActivity;
+
+    let (window, cx) = TestWindow::open(cx);
+    cx.simulate_resize(size(px(640.), px(340.)));
+    window.edit(cx, |app, w, c| {
+        c.set_reduce_motion(true);
+        let file = GameBananaFile {
+            name: format!("{}.zip", "角色服装与配件高清材质包".repeat(6)),
+            size_bytes: 25_060_966,
+            ..Default::default()
+        };
+        app.open_modal_with_text(
+            ActiveModal::CommunityDownload {
+                file:         DownloadFile::gamebanana(&Default::default(), &file),
+                auto_install: false,
+            },
+            "示例角色-新装",
+            w,
+            c,
+        );
+        c.global_mut::<Session>().busy_activity = Some(BusyActivity {
+            message: "正在安装模组".into(),
+            percent: None,
+        });
+    });
+    window.settle(cx);
+    for theme in ["NTE", "SP"] {
+        window.edit(cx, |_, _, c| ThemeManager::switch_to(&theme.into(), c).unwrap());
+        let title = cx.debug_bounds("modal-download-title").unwrap();
+        let subtitle = cx.debug_bounds("modal-download-subtitle").unwrap();
+        let notice = cx.debug_bounds("modal-download-notice").unwrap();
+        let content = cx.debug_bounds("modal-download-content").unwrap();
+        let confirm = cx.debug_bounds("modal-community-dl-confirm").unwrap();
+        let panel = cx.debug_bounds("modal-download").unwrap();
+        assert_eq!(title.size.height, px(39.));
+        assert_eq!(subtitle.size.height, px(23.) * 3.);
+        assert_eq!(notice.size.height, px(20.));
+        assert!(title.bottom() < subtitle.top());
+        assert!(content.bottom() < confirm.top() && confirm.bottom() < panel.bottom());
+        cx.simulate_event(ScrollEvent {
+            position: content.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-400.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("modal-download-notice").unwrap().bottom() <= content.bottom());
+        assert_eq!(cx.debug_bounds("modal-community-dl-confirm").unwrap(), confirm);
+    }
+}
+
+#[gpui::test]
 fn import_switch_inverts_keep_archive_and_preserves_the_name(cx: &mut gpui::TestAppContext) {
     let (window, cx) = TestWindow::open(cx);
     window.edit(cx, |a, w, c| {

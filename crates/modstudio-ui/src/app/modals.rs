@@ -34,6 +34,7 @@ use nyui::gpui::{
     div,
     px,
 };
+use nyui::theme::ThemeManager;
 
 use super::Session;
 use super::updates::{VersionDialog, VersionTarget};
@@ -323,7 +324,8 @@ impl ModStudioApp {
 }
 
 pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -> Option<impl IntoElement+use<>> {
-    let theme = &crate::themes::current(cx);
+    let controls = ThemeManager::current(cx);
+    let theme = &crate::themes::resolve(&controls);
     let ty = theme.typography;
     let d = theme.dimensions;
     let now = app.frame_now;
@@ -749,6 +751,20 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
         },
     };
 
+    let mut title = controls.typography.heading;
+    title.size = ty.dialog_heading;
+    title.weight = ty.semibold;
+    // 旧版标题继承 GPUI 的默认相对行高。
+    title.line_height = gpui::phi().to_pixels(title.size.into(), ty.base);
+    let mut subtitle = controls.typography.subtitle;
+    subtitle.weight = ty.medium;
+    let panel = panel
+        .surface(Surface::Inverse)
+        .title_style(title)
+        .subtitle_style(subtitle)
+        .notice_style(controls.typography.body)
+        .into_panel();
+
     Some(
         div()
             .id("modal-overlay-root")
@@ -767,7 +783,8 @@ pub fn render_active_modal(app: &ModStudioApp, cx: &mut Context<ModStudioApp>) -
                     .relative()
                     .top(px(panel_offset_y))
                     .opacity(progress)
-                    .child(panel.surface(Surface::Inverse).into_panel()),
+                    .font_family(ty.family)
+                    .child(panel),
             ),
     )
 }
